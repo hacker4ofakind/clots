@@ -8,6 +8,12 @@ import { useAppState } from "./app-state";
 /** What is known of each Clot's Clapboards, shared by everything on the page that shows them. */
 const known = new Map<string, ClapboardSummary[] | "unavailable">();
 
+/** The title of a Clapboard the page already knows of, for a pane's name. */
+export function knownTitle(clot: string, slug: string): string | undefined {
+  const list = known.get(clot);
+  return Array.isArray(list) ? list.find((c) => c.slug === slug)?.title : undefined;
+}
+
 /**
  * A Clot's published Clapboards, newest first, kept live: fetched when first asked for, and again when one of them has a new version or
  * is taken down, and when the stream comes back from a break. `"unavailable"` is a Clot the user does not have (a link to it opens nothing).

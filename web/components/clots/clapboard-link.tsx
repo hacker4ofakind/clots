@@ -8,7 +8,7 @@ import { ClapboardIcon } from "./clapboard-icon";
 import { ClapboardView } from "./clapboard-view";
 import { useSidePane } from "./side-pane";
 import { rememberChatScroll } from "./use-chat-scroll";
-import { useClapboards } from "./use-clapboards";
+import { knownTitle, useClapboards } from "./use-clapboards";
 
 /** Where the side pane has room beside the chat: the desktop layout. Below it a Clapboard is a page of its own. */
 const DESKTOP = "(min-width: 768px)";
@@ -25,7 +25,7 @@ export function useOpenClapboard(): (clot: string, slug: string, title?: string)
   return useCallback(
     (clot, slug, title) => {
       if (window.matchMedia(DESKTOP).matches) {
-        open({ clot, id: `clapboard:${slug}`, label: title ?? slug, width: CLAPBOARD_PANE_WIDTH, render: () => <ClapboardView key={slug} clot={clot} slug={slug} /> });
+        open({ clot, id: `clapboard:${slug}`, label: title ?? knownTitle(clot, slug) ?? slug, width: CLAPBOARD_PANE_WIDTH, render: () => <ClapboardView key={slug} clot={clot} slug={slug} /> });
       } else {
         rememberChatScroll(clot);
         router.push(`/c/${encodeURIComponent(clot)}/${slug}`);

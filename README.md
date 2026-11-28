@@ -2,7 +2,7 @@
 
 Always-on agents built on Claude Code. Design: `.superpowers/specs/2026-10-10-clots-design.md`.
 
-This repository implements stages 1 to 4a:
+This repository implements stages 1 to 4b:
 
 - **Stage 1**: Clots, each in its own container.
 - **Stage 2a**: GitHub events reach the Clot, which investigates them (the pipeline).
@@ -10,6 +10,7 @@ This repository implements stages 1 to 4a:
 - **Stage 2c**: more sources: Stripe, email, Google Calendar, Linear, Notion, MCP servers and recipe webhooks.
 - **Stage 2d**: gates, digests, the spend log, the sweep and re-grounding.
 - **Stage 4a**: the web UI, which replaces Discord: a chat with each Clot, every ask and choice answered with buttons, what is waiting for you, commands, settings, creating Clots, and push notifications on a phone's home screen. Configuration applies without a restart where it can.
+- **Stage 4b**: Claritee, a small language the Clots write in their replies and the web app draws as widgets, and Clapboards, single-page sites a Clot publishes and edits live.
 - **Stage 2e**: Composio: Stripe, Linear, Notion, Google Calendar, PostHog and any other service it has a toolkit for, through one layer, with writes rated by the account's audience. Any toolkit connects from one entry whatever its auth scheme, and the Clots extend the integrations themselves with recipes.
 
 The main session runs at medium effort by default, and at low only for a message it answers without taking any action.
@@ -157,6 +158,17 @@ The app lives in `web/` (Next.js). It is the only way to use Clots: chat with ea
 - **Development behind `tailscale serve`.** `next dev` serves its scripts and hot-reload socket only to hosts it knows. Reached on the tailnet name, a dev page never hydrates (it renders, and nothing works) unless that name is listed: start it with `CLOTS_UI_DEV_ORIGINS=<machine>.<tailnet>.ts.net` (comma-separated for more), together with `CLOTS_DAEMON_URL=http://127.0.0.1:8788` and `CLOTS_UI_SECRET` from `.env`. The setting is read in development only. These variables (and `NEXT_DIST_DIR`) can also go in the repository's `.env`: the web app takes only its own keys from that file (`CLOTS_UI_SECRET`, `CLOTS_DAEMON_URL`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST`, `CLOTS_UI_DEV_ORIGINS`, `NEXT_DIST_DIR`), never the daemon's credentials, and a variable already in the environment wins. On the server the web service gets its environment from `data/web.env`. A second dev server in the same folder needs a build folder of its own: `NEXT_DIST_DIR=.next-2`. To try the app without `tailscale serve`, `CLOTS_UI_DEV_OWNER=<login>` (with `CLOTS_UI_DEV_HOST=<host>`, the host the app should expect) stands in for the header `tailscale serve` adds; both are ignored in production.
 - **On an iPhone.** Open the address in Safari with Tailscale connected, Share, Add to Home Screen. Open the app, go to Waiting for you, and press Turn on: notifications arrive for a new ask, an ask in its last minute, a choice the timeout decided, a Clot that paused or failed, and a reply while no device of yours has been looking for 2 minutes. "Send a test notification" checks the whole path. With Tailscale off the app shows "Connect Tailscale to reach Clots."
 - **Settings.** General (theme, content width, time zone, rollover, workers, rule asks, ask timeout, public URL), Manage Clots (state, Edit, Delete: the name typed in; volumes and chat history are kept), Integrations (inboxes, connected tools, and the `.env` keys: only their names and last four characters are ever shown). Changes to `clots.config.json` and `.env` made by hand are picked up within a second; one that does not load is ignored and reported, and the last good settings stay in force. Settings that are read only at startup (`intake`, `image`, `ui`, `publicUrl`, and the lists of sources, MCP servers and gates) are saved and take effect at the next restart; the app says so.
+
+## Claritee and Clapboards
+
+Claritee is a token-cheap markup-and-script language (`packages/claritee`, `@clots/claritee`, no dependencies) that the Clots write instead of HTML. The same package holds the parser, the checker, the catalog of components and the interpreter, so the daemon checks what the web app draws. The language and catalog are specified in `.superpowers/specs/2026-11-23-clots-stage-4b-claritee-clapboards-design.md`.
+
+- **Widgets in replies.** A main session's reply may hold a fenced ```claritee block. The daemon checks it before the user sees it: errors stop the turn and the Clot rewrites the block (at most twice), the corrected block replaces the old one in the same message, and after two failures the user sees "This widget couldn't be shown" with the source folded. `claritee-source` shows source as code. Worker sessions get none of this; a worker's report reaches the main session with its widgets turned into source. A `Button submit` sends the widget's inputs to the Clot as a message that starts "From the widget:".
+- **Files.** `File path=~/…` in a widget or Clapboard is copied out of the container when the turn ends (or the Clapboard version is stored), stored under `data/files/` by content, and downloaded as an attachment; a later change to the file leaves the copy alone.
+- **Clapboards.** A Clot writes `~/clapboards/<slug>.clap` in its container, publishes it with `clapboard_publish`, and every later save of the file is checked and stored as a new version (50 are kept, under `data/clapboards/`); a save with errors is refused and the last good version stays. The page is `/c/<clot>/<slug>`: in the side pane on a desktop, full screen with a back button on a phone, and listed by the Clapboards button in the chat header. `stored()` values are saved by the daemon and the Clot reads them with `clapboard_state`.
+- **Images.** A widget's `Image` loads through the daemon's proxy (`/api/v1/img`): https only, raster images up to 10 MB, never a private or loopback address.
+- **The skill.** `plugin/skills/clapboards/` (`SKILL.md`, `components.md`, `landing-pages.md`) is copied into every container with the rest of the plugin. `components.md` is generated from the catalog: run `npm run gen:components` after changing `packages/claritee/src/catalog/`.
+- **Backup and tests.** `deploy/backup.sh` copies `data/clapboards` and `data/files` (not the image cache). `npm test -w packages/claritee` tests the language; `npm run test:e2e -- clapboard` and `claritee-catalog` test the web side.
 
 ## Gates, digests and spend
 

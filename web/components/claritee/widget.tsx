@@ -26,10 +26,10 @@ export interface ClariteeWidgetProps {
   onError?: (error: unknown) => void;
 }
 
-/** What a runtime keeps of a version, for the next one: the `reactful` values by name. */
+/** What a runtime keeps of a version, for the next one: the `reactful` and `stored` values by name. */
 function carryOf(runtime: Runtime | undefined): Record<string, unknown> | undefined {
   if (!runtime) return undefined;
-  return Object.fromEntries([...runtime.vars].filter(([, cell]) => cell.kind === "reactful").map(([name, cell]) => [name, cell.value]));
+  return Object.fromEntries([...runtime.vars].filter(([, cell]) => cell.kind === "reactful" || cell.kind === "stored").map(([name, cell]) => [name, cell.value]));
 }
 
 /**
@@ -51,11 +51,14 @@ export function ClariteeWidget({ source, scope, onSubmit, submitted, files = {},
       toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
       onError: (error) => handlers.current.onError?.(error),
     });
-    previous.current = rt;
     return rt;
     // `stored` is only the first values: a later change to it must not make a new runtime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsed, scope]);
+  // What the next version carries over is the runtime on screen: React may call the memo twice and use only one result, so it is noted after the commit, not inside the memo.
+  useEffect(() => {
+    previous.current = runtime;
+  }, [runtime]);
   const version = useSyncExternalStore(runtime.subscribe, () => runtime.version, () => runtime.version);
   void version;
 

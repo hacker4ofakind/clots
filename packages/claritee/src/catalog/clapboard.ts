@@ -31,5 +31,5 @@ export const clapboardComponents: Record<string, ComponentSpec> = {
   Paginate: { scope: "clapboard", attrs: { page: num, pages: { ...num, required: true } }, variantGroups: [], children: "none", doc: "Page numbers. Handler change (the new page is `value`).", example: "Paginate page=[page] pages=5 change=page=value" },
   Spinner: { scope: "clapboard", attrs: {}, variantGroups: [["sm", "lg"]], children: "none", doc: "For an action that is running, never for loading data (use a skeleton).", example: "Spinner sm" },
   Resizable: { scope: "clapboard", attrs: { vertical: { kind: "flag" } }, variantGroups: [], children: "items", doc: "Panels with a drag handle; each `Item size=<percent>` is a panel.", example: "Resizable { Item size=30 { Text { Left } } Item size=70 { Text { Right } } }" },
-  Empty: { scope: "clapboard", attrs: { title: str }, variantGroups: [], children: "any", doc: "An empty state: what will appear here and how to add the first.", example: "Empty title=No tasks yet { Text { Tasks you add show up here. } }" },
+  Empty: { scope: "clapboard", attrs: { title: str }, variantGroups: [], children: "any", doc: "An empty state: what will appear here and how to add the first.", example: 'Empty title="No tasks yet" { Text { Tasks you add show up here. } }' },
 };

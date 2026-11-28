@@ -62,6 +62,12 @@ describe("state", () => {
     expect(runtime.vars.get("n")?.value).toBe(7);
   });
 
+  it("carries a stored value over from the version before, ahead of the one the daemon kept", () => {
+    const { runtime } = setup("n = stored(0);\nm = stored(1);", { carry: { n: 9 }, stored: { n: 4, m: 2 } });
+    expect(runtime.vars.get("n")?.value).toBe(9);
+    expect(runtime.vars.get("m")?.value).toBe(2);
+  });
+
   it("refuses to assign a constant", () => {
     const { run } = setup("const max = 3;");
     expect(() => run("max = 4;")).toThrow(RuntimeError);

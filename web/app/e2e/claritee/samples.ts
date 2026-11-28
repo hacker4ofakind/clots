@@ -163,6 +163,29 @@ Card {
 H1 { Page }
 Text { A whole page. }`,
   },
+  clapboard_parts: {
+    scope: "clapboard",
+    source: `Title { Parts }
+menu = reactful(false);
+sure = reactful(false);
+page = reactful(1);
+Toast bottom
+Menu { Item title=File { Item click=toast("Reloaded") { Reload } Item { Print } } Item title=Help { Item { About } } }
+Crumb { Item click=page=1 { Home } Item { Settings } }
+Card {
+  Card flat row sx=2 wrap {
+    Button click=menu=true { Open the drawer }
+    Button destructive click=sure=true { Delete }
+    Tooltip tip="Copy link" { Button ghost icon label=Copy { @copy } }
+    Spinner sm
+  }
+}
+Paginate page=[page] pages=5 change=page=value
+Resizable { Item size=30 { Text { Left } } Item size=70 { Text { Right } } }
+Empty title="No tasks yet" { Text { Tasks you add show up here. } }
+Drawer right open=[menu] close=menu=false title=Menu { Text { Hi. } }
+Dialog open=[sure] close=sure=false title=Delete? { Button destructive click=sure=false { Delete } }`,
+  },
 };
 
 /** What the stored copies of the files named in the samples look like. */

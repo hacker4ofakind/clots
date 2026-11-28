@@ -200,4 +200,9 @@ describe("warnings", () => {
   it("warnings never make a block an error", () => {
     expect(lint("Card flat=true { Text { x } }", "inline").every((d) => d.severity === "warning")).toBe(true);
   });
+
+  it("the entries of a menu's Item are Items too, and a stray Item is still refused", () => {
+    clean('Title { T }\nToast\nMenu { Item title=File { Item click=toast("x") { Reload } } }', "clapboard");
+    has("Title { T }\nCard { Item { a } }", "error:item-parent@2", "clapboard");
+  });
 });

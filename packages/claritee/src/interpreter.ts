@@ -433,9 +433,11 @@ export function createRuntime(program: Program, o: RuntimeOptions = {}): Runtime
           const name = s.target.name;
           let value = v.args.length > 0 ? evaluate(v.args[0], scope) : null;
           if (kind === "stored" && o.stored && has(o.stored, name)) value = o.stored[name];
-          if (kind === "reactful" && o.carry && has(o.carry, name)) value = o.carry[name];
+          // What the runtime before held is newer than what the daemon kept (a save can lag a moment), so it wins; the daemon's value stays the "saved" one.
+          const saved = JSON.stringify(value) ?? "null";
+          if (o.carry && has(o.carry, name)) value = o.carry[name];
           const cell = scope.declare(name, value, kind);
-          if (kind === "stored") cell.saved = JSON.stringify(value) ?? "null";
+          if (kind === "stored") cell.saved = saved;
           return undefined;
         }
         if (s.op === "=") {

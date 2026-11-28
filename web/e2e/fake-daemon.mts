@@ -15,6 +15,11 @@ import { mergeKind } from "../../src/asks/merge.js";
 import { Clot } from "../../src/clot.js";
 import { createChecker } from "../../src/claritee/check.js";
 import { inlineLint } from "../../src/claritee/lint-pool.js";
+import { ImgProxy } from "../../src/clapboards/img-proxy.js";
+import { ClapboardService, type ClapFs } from "../../src/clapboards/tools.js";
+import { registerClapboardRoutes } from "../../src/ui-api/routes/clapboards.js";
+import { registerFileRoutes } from "../../src/ui-api/routes/files.js";
+import { snapshotFile } from "../../src/files/snapshot.js";
 import { ConversationService } from "../../src/conversation/conversation.js";
 import { Store } from "../../src/store.js";
 import type { AgentRunner, TurnHandle, TurnRequest } from "../../src/agent/runner.js";
@@ -85,6 +90,24 @@ api.route = (method, route, handler, o) =>
   }, o);
 registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => Date.now() });
 registerWorkerRoutes(api, { store });
+
+// Clapboards: the real service and routes over an in-memory stand-in for the Clots' containers. A test writes a file into a Clot's
+// "container" with /clap-write (or /file-put for a file to hand over), then publishes it or simulates a save, as the Clot's tools would.
+const containers = new Map<string, Map<string, Buffer>>();
+const HOME = "/home/clot";
+const filesOf = (clot: string) => containers.get(clot) ?? containers.set(clot, new Map()).get(clot)!;
+const memFs: ClapFs = {
+  realpath: async (clot, p) => (filesOf(clot).has(p) ? p : undefined),
+  stat: async (clot, p) => (filesOf(clot).has(p) ? { type: "file" as const, size: filesOf(clot).get(p)!.length } : undefined),
+  read: async (clot, p) => filesOf(clot).get(p)!,
+  clapMtimes: async () => ({}),
+};
+const clapboards = new ClapboardService({ store, bus, lint: inlineLint, fs: memFs, snapshot: (clot, p) => snapshotFile({ clot, path: p, fs: memFs, store: store.files }) });
+// A one-pixel PNG, the picture every proxied address answers with.
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
+const img = new ImgProxy({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "clots-img-")), fetch: async (url) => ({ status: 200, headers: { "content-type": "image/png" }, body: PIXEL, truncated: false, url }) });
+registerClapboardRoutes(api, { store, names: () => NAMES, img, fs: memFs });
+registerFileRoutes(api, { files: store.files, names: () => NAMES });
 // A configuration of its own in a temporary folder, so the settings pages work and never touch a real one.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-fake-"));
 fs.writeFileSync(path.join(dir, ".env"), ["CLAUDE_CODE_OAUTH_TOKEN=c", "CLOT_GITHUB_TOKEN=g", "GITHUB_WEBHOOK_SECRET=w", ""].join("\n"));
@@ -240,6 +263,11 @@ const control = http.createServer(async (req, res) => {
   // What the Stop hook does later: the state of a message's widgets, or its text with a widget written again.
   else if (url === "/widget-blocks") conv.setBlocks(data.clot ?? "home", data.id, data.blocks);
   else if (url === "/widget-rewrite") conv.replaceText(data.clot ?? "home", data.id, data.text, data.blocks);
+  // Clapboards: a file in a Clot's container, published (the tool's answer is returned), or saved again (what the hook does on an edit).
+  else if (url === "/clap-write") filesOf(data.clot ?? "Truecast").set(`${HOME}/clapboards/${data.slug}.clap`, Buffer.from(data.source));
+  else if (url === "/clap-publish") out = { text: await clapboards.publish(data.clot ?? "Truecast", data.slug) };
+  else if (url === "/clap-save") out = await clapboards.ingest(data.clot ?? "Truecast", data.slug);
+  else if (url === "/file-put") filesOf(data.clot ?? "Truecast").set(`${HOME}/${data.name}`, Buffer.from(data.text ?? "a,b\n1,2\n"));
   else if (url === "/onboard") {
     const { text, data: card } = onboardingMessage({ name: data.clot ?? "Truecast", repo: "octo/Truecast", webhookUrl: "https://box.example.ts.net/webhooks/github" });
     await conv.post(data.clot ?? "Truecast", text, { kind: "onboarding", data: card });

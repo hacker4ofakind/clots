@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -140,12 +140,18 @@ function ClPaginate({ r }: { r: Resolved }) {
           <PaginationPrevious href="#" aria-disabled={page === 1} onClick={(e) => (e.preventDefault(), go(page - 1))} />
         </PaginationItem>
         {shown.map((n, i) => (
-          <PaginationItem key={n}>
-            {i > 0 && n - shown[i - 1]! > 1 ? <PaginationEllipsis /> : null}
-            <PaginationLink href="#" isActive={n === page} onClick={(e) => (e.preventDefault(), go(n))}>
-              {n}
-            </PaginationLink>
-          </PaginationItem>
+          <Fragment key={n}>
+            {i > 0 && n - shown[i - 1]! > 1 ? (
+              <PaginationItem>
+                <PaginationEllipsis />
+              </PaginationItem>
+            ) : null}
+            <PaginationItem>
+              <PaginationLink href="#" isActive={n === page} onClick={(e) => (e.preventDefault(), go(n))}>
+                {n}
+              </PaginationLink>
+            </PaginationItem>
+          </Fragment>
         ))}
         <PaginationItem>
           <PaginationNext href="#" aria-disabled={page === pages} onClick={(e) => (e.preventDefault(), go(page + 1))} />

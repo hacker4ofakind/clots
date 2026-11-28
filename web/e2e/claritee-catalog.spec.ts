@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectNoSeriousViolations } from "./helpers";
 
 const SAMPLES = [
-  "card", "headings", "counter", "buttons", "inputs", "form", "radii", "colours", "tabs", "display", "code", "table", "files", "single_file", "loops", "errors", "clapboard",
+  "card", "headings", "counter", "buttons", "inputs", "form", "radii", "colours", "tabs", "display", "code", "table", "files", "single_file", "loops", "errors", "clapboard", "clapboard_parts",
 ];
 // Charts animate in and the image loads from the network: they are checked for being there, not pixel by pixel.
 const LIVE = ["charts", "image"];
@@ -130,4 +130,25 @@ test("the gallery has no serious accessibility problems, in either theme", async
     await expect(page.locator("[data-sample=charts] canvas")).toHaveCount(5);
     await expectNoSeriousViolations(page);
   }
+});
+
+test("the Clapboard-only parts work: a drawer and a dialog open and close, and the menu lists its entries", async ({ page }) => {
+  await open(page, "sample=clapboard_parts");
+  const section = page.locator('[data-sample="clapboard_parts"]');
+  const drawer = page.getByRole("dialog", { name: "Menu" });
+  // The first click of a cold dev page can land before the page has hydrated: click again until it takes.
+  await expect(async () => {
+    await section.getByRole("button", { name: "Open the drawer" }).click();
+    await expect(drawer.getByText("Hi.")).toBeVisible({ timeout: 1500 });
+  }).toPass();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await section.getByRole("button", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(dialog).toHaveCount(0);
+  await section.getByRole("menuitem", { name: "File" }).click();
+  await expect(page.getByRole("menuitem", { name: "Reload" })).toBeVisible();
+  await page.keyboard.press("Escape");
 });

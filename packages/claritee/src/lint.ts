@@ -339,7 +339,8 @@ class Linter {
       if (a.value.kind === "dynamic") this.expr(a.value.expr, el.name, false);
       else if (a.value.kind === "event") a.value.statements.forEach((s) => this.statement(s, false));
     }
-    this.children(el.children, el.name);
+    // A menu's `Item title=…` holds its entries, which are `Item`s too: they are told apart from a stray `Item` by this parent.
+    this.children(el.children, el.name === "Item" && parent === "Menu" ? MENU_ENTRY : el.name);
   }
 
   private special(el: Element, parent: string | undefined, siblings: Child[], index: number): void {
@@ -367,7 +368,7 @@ class Linter {
       const parents = catalog.Item.parents ?? [];
       if (parent === undefined && !this.insideComp) {
         this.error("item-parent", `\`Item\` only goes inside ${parents.join(", ")}.`, el.pos);
-      } else if (parent !== undefined && !parents.includes(parent) && !this.comps.has(parent)) {
+      } else if (parent !== undefined && parent !== MENU_ENTRY && !parents.includes(parent) && !this.comps.has(parent)) {
         this.error("item-parent", `\`Item\` only goes inside ${parents.join(", ")}, not \`${parent}\`.`, el.pos);
       }
       if ((parent === "Tabs" || parent === "Accordion" || parent === "Menu") && !el.attrs.some((a) => a.name === "title")) {
@@ -546,6 +547,9 @@ class Linter {
  * Checks Claritee source: its syntax first, then every rule of the language. `inline` is a widget in a reply
  * (the base catalog); `clapboard` is a whole page. Errors stop the source being shown; warnings never do.
  */
+/** The parent the entries of a menu's `Item` are linted under. */
+const MENU_ENTRY = "Menu entry";
+
 export function lint(source: string, scope: Scope): Diagnostic[] {
   const limit = scope === "inline" ? MAX_INLINE_BYTES : MAX_CLAPBOARD_BYTES;
   const bytes = new TextEncoder().encode(source).length;
