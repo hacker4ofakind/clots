@@ -3,6 +3,7 @@ import { query, type Options, type SDKMessage, type SDKUserMessage } from "@anth
 import type { Effort, LimitInfo, TurnActivity } from "../types.js";
 import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
+import { isClapboardFile } from "../clapboards/hook.js";
 import { DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, lockHookAnswer, regroundDecision, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, settledStatus, type Connectors } from "./connectors.js";
 import { toolServer, WORKER_TOOL_PREFIX, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
@@ -58,6 +59,11 @@ export interface MainTurnRequest extends TurnBase {
    * the Clot's other turns send, which is what the ping keeps cached.
    */
   noTools?: boolean;
+  /**
+   * Asked when the session is about to end its turn. An answer sends the turn on, with the text as the reason (the Claritee checker's
+   * errors, so that a widget is written again); undefined lets it end. `lastMessage` is the text of the session's last reply.
+   */
+  onStop?: (info: { lastMessage?: string }) => Promise<string | undefined>;
 }
 
 /** A worker's turn: it works freely in its own directory, behind the worker guard. */
@@ -207,6 +213,21 @@ export interface RunnerOptions {
   systemPrompt?: string;
   /** Called for every rate-limit event of every turn, whatever its status. */
   onRateLimit?: (state: RateLimitState) => void;
+  /** After each tool call of a turn of this Clot: what it returns is given to the session as context (a Clapboard save that was refused). */
+  afterTool?: (toolName: string, toolInput: unknown) => Promise<string | undefined>;
+  /** Whether a locked session may write this `~/clapboards/` path (it is not, or does not lead through, a link out of the folder). */
+  clapboardPathOk?: (path: string) => Promise<boolean>;
+}
+
+type PostToolAnswer = { hookSpecificOutput?: { hookEventName: "PostToolUse"; additionalContext: string } };
+
+/** The answer of the hook that runs after every tool call: the daemon's note about what the call did, when it has one. */
+async function postToolAnswer(o: RunnerOptions, hook: { tool_name: string; tool_input: unknown }): Promise<PostToolAnswer> {
+  const context = await o.afterTool?.(hook.tool_name, hook.tool_input).catch((error) => {
+    console.error(`[${o.clot}] the after-tool hook failed:`, error);
+    return undefined;
+  });
+  return context === undefined ? {} : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } };
 }
 
 /** The SDK options for a turn, apart from its input and session ID. */
@@ -233,7 +254,10 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
       settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryEnabled: false } as Options["settings"],
       // AskUserQuestion cannot reach chat. A worker asks the main session with ask_main.
       disallowedTools: ["AskUserQuestion"],
-      hooks: { PreToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PreToolUse" ? workerHookAnswer(hook.tool_name, hook.tool_input, req.guard) : {})] }] },
+      hooks: {
+        PreToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PreToolUse" ? workerHookAnswer(hook.tool_name, hook.tool_input, req.guard) : {})] }],
+        PostToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PostToolUse" ? postToolAnswer(o, hook) : {})] }],
+      },
       spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
     };
   }
@@ -258,11 +282,38 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
             async (hook) => {
               if (hook.hook_event_name !== "PreToolUse") return {};
               if (req.noTools) return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: KEEP_WARM_REFUSAL } };
-              return lockHookAnswer(hook.tool_name, hook.tool_input, o.testCommand);
+              const answer = lockHookAnswer(hook.tool_name, hook.tool_input, o.testCommand);
+              if (answer.hookSpecificOutput) return answer;
+              // A file in ~/clapboards/ may be a link to somewhere else, made by a worker: it is written only when it is what it says it is.
+              const target = (hook.tool_input as { file_path?: unknown } | null)?.file_path;
+              if ((hook.tool_name === "Write" || hook.tool_name === "Edit") && isClapboardFile(target) && o.clapboardPathOk && !(await o.clapboardPathOk(target as string))) {
+                return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: "Refused: that path in ~/clapboards/ is a link to somewhere else, or could not be checked." } };
+              }
+              return answer;
             },
           ],
         },
       ],
+      PostToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PostToolUse" ? postToolAnswer(o, hook) : {})] }],
+      // The widgets the turn wrote are checked before it ends (spec 5): errors send it back to write them again.
+      ...(req.onStop
+        ? {
+            Stop: [
+              {
+                hooks: [
+                  async (hook) => {
+                    if (hook.hook_event_name !== "Stop") return {};
+                    const reason = await req.onStop!({ lastMessage: hook.last_assistant_message }).catch((error) => {
+                      console.error(`[${o.clot}] the stop hook failed:`, error);
+                      return undefined;
+                    });
+                    return reason === undefined ? {} : { decision: "block" as const, reason };
+                  },
+                ],
+              },
+            ],
+          }
+        : {}),
     },
     canUseTool: async (toolName: string, toolInput: Record<string, unknown>) => {
       if (req.noTools) return { behavior: "deny" as const, message: KEEP_WARM_REFUSAL };

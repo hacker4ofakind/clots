@@ -42,9 +42,9 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   }, [clot, setActiveClot]);
 
   // The Clot's info is a side pane on desktop.
-  const showInfo = useCallback(() => openPane({ clot, label: `Info about ${label}`, render: () => <InfoPane info={info} /> }), [openPane, clot, label, info]);
+  const showInfo = useCallback(() => openPane({ clot, id: "info", label: `Info about ${label}`, render: () => <InfoPane info={info} /> }), [openPane, clot, label, info]);
   useEffect(() => () => closePane(), [clot, closePane]);
-  const infoOpen = pane?.clot === clot;
+  const infoOpen = pane?.id === "info";
 
   const state = clots.find((c) => c.name === clot);
   const lastIsStreaming = items.at(-1)?.streaming === true;

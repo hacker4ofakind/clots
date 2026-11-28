@@ -13,6 +13,8 @@ import { emailKind, askEmail } from "../../src/asks/email.js";
 import { choiceKind, askChoice } from "../../src/asks/choice.js";
 import { mergeKind } from "../../src/asks/merge.js";
 import { Clot } from "../../src/clot.js";
+import { createChecker } from "../../src/claritee/check.js";
+import { inlineLint } from "../../src/claritee/lint-pool.js";
 import { ConversationService } from "../../src/conversation/conversation.js";
 import { Store } from "../../src/store.js";
 import type { AgentRunner, TurnHandle, TurnRequest } from "../../src/agent/runner.js";
@@ -39,7 +41,7 @@ const NAMES = ["home", "Truecast", "Encryptify"];
 
 const store = new Store(":memory:");
 const bus = new EventBus();
-const conv = new ConversationService({ store, bus, now: () => Date.now(), newId: randomUUID });
+const conv = new ConversationService({ store, bus, now: () => Date.now(), newId: randomUUID, check: createChecker(inlineLint) });
 const sent: string[] = [];
 const emailAccount = { account: "tady", shared: true, address: "me@tady.ch", addresses: [], password: "p", imap: { host: "i", port: 993 }, smtp: { host: "s", port: 465 }, mailboxes: ["INBOX"], tellAddress: true };
 const email = emailKind({ store, accounts: () => [emailAccount as never], send: async (_a, mail) => (sent.push(mail.text), { ok: true }) });
@@ -225,6 +227,19 @@ const control = http.createServer(async (req, res) => {
     if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", { question: "Which test runner?", options: ["Vitest", "Jest"], pick: 1 }, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");
+  // A reply with widgets: streamed in `chunks` first when given, then stored (and its fences checked) as the real daemon does. A note is no reply: its fences stay code.
+  else if (url === "/widget") {
+    const clot = data.clot ?? "home";
+    const id = randomUUID();
+    for (const chunk of data.chunks ?? []) {
+      conv.delta(clot, id, chunk);
+      await wait(data.gapMs ?? 30);
+    }
+    out = { id: await conv.post(clot, data.text, data.note ? { kind: "note" } : { id, widgets: true }) };
+  }
+  // What the Stop hook does later: the state of a message's widgets, or its text with a widget written again.
+  else if (url === "/widget-blocks") conv.setBlocks(data.clot ?? "home", data.id, data.blocks);
+  else if (url === "/widget-rewrite") conv.replaceText(data.clot ?? "home", data.id, data.text, data.blocks);
   else if (url === "/onboard") {
     const { text, data: card } = onboardingMessage({ name: data.clot ?? "Truecast", repo: "octo/Truecast", webhookUrl: "https://box.example.ts.net/webhooks/github" });
     await conv.post(data.clot ?? "Truecast", text, { kind: "onboarding", data: card });

@@ -9,6 +9,19 @@ const NEAR_BOTTOM = 80;
 /** Scrolling up to within this many pixels of the top asks for the earlier messages. */
 const NEAR_TOP = 200;
 
+const RESTORE_KEY = "clots:chat-scroll";
+
+/** Remembers where a chat was scrolled to before it is left for a Clapboard's page, so back puts it there. */
+export function rememberChatScroll(clot: string): void {
+  const el = document.querySelector<HTMLElement>("[data-chat-scroller]");
+  if (!el) return;
+  try {
+    sessionStorage.setItem(RESTORE_KEY, JSON.stringify({ clot, top: el.scrollTop, atEnd: el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM }));
+  } catch {
+    // Without storage the chat opens at its end, as it always does.
+  }
+}
+
 /**
  * A chat's scrolling: it follows the end while the user is at it, says there is something new below when they are not, loads earlier
  * messages when they scroll up and puts the view back where it was when those come in above it, and scrolls to an ask it was told to focus.
@@ -21,6 +34,7 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   /** Set while older messages are being added above: where the view was, so it can be put back. */
   const anchor = useRef<{ height: number; top: number }>(undefined);
   const known = useRef(items.length);
+  const restored = useRef(false);
   const [newBelow, setNewBelow] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
@@ -34,6 +48,21 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    if (!restored.current) {
+      restored.current = true;
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(RESTORE_KEY) ?? "null") as { clot: string; top: number; atEnd: boolean } | null;
+        sessionStorage.removeItem(RESTORE_KEY);
+        if (saved && saved.clot === clot && !saved.atEnd) {
+          stick.current = false;
+          known.current = items.length;
+          el.scrollTop = saved.top;
+          return;
+        }
+      } catch {
+        // Nothing saved.
+      }
+    }
     const added = items.length - known.current;
     known.current = items.length;
     if (anchor.current) {

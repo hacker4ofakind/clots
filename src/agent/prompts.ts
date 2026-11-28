@@ -1,3 +1,4 @@
+import { clariteePromptSection } from "../claritee/prompt-section.js";
 import { CHEAPER_WORKERS } from "../models.js";
 import { COMMAND_USAGE } from "../commands.js";
 import type { SeedReason } from "../types.js";
@@ -86,10 +87,10 @@ ${accounts.map((a) => `- ${a.toolkit}:${a.account} (${a.audience})`).join("\n")}
 - To add a service, or to reshape the events of one the user connected, use the \`composio-integration\` skill: it takes you through composio_toolkit, composio_samples, composio_try and rulebook_composio.`;
 }
 
-export const CLOT_SYSTEM_PROMPT = CLOT_OPENING + SHARED_PROMPT + MEMORY_NOTE;
+export const CLOT_SYSTEM_PROMPT = CLOT_OPENING + SHARED_PROMPT + MEMORY_NOTE + clariteePromptSection();
 
 /** For the home Clot, which serves what belongs to no project, has no repository of its own, and keeps the global memories. */
-export const HOME_SYSTEM_PROMPT = HOME_OPENING + SHARED_PROMPT + HOME_MEMORY_NOTE;
+export const HOME_SYSTEM_PROMPT = HOME_OPENING + SHARED_PROMPT + HOME_MEMORY_NOTE + clariteePromptSection();
 
 /** Replaces Claude Code's own "Generated with Claude Code" line at the end of pull request descriptions. */
 export const PR_ATTRIBUTION = "Created with a [Clot](https://github.com/hacker4ofakind/clots).";

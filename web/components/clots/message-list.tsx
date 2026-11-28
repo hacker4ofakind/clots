@@ -31,7 +31,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { 
           case "clot":
             return (
               <div key={message.id} className={cn("flex flex-col gap-2.5", older(message) && "opacity-55")} data-message-kind="clot" data-streaming={item.streaming ? "true" : undefined}>
-                <Markdown text={message.text} />
+                <Markdown text={message.text} widgets={{ clot: message.clot, messageId: message.id, blocks: message.blocks, streaming: item.streaming === true }} />
                 {stamped.has(message.id) ? <span className="text-caption font-normal text-muted-foreground">{time(message.createdAt)}</span> : null}
               </div>
             );

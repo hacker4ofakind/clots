@@ -1,9 +1,12 @@
 "use client";
 
-import { memo, type ComponentProps } from "react";
+import { memo, useMemo, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { findFences } from "@clots/claritee";
+import type { WidgetBlock } from "@clots/ui-api-schemas";
 import { cn } from "@/lib/utils";
+import { WidgetBlockView, WidgetFailed, WidgetSkeleton } from "./widget-block";
 
 /**
  * How a Clot's reply is drawn. Raw HTML is not rendered (react-markdown leaves it out), links open in a new tab and carry
@@ -48,12 +51,44 @@ const components: Components = {
   td: ({ children }) => <td className="border border-border px-2 py-1">{children}</td>,
 };
 
-type Props = Omit<ComponentProps<typeof ReactMarkdown>, "components" | "remarkPlugins" | "children"> & { text: string; className?: string };
+/**
+ * What turns the ```claritee fences of a Clot's reply into widgets. Only a Clot's own message passes it, so a fence in a note,
+ * an ask, a message of the user's or quoted outsider text stays code. `blocks` is what the daemon made of each fence: a fence it has
+ * not passed is never drawn, and one with no entry at all is shown as the code it is.
+ */
+export interface Widgets {
+  clot: string;
+  messageId: string;
+  blocks: WidgetBlock[] | undefined;
+  /** The reply is still being written: an open or closed fence is a skeleton until the daemon has checked it. */
+  streaming: boolean;
+}
 
-export const Markdown = memo(function Markdown({ text, className, ...rest }: Props) {
+type Props = Omit<ComponentProps<typeof ReactMarkdown>, "components" | "remarkPlugins" | "children"> & { text: string; className?: string; widgets?: Widgets };
+
+/** The ```claritee fence a `pre` node is, by where it starts in the text, and the widget it stands for. */
+function widgetFor(node: unknown, text: string, w: Widgets): React.ReactNode | undefined {
+  const pre = node as { position?: { start?: { offset?: number } }; children?: { properties?: { className?: string[] } }[] } | undefined;
+  if (!pre?.children?.[0]?.properties?.className?.includes("language-claritee")) return undefined;
+  const offset = pre.position?.start?.offset;
+  const fence = offset === undefined ? undefined : findFences(text).find((f) => offset >= f.start && offset <= f.end);
+  if (!fence) return undefined;
+  if (w.streaming) return <WidgetSkeleton />;
+  const block = w.blocks?.find((b) => b.index === fence.index);
+  if (!block) return undefined;
+  if (block.status === "ok") return <WidgetBlockView clot={w.clot} messageId={w.messageId} block={block} source={fence.source} />;
+  if (block.status === "retrying") return <WidgetSkeleton />;
+  return <WidgetFailed source={fence.source} />;
+}
+
+export const Markdown = memo(function Markdown({ text, className, widgets, ...rest }: Props) {
+  const withWidgets = useMemo<Components>(
+    () => (widgets ? { ...components, pre: (props) => widgetFor(props.node, text, widgets) ?? (components.pre as (p: typeof props) => React.ReactNode)(props) } : components),
+    [widgets, text],
+  );
   return (
     <div className={cn("text-chat break-words [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml {...rest}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={withWidgets} skipHtml {...rest}>
         {text}
       </ReactMarkdown>
     </div>

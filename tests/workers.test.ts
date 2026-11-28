@@ -730,3 +730,17 @@ describe("worker spend", () => {
     expect(booked).toEqual([{ clot: "graphite", who: `worker:${id}`, sessionId: id, total: 0.42 }]);
   });
 });
+
+describe("a worker's report with a widget", () => {
+  it("reaches the main session with the widget as source, and a line saying widgets are for the user", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    t.req.onText("Changed\n- a.ts\n```claritee\nText { hi }\n```\nUnsure\nnothing");
+    finishTurn(t);
+    await settle();
+    const text = toMain[0].text;
+    expect(text).toContain("```claritee-source\nText { hi }\n```");
+    expect(text).not.toMatch(/```claritee\n/);
+    expect(text).toContain("widgets are for the user");
+  });
+});

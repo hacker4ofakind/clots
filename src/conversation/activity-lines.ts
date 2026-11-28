@@ -35,6 +35,11 @@ const DAEMON_LINES: Record<string, (input: Record<string, unknown>) => ActivityL
   composio_find: (i) => ({ icon: "PuzzlePiece", text: `Looking for a tool: ${clip(str(i.query) || str(i.toolkit))}` }),
   composio_run: (i) => ({ icon: "PuzzlePiece", text: `Running ${clip(str(i.slug) || "a tool")}` }),
   composio_toolkit: (i) => ({ icon: "PuzzlePiece", text: `Looking at ${clip(str(i.toolkit))}` }),
+  clapboard_publish: (i) => ({ icon: "Browser", text: `Publishing the Clapboard ${clip(str(i.slug))}` }),
+  clapboard_list: () => ({ icon: "Browser", text: "Listing the Clapboards" }),
+  clapboard_unpublish: (i) => ({ icon: "Browser", text: `Taking down the Clapboard ${clip(str(i.slug))}` }),
+  clapboard_state: (i) => ({ icon: "Browser", text: `Reading what you saved in ${clip(str(i.slug))}` }),
+  clapboard_versions: (i) => ({ icon: "Browser", text: `Looking at the versions of ${clip(str(i.slug))}` }),
 };
 
 /**

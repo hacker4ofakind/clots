@@ -16,6 +16,13 @@ import { registerIntegrationRoutes } from "./ui-api/routes/integrations.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
 import { ClotCreator, onboardingMessage } from "./onboarding/create.js";
 import { IconStore } from "./onboarding/icons.js";
+import { createChecker } from "./claritee/check.js";
+import { ImgProxy } from "./clapboards/img-proxy.js";
+import { ClapboardService, dockerClapFs } from "./clapboards/tools.js";
+import { registerClapboardRoutes } from "./ui-api/routes/clapboards.js";
+import { registerFileRoutes } from "./ui-api/routes/files.js";
+import { LintPool } from "./claritee/lint-pool.js";
+import { dockerFs, snapshotFile } from "./files/snapshot.js";
 import { checklist, markPush, markWebhook, resetWebhook } from "./onboarding/checklist.js";
 import { ConversationService } from "./conversation/conversation.js";
 import { LiveEnv } from "./live-env.js";
@@ -202,12 +209,20 @@ const push = new Push({
   now: () => Date.now(),
   send: webPushSender({ publicKey: liveEnv.get("VAPID_PUBLIC_KEY")!, privateKey: liveEnv.get("VAPID_PRIVATE_KEY")!, subject: config.publicUrl === "" ? "https://localhost" : config.publicUrl }),
 });
+/** The Claritee checker, run in a thread of its own with half a second per widget. */
+const lintPool = new LintPool();
+const checkWidgets = createChecker(lintPool.lint, "inline");
 const conv = new ConversationService({
   store,
   bus,
   now: () => Date.now(),
   newId: randomUUID,
+  check: checkWidgets,
 });
+/** Clapboards: published from a file in a Clot's container, versions kept, each save of the file checked. */
+const clapboards = new ClapboardService({ store, bus, lint: lintPool.lint, fs: dockerClapFs, snapshot: (clot, path) => snapshotFile({ clot, path, fs: dockerFs, store: store.files }) });
+// Files nothing names any more (a widget rewritten, a version pruned) go; so do blobs no file row uses.
+store.files.gc();
 // What the phone is told: only what waits on the user (see Push.onEvent). A reply or a Clot being done never pushes.
 bus.subscribe((event) => void push.onEvent(event)?.catch(() => undefined));
 /** What the router, triage and the routing call cost, booked to the Clot they were for; the routing call belongs to the daemon. */
@@ -283,6 +298,7 @@ rulebook.watch();
 
 const workers = new Workers({
   store,
+  clapboards,
   runnerFor: (clot) => runners.get(clot)!,
   container: {
     defaultBranch: (clot) => defaultBranch(containerName(clot)),
@@ -478,6 +494,7 @@ function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
 
 const toolDeps: ToolDeps = {
   watchBudgetProblem: (recipe) => rulebook.watchBudgetProblem(recipe),
+  clapboards,
   rulebook,
   writer,
   asks: {
@@ -514,6 +531,8 @@ const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
 registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now() });
 registerWorkerRoutes(ui, { store });
+registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache" }), fs: dockerFs });
+registerFileRoutes(ui, { files: store.files, names: () => names });
 registerSettingsRoutes(ui, {
   config: configStore,
   announce: announceConfig,
@@ -741,6 +760,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     // The home Clot has no clone to start in, and a system prompt that names no project.
     ...(c.repoUrl === undefined ? { cwd: "/workspace", systemPrompt: HOME_SYSTEM_PROMPT + composioNote(config.sources.composio) } : config.sources.composio.length > 0 ? { systemPrompt: CLOT_SYSTEM_PROMPT + composioNote(config.sources.composio) } : {}),
     onRateLimit: (state) => meter.observe(state),
+    afterTool: (toolName, toolInput) => clapboards.afterTool(c.name, toolName, toolInput),
+    clapboardPathOk: (path) => clapboards.pathOk(c.name, path),
   });
   runners.set(c.name, runner);
   const clot = new Clot({
@@ -755,6 +776,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     timeZone: config.timeZone,
     gate,
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
+    widgets: { check: checkWidgets, snapshot: (clot, path) => snapshotFile({ clot, path, fs: dockerFs, store: store.files }) },
     reground: makeReground({ run: (name, req) => runners.get(name)!.runOneOff(req), workerLines: (name) => workers.lines(name), book: (a) => spend.book(a) }),
     rolloverPercent: config.rolloverPercent,
     now: () => new Date(),

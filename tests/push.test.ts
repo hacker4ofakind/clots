@@ -93,6 +93,12 @@ describe("push", () => {
       expect(sent).toHaveLength(5);
     });
 
+    it("never pushes a reply, so a widget's source is never in a notification's body", async () => {
+      const message = { id: "m1", clot: "home", kind: "clot", text: "Here:\n```claritee\nText { hi }\n```", blocks: [{ index: 0, status: "ok" }] };
+      for (const type of ["message.created", "message.done", "message.updated", "widget.status"]) expect(await fire(type, { clot: "home", message })).toBeNull();
+      expect(sent).toHaveLength(0);
+    });
+
     it("pushes an ask in its last minute, and a choice the timeout decided", async () => {
       expect(await fire("ask.updated", { ...ask, timer: "urgent" })).toBe(1);
       expect(await fire("ask.closed", { id: 4, clot: "home", kind: "choice", result: "timed_out", outcome: "Went with A" })).toBe(1);

@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { AskResult } from "@clots/ui-api-schemas";
+import type { AskResult, FileRefView, WidgetBlock } from "@clots/ui-api-schemas";
 
 /**
  * What each row of a Clot's chat is. `user` and `clot` are the two sides of the conversation; `activity`
@@ -87,7 +87,25 @@ CREATE TABLE IF NOT EXISTS ui_prefs (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS widget_blocks (
+  message_id TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  errors TEXT,
+  files TEXT,
+  PRIMARY KEY (message_id, idx)
+);
+CREATE TABLE IF NOT EXISTS widget_submissions (
+  message_id TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  vals TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, idx)
+);
 `;
+
+/** A widget of a message as stored: its fence's index, and how the checker left it. */
+export type BlockRow = Omit<WidgetBlock, "submitted">;
 
 /** How many closed asks are remembered. */
 export const ASK_HISTORY_LIMIT = 500;
@@ -143,9 +161,65 @@ export class ConversationStore {
     return rows.map(toMessage);
   }
 
-  /** The text of a message, replaced: a streamed reply's final text. */
+  /** The text of a message, replaced: a streamed reply's final text, or a widget rewritten after the checker's errors. */
   setText(id: string, text: string): void {
     this.db.prepare("UPDATE messages SET text = ? WHERE id = ?").run(text, id);
+  }
+
+  /** The widgets of a message: every one it has, replacing what was stored. */
+  setBlocks(messageId: string, blocks: BlockRow[]): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM widget_blocks WHERE message_id = ?").run(messageId);
+      for (const b of blocks) this.setBlock(messageId, b);
+    })();
+  }
+
+  setBlock(messageId: string, b: BlockRow): void {
+    this.db
+      .prepare("INSERT INTO widget_blocks (message_id, idx, status, errors, files) VALUES (?, ?, ?, ?, ?) ON CONFLICT(message_id, idx) DO UPDATE SET status = excluded.status, errors = excluded.errors, files = excluded.files")
+      .run(messageId, b.index, b.status, b.errors === undefined || b.errors.length === 0 ? null : JSON.stringify(b.errors), b.files === undefined || b.files.length === 0 ? null : JSON.stringify(b.files));
+  }
+
+  /** The widgets of some messages, with what was submitted in each, by message ID. A message with none is not in the map. */
+  blocksFor(ids: string[]): Map<string, WidgetBlock[]> {
+    const out = new Map<string, WidgetBlock[]>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const marks = chunk.map(() => "?").join(",");
+      const submitted = new Map<string, Record<string, string>>();
+      for (const r of this.db.prepare(`SELECT message_id, idx, vals FROM widget_submissions WHERE message_id IN (${marks})`).all(...chunk) as any[]) submitted.set(`${r.message_id}:${r.idx}`, JSON.parse(r.vals));
+      for (const r of this.db.prepare(`SELECT * FROM widget_blocks WHERE message_id IN (${marks}) ORDER BY message_id, idx`).all(...chunk) as any[]) {
+        const block: WidgetBlock = {
+          index: r.idx,
+          status: r.status,
+          ...(r.errors === null ? {} : { errors: JSON.parse(r.errors) }),
+          ...(r.files === null ? {} : { files: JSON.parse(r.files) as FileRefView[] }),
+          ...(submitted.has(`${r.message_id}:${r.idx}`) ? { submitted: submitted.get(`${r.message_id}:${r.idx}`) } : {}),
+        };
+        const list = out.get(r.message_id);
+        if (list) list.push(block);
+        else out.set(r.message_id, [block]);
+      }
+    }
+    return out;
+  }
+
+  blocksOf(messageId: string): WidgetBlock[] {
+    return this.blocksFor([messageId]).get(messageId) ?? [];
+  }
+
+  /** Records what a widget was submitted with. False when it already was: a widget is submitted once. */
+  addSubmission(messageId: string, index: number, values: Record<string, string>, at: number): boolean {
+    return this.db.prepare("INSERT OR IGNORE INTO widget_submissions (message_id, idx, vals, at) VALUES (?, ?, ?, ?)").run(messageId, index, JSON.stringify(values), at).changes === 1;
+  }
+
+  hasSubmission(messageId: string, index: number): boolean {
+    return this.db.prepare("SELECT 1 FROM widget_submissions WHERE message_id = ? AND idx = ?").get(messageId, index) !== undefined;
+  }
+
+  /** How many widgets name this file (by the ID in their `files`), to know whether anything still needs it. File IDs are UUIDs, so they hold no LIKE wildcard. */
+  blocksWithFile(fileId: string): number {
+    return this.db.prepare("SELECT COUNT(*) FROM widget_blocks WHERE files LIKE ?").pluck().get(`%"id":"${fileId}"%`) as number;
   }
 
   /** An image attached to a message. */

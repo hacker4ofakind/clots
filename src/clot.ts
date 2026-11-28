@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { AgentRunner, TurnHandle, TurnResult } from "./agent/runner.js";
 import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
+import type { Checker } from "./claritee/check.js";
+import { TurnWidgets } from "./claritee/lint-turn.js";
+import type { Snapshot } from "./files/snapshot.js";
 import { activityLine } from "./conversation/activity-lines.js";
 import type { Conversation } from "./conversation/conversation.js";
 import { digestText, planDrain, type DigestEntry } from "./digest.js";
@@ -64,6 +67,8 @@ export interface ClotDeps {
   reground?: (clot: string, recap: string) => Promise<RegroundOutcome>;
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
   roster?: () => RosterEntry[];
+  /** Checks the widgets a main session writes, and copies the files they name. Absent: no widget is ever drawn. */
+  widgets?: { check: Checker; snapshot: (clot: string, path: string) => Promise<Snapshot> };
 }
 
 /** A command the daemon answers at once, without a turn and without the session. */
@@ -116,6 +121,10 @@ export class Clot {
   private posts: Promise<void> = Promise.resolve();
   /** The ID each streamed piece of text was sent under, by the runner's key, until its final text arrives. */
   private streams = new Map<string, string>();
+  /** The widgets of the running main turn. */
+  private widgets?: TurnWidgets;
+  /** The texts the running main turn has written, so a stop that names the last one knows it has arrived. */
+  private turnTexts = new Set<string>();
 
   constructor(private d: ClotDeps) {
     if (d.roster) this.roster = new SessionRoster({ store: d.store, name: d.name, roster: d.roster });
@@ -434,6 +443,9 @@ ${request}`.slice(0, 1900), { kind: "note" }).catch(() => undefined);
       this.liveContext = undefined;
     }
     await this.posts;
+    // Whatever widget is still unsettled settles now, so none stays a skeleton when its turn ended some other way.
+    await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
+    this.widgets = undefined;
     this.touch(result);
     await this.d.spend?.book({ clot: name, who: "main", sessionId: session.id, total: result.totalCostUsd }).catch((error) => console.error(`[${name}] booking the turn's cost failed:`, error));
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
@@ -516,10 +528,18 @@ ${request}`.slice(0, 1900), { kind: "note" }).catch(() => undefined);
   }
 
   /** What a main-session turn does with what the session writes: streamed text, final text and tool calls. */
-  private turnHooks(): { onText: (text: string, key?: string) => void; onTextDelta: (key: string, delta: string) => void; onToolUse: (block: { name: string; input: unknown }) => void } {
+  private turnHooks(): { onText: (text: string, key?: string) => void; onTextDelta: (key: string, delta: string) => void; onToolUse: (block: { name: string; input: unknown }) => void; onStop?: (info: { lastMessage?: string }) => Promise<string | undefined> } {
+    const w = this.d.widgets;
+    this.turnTexts = new Set();
+    this.widgets = w
+      ? new TurnWidgets({ clot: this.d.name, check: w.check, ops: this.d.conv, snapshot: (path) => w.snapshot(this.d.name, path), note: (text) => this.d.store.addNote(this.d.name, text) })
+      : undefined;
     return {
       onText: this.sayIn(),
+      ...(w ? { onStop: (info: { lastMessage?: string }) => this.onStop(info) } : {}),
       onTextDelta: (key, delta) => {
+        // A widget being written again is not shown as it is written.
+        if (this.widgets?.rewriting) return;
         let id = this.streams.get(key);
         if (id === undefined) {
           id = this.d.newId();
@@ -653,11 +673,36 @@ ${request}`.slice(0, 1900), { kind: "note" }).catch(() => undefined);
    */
   private sayIn(): (text: string, key?: string) => void {
     return (text, key) => {
+      this.turnTexts.add(text.trim());
       const id = key === undefined ? undefined : this.streams.get(key);
       if (key !== undefined) this.streams.delete(key);
+      const widgets = this.widgets;
+      // A turn sent back to write a widget again: what it writes goes into the message the widget is in, not to the chat.
+      if (widgets?.rewriting) {
+        this.posts = this.posts.then(() => widgets.onRewriteText(text)).catch((error) => console.error(`[${this.d.name}] putting a widget back failed:`, error));
+        return;
+      }
       this.d.store.appendTail(this.d.name, "clot", text);
-      this.posts = this.posts.then(() => this.d.conv.post(this.d.name, text, { id }).then(() => undefined)).catch(() => undefined);
+      this.posts = this.posts
+        .then(() => this.d.conv.post(this.d.name, text, { id, widgets: widgets !== undefined }))
+        .then((messageId) => widgets?.remember(messageId))
+        .catch(() => undefined);
     };
+  }
+
+  /** Waits (a second or two at most) until the running turn's last reply has reached `sayIn`, then until everything it wrote is posted. */
+  private async settled(last?: string): Promise<void> {
+    const want = last?.trim();
+    for (let waited = 0; want && !this.turnTexts.has(want) && waited < 2000; waited += 25) await new Promise((r) => setTimeout(r, 25));
+    await this.posts;
+  }
+
+  /** What the main turn's Stop hook says: the widgets are checked, and the turn is sent back when one must be written again. */
+  private async onStop(info: { lastMessage?: string }): Promise<string | undefined> {
+    const widgets = this.widgets;
+    if (!widgets) return undefined;
+    await this.settled(info.lastMessage);
+    return widgets.onStop();
   }
 
   /** Routes the message and runs the turn to its end. */

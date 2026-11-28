@@ -219,7 +219,7 @@ describe("lockDecision", () => {
       "home/clot/.claude/projects/x/memory/a.md",
       "memory/a.md",
     ]) {
-      expect(lockDecision("Write", { file_path })).toEqual({ ok: false, reason: "Refused: while locked, only files in your memory folder can be written." });
+      expect(lockDecision("Write", { file_path })).toEqual({ ok: false, reason: "Refused: while locked, only files in your memory folder and in ~/clapboards/ (a <name>.clap or a picture in assets/) can be written." });
     }
     expect(lockDecision("NotebookEdit", { notebook_path: "/home/clot/.claude/projects/x/memory/a.md" }).ok).toBe(false);
   });

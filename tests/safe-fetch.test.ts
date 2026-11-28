@@ -31,6 +31,14 @@ describe("safeFetch", () => {
     await expect(safeFetch("http://mixed.test/", { lookup: async () => ["8.8.8.8", "10.0.0.5"] })).rejects.toThrow(/not allowed/);
   });
 
+  it("refuses every spelling of an address that is this machine or its network, and http when only https is allowed", async () => {
+    // The URL parser turns the odd spellings into dotted form before the address is checked.
+    for (const host of ["0.0.0.0", "0x7f.0.0.1", "2130706433", "0177.0.0.1", "127.1", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "10.1.2.3", "[fd00::1]", "[fe80::1]", "100.64.0.1", "192.168.0.1", "169.254.169.254"]) {
+      await expect(safeFetch(`http://${host}/`), host).rejects.toThrow(/not allowed/);
+    }
+    await expect(safeFetch("http://example.com/", { httpsOnly: true, lookup: async () => ["93.184.216.34"] })).rejects.toThrow(/only https/);
+  });
+
   it("checks every redirect again, so a public page cannot send it inside", async () => {
     server = http.createServer((_req, res) => res.writeHead(302, { location: "http://127.0.0.1/secret" }).end());
     await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));

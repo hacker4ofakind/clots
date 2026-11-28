@@ -1,0 +1,99 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import type { ClapboardState, ClapboardView as ClapboardData } from "@clots/ui-api-schemas";
+import { ClariteeWidget } from "@/components/claritee/widget";
+import { Skeleton } from "@/components/ui/skeleton";
+import { api } from "@/lib/api-client";
+import { StoredSync } from "@/lib/stored-sync";
+import { useAppState } from "./app-state";
+import { useOpenClapboard } from "./clapboard-link";
+
+/**
+ * One Clapboard, in the side pane or on its page: its newest source drawn by Claritee, kept live (a new version arrives on the stream and
+ * replaces the source, the widget keeping `reactful` values whose names remain), its `stored` values loaded first and saved as they change,
+ * and its submit sent to the Clot that owns it, naming the Clapboard.
+ */
+export function ClapboardView({ clot, slug, initial, initialState }: { clot: string; slug: string; initial?: ClapboardData; initialState?: ClapboardState }) {
+  const { subscribe, onResync } = useAppState();
+  const [data, setData] = useState<ClapboardData | undefined>(initial);
+  const [stored, setStored] = useState<Record<string, unknown> | undefined>(initialState?.values);
+  const [gone, setGone] = useState(false);
+  const open = useOpenClapboard();
+  const base = `/clapboards/${encodeURIComponent(clot)}/${encodeURIComponent(slug)}`;
+
+  const load = useCallback(async () => {
+    try {
+      const [view, state] = await Promise.all([api<ClapboardData>(base), stored === undefined ? api<ClapboardState>(`${base}/state`) : Promise.resolve(undefined)]);
+      setData(view);
+      if (state) setStored(state.values);
+      setGone(false);
+    } catch {
+      // The banner says the daemon is away; the next event or resync asks again.
+    }
+  }, [base, stored]);
+
+  useEffect(() => {
+    if (!data) void load();
+  }, [data, load]);
+  useEffect(() => onResync(() => void load()), [onResync, load]);
+  useEffect(
+    () =>
+      subscribe((event) => {
+        if (event.type !== "clapboard.updated" || event.data?.clot !== clot || event.data?.slug !== slug) return;
+        if (event.data.removed) setGone(true);
+        else void load();
+      }),
+    [subscribe, clot, slug, load],
+  );
+
+  // What the user changes is saved 500 ms later, and at once when the page is hidden or closed.
+  const sync = useMemo(
+    () =>
+      new StoredSync({
+        send: async (changes) => void (await api(`${base}/state`, { method: "PUT", body: { changes } })),
+        sendNow: (changes) => void fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes }) }).catch(() => undefined),
+        schedule: (fn, ms) => setTimeout(fn, ms),
+        cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+        now: () => Date.now(),
+      }),
+    [base],
+  );
+  useEffect(() => {
+    const hide = () => document.visibilityState === "hidden" && sync.flushNow();
+    const leave = () => sync.flushNow();
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", leave);
+      sync.flushNow();
+    };
+  }, [sync]);
+
+  const files = useMemo(() => Object.fromEntries((data?.files ?? []).map((f) => [f.path, { id: f.id, name: f.name, size: f.size }])), [data?.files]);
+  const onSubmit = useCallback(
+    async (lines: string) => {
+      await api(`/clots/${encodeURIComponent(clot)}/messages`, { method: "POST", body: { id: crypto.randomUUID(), text: `From the widget in the Clapboard "${data?.title ?? slug}":\n${lines}`, clapboard: slug } });
+      toast("Sent");
+    },
+    [clot, slug, data?.title],
+  );
+
+  if (gone) return <p className="text-body text-muted-foreground">This Clapboard was taken down.</p>;
+  if (!data || stored === undefined) return <Skeleton role="status" aria-label="Loading the Clapboard" className="h-40 w-full rounded-card" />;
+  return (
+    <ClariteeWidget
+      source={data.source}
+      scope="clapboard"
+      clot={clot}
+      files={files}
+      stored={stored}
+      onStored={(name, value) => sync.change(name, value)}
+      onSubmit={onSubmit}
+      onOpenClapboard={(c, s) => open(c, s)}
+      onError={(error) => console.warn("Clapboard:", error)}
+    />
+  );
+}

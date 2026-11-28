@@ -101,7 +101,7 @@
 - escapes `\[ \] \{ \}` produce literal characters.
 - an unclosed `{` reports one error at the opening line.
 **Done when:** `npm test -w packages/claritee` passes.
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: Inference, catalog and linter
 **Files:** `src/{infer,catalog,lint}.ts`, `src/icon-names.ts` (generated), `web/scripts/gen-phosphor-names.mjs` (modify), `tests/lint.test.ts`
@@ -114,7 +114,7 @@
 - Warnings: `=true`/`=false`, quotes without spaces, `x = x + 1` style, `()` on a no-argument `fn`, any radius attribute, heading level skipped, `Badge` used more than twice in one block.
 **Tests (behaviours):** one test per rule above, each asserting rule id, severity and line; `0123` infers string; `4.5` float; `1.2.3` string.
 **Done when:** package tests pass.
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Interpreter
 **Files:** `src/interpreter.ts`, `tests/interpreter.test.ts`
@@ -128,7 +128,7 @@
 - an infinite `for` over a huge array throws `StepLimitError`.
 - `stored` initial value is replaced by the persisted value when given.
 **Done when:** package tests pass.
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: Renderer core and base catalog
 **Files:** `web/components/claritee/**`, `web/components/ui/*` (the shadcn parts listed in the File Map), `web/app/globals.css`, `web/next.config.ts`, `web/app/api/d/[...path]/route.ts`, `web/e2e/claritee-catalog.spec.ts`, a test-only gallery route `web/app/e2e/claritee/page.tsx` (404 unless `CLOTS_E2E_HARNESS=1`)
@@ -147,7 +147,7 @@
 - `bg=blue-700/60` renders a 60 % colour; `bg=primary` follows the theme.
 - axe finds no serious issues in the gallery.
 **Done when:** `npm run test:e2e -- claritee-catalog` passes and `npm test -w web` passes.
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Widgets in chat, lint before showing
 **Files:** `src/claritee/{lint-turn,prompt-section}.ts`, `src/agent/{runner,prompts}.ts`, `src/conversation/{conversation,store}.ts` (`widget_blocks`, `widget_submissions`, message update), `src/ui-api/routes/clots.ts`, `src/workers.ts`, `packages/ui-api-schemas/src/index.ts`, `web/components/clots/{markdown,message-list}.tsx`, `web/e2e/fake-daemon.mts`, `web/e2e/chat-widget.spec.ts`, tests
@@ -170,7 +170,7 @@
 - streaming: until the closing fence arrives the UI shows a skeleton, never raw source.
 - a second submit of the same widget is refused; reloading shows the frozen values.
 **Done when:** `npm test` (a fake runner emitting scripted turns for the hook) and the chat-widget e2e spec (the fake daemon posting scripted messages, deltas and `widget.status`) pass.
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: Clapboard store, tools, hook and image proxy
 **Files:** `src/clapboards/{store,tools,hook,img-proxy}.ts`, `src/files/{store,snapshot}.ts`, `src/ui-api/routes/files.ts`, `src/agent/{tool-server,runner,command-check}.ts`, `src/conversation/activity-lines.ts`, `src/net/safe-fetch.ts`, `src/ui-api/routes/clapboards.ts` (registered with `UiApi` like 4a's route modules), `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `deploy/backup.sh`, tests
@@ -187,7 +187,7 @@
 - `GET /files/:id` answers with `Content-Disposition: attachment` and the file's name; a save naming a missing file is refused like a lint error; a file named by no message or kept version is deleted.
 - the proxy refuses `http://`, `https://127.0.0.1/`, a domain resolving to 10.0.0.5, a `text/html` response and an 11 MB image.
 **Done when:** `npm test` passes.
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: Clapboards in the UI
 **Files:** `web/app/(app)/c/[clot]/[slug]/page.tsx`, `web/components/clots/{chat-view,clapboard-link,clapboard-icon,clapboard-list}.tsx`, Clapboard-only catalog components, `web/e2e/fake-daemon.mts`, `web/e2e/clapboard.spec.ts`
@@ -293,4 +293,51 @@ Daily todo, voice, browser and computer use, Secret Storage. Sharing Clapboards 
 
 ## Implementation Notes
 
-_Filled in by the executor: deviations and why, changed names/interfaces, surprises, notes for the next stage's planner._
+**Handoff (executor stopped at about 80% context; Tasks 1 to 6 done, Task 7 partial, Task 8 not started).**
+
+### State
+- Branch `stage-4b-claritee-clapboards`, one WIP commit. Nothing pushed, no PR, no verifier run, no CodeRabbit.
+- Done and tested: Tasks 1 to 6. Partial: Task 7. Not started: Task 8 (skill, `components.md`, README, parent design stage list, `tests/skill.test.ts`).
+
+### Task 7: what exists
+- Catalog impls for all Clapboard-only components: `web/components/claritee/catalog/clapboard.tsx`, registered in `catalog/index.ts`. `ItemInfo.sub()` gives a Menu its entries.
+- `web/components/clots/`: `clapboard-icon.tsx` (FilmSlate tilted -8 degrees with a bold GlobeSimple at about 30%, built from Phosphor components), `use-clapboards.ts` (live list per Clot, `"unavailable"` on 404), `clapboard-link.tsx` (`useOpenClapboard`: pane at 480 px on desktop, `/c/<clot>/<slug>` plus `rememberChatScroll` on phones; `ClapboardLinkCard`, with the unavailable state), `clapboard-view.tsx` (fetch, live `clapboard.updated`, `StoredSync` with debounce and flush on pagehide, submit with `clapboard: slug`). `web/lib/stored-sync.ts` has 3 unit tests.
+- `side-pane.tsx` `PaneContent` gained `id` (`"info"` used by the Info button); `use-chat-scroll.ts` saves and restores the chat's scroll.
+- `ClapboardLink` in a widget is wired through `WidgetBlockView` to `useOpenClapboard`.
+
+### Task 7: left to do
+1. `web/app/(app)/c/[clot]/[slug]/page.tsx` (server: `daemonJson` for `/clapboards/<clot>/<slug>` and `/state`, `notFound()` on 404) plus a client page wrapper with a back button (`router.back()`, else `/c/<clot>`), rendering `ClapboardView`.
+2. `clapboard-list.tsx` and the chat header's Clapboards button beside Info in `chat-view.tsx`: hidden until `useClapboards(clot)` has one, opens a pane (`id: "clapboards"`) listing them, a row opens the Clapboard.
+3. `carryOf` in `widget.tsx` and the `carry` handling in `interpreter.ts` should also carry `stored` cells (take the previous runtime's value over the persisted one, which can lag by 500 ms).
+4. Fake daemon `web/e2e/fake-daemon.mts`: register `registerClapboardRoutes`, `registerFileRoutes`, a real `ClapboardService` with an in-memory `ClapFs`, a fake `ImgProxy`, and controls (put a file, publish, simulate a save). Then `web/e2e/clapboard.spec.ts` for the plan's Task 7 behaviours (pane at 1280, page at 390 with back, live update keeps a `reactful` counter, `stored` checkbox persists across reload and on a second context, Title-less Clapboard never served, unavailable link).
+5. Add gallery samples for the Clapboard-only components in `web/app/e2e/claritee/samples.ts` (the samples test shows lint-clean; they need scope `clapboard`) and a baseline screenshot.
+6. Also in the e2e fake daemon: `/img` and `/files/:id` so the Image and File samples have something to fetch.
+
+### Task 8 (not started)
+`plugin/skills/clapboards/{SKILL.md,components.md,landing-pages.md}` per spec 8 (design rules verbatim: `DESIGN_RULES` in `src/claritee/prompt-section.ts` holds the same list, reuse it; `componentLines("clapboard")` and `attributesOf` generate component text from the catalog); `tests/skill.test.ts` (every `example` in `components.md` lints clean in `clapboard` scope, every catalog component appears); README section; parent design stage list (4b built); this notes section final version.
+
+### Deviations and changed interfaces
+- **Imports in `packages/claritee` have no `.js` suffix** and root `tsconfig.json` now uses `module: ESNext`, `moduleResolution: Bundler`: Turbopack could not resolve `./x.js` to `x.ts` inside the workspace package.
+- Radius: a CSS container query on `.cl-wrap` (in `globals.css`) sets `--cl-root` (12 px, 16 px above 480 px of the widget's width) instead of a ResizeObserver; nested radii are computed at draw time.
+- Language additions beyond the spec: arrow functions, `for` statements in script, `File`/`Image` may omit braces (`optionalChildren` in the catalog), `Button label=` (aria-label; icon-only button without it is a warning), `toast()` needs a `Toast` component, `Toast` renders nothing (the app's Sonner is global). `reactful`/`stored` only as `name = reactful(x);` at the top level.
+- Extra lint rules: undefined-variable, forbidden-name, unknown-method, state-placement, toast-scope, input-name, unsafe-link, bad-style, size-limit, and the ones in the plan.
+- `widget_blocks.files` rows are `{ path, id, name, size }` (the plan said `{ path, id }`). Statuses: `ok | retrying | failed`; a block with a `File` stays `retrying` (skeleton) until the Stop hook has copied the file.
+- Added routes: `POST /clots/:clot/messages/:id/widget-errors` (a part that failed to draw becomes a note for the Clot), `GET /clapboards/:clot/assets/:file`, reserved slug `assets`.
+- `findFences`, `demoteFences`, `filePaths`, `storedVariables`, `titleOf` live in `@clots/claritee` (used by the daemon and the web app). `RunnerOptions` gained `afterTool` and `clapboardPathOk`; `MainTurnRequest` gained `onStop`. `Store` has `files` and `clapboards`; `Store(path, { filesDir, clapboardsDir })`.
+- `ClapboardService.pathOk` uses `realpath -m` to refuse a main-session write through a link out of `~/clapboards/`.
+- The lock's Write/Edit refusal message changed (test updated).
+- Push never pushes replies (4a), so "never a block in the push body" is covered by a test that replies and widget events push nothing.
+- Prompt section is about 2,250 tokens (9,017 characters).
+
+### Surprises
+- Windows Bash tool strips doubled backslashes inside heredocs, so scripts with escapes were written with `node` files or the Edit tool; `src/store.ts` has CRLF lines (edit with the Edit tool).
+- Playwright `toHaveScreenshot --update-snapshots` keeps an old baseline that is within `maxDiffPixelRatio`; delete a baseline to renew it.
+- The first request to a cold Next dev page can abort (`ERR_ABORTED`); use `--retries=2` when generating baselines.
+
+### Tests and results at the commit
+- `npx vitest run` (root): 121 files, 2035 passed, 1 skipped.
+- `cd web && npx vitest run`: all pass except `tests/access.test.ts > renders for the owner and sets the CSP with a nonce`, which times out at 5 s while the dev servers run (it imports the whole proxy); rerun with the dev servers stopped.
+- `npx tsc --noEmit` at the root and in `web/`: clean.
+- E2E (own ports so parallel runs do not collide): `cd web; E2E_WEB_PORT=3130 E2E_DAEMON_PORT=8830 npx playwright test claritee-catalog chat-widget --project=desktop --retries=1`: 19 passed. The fake daemon must be restarted after changing `fake-daemon.mts` (it is a separate process; the Playwright `webServer` reuses a running one).
+- Run the package tests with `npm test -w packages/claritee` (87 pass).
+- Not verified: anything in a real Docker container or with a real model (the verifier does that); Task 7 UI in a browser; the real Stop hook with the SDK (only the fake runner is tested); `data/files` and `data/clapboards` backup on the Pi.

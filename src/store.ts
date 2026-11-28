@@ -1,7 +1,9 @@
 import Database from "better-sqlite3";
 import type { AskResult } from "@clots/ui-api-schemas";
 import { ComposioStore } from "./composio/store.js";
+import { ClapboardStore } from "./clapboards/store.js";
 import { ConversationStore } from "./conversation/store.js";
+import { FileStore } from "./files/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
 import type { Effort, MainEffort, SeedReason, TailMessage, WorkerModel } from "./types.js";
@@ -475,8 +477,12 @@ export class Store {
   readonly conversation: ConversationStore;
   /** The devices that asked for notifications. */
   readonly push: PushStore;
+  /** The files Clots handed to the user, by content. */
+  readonly files: FileStore;
+  /** The Clapboards Clots published, their versions and the values the user saved in them. */
+  readonly clapboards: ClapboardStore;
 
-  constructor(path: string) {
+  constructor(path: string, o: { filesDir?: string; clapboardsDir?: string } = {}) {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.migrateFromChannels();
@@ -484,6 +490,10 @@ export class Store {
     this.composio = new ComposioStore(this.db);
     this.conversation = new ConversationStore(this.db);
     this.push = new PushStore(this.db);
+    this.files = new FileStore(this.db, o.filesDir ?? (path === ":memory:" ? undefined : "data/files"));
+    this.clapboards = new ClapboardStore(this.db, o.clapboardsDir ?? (path === ":memory:" ? undefined : "data/clapboards"));
+    this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
+    this.files.keepIf((id) => this.clapboards.usesFile(id));
     this.addColumn("sessions", "seed_reason", "TEXT NOT NULL DEFAULT 'context'");
     this.addColumn("clots", "next_effort", "TEXT");
     this.addColumn("inbox", "kind", "TEXT NOT NULL DEFAULT 'message'");

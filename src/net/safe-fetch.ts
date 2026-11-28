@@ -43,6 +43,8 @@ export interface SafeFetchOptions {
   /** Replaces DNS, for tests. */
   lookup?: (host: string) => Promise<string[]>;
   headers?: Record<string, string>;
+  /** Only https: an http address, or a redirect to one, is refused. */
+  httpsOnly?: boolean;
 }
 
 export interface SafeResponse {
@@ -82,6 +84,7 @@ function once(raw: string, o: SafeFetchOptions): Promise<SafeResponse> {
     return Promise.reject(new BlockedError("not a URL"));
   }
   if (target.protocol !== "http:" && target.protocol !== "https:") return Promise.reject(new BlockedError("only http and https"));
+  if (o.httpsOnly && target.protocol !== "https:") return Promise.reject(new BlockedError("only https"));
   if (target.username !== "" || target.password !== "") return Promise.reject(new BlockedError("no credentials in a URL"));
   const port = target.port === "" ? (target.protocol === "https:" ? 443 : 80) : Number(target.port);
   if (port !== 80 && port !== 443) return Promise.reject(new BlockedError("only the usual web ports"));

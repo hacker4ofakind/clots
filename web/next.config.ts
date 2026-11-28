@@ -21,7 +21,7 @@ const nextConfig: NextConfig = {
     rules: { "*.css": { loaders: [{ loader: "@tailwindcss/turbopack", options: { base: __dirname } }], as: "*.css" } },
   },
   outputFileTracingRoot: path.join(__dirname, ".."),
-  transpilePackages: ["@clots/ui-api-schemas"],
+  transpilePackages: ["@clots/ui-api-schemas", "@clots/claritee"],
   images: {
     // Service logos come from Composio.
     remotePatterns: [{ protocol: "https", hostname: "logos.composio.dev" }],

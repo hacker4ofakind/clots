@@ -3,8 +3,11 @@ import type { AgentRunner, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
 import { modelLabel, WORKER_MODELS } from "./models.js";
 import type { BookArgs } from "./spend.js";
+import { demoteFences, WORKER_WIDGET_LINE } from "@clots/claritee";
 import type { Store, WorkerRow } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
+import type { ClapboardService } from "./clapboards/tools.js";
+import { clapboardTools } from "./tools.js";
 import { FROM_MAIN, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
 
 const MINUTE = 60_000;
@@ -20,6 +23,8 @@ const MAX_BRIEF = 20_000;
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
 
 export interface WorkersDeps {
+  /** Clapboards: a worker may publish and edit them too. */
+  clapboards?: ClapboardService;
   store: Store;
   /** The Clot's SdkRunner. */
   runnerFor(clot: string): AgentRunner;
@@ -379,7 +384,7 @@ export class Workers {
       cwd: worker.worktree,
       systemPrompt: repo === null ? homeWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch),
       guard: { branch: worker.branch, base: worker.base, repo },
-      workerTools: { askMain: async ({ question }) => this.askMain(w.id, question) },
+      workerTools: { askMain: async ({ question }) => this.askMain(w.id, question), ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}) },
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
       onStep: (step) => {
@@ -447,7 +452,12 @@ export class Workers {
           return;
       }
 
-      const report = slot.buffer.report();
+      // A widget in a report is for nobody: it reaches the main session as source, with a line saying so. The main session writes its own.
+      const rawReport = slot.buffer.report();
+      const shownReport = demoteFences(rawReport);
+      const report = shownReport === rawReport ? rawReport : `${shownReport}
+
+${WORKER_WIDGET_LINE}`;
       // The link is a hint until GitHub confirms it: it gives a home worker the repository to ask
       // about, so a missed webhook is still caught by the hourly check.
       const link = w.prUrl === null ? prLink(report) : undefined;

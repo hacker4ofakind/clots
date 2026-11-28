@@ -21,7 +21,7 @@ const colorVar = (color: string): string => (color === "currentColor" ? "current
 
 /** Phosphor icons loaded by name, one at a time: the library has about 1,500, and the app uses the ones a Clot picks. */
 const loaded = new Map<string, ComponentType<IconProps>>();
-function phosphorByName(name: string): ComponentType<IconProps> | undefined {
+export function phosphorByName(name: string): ComponentType<IconProps> | undefined {
   if (!/^[A-Z][A-Za-z0-9]{0,40}$/.test(name)) return undefined;
   let icon = loaded.get(name);
   if (!icon) {
