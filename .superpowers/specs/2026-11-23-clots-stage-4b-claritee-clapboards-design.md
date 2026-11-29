@@ -197,7 +197,7 @@ loads data.
 | `Options` | RadioGroup, ToggleGroup | variants `radio` (default) `switch` `check`; children are `Item`s |
 | `Label` | Label | |
 | `Accordion` | Accordion | children are `Item title=… { … }` |
-| `Tabs` | Tabs | children are `Item title=… { … }`; the active pill slides to the chosen tab and the content fades in (neither under reduced motion) |
+| `Tabs` | Tabs | children are `Item title=… { … }`; the active pill glides to the chosen tab, the content fades in and rises a little, and the space under the tabs eases to the new height (none of it under reduced motion) |
 | `Progress` | Progress | `value` |
 | `Kbd` | Kbd | |
 | `Code` | a highlighted code block (Shiki) | `lang`; `diff` shows a unified diff with added and removed lines |

@@ -1295,6 +1295,7 @@ function buildBarSeries(ctx: OptionBuildContext): BarSeriesOption[] {
             show: false,
             position: "top",
             color: resolved.tokens.foreground,
+            fontFamily: "var(--font-mono, monospace)",
             fontSize: 11,
           }
         : undefined,

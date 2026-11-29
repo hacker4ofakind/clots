@@ -132,55 +132,98 @@ export const AccordionImpl: Impl = ({ r, items, surface }) => {
   );
 };
 
+/**
+ * The trigger draws nothing of its own: the gliding pill is the active mark, and keyboard activation follows focus, so the pill is
+ * also the focus mark. The design system's own active background, shadow, focus ring and outline would show on the new tab at once,
+ * as a second pill, before the real one arrives.
+ */
+const TAB_TRIGGER = [
+  "z-10 text-foreground-soft transition-colors duration-200 data-active:text-foreground",
+  "data-active:bg-transparent dark:data-active:bg-transparent dark:data-active:border-transparent",
+  "data-active:shadow-none group-data-[variant=default]/tabs-list:data-active:shadow-none",
+  "focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none",
+].join(" ");
+
 type TabEntry = { key: string; title: string; content: ReactNode };
 
-/** Tabs whose active pill slides to the chosen tab and whose content fades in (both off under reduced motion). */
+/**
+ * Tabs: the active pill glides to the chosen tab, the content fades in and rises a little, and the space under the tabs eases
+ * to the new content's height instead of jumping. All of it is off under reduced motion.
+ */
 function ClTabs({ tabs, initial, style, className }: { tabs: TabEntry[]; initial: string; style: CSSProperties | undefined; className: string | undefined }) {
   const [value, setValue] = useState(initial);
   const listRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
   const [slides, setSlides] = useState(false);
+  const [height, setHeight] = useState<number | null>(null);
+  const [moving, setMoving] = useState(false);
+  const lastHeight = useRef<number | null>(null);
   const measure = useCallback(() => {
     const active = listRef.current?.querySelector<HTMLElement>('[data-state="active"]');
-    if (active) setPill({ x: active.offsetLeft, w: active.offsetWidth });
+    if (active) setPill((p) => (p && p.x === active.offsetLeft && p.w === active.offsetWidth ? p : { x: active.offsetLeft, w: active.offsetWidth }));
   }, []);
   useLayoutEffect(measure, [measure, value, tabs.length]);
+  // The tabs change width when the font loads or the widget is resized: follow without sliding.
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      setSlides(false);
+      measure();
+    });
     observer.observe(list);
     return () => observer.disconnect();
   }, [measure]);
-  // The first placement must not slide in from the left edge: turn the transition on after it.
+  // A placement that follows a click slides; the first one and a resize do not.
+  const choose = (next: string) => {
+    setSlides(true);
+    setValue(next);
+  };
   useEffect(() => {
-    if (pill && !slides) {
-      const id = requestAnimationFrame(() => setSlides(true));
-      return () => cancelAnimationFrame(id);
-    }
-  }, [pill, slides]);
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const next = body.offsetHeight;
+      if (lastHeight.current !== null && lastHeight.current !== next) setMoving(true);
+      lastHeight.current = next;
+      setHeight(next);
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <Tabs value={value} onValueChange={setValue} data-cl="Tabs" style={style} className={cn("w-full", className)}>
+    <Tabs value={value} onValueChange={choose} data-cl="Tabs" style={style} className={cn("w-full", className)}>
       <TabsList ref={listRef} className="relative">
         {pill ? (
           <span
             aria-hidden
             data-cl-pill
-            className={cn("pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-md bg-background shadow-sm motion-reduce:transition-none", slides && "transition-[transform,width] duration-200 ease-out")}
+            className={cn("pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-md bg-card shadow-sm ring-1 ring-black/5 dark:ring-white/10 motion-reduce:transition-none", slides && "transition-[transform,width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]")}
             style={{ width: pill.w, transform: `translateX(${pill.x}px)` }}
           />
         ) : null}
         {tabs.map((t) => (
-          <TabsTrigger key={t.key} value={t.title} className="z-10 text-foreground-soft transition-colors data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent">
+          <TabsTrigger key={t.key} value={t.title} className={TAB_TRIGGER}>
             {t.title}
           </TabsTrigger>
         ))}
       </TabsList>
-      {tabs.map((t) => (
-        <TabsContent key={t.key} value={t.title} className="flex flex-col gap-3 duration-200 data-[state=active]:animate-in data-[state=active]:fade-in-0 motion-reduce:animate-none">
-          {t.content}
-        </TabsContent>
-      ))}
+      <div
+        style={height === null ? undefined : { height }}
+        className={cn("motion-safe:transition-[height] motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)]", moving && "overflow-hidden")}
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget && e.propertyName === "height") setMoving(false);
+        }}
+      >
+        <div ref={bodyRef}>
+          {tabs.map((t) => (
+            <TabsContent key={t.key} value={t.title} className="flex flex-col gap-3 duration-200 data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1 motion-reduce:animate-none">
+              {t.content}
+            </TabsContent>
+          ))}
+        </div>
+      </div>
     </Tabs>
   );
 }
