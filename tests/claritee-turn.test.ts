@@ -201,6 +201,24 @@ describe("files a widget names", () => {
     expect(store.files.read(store.files.get(block.files![0].id)!)!.toString()).toBe("a,b\n1,2\n");
   });
 
+  it("a file handed over, changed afterwards and handed over again: the first card keeps the original, the second has the new content", async () => {
+    const path = "~/exports/open-issues.csv";
+    container.files["/home/clot/exports/open-issues.csv"] = { bytes: Buffer.from("number,title\n1,a\n") };
+    runner.rounds = [[`Here it is.\n\`\`\`claritee\nFile path=${path}\n\`\`\``]];
+    await say("export the issues");
+    // A worker adds a column between the turns, in place.
+    container.files["/home/clot/exports/open-issues.csv"] = { bytes: Buffer.from("number,title,note\n1,a,x\n") };
+    runner.rounds = [[`Here it is again.\n\`\`\`claritee\nFile path=${path}\n\`\`\``]];
+    await say("add a note column");
+    const [first, second] = replies();
+    const firstFile = blocksOf(first.id)[0]!.files![0]!;
+    const secondFile = blocksOf(second.id)[0]!.files![0]!;
+    expect(firstFile.id).not.toBe(secondFile.id);
+    expect(store.files.read(store.files.get(firstFile.id)!)!.toString()).toBe("number,title\n1,a\n");
+    expect(store.files.read(store.files.get(secondFile.id)!)!.toString()).toBe("number,title,note\n1,a,x\n");
+    expect([firstFile.name, secondFile.name]).toEqual(["open-issues.csv", "open-issues.csv"]);
+  });
+
   it("is a skeleton until the copy is made, not before", async () => {
     runner.rounds = [["```claritee\nFile path=~/out.csv\n```"]];
     await say("export it");

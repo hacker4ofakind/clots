@@ -7,7 +7,7 @@ import { ClariteeWidget } from "@/components/claritee/widget";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { widgetFailureText } from "@/lib/readable-error";
-import { StoredSync } from "@/lib/stored-sync";
+import { StoredSync, type StoredChange } from "@/lib/stored-sync";
 import { useAppState } from "./app-state";
 import { useOpenClapboard } from "./clapboard-link";
 
@@ -49,18 +49,33 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
     [subscribe, clot, slug, load],
   );
 
-  // What the user changes is saved 500 ms later, and at once when the page is hidden or closed.
+  // What the user changes is saved 500 ms later, and at once when the page is hidden or closed. A change is also kept in this browser until
+  // the daemon has answered for it, so a reload that overtakes the request does not lose it: the next page shows it and sends it again.
   const sync = useMemo(
     () =>
       new StoredSync({
         send: async (changes) => void (await api(`${base}/state`, { method: "PUT", body: { changes } })),
-        sendNow: (changes) => void fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes }) }).catch(() => undefined),
+        sendNow: async (changes) => {
+          const res = await fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes }) });
+          if (!res.ok) throw new Error(`The daemon answered ${res.status}.`);
+        },
         schedule: (fn, ms) => setTimeout(fn, ms),
         cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
         now: () => Date.now(),
+        store: {
+          load: () => JSON.parse(localStorage.getItem(`clots.stored-pending:${base}`) ?? "[]") as StoredChange[],
+          save: (changes) => (changes.length === 0 ? localStorage.removeItem(`clots.stored-pending:${base}`) : localStorage.setItem(`clots.stored-pending:${base}`, JSON.stringify(changes))),
+        },
       }),
     [base],
   );
+  // Changes an earlier page left unsent: shown over the daemon's values (its read may have come before that page's request did) and sent again.
+  const [recovered, setRecovered] = useState<Record<string, unknown>>();
+  useEffect(() => {
+    const found = sync.recover();
+    if (found.length > 0) setRecovered(Object.fromEntries(found.map((c) => [c.name, c.value])));
+  }, [sync]);
+  const shown = useMemo(() => (stored === undefined || !recovered ? stored : { ...stored, ...recovered }), [stored, recovered]);
   useEffect(() => {
     const hide = () => document.visibilityState === "hidden" && sync.flushNow();
     const leave = () => sync.flushNow();
@@ -108,11 +123,12 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
         </h1>
       </header>
       <ClariteeWidget
+        key={recovered ? "recovered" : "loaded"}
         source={data.source}
         scope="clapboard"
         clot={clot}
         files={files}
-        stored={stored}
+        stored={shown}
         onStored={(name, value) => sync.change(name, value)}
         onSubmit={onSubmit}
         onOpenClapboard={(c, s) => open(c, s)}

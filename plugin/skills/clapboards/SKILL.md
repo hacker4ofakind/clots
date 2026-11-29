@@ -24,6 +24,8 @@ After the first publish, every Write or Edit of the file is checked and stored a
 
 A `File path=…` in a Clapboard is copied when the version is stored. To give the user a newer copy of a file, save the Clapboard again. Name a file only after it exists.
 
+Files for the user live in `~/exports/` in your container (the same container your workers use). You are locked and cannot write there yourself, but a worker can: ask one (`start_session`, or `message_worker` for one that is already running) to create the file, or to change it in place, and say in the brief that no branch, commit or pull request is wanted. It reports the path. Then name it with `File path=~/exports/<name>`, in a reply or in a Clapboard. The copy is taken when your turn ends (or when the Clapboard version is stored), so after a change you hand the file over again with a new `File`: the new card has the new content and the old card keeps the old.
+
 ## State
 
 - `reactful` values live in the open page only and are gone when it is closed.

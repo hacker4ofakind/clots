@@ -105,7 +105,29 @@ test("a stored checkbox stays ticked after a reload and shows on a second browse
   await other.close();
 });
 
-test("a Clapboard without a Title is refused and never served", async ({ page, request }) => {
+test("a tick or an untick survives a reload made at once, even when the daemon answers the save only after the new page has read the state", async ({ page, request }) => {
+  const slug = newSlug("fast");
+  await publish(request, slug, board("Fast board"));
+  await gotoLive(page, `/c/${CLOT}/${slug}`);
+  // The save is held back for a while, so the reloaded page's own read of the state comes first.
+  await page.route(/\/state$/, async (route) => {
+    if (route.request().method() === "PUT") await new Promise((r) => setTimeout(r, 1500));
+    await route.continue().catch(() => undefined);
+  });
+  const state = async () => ((await (await request.get(`/api/d/clapboards/${CLOT}/${slug}/state`)).json()) as { values: { done?: boolean } }).values.done;
+  for (const want of [true, false, true, false]) {
+    const box = page.getByRole("checkbox", { name: "Remember me" });
+    await expect(box).toBeVisible();
+    await box.click();
+    await page.reload();
+    const after = page.getByRole("checkbox", { name: "Remember me" });
+    if (want) await expect(after).toBeChecked();
+    else await expect(after).not.toBeChecked();
+    await expect.poll(state, { timeout: 8000 }).toBe(want);
+  }
+});
+
+test("a Clapboard without a Title is refused and never served",async ({ page, request }) => {
   const slug = newSlug("untitled");
   const answer = await publish(request, slug, "Text { No title here }");
   expect(answer).toContain("Not published");

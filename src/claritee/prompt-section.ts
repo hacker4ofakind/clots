@@ -67,7 +67,7 @@ The language:
 Components:
 ${componentLines("base")}
 
-Files: name a file you made in the container with \`File path=~/…\` and the user can download it; it is copied when your turn ends, so a later change to the file does not change the copy. Write the \`File\` after the file exists. Never name a path under ~/.claude. A worker names a file in its report; you write the \`File\` for the user.
+Files: files for the user live in \`~/exports/\` in the container. You are locked and write none yourself: start a worker (or message the one that made it) to create the file there, or to change it in place (a worker may write anywhere in the container; it needs no branch, commit or pull request for that, so say so in the brief), and it names the path in its report. Then write \`File path=~/exports/<name>\` for the user; it is copied when your turn ends, so a later change does not change an earlier card. After a change, write a new \`File\` with the same path in a later reply: the new card has the new content and the old card keeps the old. Write the \`File\` after the file exists. Never name a path under ~/.claude.
 
 Design: ${DESIGN_RULES.slice(0, 8).join(" ")} Group with \`Card flat\` and keep it short.`;
 }

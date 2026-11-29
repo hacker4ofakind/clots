@@ -1,23 +1,42 @@
 /**
  * Keeps what the user changes in a Clapboard (its `stored()` variables) safe. A change is sent 500 ms after it is made, together with
  * any that came meanwhile; one still waiting when the page is hidden or closed is sent at once with a request that outlives the page.
- * Each change carries the time it was made on this device: the daemon keeps the newest write of a variable.
+ * Each change carries the time it was made on this device: the daemon keeps the newest write of a variable, so two requests that
+ * arrive out of order, or the same change sent twice, end the same way.
+ *
+ * A change is also written to the device's own storage the moment it is made, and stays there until a request that carried it has
+ * been answered. A page that is closed or reloaded with a request still on the way (one the browser may cut off, or one the new page's
+ * own read of the state can overtake) therefore loses nothing: the next page finds the change in storage, shows it, and sends it again.
  */
+export interface StoredChange {
+  name: string;
+  value: unknown;
+  at: number;
+}
+
 export interface StoredSyncDeps {
   /** Sends the changes the usual way; a rejection keeps them for the next try. */
-  send: (changes: { name: string; value: unknown; at: number }[]) => Promise<void>;
-  /** Sends them in a request that survives the page going away (`fetch` with `keepalive`). */
-  sendNow: (changes: { name: string; value: unknown; at: number }[]) => void;
+  send: (changes: StoredChange[]) => Promise<void>;
+  /** Sends them in a request that survives the page going away (`fetch` with `keepalive`). A rejection keeps them. */
+  sendNow: (changes: StoredChange[]) => Promise<void> | void;
   /** A timer: injected, so a test can run time by hand. */
   schedule: (fn: () => void, ms: number) => unknown;
   cancel: (handle: unknown) => void;
   now: () => number;
+  /** The device's own copy of the changes no answered request has carried yet; absent when there is no storage. */
+  store?: { load: () => StoredChange[]; save: (changes: StoredChange[]) => void };
 }
 
 export const STORED_DEBOUNCE_MS = 500;
+/** A change found in storage this young is shown over what the daemon says on load; an older one is only sent again (the daemon keeps the newest). */
+export const STORED_RECENT_MS = 60_000;
 
 export class StoredSync {
   private pending = new Map<string, { value: unknown; at: number }>();
+  /** Taken from `pending` and on its way, not answered yet. */
+  private inflight = new Map<string, { value: unknown; at: number }>();
+  /** What the device's storage holds: every change no answered request has carried yet. */
+  private unacked = new Map<string, { value: unknown; at: number }>();
   private timer: unknown;
   private sending = false;
 
@@ -25,11 +44,45 @@ export class StoredSync {
 
   /** A variable changed. */
   change(name: string, value: unknown): void {
-    this.pending.set(name, { value, at: this.d.now() });
-    if (this.timer === undefined) this.timer = this.d.schedule(() => void this.flush(), STORED_DEBOUNCE_MS);
+    const c = { value, at: this.d.now() };
+    this.pending.set(name, c);
+    this.unacked.set(name, c);
+    this.save();
+    this.timer ??= this.d.schedule(() => void this.flush(), STORED_DEBOUNCE_MS);
   }
 
-  private take(): { name: string; value: unknown; at: number }[] {
+  /**
+   * Called once when the page starts: the changes an earlier page left in storage are put back to be sent, and the ones made lately are
+   * returned, for the page to show over the values it read from the daemon (that read may have come before the earlier page's request did).
+   */
+  recover(): StoredChange[] {
+    let found: StoredChange[] = [];
+    try {
+      found = this.d.store?.load() ?? [];
+    } catch {
+      return [];
+    }
+    const recent: StoredChange[] = [];
+    for (const c of found) {
+      const mine = this.unacked.get(c.name);
+      if (mine && mine.at >= c.at) continue;
+      this.unacked.set(c.name, { value: c.value, at: c.at });
+      this.pending.set(c.name, { value: c.value, at: c.at });
+      if (this.d.now() - c.at < STORED_RECENT_MS) recent.push(c);
+    }
+    if (this.pending.size > 0) this.timer ??= this.d.schedule(() => void this.flush(), 0);
+    return recent;
+  }
+
+  private save(): void {
+    try {
+      this.d.store?.save([...this.unacked].map(([name, c]) => ({ name, ...c })));
+    } catch {
+      // No storage (a private window, a full disk): the requests still go.
+    }
+  }
+
+  private take(): StoredChange[] {
     const changes = [...this.pending].map(([name, c]) => ({ name, ...c }));
     this.pending.clear();
     return changes;
@@ -40,27 +93,55 @@ export class StoredSync {
     this.timer = undefined;
   }
 
+  /** A request that carried `changes` was answered: what storage holds for them goes, unless the variable changed again since. */
+  private acknowledge(changes: StoredChange[]): void {
+    for (const c of changes) if (this.unacked.get(c.name)?.at === c.at) this.unacked.delete(c.name);
+    this.save();
+  }
+
   /** Sends what is waiting. A failure puts the changes back (unless something newer came for the variable), to go with the next flush. */
   async flush(): Promise<void> {
     this.clear();
     if (this.sending || this.pending.size === 0) return;
     const changes = this.take();
+    for (const c of changes) this.inflight.set(c.name, { value: c.value, at: c.at });
     this.sending = true;
     try {
       await this.d.send(changes);
+      this.acknowledge(changes);
     } catch {
       for (const c of changes) if (!this.pending.has(c.name)) this.pending.set(c.name, { value: c.value, at: c.at });
       this.timer ??= this.d.schedule(() => void this.flush(), STORED_DEBOUNCE_MS * 10);
     } finally {
       this.sending = false;
+      for (const c of changes) if (this.inflight.get(c.name)?.at === c.at) this.inflight.delete(c.name);
+      // A change made while this request was on the way waits for the next one: it must not be stranded because the timer had fired already.
+      if (this.pending.size > 0) this.timer ??= this.d.schedule(() => void this.flush(), STORED_DEBOUNCE_MS);
     }
   }
 
-  /** The page is being hidden or closed: what waits is sent now, in a request that does not depend on the page. */
+  /**
+   * The page is being hidden or closed: what waits, and what is on the way (the browser may cut that request off), is sent now in a request that
+   * does not depend on the page. The daemon keeps the newest write of a variable, so sending a change twice does no harm.
+   */
   flushNow(): void {
     this.clear();
-    if (this.pending.size === 0) return;
-    this.d.sendNow(this.take());
+    const all = new Map([...this.inflight, ...this.pending]);
+    if (all.size === 0) return;
+    const changes = [...all].map(([name, c]) => ({ name, ...c }));
+    this.pending.clear();
+    for (const c of changes) this.inflight.set(c.name, { value: c.value, at: c.at });
+    void Promise.resolve(this.d.sendNow(changes)).then(
+      () => {
+        this.acknowledge(changes);
+        for (const c of changes) if (this.inflight.get(c.name)?.at === c.at) this.inflight.delete(c.name);
+      },
+      () => {
+        // Kept in storage for the next page; if this page stays, the next change or flush tries again.
+        for (const c of changes) if (!this.pending.has(c.name)) this.pending.set(c.name, { value: c.value, at: c.at });
+        for (const c of changes) if (this.inflight.get(c.name)?.at === c.at) this.inflight.delete(c.name);
+      },
+    );
   }
 
   /** Whether anything is waiting to be sent. */
