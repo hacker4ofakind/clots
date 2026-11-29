@@ -438,8 +438,8 @@ named trigger, an exact template and a way of sending.
 - A session's process runs only while it has a turn, for the main session and for
   each worker alike. Between turns it is stopped and the session is resumed by ID
   when the next prompt arrives.
-- On each host, one heavy job (build, test run, browser) runs at a time. Light
-  turns run alongside.
+- On each host, one heavy job (build, test run) runs at a time. Light
+  turns run alongside. Browsers are limited separately, by `maxBrowsers` (stage 5).
 - A turn is over at the result that leaves nothing outstanding. The SDK's
   `queued_turn_count` says whether another result will follow; the bookkeeping
   messages the SDK sends after a result do not keep a turn open. A result marked as
@@ -931,9 +931,14 @@ working directory; the Clot's work appears as branches and pull requests.
 The home Clot has no repository of its own: it looks into things through `gh` and
 the web, and clones a repository into its workspace when the work needs it.
 
-The browser is Chromium driven by Playwright. It starts on demand and stops when
-idle. A web-based live view lets the user watch, and take over for logins, captchas
-and two-factor prompts.
+The browser is a headed Chromium in the Clot's container, driven by daemon tools
+built on Playwright: workers browse fully, the main session read-only. It starts
+on demand and stops when idle. Clicks that leave the sandbox are checked by a
+keyword list and a reviewer, and risky ones become asks. A live view in the web
+app lets the user watch, take over, and complete what a Clot asks of them
+(logins, captchas, two-factor prompts), and teach a Clot a task by doing it. The
+stage 5 specification has the design
+(`.superpowers/specs/2026-11-29-clots-stage-5-browser-live-view-design.md`).
 
 Each container is logged in to Claude once, with `claude /login` run inside it.
 That login is what brings the account's connectors, such as Claude Docs, into the
@@ -1166,7 +1171,10 @@ Each stage gets its own specification and plan.
      in their replies, rendered as widgets, and single-page sites a Clot publishes
      and edits live, shown in the side pane
      (`.superpowers/specs/2026-11-23-clots-stage-4b-claritee-clapboards-design.md`).
-5. **Browser and live view.**
+5. **Browser and live view**: a headed Chromium per Clot driven by daemon tools on
+   Playwright, checks on actions that leave the sandbox, the live view with
+   takeover and intervention, Teach, and checked screenshots shown inline in the
+   chat (`.superpowers/specs/2026-11-29-clots-stage-5-browser-live-view-design.md`).
 
 ### Stage 1 scope
 
@@ -1254,8 +1262,9 @@ If any of these fails, stop and bring the finding to the user before continuing.
 - A locked turn can still send data out through the web tools and `ping`
   (section 7).
 - A worker can reach another person in ways the worker guard cannot see: a
-  `curl` to an address of its choosing, and, once the browser is built, a click
-  that posts or accepts terms. Only the worker's instructions stand in the way.
+  `curl` to an address of its choosing, and a script of its own against the
+  browser's debugging port, which skips the browser's checks (stage 5). Only the
+  worker's instructions stand in the way.
 - A worker's branch runs the repository's CI with its Actions secrets, as any
   collaborator's pull request does. The Clots' token cannot change workflow files,
   but the scripts CI runs are the worker's to change.
