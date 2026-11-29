@@ -54,7 +54,7 @@ on every action, and checks before risky clicks.
 | Piece | Where | What |
 |---|---|---|
 | Chromium | Clot container | the Debian `chromium` package, headed, kiosk mode (no UI of its own), 1280×800, profile in `~/.config/clot-chromium` on the home volume |
-| X server and stream | Clot container | KasmVNC's X server on display `:1`; its WebSocket for the live view |
+| X server and stream | Clot container | TigerVNC's X server (`Xvnc`) on display `:1`, serving the screen over VNC for the live view |
 | `clot-browser` | Clot container, `/usr/local/bin` | launcher: starts the X server and Chromium, stops them, reports their state; run by the daemon with `docker exec` |
 | browser manager | daemon, `src/browser/` | starts and stops each Clot's browser, holds the Playwright connection, owns tabs, the idle timer and `maxBrowsers` |
 | browser tools | daemon tools | the tools of section 5, made for each turn like every daemon tool |
@@ -64,16 +64,18 @@ on every action, and checks before risky clicks.
 | WebSocket relay | web app's custom server, daemon | section 7.4 |
 | browser skill | `plugin/skills/browser/` | section 11 |
 
-- **Ports**: Chromium's debugging port and KasmVNC's WebSocket are published on
-  the host's `127.0.0.1` only, on ports the daemon picks per Clot and records with
-  the container. The web app never reaches them; it goes through the daemon.
+- **Ports**: Chromium's debugging port and the VNC port are published on
+  the host's `127.0.0.1` only, read from Docker at each browser start. The web app
+  never reaches them; it goes through the daemon. Each Clot's container has a
+  Docker network of its own, so no Clot can reach another's browser.
 - **Chromium in the same container as the Clot's work**: a worker tests its dev
   server at `localhost`, uploads and downloads are paths in its own filesystem,
   and the Cloud Computer's desktop later shares the same files and processes. The
   cost is that the checks of section 6 are not enforced against the Clot's own
   shell (section 14).
-- **Image**: Chromium, KasmVNC and `clot-browser` are added to the one image for
-  arm64 and x64. Chromium's password manager, sync, first-run pages and update
+- **Image**: Chromium, TigerVNC and `clot-browser` are added to the one image for
+  arm64 and x64. The deploy rebuilds that layer once a week, so Chromium gets its
+  security updates. Chromium's password manager, sync, first-run pages and update
   checks are turned off by policy in `/etc/chromium/policies/managed/`.
 
 ## 4. Lifecycle
@@ -119,6 +121,7 @@ Sign in button"). It is what the activity rows, the ask cards and Teach show.
 | `browser_press(key, target, intent?)` | no | yes | Enter in a form is checked |
 | `browser_select(ref, values, target)` | no | yes | |
 | `browser_upload(ref, paths, target)` | no | yes | paths in the container |
+| `browser_dialog(accept, target)` | no | yes | answers a page's `confirm`, `alert` or `prompt`, which the action that raised it reports; accepting is checked like a click |
 | `browser_tabs()` | no | yes | the worker's own tabs; `browser_tab(id)` switches between them |
 | `ask_for_computer_intervention(instruction)` | yes | yes | section 8.2 |
 
@@ -225,16 +228,23 @@ data, around the stream of the page. Nothing else is in the pane.
 
 ### 7.4 The stream
 
-- KasmVNC's web client, embedded in the pane with its control bar and any
-  banner hidden, scaled to the pane's width, view-only until a takeover.
+- noVNC's viewer library, drawn straight into the pane (no iframe, no banner,
+  no controls of its own), scaled to the pane's width, view-only until a
+  takeover. At the settings used, the picture is as sharp as any VNC stack's;
+  TigerVNC with noVNC was chosen over KasmVNC because the viewer embeds as a
+  component and the relay can enforce view-only itself. What KasmVNC does
+  better, lowering quality gracefully on a slow connection, one viewer on the
+  tailnet does not need.
 - The WebSocket goes web app → daemon → container, never from the user's browser
   to the daemon (4a). Next's route handlers cannot upgrade a connection, so the
   web app runs under a small custom Node server that handles one upgrade path,
   `/api/d/clots/<slug>/browser/stream`, checks the user's session, and forwards
-  to the daemon's UI API with the shared secret. The daemon forwards to the
-  container's KasmVNC port, with KasmVNC's own password, which the daemon holds.
-- Input is turned on and off by the daemon, not only by the client, so a client
-  that ignores view-only still cannot type.
+  to the daemon's UI API with the shared secret. The daemon bridges it to the
+  container's VNC port.
+- Input is turned on and off by the daemon's relay, which drops keyboard,
+  pointer and clipboard messages unless the user has control, so a client that
+  ignores view-only still cannot type. The clipboard goes one way only, from the
+  user's computer into the browser.
 
 ### 7.5 The phone
 
@@ -267,10 +277,14 @@ the Cloud Computer later.
 - **Done** closes the ask as answered and gives control back (7.3); the calling
   worker, or the main session, is resumed with the note of 7.3.
 - A message typed in the chat goes to the main session as feedback and leaves the
-  ask open. It is withdrawn when its tab closes or the browser stops.
-- Deadline, push notification and Waiting for you as every ask. At the deadline
-  it is blocked, control returns if the user had it, and the caller is told the
-  user was not available.
+  ask open. It is withdrawn when the caller's tab closes or the browser stops.
+- One intervention is open per Clot at a time. The card shows the tab's site
+  beside the instruction, and **Open browser** shows the caller's tab.
+- Push notification and Waiting for you as every ask. The deadline runs only
+  until the user presses **Open browser**: if it passes first, the ask is blocked
+  and the caller is told the user was not available. Once the user has opened
+  it, the deadline no longer applies, since a 2FA code can take a while; Done,
+  Give back or 30 minutes with no input end it.
 - While an intervention is open, the other workers' browser tools get "the user
   has control".
 
@@ -281,11 +295,12 @@ the Cloud Computer later.
 1. **Teach** in the frame asks for the task's name and **This Clot** or **All
    Clots**, then starts recording and gives the user control.
 2. The daemon injects a recorder into every page of the shown tab and the tabs it
-   opens (Playwright's `addInitScript` and an exposed binding). It records:
+   opens, in an isolated world page scripts cannot reach. It records:
    - each click: the element's role, accessible name and text, the URL and the
      page title, and a crop of the page around the click;
-   - typing, merged into one string per field; a password field's value is
-     recorded as `<secret>`;
+   - typing, merged into one string per field; the value of a password field
+     (or one that ever was), a one-time code or a card field is recorded as
+     `<secret>`, in the page, before it leaves it;
    - selects, checkboxes, uploads (file names only) and Enter;
    - navigations, with URLs.
 3. The right end shows "Recording" with a timer and **Stop**. Closing the pane
@@ -299,10 +314,13 @@ There is no video: for a browser the events say what a recording would show.
   crops and the task's name. It writes a skill that captures the intent and the
   parameters (what changes from one run to the next), not a literal replay, and
   uses the browser tools' style of acting by role and name.
-- The worker does one **dry run** in the live view while the user watches. Every
-  step that would be checked (section 6) is not performed: the worker describes
-  it ("here I would click Send") and stops there.
-- A **Teach card** in the chat shows the skill's name and summary, with **Save**,
+- The worker does one **dry run** in the live view while the user watches; the
+  view switches to its tab once when the dry run starts, the only time a tab is
+  shown without the user picking it. Every step that would be checked (section
+  6) is not performed, whatever the reviewer would say: the worker describes it
+  ("here I would click Send") and stops there.
+- A **Teach card** in the chat shows the skill's name, summary and its actual
+  `SKILL.md` (folded), with **Save**,
   **Redo** (record again) and **Discard**. It is not an ask: it has no deadline.
 
 ### 9.3 Where skills go
@@ -393,12 +411,13 @@ It teaches:
 
 If any fails, stop and bring it to the user.
 
-- KasmVNC has packages for Debian trixie on arm64 and x64.
-- KasmVNC's web client embeds with no control bar or banner, and input can be
-  turned off and on from the server. The fallback is TigerVNC's X server with
-  noVNC's RFB library (no UI of its own).
+- noVNC's viewer works against TigerVNC's `Xvnc` through the daemon's
+  WebSocket-to-TCP bridge, on arm64 and x64.
 - Playwright's `connectOverCDP` drives Debian's Chromium package, including
-  `addInitScript` and exposed bindings in every new tab.
+  scripts and bindings in an isolated world in every new tab, and clicks in
+  background tabs.
+- Chromium's sandbox works in the container (with Chromium's seccomp profile
+  if Docker's default blocks it); it is never turned off.
 - Chromium's debugging port can be reached from the host through the published
   port (Chromium binds it to loopback when headed; a forwarder in the container
   may be needed).
@@ -412,4 +431,3 @@ If any fails, stop and bring it to the user.
 - A page can carry instructions; its text is labelled untrusted, and checked
   actions still ask.
 - Chromium's memory on the 8 GB Pi with three browsers (measured in section 13).
-- KasmVNC's arm64 packaging.
