@@ -33,6 +33,12 @@ export interface WorkersDeps {
     closeOwner(clot: string, owner: string): Promise<void>;
     removeChecks(clot: string, id: string): Promise<void>;
   };
+  /** Teach: a worker the daemon started to write a taught skill. Its first turn is a dry run, and its report goes to the Teach card, never to the main session. */
+  teach?: {
+    owns(workerId: string): boolean;
+    report(workerId: string, outcome: { ok: boolean; text: string }): Promise<void>;
+    workerStopped(workerId: string): void;
+  };
   store: Store;
   /** The Clot's SdkRunner. */
   runnerFor(clot: string): AgentRunner;
@@ -117,7 +123,7 @@ export class Workers {
   }
 
   /** The main session's start_session. Returns the text the tool gives back. */
-  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string }): Promise<string> {
+  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; id?: string }): Promise<string> {
     const { store } = this.d;
     const title = a.title.trim();
     if (title.length < 3 || title.length > 80) return "Refused: the title must be 3 to 80 characters.";
@@ -126,7 +132,7 @@ export class Workers {
     if (a.model === "haiku" && (a.effort === "high" || a.effort === "xhigh")) return "Refused: Haiku is not run at high. Use sonnet at high.";
     if (store.listedWorkers(clot).length >= MAX_LISTED) return `Refused: ${clot} already has ${MAX_LISTED} workers listed. Stop one first.`;
 
-    const id = this.d.newId();
+    const id = a.id ?? this.d.newId();
     const home = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
     store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: home ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null });
@@ -147,6 +153,12 @@ export class Workers {
       return `Started worker ${short} on branch ${branch}. Its report reaches you as a turn of its own.`;
     }
     return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.`;
+  }
+
+  /** Teach's writer: Sonnet 5.5 at high, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
+  async startTeach(clot: string, a: { id: string; title: string; brief: string }): Promise<{ started: boolean; text: string }> {
+    const text = await this.start(clot, { title: a.title, brief: a.brief, model: "sonnet", effort: "high", urgent: false, gateOk: true, id: a.id });
+    return { started: /^(Started|Queued) worker/.test(text), text };
   }
 
   /** The main session's message_worker. A message from an outsider's turn marks the worker as an outsider's for good. */
@@ -172,6 +184,7 @@ export class Workers {
     if (w.status === "stopped" || w.status === "closed") return `Worker ${shortId(w.id)} is already ${w.status}.`;
     // Set first: the turn's end must not overwrite it.
     this.d.store.setWorker(w.id, { status: "stopped" });
+    this.d.teach?.workerStopped(w.id);
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
     await this.releaseBrowser(w);
@@ -432,7 +445,7 @@ export class Workers {
       workerTools: {
         askMain: async ({ question }) => this.askMain(w.id, question),
         ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}),
-        ...(this.d.browser ? { browser: this.d.browser.tools(w.clot, { kind: "worker", id: w.id, title: worker.title }, {}) } : {}),
+        ...(this.d.browser ? { browser: this.d.browser.tools(w.clot, { kind: "worker", id: w.id, title: worker.title }, { dryRun: this.d.teach?.owns(w.id) === true }) } : {}),
       },
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
@@ -492,12 +505,20 @@ export class Workers {
           });
           return;
         }
+        if (this.d.teach?.owns(id)) {
+          await this.endTeach(w, false, "its session could not be started");
+          return;
+        }
         this.toMainAndSet(w, rowId, `[Worker ${shortId(id)}, ${name}, failed: its session could not be started.]`, { status: "failed", failure: "its session could not be started", retries });
           return;
       }
 
       if (slot.timedOut || !result.ok) {
         const reason = slot.timedOut ? "ran past 90 minutes" : "its session ended with an error";
+        if (this.d.teach?.owns(id)) {
+          await this.endTeach(w, false, reason);
+          return;
+        }
         this.toMainAndSet(w, rowId, `[Worker ${shortId(id)}, ${name}, failed: ${reason}.]`, { status: "idle", started, retries: 0, idleSince: this.d.now() });
           return;
       }
@@ -505,6 +526,12 @@ export class Workers {
       // The turn ended waiting on the user: the worker is resumed with the outcome, and nothing is reported for it.
       if (waited && w.asked === null) {
         store.setWorker(id, { status: "idle", started, retries: 0, idleSince: this.d.now() });
+        return;
+      }
+
+      // A Teach writer's report is for its card: the main session never hears of it.
+      if (this.d.teach?.owns(id)) {
+        await this.endTeach(w, w.asked === null, w.asked ?? slot.buffer.report());
         return;
       }
 
@@ -557,6 +584,14 @@ ${WORKER_WIDGET_LINE}`;
     if (!this.d.browser) return;
     await this.d.browser.closeOwner(w.clot, w.id).catch((error) => console.error(`[${w.clot}] closing worker ${w.id}'s tabs failed:`, error));
     await this.d.browser.removeChecks(w.clot, w.id).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s screenshots failed:`, error));
+  }
+
+  /** A Teach writer is done, whatever came of it: its card is told, and its worktree and tabs go with no note in the chat. */
+  private async endTeach(w: WorkerRow, ok: boolean, text: string): Promise<void> {
+    this.d.store.setWorker(w.id, { status: "closed", started: true });
+    await this.d.teach!.report(w.id, { ok, text }).catch((error) => console.error(`[${w.clot}] reporting Teach worker ${w.id} failed:`, error));
+    await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
+    await this.releaseBrowser(w);
   }
 
   private async close(w: WorkerRow, note: string): Promise<void> {

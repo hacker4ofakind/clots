@@ -3,8 +3,9 @@
 import { useCallback, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowDownIcon, CaretLeftIcon, InfoIcon } from "@phosphor-icons/react";
+import { ArrowDownIcon, BrowserIcon, CaretLeftIcon, InfoIcon } from "@phosphor-icons/react";
 import type { ClotInfo, MessagePage } from "@clots/ui-api-schemas";
+import { BROWSER_PANE_ID, useOpenBrowser } from "@/components/browser/live-view";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
@@ -51,6 +52,9 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   const clapboards = useClapboards(clot);
   const showClapboards = useCallback(() => openPane({ clot, id: "clapboards", label: `Clapboards of ${label}`, render: () => <ClapboardList clot={clot} /> }), [openPane, clot, label]);
   const listOpen = pane?.id === "clapboards";
+  // The browser's live view is a side pane too: opening it starts the browser, and a Clapboard opened meanwhile replaces it (this button brings it back).
+  const showBrowser = useOpenBrowser(clot, label);
+  const browserOpen = pane?.id === BROWSER_PANE_ID && pane.clot === clot;
 
   const state = clots.find((c) => c.name === clot);
   const lastIsStreaming = items.at(-1)?.streaming === true;
@@ -66,6 +70,9 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
         <span className="max-md:hidden" />
         <h1 className="text-chat leading-normal font-[650] max-md:text-section">{label}</h1>
         <div className="flex justify-self-end max-md:hidden">
+          <Button variant="ghost" size="icon" aria-label="Browser" aria-pressed={browserOpen} onClick={() => (browserOpen ? closePane() : showBrowser())} className={cn(browserOpen && "bg-muted")}>
+            <BrowserIcon size={20} />
+          </Button>
           {Array.isArray(clapboards) && clapboards.length > 0 ? (
             <Button variant="ghost" size="icon" aria-label="Clapboards" aria-pressed={listOpen} onClick={() => (listOpen ? closePane() : showClapboards())} className={cn(listOpen && "bg-muted")}>
               <ClapboardIcon size={20} />

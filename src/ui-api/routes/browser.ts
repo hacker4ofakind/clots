@@ -4,7 +4,7 @@ import { slugOf } from "../../clot-name.js";
 import type { BrowserControl } from "../../browser/control.js";
 import type { BrowserManager } from "../../browser/manager.js";
 import { normalizeUrl } from "../../browser/tools.js";
-import { ApiError, parseBody, type UiApi } from "../server.js";
+import { ApiError, parseBody, RawResult, type UiApi } from "../server.js";
 
 const empty = z.object({});
 const showSchema = z.object({ tabId: z.string().min(1) });
@@ -16,6 +16,8 @@ export interface BrowserRouteDeps {
   control: BrowserControl;
   asks: Pick<Asks, "answer" | "list">;
   names: () => string[];
+  /** The phone thumbnail's capture (`BrowserTools.frame`): a JPEG of the tab, or nothing when it is closed. */
+  frame?: (clot: string, tabId: string) => Promise<Buffer | undefined>;
 }
 
 /**
@@ -41,6 +43,14 @@ export function registerBrowserRoutes(api: UiApi, d: BrowserRouteDeps): void {
   const state = (clot: string) => d.manager.state(clot);
 
   api.route("GET", "/clots/:clot/browser/state", (req) => state(clotOf(req.params.clot!)));
+
+  // The phone thumbnail: the tab's latest picture, captured lazily (at most one per 2 s per tab) and never cached.
+  api.route("GET", "/clots/:clot/browser/frame/:tabId", async (req) => {
+    const clot = clotOf(req.params.clot!);
+    const data = await d.frame?.(clot, req.params.tabId!);
+    if (!data) throw new ApiError(404, "There is no picture of that tab.");
+    return new RawResult("image/jpeg", data, 200, { "cache-control": "no-store" });
+  });
 
   // Opening the live view starts the browser (a start counts as a touch). It waits for a free slot like any other start.
   api.route("POST", "/clots/:clot/browser/start", async (req) => {

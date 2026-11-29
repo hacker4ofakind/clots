@@ -48,6 +48,8 @@ export interface Conversation {
   postAsk(clot: string, askId: number): Promise<string>;
   /** Puts the workers a turn started in the Clot's chat, once. Returns the message's ID. */
   postWorkers(clot: string, turnId: string): Promise<string>;
+  /** Puts a Teach recording's card in the Clot's chat, once. Returns the message's ID. */
+  postTeach(clot: string, recordingId: string): Promise<string>;
   /** Streamed text of a reply being written, under the ID the final post will use. */
   delta(clot: string, messageId: string, text: string): void;
   /** The widgets of a stored message. */
@@ -150,6 +152,12 @@ export class ConversationService implements Conversation {
 
   async postWorkers(clot: string, turnId: string): Promise<string> {
     const { row, created } = this.store(clot, "workers", "", { id: `workers:${turnId}`, ref: turnId });
+    if (created) this.d.bus.emit("message.created", { clot, message: toView(row) });
+    return row.id;
+  }
+
+  async postTeach(clot: string, recordingId: string): Promise<string> {
+    const { row, created } = this.store(clot, "teach", "", { id: `teach:${recordingId}`, ref: recordingId });
     if (created) this.d.bus.emit("message.created", { clot, message: toView(row) });
     return row.id;
   }

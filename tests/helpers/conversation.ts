@@ -84,6 +84,13 @@ export class FakeConversation implements Conversation {
     return `workers:${turnId}`;
   }
 
+  teachPosted: { clot: string; recordingId: string }[] = [];
+
+  async postTeach(clot: string, recordingId: string): Promise<string> {
+    this.teachPosted.push({ clot, recordingId });
+    return `teach:${recordingId}`;
+  }
+
   delta(clot: string, id: string, text: string): void {
     this.deltas.push({ clot, id, text });
   }

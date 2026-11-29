@@ -20,7 +20,65 @@ CREATE TABLE IF NOT EXISTS browser_control (
   clot TEXT PRIMARY KEY,
   state TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS teach_recordings (
+  id TEXT PRIMARY KEY,
+  clot TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  status TEXT NOT NULL,
+  worker_id TEXT,
+  skill_name TEXT,
+  summary TEXT,
+  skill_md TEXT,
+  report TEXT,
+  problem TEXT,
+  steps INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS teach_recordings_worker ON teach_recordings (worker_id);
 `;
+
+/** Where a taught task stands: recorded, being written up by the Teach worker, ready for the user, or ended. */
+export type TeachStatus = "recording" | "writing" | "ready" | "failed" | "saved" | "discarded" | "redone" | "lost";
+
+/** One Teach recording, and its card in the chat. */
+export interface TeachRow {
+  id: string;
+  clot: string;
+  scope: "clot" | "all";
+  status: TeachStatus;
+  workerId: string | null;
+  skillName: string | null;
+  summary: string | null;
+  skillMd: string | null;
+  /** What the writer said when it finished: the dry run's outcome in its own words. */
+  report: string | null;
+  /** Why the skill cannot be saved, or why the recording failed. */
+  problem: string | null;
+  steps: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type TeachPatch = Partial<Pick<TeachRow, "workerId" | "skillName" | "summary" | "skillMd" | "report" | "problem" | "steps">>;
+
+const TEACH_COLUMNS: Record<keyof TeachPatch, string> = { workerId: "worker_id", skillName: "skill_name", summary: "summary", skillMd: "skill_md", report: "report", problem: "problem", steps: "steps" };
+
+const teachRow = (r: Record<string, unknown>): TeachRow => ({
+  id: r.id as string,
+  clot: r.clot as string,
+  scope: r.scope as "clot" | "all",
+  status: r.status as TeachStatus,
+  workerId: (r.worker_id as string | null) ?? null,
+  skillName: (r.skill_name as string | null) ?? null,
+  summary: (r.summary as string | null) ?? null,
+  skillMd: (r.skill_md as string | null) ?? null,
+  report: (r.report as string | null) ?? null,
+  problem: (r.problem as string | null) ?? null,
+  steps: r.steps as number,
+  createdAt: r.created_at as number,
+  updatedAt: r.updated_at as number,
+});
 
 export interface StoredTab {
   clot: string;
@@ -103,5 +161,44 @@ export class BrowserStore {
   /** Every Clot with a control row, for the restart. */
   controlRows(): { clot: string; state: string }[] {
     return this.db.prepare("SELECT clot, state FROM browser_control").all() as { clot: string; state: string }[];
+  }
+
+  // ---- Teach ---------------------------------------------------------------------------------------------------------
+
+  createTeach(row: Pick<TeachRow, "id" | "clot" | "scope">): TeachRow {
+    const at = this.now();
+    this.db.prepare("INSERT INTO teach_recordings (id, clot, scope, status, created_at, updated_at) VALUES (?, ?, ?, 'recording', ?, ?)").run(row.id, row.clot, row.scope, at, at);
+    return this.getTeach(row.id)!;
+  }
+
+  getTeach(id: string): TeachRow | undefined {
+    const r = this.db.prepare("SELECT * FROM teach_recordings WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    return r && teachRow(r);
+  }
+
+  teachByWorker(workerId: string): TeachRow | undefined {
+    const r = this.db.prepare("SELECT * FROM teach_recordings WHERE worker_id = ?").get(workerId) as Record<string, unknown> | undefined;
+    return r && teachRow(r);
+  }
+
+  teachWithStatus(...statuses: TeachStatus[]): TeachRow[] {
+    const marks = statuses.map(() => "?").join(",");
+    return (this.db.prepare(`SELECT * FROM teach_recordings WHERE status IN (${marks}) ORDER BY created_at`).all(...statuses) as Record<string, unknown>[]).map(teachRow);
+  }
+
+  /**
+   * Moves a recording from one of the `from` states to `to` in one statement, so two clicks (Save twice, Save and Discard) cannot both
+   * win: false when it was not in one of them. `patch` fields are written with the change.
+   */
+  moveTeach(id: string, from: TeachStatus[], to: TeachStatus, patch: TeachPatch = {}): boolean {
+    const sets = ["status = ?", "updated_at = ?"];
+    const args: unknown[] = [to, this.now()];
+    for (const [key, value] of Object.entries(patch) as [keyof TeachPatch, unknown][]) {
+      sets.push(`${TEACH_COLUMNS[key]} = ?`);
+      args.push(value ?? null);
+    }
+    args.push(id, ...from);
+    const r = this.db.prepare(`UPDATE teach_recordings SET ${sets.join(", ")} WHERE id = ? AND status IN (${from.map(() => "?").join(",")})`).run(...args);
+    return r.changes > 0;
   }
 }

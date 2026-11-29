@@ -21,6 +21,8 @@ export const UI_EVENT_TYPES = [
   "ask.updated",
   "ask.closed",
   "workers.updated",
+  /** A Teach card changed (writing the skill, ready, saved, failed); the event carries { clot, card }. */
+  "teach.updated",
   "config.changed",
   "clot.build",
   /** A Clot's browser changed: status, tabs, shown tab, control or recording. The event carries the whole BrowserState. */
@@ -77,7 +79,7 @@ export type ClotInfo = z.infer<typeof clotInfoSchema>;
 
 // ---------------------------------------------------------------- messages
 
-export const MESSAGE_KINDS = ["user", "clot", "activity", "note", "ask", "workers", "onboarding"] as const;
+export const MESSAGE_KINDS = ["user", "clot", "activity", "note", "ask", "workers", "teach", "onboarding"] as const;
 export type MessageKindName = (typeof MESSAGE_KINDS)[number];
 
 /** A diagnostic of the Claritee checker, as the UI shows it folded under a widget that could not be shown. */
@@ -220,7 +222,7 @@ export type AskCard = z.infer<typeof askCardSchema>;
 
 export const messagePageSchema = z.object({
   /** Newest first. */
-  messages: z.array(messageViewSchema.extend({ ask: askCardSchema.optional(), workers: z.array(z.lazy(() => workerViewSchema)).optional() })),
+  messages: z.array(messageViewSchema.extend({ ask: askCardSchema.optional(), workers: z.array(z.lazy(() => workerViewSchema)).optional(), teach: z.lazy(() => teachCardSchema).optional() })),
   hasMore: z.boolean(),
 });
 export type MessagePage = z.infer<typeof messagePageSchema>;
@@ -533,3 +535,40 @@ export type BrowserState = z.infer<typeof browserStateSchema>;
 
 export const browserFrameEventSchema = z.object({ clot: z.string(), tabId: z.string(), at: z.number() });
 export type BrowserFrameEvent = z.infer<typeof browserFrameEventSchema>;
+
+// Teach and taught skills (stage 5).
+
+export const TEACH_SCOPES = ["clot", "all"] as const;
+export const teachStartSchema = z.object({ scope: z.enum(TEACH_SCOPES) });
+export type TeachStart = z.infer<typeof teachStartSchema>;
+
+export const TEACH_STATUSES = ["recording", "writing", "ready", "failed", "saved", "discarded", "redone", "lost"] as const;
+export type TeachStatusName = (typeof TEACH_STATUSES)[number];
+
+/** What a chat's `teach` message shows: where a taught task stands, and once it is ready, the skill the Teach worker wrote. */
+export const teachCardSchema = z.object({
+  id: z.string(),
+  clot: z.string(),
+  scope: z.enum(TEACH_SCOPES),
+  status: z.enum(TEACH_STATUSES),
+  /** The skill's name, once the worker has written it. */
+  skillName: z.string().optional(),
+  summary: z.string().optional(),
+  /** The actual SKILL.md. */
+  skillMd: z.string().optional(),
+  /** What the writer said when it finished: the dry run's outcome. */
+  report: z.string().optional(),
+  /** Why it cannot be saved, or why the recording failed. */
+  problem: z.string().optional(),
+  steps: z.number().int(),
+});
+export type TeachCard = z.infer<typeof teachCardSchema>;
+
+export const teachUpdatedEventSchema = z.object({ clot: z.string(), card: teachCardSchema });
+export type TeachUpdatedEvent = z.infer<typeof teachUpdatedEventSchema>;
+
+/** A taught skill, in settings: one Clot's own (`clot` names it) or every Clot's. */
+export const skillViewSchema = z.object({ scope: z.enum(TEACH_SCOPES), clot: z.string().optional(), name: z.string(), description: z.string() });
+export type SkillView = z.infer<typeof skillViewSchema>;
+export const skillsResponseSchema = z.object({ skills: z.array(skillViewSchema) });
+export type SkillsResponse = z.infer<typeof skillsResponseSchema>;

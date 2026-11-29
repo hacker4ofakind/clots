@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { MessagePage, MessageView, WidgetBlock, WorkersResponse } from "@clots/ui-api-schemas";
+import type { MessagePage, MessageView, TeachCard, WidgetBlock, WorkersResponse } from "@clots/ui-api-schemas";
 import { api } from "@/lib/api-client";
 import { useAppState } from "./app-state";
 import { toItems, type Ended, type Item } from "./chat-items";
@@ -50,6 +50,11 @@ export function useChatStream(clot: string, initial: MessagePage) {
         const d = event.data;
         if (event.type === "ask.closed" && d.clot === clot) setOutcomes((o) => ({ ...o, [d.id]: { text: d.outcome, result: d.result } }));
         if (event.type === "workers.updated" && d.clot === clot) void refetchWorkers(d.turnId);
+        // A Teach card moved on (writing, ready, saved): it takes the card the daemon sent, in the place its message is.
+        if (event.type === "teach.updated" && d.clot === clot) {
+          const card = d.card as TeachCard;
+          setItems((list) => list.map((i) => (i.message.kind === "teach" && i.message.ref === card.id ? { ...i, teach: card } : i)));
+        }
         if (d?.clot !== clot) return;
         // An ask's card is its message: if the page connected a moment before it, the message may have been missed; look again.
         if (event.type === "ask.opened") void refetch();

@@ -8,7 +8,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { Asks } from "../../src/asks.js";
+import { Asks, type AskKind } from "../../src/asks.js";
 import { emailKind, askEmail } from "../../src/asks/email.js";
 import { choiceKind, askChoice } from "../../src/asks/choice.js";
 import { mergeKind } from "../../src/asks/merge.js";
@@ -36,7 +36,7 @@ import { registerFakeIntegrations } from "./fake-integrations.mts";
 import { ConfigStore } from "../../src/config-store.js";
 import { LiveEnv } from "../../src/live-env.js";
 import { Push } from "../../src/push.js";
-import { ApiError, ApiResult, UiApi, type ApiRequest } from "../../src/ui-api/server.js";
+import { ApiError, ApiResult, RawResult, UiApi, type ApiRequest } from "../../src/ui-api/server.js";
 import type { Config } from "../../src/config.js";
 
 const PORT = Number(process.env.FAKE_DAEMON_PORT ?? 8791);
@@ -51,9 +51,18 @@ const sent: string[] = [];
 const emailAccount = { account: "tady", shared: true, address: "me@tady.ch", addresses: [], password: "p", imap: { host: "i", port: 993 }, smtp: { host: "s", port: 465 }, mailboxes: ["INBOX"], tellAddress: true };
 const email = emailKind({ store, accounts: () => [emailAccount as never], send: async (_a, mail) => (sent.push(mail.text), { ok: true }) });
 const choice = choiceKind();
+// An intervention's card as the real kind draws it (instruction, site, Open browser); the live view's own state is the test's to set.
+const intervention: AskKind<{ instruction: string }> = {
+  kind: "intervention",
+  answers: ["allow", "block"],
+  view: (clot, p) => ({ heading: `${clot} needs you in the browser`, shortHeading: "Needs you in the browser", rows: [{ label: "Site", value: "accounts.example.com" }], body: p.instruction, labels: { allow: "Done", block: "Not now" }, openBrowser: true }),
+  texts: { filed: "Asked.", already: "Already open.", full: () => "Already open.", notAsked: () => "Not asked." },
+  onAnswer: async (_ask, _answer, io) => void (await io.close("approved", null, "Done in the browser.")),
+  onDeadline: async (_ask, io) => void (await io.close("timed_out", null, "The user was not available.")),
+};
 let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
-const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, mergeKind({ token: "x" })], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
+const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" })], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
 
 /** A session that answers by streaming the words of "You said: <message>" a few at a time. */
 class FakeRunner implements AgentRunner {
@@ -234,6 +243,37 @@ registerClotAdminRoutes(api, {
 registerPrefsRoutes(api, { store, emit: (prefs) => void bus.emit("config.changed", { ui: prefs }) });
 store.onWorkerChange((w) => w.turnId !== null && bus.emit("workers.updated", { clot: w.clot, turnId: w.turnId }));
 registerPushRoutes(api, { push: new Push({ store: store.push, now: () => Date.now(), send: async () => ({ status: 201 }) }), subscriptions: store.push, publicKey: () => "BPlaceholderKeyForTests", now: () => Date.now() });
+// Phone frames: a 1x1 picture (a PNG here; the real daemon sends a JPEG) for any tab a test has announced with /browser-frame, never cached.
+const FRAME_JPEG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const framed = new Set<string>();
+api.route("GET", "/clots/:clot/browser/frame/:tabId", (req) => {
+  if (!framed.has(req.params.tabId!)) throw new ApiError(404, "There is no picture of that tab.");
+  return new RawResult("image/png", FRAME_JPEG, 200, { "cache-control": "no-store" });
+});
+// The browser's live view: each Clot's state as a test sets it, and every call the page makes, in order. A test sets the state with
+// /browser-set (announced as browser.state) and reads the calls with /browser-calls. `start` leaves a stopped browser starting.
+type FakeBrowser = { clot: string; status: string; tabs: unknown[]; shownTabId?: string; control: { mode: string; via?: string; instruction?: string; askId?: string }; recording?: { startedAt: number }; waitingFor?: number };
+const browsers = new Map<string, FakeBrowser>();
+const browserCalls: { clot: string; action: string; body: unknown }[] = [];
+const browserOf = (clot: string): FakeBrowser => browsers.get(clot) ?? browsers.set(clot, { clot, status: "stopped", tabs: [], control: { mode: "clot" } }).get(clot)!;
+const browserNameOf = (param: string) => NAMES.find((n) => n === param || n.toLowerCase() === param.toLowerCase())!;
+const announceBrowser = (b: FakeBrowser) => void bus.emit("browser.state", b);
+api.route("GET", "/clots/:clot/browser/state", (req) => browserOf(browserNameOf(req.params.clot!)));
+for (const action of ["start", "takeover", "giveback", "done", "open-intervention", "input", "pane-closed", "show", "navigate", "back", "forward", "reload", "teach/stop"]) {
+  api.route("POST", `/clots/:clot/browser/${action}`, (req) => {
+    const clot = browserNameOf(req.params.clot!);
+    const b = browserOf(clot);
+    browserCalls.push({ clot, action, body: req.body });
+    if (action === "start" && b.status === "stopped") b.status = "starting";
+    if (action === "open-intervention") b.control = { mode: "user", via: "intervention", askId: String((req.body as { askId: number }).askId), instruction: "Tick the box and solve the captcha" };
+    if (action === "takeover") b.control = { mode: "user", via: "takeover" };
+    if (action === "giveback" || action === "done" || action === "pane-closed") b.control = { mode: "clot" };
+    if (action === "show") b.shownTabId = (req.body as { tabId: string }).tabId;
+    if (action === "teach/stop") (b.control = { mode: "clot" }, delete b.recording);
+    if (action !== "input") announceBrowser(b);
+    return b;
+  });
+}
 let server = await api.listen(PORT);
 // Sockets of the daemon, so a test can cut them the way a killed process does (a reset, not a goodbye).
 const live = new Set<import("node:net").Socket>();
@@ -247,9 +287,22 @@ const control = http.createServer(async (req, res) => {
   const url = req.url ?? "";
   let out: unknown = { ok: true };
   if (url === "/ask") {
-    if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", { question: "Which test runner?", options: ["Vitest", "Jest"], pick: 1 }, false);
+    if (data.kind === "intervention") out = await asks.open(intervention, data.clot ?? "Truecast", { instruction: data.text ?? "Tick the box and solve the captcha" }, { summary: "Intervention", dedupe: "intervention", max: 1, outsider: false });
+    else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", { question: "Which test runner?", options: ["Vitest", "Jest"], pick: 1 }, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");
+  // A browser activity row, and a new phone frame of a tab (the event the daemon emits after an action).
+  else if (url === "/browser-activity") conv.activityLine(data.clot ?? "home", { icon: data.icon ?? "Globe", text: data.text ?? "Opened example.com" });
+  else if (url === "/browser-set") {
+    const b = browserOf(data.clot ?? "Truecast");
+    for (const key of ["status", "tabs", "shownTabId", "control", "recording", "waitingFor"]) if (key in data.state) (b as Record<string, unknown>)[key] = data.state[key];
+    announceBrowser(b);
+  } else if (url === "/browser-calls") out = browserCalls.filter((c) => c.action !== "input" || data.input);
+  else if (url === "/browser-reset") (browsers.clear(), (browserCalls.length = 0));
+  else if (url === "/browser-frame") {
+    framed.add(data.tabId ?? "t1");
+    await bus.emit("browser.frame", { clot: data.clot ?? "home", tabId: data.tabId ?? "t1", at: data.at ?? Date.now() });
+  }
   // A reply with widgets: streamed in `chunks` first when given, then stored (and its fences checked) as the real daemon does. A note is no reply: its fences stay code.
   else if (url === "/widget") {
     const clot = data.clot ?? "home";

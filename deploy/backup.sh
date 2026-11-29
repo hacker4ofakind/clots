@@ -30,6 +30,9 @@ if [ -d data/icons ]; then cp -a data/icons "$work/icons"; fi
 if [ -d data/clapboards ]; then cp -a data/clapboards "$work/clapboards"; fi
 if [ -d data/files ]; then cp -a data/files "$work/files"; fi
 
+# The skills the user taught (per Clot and for every Clot).
+if [ -d data/skills ]; then cp -a data/skills "$work/skills"; fi
+
 # The configuration is gitignored and the Clots edit it, so it is kept too. It names .env keys and holds no secret; .env itself is not backed up here.
 if [ -f clots.config.json ]; then cp -a clots.config.json "$work/clots.config.json"; fi
 

@@ -1,0 +1,142 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { SpinnerIcon } from "@phosphor-icons/react";
+import { cn } from "@/lib/utils";
+import { coverLayout, HIDDEN_CLOSE_MS, reconnectDelay, type Size } from "./stream-math";
+import { useInputReport } from "./use-browser";
+
+type Link = "connecting" | "up" | "reconnecting" | "paused";
+
+/** The relay's address: the web app's own host, which forwards to the daemon (the browser never talks to the daemon). */
+function streamUrl(clot: string): string {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${window.location.host}/api/d/clots/${encodeURIComponent(clot)}/browser/stream`;
+}
+
+/**
+ * The Clot's screen, drawn by noVNC straight into the pane (no iframe, no controls of its own). The picture covers the pane: the screen
+ * is scaled until it fills both sides, centred, and what overflows is cropped, so a wider pane shows more. noVNC scales to its container,
+ * so the container is given the covering size and clipped to the pane. View-only until `control` (the relay drops input anyway).
+ * A broken stream is opened again after a growing wait with a "Reconnecting" overlay; a page hidden for a minute closes it.
+ */
+export function Stream({ clot, control }: { clot: string; control: boolean }) {
+  const area = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const rfbRef = useRef<{ viewOnly: boolean; focus: () => void; clipboardPasteFrom: (text: string) => void }>(undefined);
+  const controlRef = useRef(control);
+  controlRef.current = control;
+  const [pane, setPane] = useState<Size>({ width: 0, height: 0 });
+  const [link, setLink] = useState<Link>("connecting");
+
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const measure = () => setPane({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useInputReport(clot, area, control);
+
+  useEffect(() => {
+    let stopped = false;
+    let rfb: InstanceType<typeof import("@novnc/novnc").default> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let hidden: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+
+    const close = () => {
+      clearTimeout(retry);
+      const old = rfb;
+      rfb = undefined;
+      rfbRef.current = undefined;
+      old?.disconnect();
+    };
+    const open = async () => {
+      if (stopped || rfb || !host.current) return;
+      setLink(attempt === 0 ? "connecting" : "reconnecting");
+      const { default: RFB } = await import("@novnc/novnc");
+      if (stopped || rfb || !host.current) return;
+      const next = new RFB(host.current, streamUrl(clot));
+      next.scaleViewport = true;
+      next.qualityLevel = 8;
+      next.compressionLevel = 2;
+      next.viewOnly = !controlRef.current;
+      next.background = "transparent";
+      rfb = next;
+      rfbRef.current = next;
+      next.addEventListener("connect", () => {
+        attempt = 0;
+        setLink("up");
+        if (controlRef.current) next.focus();
+      });
+      next.addEventListener("disconnect", () => {
+        if (rfb !== next) return;
+        rfb = undefined;
+        rfbRef.current = undefined;
+        if (stopped || document.hidden) return;
+        setLink("reconnecting");
+        retry = setTimeout(() => void open(), reconnectDelay(attempt));
+        attempt += 1;
+      });
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        hidden = setTimeout(() => {
+          close();
+          setLink("paused");
+        }, HIDDEN_CLOSE_MS);
+      } else {
+        clearTimeout(hidden);
+        attempt = 0;
+        void open();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    void open();
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearTimeout(hidden);
+      close();
+    };
+  }, [clot]);
+
+  // Input is the relay's to allow; this only makes the viewer send it (and take the keyboard) while the user has control.
+  useEffect(() => {
+    const rfb = rfbRef.current;
+    if (!rfb) return;
+    rfb.viewOnly = !control;
+    if (control) rfb.focus();
+  }, [control, link]);
+
+  // Text pasted into the pane goes to the browser's clipboard (one way only, from the user into the browser).
+  useEffect(() => {
+    const el = area.current;
+    if (!el || !control) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain");
+      if (text) rfbRef.current?.clipboardPasteFrom(text);
+    };
+    el.addEventListener("paste", onPaste);
+    return () => el.removeEventListener("paste", onPaste);
+  }, [control]);
+
+  const layout = coverLayout(pane);
+  return (
+    <div ref={area} data-stream data-link={link} className="relative size-full overflow-hidden bg-muted">
+      <div ref={host} data-stream-screen className={cn("absolute", control ? "cursor-text" : "cursor-default")} style={{ left: layout.left, top: layout.top, width: layout.width, height: layout.height }} />
+      {link !== "up" ? (
+        <div role="status" className="absolute inset-0 grid place-items-center bg-background/70 text-body text-muted-foreground backdrop-blur-[1px]">
+          <p className="flex items-center gap-2">
+            {link === "paused" ? null : <SpinnerIcon className="size-4 animate-spin" aria-hidden />}
+            {link === "connecting" ? "Connecting" : link === "reconnecting" ? "Reconnecting" : "Paused while this page was hidden"}
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -4,6 +4,8 @@ import Image from "next/image";
 import { useState } from "react";
 import { ArrowBendUpLeftIcon, ChatCircleIcon, CheckCircleIcon, ClockCountdownIcon, SpinnerIcon, WarningCircleIcon, XCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { AskCard as AskCardData, AskResult, AskSnapshot } from "@clots/ui-api-schemas";
+import { OpenBrowserButton } from "@/components/browser/open-browser-button";
+import { LaptopNote } from "@/components/browser/phone-thumbnail";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
@@ -117,6 +119,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
       <div className="flex flex-col gap-3">
         {view.image ? <AskImage image={view.image} /> : null}
         <Details view={view} />
+        {view.openBrowser ? <LaptopNote /> : null}
         {view.previous !== undefined ? (
           <div>
             <p className="mb-1 text-caption text-muted-foreground">Now</p>
@@ -157,6 +160,11 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
               {view.pick === i ? <span className="text-muted-foreground">· the Clot&apos;s pick</span> : null}
             </Button>
           ))}
+        </div>
+      ) : view.openBrowser ? (
+        // An intervention's one button: Done is in the live view's frame, so the card has no Done or Not now.
+        <div className="flex">
+          <OpenBrowserButton clot={snapshot.clot} askId={snapshot.id} disabled={off} />
         </div>
       ) : (
         <div className="flex gap-2.5 md:justify-between">

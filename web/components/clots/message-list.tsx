@@ -1,7 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 import type { AskSnapshot, MessageView } from "@clots/ui-api-schemas";
+import { isBrowserActivity, PhoneThumbnail, useLatestFrame } from "@/components/browser/phone-thumbnail";
+import { TeachCard } from "@/components/browser/teach-card";
 import { cn } from "@/lib/utils";
 import { AskCard, AskOutcome } from "./ask-card";
 import { endedOutcomes, stampedIds, time, type Ended, type Item } from "./chat-items";
@@ -21,10 +23,28 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { 
   const currentSession = [...items].reverse().find((i) => i.message.sessionId !== null)?.message.sessionId;
   const older = (m: MessageView) => currentSession !== undefined && m.sessionId !== null && m.sessionId !== currentSession;
 
+  const frame = useLatestFrame(items[0]?.message.clot);
+  // On a phone the latest browser activity gets a thumbnail under its run of activity rows.
+  const thumbnailAfter = useMemo(() => {
+    const last = items.findLastIndex((i) => i.message.kind === "activity" && isBrowserActivity(i.message.data));
+    if (last < 0) return undefined;
+    let end = last;
+    while (items[end + 1]?.message.kind === "activity") end++;
+    return items[end]!.message.id;
+  }, [items]);
+
   return (
     <>
       {items.map((item) => {
         const { message } = item;
+        if (message.id === thumbnailAfter) {
+          return (
+            <Fragment key={message.id}>
+              <Activity message={message} />
+              <PhoneThumbnail clot={message.clot} frame={frame} />
+            </Fragment>
+          );
+        }
         switch (message.kind) {
           case "user":
             return <UserBubble key={message.id} item={item} dimmed={older(message)} onRetry={() => onRetry(message.id)} />;
@@ -41,6 +61,8 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { 
             return endings.has(message.text) ? null : <Note key={message.id} message={message} />;
           case "workers":
             return item.workers ? <WorkerCard key={message.id} workers={item.workers} /> : null;
+          case "teach":
+            return item.teach ? <TeachCard key={message.id} card={item.teach} /> : null;
           case "onboarding":
             return <OnboardingCard key={message.id} message={message} />;
           case "ask": {
