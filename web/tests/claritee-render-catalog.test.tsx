@@ -60,6 +60,15 @@ function draw(source: string, scope: "inline" | "clapboard"): { errors: unknown[
   return { errors, html };
 }
 
+describe("Progress", () => {
+  it("is a determinate bar that tells assistive technology its value", () => {
+    const { html } = draw("Progress value=40", "inline");
+    expect(html).toContain('aria-valuenow="40"');
+    expect(html).toContain('data-state="loading"');
+    expect(html).not.toContain("indeterminate");
+  });
+});
+
 describe("the Title of a Clapboard", () => {
   it("is metadata: the page header shows it, so nothing of it is drawn in the body", () => {
     const { errors, html } = draw("Title { Open issues }" + String.fromCharCode(10) + "Text { Seven are open. }", "clapboard");
