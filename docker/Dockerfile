@@ -12,6 +12,17 @@ RUN apt-get update \
       iputils-ping procps tree file \
  && rm -rf /var/lib/apt/lists/*
 
+# A headed Chromium per Clot: TigerVNC serves the screen, socat publishes the
+# debugging port (Chromium binds it to loopback). Keyed by BROWSER_REFRESH so a
+# weekly rebuild picks up Chromium security updates; sits before Claude Code,
+# the layer that changes most.
+ARG BROWSER_REFRESH=none
+RUN echo "browser refresh: ${BROWSER_REFRESH}"  && apt-get update  && apt-get install -y --no-install-recommends chromium tigervnc-standalone-server       socat x11-xserver-utils fonts-noto-core fonts-noto-color-emoji fonts-liberation  && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p -m 1777 /tmp/.X11-unix
+COPY browser/policies.json /etc/chromium/policies/managed/clots.json
+COPY browser/clot-browser /usr/local/bin/clot-browser
+RUN chmod 755 /usr/local/bin/clot-browser
+
 # The installer puts Claude Code in the installing user's home. A Clot's home is
 # a volume that would hide it, so the binary moves to /usr/local/bin, and the
 # image, not the Clot, decides the version.

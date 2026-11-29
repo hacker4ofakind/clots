@@ -4,6 +4,7 @@ import { createChecker } from "../src/claritee/check.js";
 import { inlineLint } from "../src/claritee/lint-pool.js";
 import { ConversationService } from "../src/conversation/conversation.js";
 import { snapshotFile, type ContainerFs } from "../src/files/snapshot.js";
+import { MAX_INLINE_IMAGE_BYTES } from "../src/files/raster.js";
 import { MAX_FILE_BYTES } from "../src/files/store.js";
 import { Store } from "../src/store.js";
 import { EventBus } from "../src/ui-api/events.js";
@@ -80,7 +81,7 @@ beforeEach(async () => {
     now: () => new Date("2026-10-10T12:00:00Z"),
     newId: () => `s${(n += 1)}`,
     schedule: () => undefined,
-    widgets: { check, snapshot: (name, path) => snapshotFile({ clot: name, path, fs: container, store: store.files }) },
+    widgets: { check, snapshot: (name, path, kind) => snapshotFile({ clot: name, path, fs: container, store: store.files, image: kind === "image" }) },
   });
   await clot.init();
 });
@@ -232,12 +233,13 @@ describe("files a widget names", () => {
     ["a directory", { "/home/clot/nothing.csv": { type: "directory" } }, /folder, not a file/],
     ["a 101 MB file", { "/home/clot/nothing.csv": { size: MAX_FILE_BYTES + 1024 * 1024 } }, /at most 100 MB/],
     ["a credentials file", { "/home/clot/.claude/.credentials.json": { bytes: Buffer.from("x") } }, /credentials/],
+    ["the browser profile's cookies", { "/home/clot/.config/clot-chromium/Default/Cookies": { bytes: Buffer.from("x") } }, /credentials/],
     ["a symlink to a credentials file", { "/home/clot/nothing.csv": { real: "/home/clot/.claude/.credentials.json" }, "/home/clot/.claude/.credentials.json": { bytes: Buffer.from("x") } }, /credentials/],
   ];
   for (const [name, files, reason] of refusals) {
     it(`blocks the turn with the reason for ${name}`, async () => {
       Object.assign(container.files, files);
-      const path = name === "a credentials file" ? "~/.claude/.credentials.json" : "~/nothing.csv";
+      const path = name === "a credentials file" ? "~/.claude/.credentials.json" : name === "the browser profile's cookies" ? "~/.config/clot-chromium/Default/Cookies" : "~/nothing.csv";
       runner.rounds = [[`Here.\n\`\`\`claritee\nFile path=${path}\n\`\`\``], ["```claritee\nText { no file after all }\n```"]];
       await say("export it");
       expect(runner.reasons).toHaveLength(1);
@@ -247,4 +249,73 @@ describe("files a widget names", () => {
       expect(replies()[0].text).toContain("no file after all");
     });
   }
+});
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
+const fence = (source: string) => `\`\`\`claritee\n${source}\n\`\`\``;
+
+describe("pictures a widget names by a path in the container", () => {
+  const shot = "/home/clot/checks/w1/01-home.png";
+
+  it("copies the picture when the turn ends and stores its id and its sniffed type in the block", async () => {
+    container.files[shot] = { bytes: PNG };
+    runner.rounds = [[`Checked.\n${fence("Image src=~/checks/w1/01-home.png { The home page }")}`]];
+    await say("show me");
+    const [m] = replies();
+    const [block] = blocksOf(m.id);
+    expect(runner.reasons).toEqual([]);
+    expect(block).toMatchObject({ index: 0, status: "ok", files: [{ path: "~/checks/w1/01-home.png", name: "01-home.png", size: PNG.length }] });
+    const row = store.files.get(block.files![0].id)!;
+    expect(row.mime).toBe("image/png");
+    expect(store.files.read(row)!.equals(PNG)).toBe(true);
+  });
+
+  it("takes the type from the bytes, not from the name", async () => {
+    container.files["/home/clot/checks/w1/shot.txt"] = { bytes: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(20)]) };
+    runner.rounds = [[fence("Image src=~/checks/w1/shot.txt")]];
+    await say("show me");
+    expect(store.files.get(blocksOf(replies()[0].id)[0].files![0].id)!.mime).toBe("image/jpeg");
+  });
+
+  it("shows an image of ~/clapboards/assets/ by its own route, without copying it", async () => {
+    runner.rounds = [[fence("Image src=~/clapboards/assets/x.png")]];
+    await say("show me");
+    expect(blocksOf(replies()[0].id)).toEqual([{ index: 0, status: "ok" }]);
+  });
+
+  const refusals: [string, Record<string, any>, string, RegExp][] = [
+    ["a 12 MB PNG", { [shot]: { size: 12 * 1024 * 1024, bytes: PNG } }, "~/checks/w1/01-home.png", /at most 10 MB/],
+    ["an SVG", { "/home/clot/checks/w1/x.svg": { bytes: Buffer.from("<svg onload=alert(1)/>") } }, "~/checks/w1/x.svg", /not a PNG, JPEG, WebP or GIF/],
+    ["an SVG named .png", { "/home/clot/checks/w1/x.png": { bytes: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>") } }, "~/checks/w1/x.png", /not a PNG, JPEG, WebP or GIF/],
+    ["a text file", { "/home/clot/notes.txt": { bytes: Buffer.from("hello") } }, "~/notes.txt", /not a PNG, JPEG, WebP or GIF/],
+    ["a missing file", {}, "~/checks/w1/gone.png", /There is no file/],
+    ["the browser profile's cookies", { "/home/clot/.config/clot-chromium/Default/Cookies": { bytes: PNG } }, "~/.config/clot-chromium/Default/Cookies", /credentials/],
+  ];
+  for (const [name, files, path, reason] of refusals) {
+    it(`sends the turn back with the reason for ${name}, and stores nothing`, async () => {
+      Object.assign(container.files, files);
+      runner.rounds = [[`Checked.\n${fence(`Image src=${path}`)}`], [fence("Text { no picture after all }")]];
+      await say("show me");
+      expect(runner.reasons).toHaveLength(1);
+      expect(runner.reasons[0]).toMatch(reason);
+      expect(store.files.gc()).toBe(0);
+      expect(replies()[0].text).toContain("no picture after all");
+    });
+  }
+
+  it("sends the turn back for a computed src that names a path", async () => {
+    container.files[shot] = { bytes: PNG };
+    runner.rounds = [[fence('n = "01-home";\nImage src=["~/checks/w1/" + n + ".png"]')], [fence("Image src=~/checks/w1/01-home.png")]];
+    await say("show me");
+    expect(runner.reasons).toHaveLength(1);
+    expect(runner.reasons[0]).toMatch(/written out/);
+    expect(blocksOf(replies()[0].id)[0]).toMatchObject({ status: "ok", files: [{ path: "~/checks/w1/01-home.png" }] });
+  });
+
+  it("holds a path named by both an Image and a File to the picture rules", async () => {
+    container.files["/home/clot/checks/w1/big.png"] = { size: MAX_INLINE_IMAGE_BYTES + 1, bytes: PNG };
+    runner.rounds = [[fence("File path=~/checks/w1/big.png\nImage src=~/checks/w1/big.png")], [fence("Text { fine }")]];
+    await say("show me");
+    expect(runner.reasons[0]).toMatch(/at most 10 MB/);
+  });
 });

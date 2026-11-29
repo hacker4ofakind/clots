@@ -10,6 +10,7 @@
   "rolloverPercent": 65,
   "maxProposals": 3,
   "maxWorkers": 3,
+  "maxBrowsers": 3,
   "askTimeoutMinutes": 10,
   "gates": {
     "scarce": { "mon": "15:00-18:00", "tue": "15:00-18:00", "wed": "15:00-18:00", "thu": "15:00-18:00", "fri": "15:00-18:00" },

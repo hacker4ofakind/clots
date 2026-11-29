@@ -122,6 +122,22 @@ describe("errors", () => {
     has("p = reactful(1);\nFile path=[p]", "error:bad-value@2");
   });
 
+  it("takes a container path for an Image in a reply, written out; a Clapboard keeps to its own assets", () => {
+    clean("Image src=~/checks/w1/01-home.png { Home page }");
+    // Quotes are only a style warning, never an error.
+    expect(ruleOf('Image src="~/checks/w1/01-home.png"', "inline")).toEqual(["warning:needless-quotes@1"]);
+    clean("Image src=/home/clot/shot.png");
+    clean("Image src=~/clapboards/assets/x.png");
+    clean("Title { T }\nImage src=~/clapboards/assets/x.png", "clapboard");
+    clean("Title { T }\nImage src=assets/x.png", "clapboard");
+    has("Title { T }\nImage src=~/checks/w1/01-home.png", "error:bad-value@2", "clapboard");
+    has("Image src=checks/w1/01-home.png", "error:bad-value@1");
+    // A computed src that names a path is an error: the file is copied when the turn ends, so the path has to be written out.
+    has('name = "01-home";\nImage src=["~/checks/w1/" + name + ".png"]', "error:bad-value@2");
+    has('Image src=[true ? "~/a.png" : "/b.png"]', "error:bad-value@1");
+    clean('u = "https://example.com/a.png";\nImage src=[u]');
+  });
+
   it("warns when the first H1 repeats the Title, which the page header already shows", () => {
     const rules = (source: string) => ruleOf(source, "clapboard").filter((r) => r.includes("title-repeated"));
     expect(rules("Title { Open issues }\nH1 { Open issues }\nText { x }")).toEqual(["warning:title-repeated@2"]);

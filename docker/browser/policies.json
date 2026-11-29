@@ -1,0 +1,20 @@
+{
+  "PasswordManagerEnabled": false,
+  "PasswordLeakDetectionEnabled": false,
+  "SyncDisabled": true,
+  "BrowserSignin": 0,
+  "AutofillCreditCardEnabled": false,
+  "AutofillAddressEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false,
+  "SafeBrowsingProtectionLevel": 0,
+  "BackgroundModeEnabled": false,
+  "TranslateEnabled": false,
+  "PromptForDownloadLocation": false,
+  "DownloadDirectory": "/home/clot/Downloads",
+  "RestoreOnStartup": 5,
+  "HomepageLocation": "about:blank",
+  "NewTabPageLocation": "about:blank",
+  "ComponentUpdatesEnabled": false,
+  "ExternalProtocolDialogShowAlwaysOpenCheckbox": false
+}

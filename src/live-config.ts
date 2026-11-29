@@ -29,10 +29,10 @@ export interface LiveTargets {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Registers the apply handler of every key that can be applied live. `askTimeoutMinutes` and `maxProposals` are read at the moment of use. */
+/** Registers the apply handler of every key that can be applied live. `askTimeoutMinutes`, `maxProposals` and `maxBrowsers` are read at the moment of use. */
 export function registerLiveConfig(store: Pick<ConfigStore, "onChange">, t: LiveTargets): void {
   // Read from the configuration at the moment they are used (the ask's deadline, the proposal cap): nothing to do, but the key is live.
-  store.onChange(["askTimeoutMinutes", "maxProposals"], () => undefined);
+  store.onChange(["askTimeoutMinutes", "maxProposals", "maxBrowsers"], () => undefined);
   store.onChange(["maxWorkers"], (next) => t.maxWorkers(next.maxWorkers));
   store.onChange(["rolloverPercent"], (next) => t.rolloverPercent(next.rolloverPercent));
   store.onChange(["timeZone"], (next) => t.timeZone(next.timeZone));

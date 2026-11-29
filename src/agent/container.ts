@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SpawnOptions, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { slugOf } from "../clot-name.js";
@@ -111,6 +112,53 @@ export function newestWorkspace(container: string, volumes: string[]): string {
   return mine.sort((a, b) => stamp(a).length - stamp(b).length || stamp(a).localeCompare(stamp(b))).at(-1) ?? `${container}-work`;
 }
 
+/** Chromium's sandbox needs user namespaces, which Docker's default seccomp profile blocks: this profile is the default plus those calls. */
+export const SECCOMP_PROFILE = fileURLToPath(new URL("../../docker/browser/chrome-seccomp.json", import.meta.url));
+
+/** Each Clot has a Docker network of its own: the browser's debugging port has no login, so no Clot may reach another's. */
+export const networkName = (container: string): string => `${container}-net`;
+
+/**
+ * The `docker run -d` arguments for a Clot's container, from the one place both creation paths use. The
+ * browser's two ports are published on the host's loopback only; Docker picks the host ports (see `browserPorts`).
+ */
+export function runArgs(o: { name: string; image: string; workspace: string; seccompProfile?: string }): string[] {
+  return [
+    "run", "-d", "--name", o.name, "--restart", "unless-stopped",
+    "--network", networkName(o.name),
+    "--security-opt", `seccomp=${o.seccompProfile ?? SECCOMP_PROFILE}`,
+    "-p", `127.0.0.1::${CDP_PORT}`, "-p", `127.0.0.1::${VNC_PORT}`,
+    "-v", `${o.name}-home:/home/clot`, "-v", `${o.workspace}:/workspace`, o.image,
+  ];
+}
+
+/** The container's side of the two published browser ports. */
+export const CDP_PORT = 9223;
+export const VNC_PORT = 5901;
+
+async function ensureNetwork(container: string): Promise<void> {
+  // "already exists" is the usual answer, and fine.
+  await run("docker", ["network", "create", networkName(container)]).catch(() => undefined);
+}
+
+/** The host ports Docker chose for a container's CDP and VNC ports, from `docker port` output. Only the IPv4 line counts. */
+export function parseBrowserPorts(output: string): { cdp: number; vnc: number } {
+  const found: Record<string, number> = {};
+  for (const line of output.split(/\r?\n/)) {
+    const m = /^(\d+)\/tcp -> 127\.0\.0\.1:(\d+)$/.exec(line.trim());
+    if (m) found[m[1]!] = Number(m[2]);
+  }
+  const cdp = found[String(CDP_PORT)];
+  const vnc = found[String(VNC_PORT)];
+  if (cdp === undefined || vnc === undefined) throw new Error(`the container has no published browser ports: it was made by an older image and needs to be recreated`);
+  return { cdp, vnc };
+}
+
+/** The host ports of a running container's browser. They change when the container is recreated, so they are read at each browser start. */
+export async function browserPorts(container: string): Promise<{ cdp: number; vnc: number }> {
+  return parseBrowserPorts((await run("docker", ["port", container])).stdout);
+}
+
 async function currentWorkspace(container: string): Promise<string> {
   const listed = await run("docker", ["volume", "ls", "-q", "--filter", `name=${container}-work`]).then((r) => r.stdout.split(/\s+/).filter(Boolean), () => []);
   return newestWorkspace(container, listed);
@@ -133,10 +181,8 @@ export async function ensureContainer(o: { clot: string; image: string; repoUrl?
     await run("docker", ["rm", "-f", name]);
   }
   if (step === "create" || step === "recreate") {
-    await run("docker", [
-      "run", "-d", "--name", name, "--restart", "unless-stopped",
-      "-v", `${name}-home:/home/clot`, "-v", `${await currentWorkspace(name)}:/workspace`, o.image,
-    ]);
+    await ensureNetwork(name);
+    await run("docker", runArgs({ name, image: o.image, workspace: await currentWorkspace(name) }));
   } else if (step === "start") {
     await run("docker", ["start", name]);
   }
@@ -194,7 +240,8 @@ export async function recloneWorkspace(o: { clot: string; image: string; repoUrl
     await run("docker", ["volume", "rm", volume]).catch(() => undefined);
   };
   try {
-    await run("docker", ["run", "-d", "--name", name, "--restart", "unless-stopped", "-v", `${name}-home:/home/clot`, "-v", `${volume}:/workspace`, o.image]);
+    await ensureNetwork(name);
+    await run("docker", runArgs({ name, image: o.image, workspace: volume }));
   } catch (error) {
     await putBack();
     throw new Error(`the new container could not start: ${(error as { stderr?: string }).stderr || (error as Error).message}`);

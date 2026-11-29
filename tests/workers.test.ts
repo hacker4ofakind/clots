@@ -262,6 +262,57 @@ describe("Workers", () => {
     expect(runner.turns[1].req.prompt).toBe("[From the main session]\nAnd c.ts.");
   });
 
+  it("reports nothing to the main session for a turn that ended waiting on the user, and resumes the worker with the outcome once", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    workers.wait("00000001-0000-0000-0000-000000000000");
+    finishTurn(t);
+    await settle();
+    expect(toMain).toEqual([]);
+    expect(store.getWorker("00000001-0000-0000-0000-000000000000")).toMatchObject({ status: "idle" });
+
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "The user allowed it.");
+    await settle();
+    expect(runner.turns).toHaveLength(2);
+    expect(runner.turns[1].req.prompt).toBe("[From the daemon]\nThe user allowed it.");
+    // The next turn ends with an ordinary report.
+    finishTurn(runner.turns[1]);
+    await settle();
+    expect(toMain).toHaveLength(1);
+  });
+
+  it("resumes a worker whose turn has not ended yet by pushing into it, and keeps its report", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    workers.wait("00000001-0000-0000-0000-000000000000");
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "The user blocked it.");
+    expect(t.pushes).toEqual(["[From the daemon]\nThe user blocked it."]);
+    finishTurn(t);
+    await settle();
+    expect(toMain).toHaveLength(1);
+  });
+
+  it("queues the outcome for a turn that is ending when the push is refused, and still reports nothing for that turn", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    workers.wait("00000001-0000-0000-0000-000000000000");
+    t.acceptPushes = false;
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "The deadline passed.");
+    finishTurn(t);
+    await settle();
+    expect(toMain).toEqual([]);
+    expect(runner.turns).toHaveLength(2);
+    expect(runner.turns[1].req.prompt).toBe("[From the daemon]\nThe deadline passed.");
+  });
+
+  it("does nothing for a worker that is gone", async () => {
+    await workers.start("graphite", fix);
+    await workers.stop("graphite", "00000001");
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "late");
+    await settle();
+    expect(runner.turns).toHaveLength(1);
+  });
+
   it("puts a message to a queued worker in its first prompt, after the brief", async () => {
     for (const title of ["One", "Two", "Three", "Four"]) await workers.start("graphite", { ...fix, title });
     await workers.message("graphite", "00000004", "Use the new client.");

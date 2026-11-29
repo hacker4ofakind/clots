@@ -6,7 +6,8 @@ and PostHog), global memory, and the main session and workers (section 4) are
 implemented, and so is autonomy (sections 3 and 7: the four axes, asks, choices,
 merges and the list of what is waiting), and stage 2d. Stage 2e (Composio) is built (code
 and unit tests); its live checks are reported in its plan's Implementation Notes. Stage 4b
-(Claritee and Clapboards) is built the same way, on the stage 4a web UI.
+(Claritee and Clapboards) is built the same way, on the stage 4a web UI. Stage 5
+(browser and live view) is built, on the same footing.
 
 ## 1. What Clots is
 

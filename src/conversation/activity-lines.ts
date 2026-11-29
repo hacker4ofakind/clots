@@ -16,6 +16,62 @@ const str = (value: unknown): string => (typeof value === "string" ? value : "")
 /** The last two parts of a path: enough to name a file without the container's directories. */
 const shortPath = (path: string): string => path.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 
+/** The host of an address in a browser tool's input: all a row says of where the browser went. */
+const hostOf = (url: unknown): string => {
+  const text = str(url).trim();
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`).host || clip(text);
+  } catch {
+    return clip(text);
+  }
+};
+
+/** Keys that are safe to name in a row: a key press could be a character of a password. */
+const NAMED_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Home", "End"]);
+
+/**
+ * The row for a browser tool, from its `target` and the address's host only: "Opened github.com", "Clicked the Sign in button",
+ * "Typed in the search box". Typed text and the page's own words never appear.
+ */
+export function browserActivityLine(tool: string, input: Record<string, unknown>): ActivityLine {
+  const target = clip(str(input.target)) || "the page";
+  switch (tool) {
+    case "open":
+      return { icon: "Globe", text: `Opened ${hostOf(input.url)}` };
+    case "snapshot":
+      return { icon: "Browser", text: "Looked at the page" };
+    case "screenshot":
+      return { icon: "Camera", text: input.save === true ? "Saved a screenshot" : "Took a screenshot" };
+    case "scroll":
+      return { icon: "ArrowsVertical", text: `Scrolled ${str(input.direction) || "the page"}` };
+    case "back":
+      return { icon: "ArrowLeft", text: "Went back" };
+    case "forward":
+      return { icon: "ArrowRight", text: "Went forward" };
+    case "reload":
+      return { icon: "ArrowClockwise", text: "Reloaded the page" };
+    case "click":
+      return { icon: "CursorClick", text: `Clicked ${target}` };
+    case "type":
+      return { icon: "Keyboard", text: `Typed in ${target}` };
+    case "press":
+      return { icon: "Keyboard", text: NAMED_KEYS.has(str(input.key)) ? `Pressed ${str(input.key)}` : "Pressed a key" };
+    case "select":
+      return { icon: "ListBullets", text: `Chose an option in ${target}` };
+    case "upload":
+      return { icon: "Upload", text: `Chose a file in ${target}` };
+    case "dialog":
+      return { icon: "ChatCircle", text: "Answered a dialog" };
+    case "tabs":
+    case "tab":
+      return { icon: "Tabs", text: "Looked at its tabs" };
+    case "intervene":
+      return { icon: "Hand", text: "Asking you to use the browser" };
+    default:
+      return { icon: "Browser", text: "Used the browser" };
+  }
+}
+
 /** The daemon's own MCP tools, named in the Clot's words. */
 const DAEMON_LINES: Record<string, (input: Record<string, unknown>) => ActivityLine> = {
   email_send: () => ({ icon: "EnvelopeSimple", text: "Asking to send an email" }),
@@ -35,6 +91,15 @@ const DAEMON_LINES: Record<string, (input: Record<string, unknown>) => ActivityL
   composio_find: (i) => ({ icon: "PuzzlePiece", text: `Looking for a tool: ${clip(str(i.query) || str(i.toolkit))}` }),
   composio_run: (i) => ({ icon: "PuzzlePiece", text: `Running ${clip(str(i.slug) || "a tool")}` }),
   composio_toolkit: (i) => ({ icon: "PuzzlePiece", text: `Looking at ${clip(str(i.toolkit))}` }),
+  browser_open: (i) => browserActivityLine("open", i),
+  browser_snapshot: (i) => browserActivityLine("snapshot", i),
+  browser_screenshot: (i) => browserActivityLine("screenshot", i),
+  browser_scroll: (i) => browserActivityLine("scroll", i),
+  browser_back: (i) => browserActivityLine("back", i),
+  browser_forward: (i) => browserActivityLine("forward", i),
+  browser_reload: (i) => browserActivityLine("reload", i),
+  ask_for_computer_intervention: (i) => browserActivityLine("intervene", i),
+  share_skill: () => ({ icon: "Sparkle", text: "Offering a skill to every Clot" }),
   clapboard_publish: (i) => ({ icon: "Clapboard", text: `Publishing the Clapboard ${clip(str(i.slug))}` }),
   clapboard_list: () => ({ icon: "Clapboard", text: "Listing the Clapboards" }),
   clapboard_unpublish: (i) => ({ icon: "Clapboard", text: `Taking down the Clapboard ${clip(str(i.slug))}` }),

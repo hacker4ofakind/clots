@@ -7,8 +7,10 @@ import { demoteFences, WORKER_WIDGET_LINE } from "@clots/claritee";
 import type { Store, WorkerRow } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
 import type { ClapboardService } from "./clapboards/tools.js";
+import type { Caller } from "./browser/tabs.js";
+import type { BrowserToolSet } from "./browser/tools.js";
 import { clapboardTools } from "./tools.js";
-import { FROM_MAIN, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
+import { FROM_DAEMON, FROM_MAIN, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
 
 const MINUTE = 60_000;
 const TIME_LIMIT_MS = 90 * MINUTE;
@@ -25,6 +27,12 @@ const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
 export interface WorkersDeps {
   /** Clapboards: a worker may publish and edit them too. */
   clapboards?: ClapboardService;
+  /** The browser: its tools for a worker, and what goes when the worker does (its tabs and its saved screenshots). */
+  browser?: {
+    tools(clot: string, caller: Caller, turn: { dryRun?: boolean }): BrowserToolSet;
+    closeOwner(clot: string, owner: string): Promise<void>;
+    removeChecks(clot: string, id: string): Promise<void>;
+  };
   store: Store;
   /** The Clot's SdkRunner. */
   runnerFor(clot: string): AgentRunner;
@@ -82,6 +90,8 @@ interface Slot {
  */
 export class Workers {
   private live = new Map<string, Slot>();
+  /** Workers whose turn ends, or has ended, because they wait on the user (a browser ask, the user's control): no report goes to the main session for that turn. */
+  private waiting = new Set<string>();
   private ready = false;
   private dispatching = false;
   private again = false;
@@ -164,8 +174,43 @@ export class Workers {
     this.d.store.setWorker(w.id, { status: "stopped" });
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
+    await this.releaseBrowser(w);
     this.dispatch();
     return `Stopped worker ${shortId(w.id)}. Its branch${w.prUrl ? " and pull request stay" : " stays"}.`;
+  }
+
+  /** A worker is about to end its turn because it waits on the user. Its report is not sent to the main session for that turn. */
+  wait(id: string): void {
+    this.waiting.add(id);
+  }
+
+  /** Undoes `wait` for a worker that is not waiting after all (the question could not be put to the user). */
+  stopWaiting(id: string): void {
+    this.waiting.delete(id);
+  }
+
+  /**
+   * What the daemon tells a worker that waited on the user: how the ask ended, or that the browser was given back. It goes the way a
+   * message from the main session does: into the running turn, else it starts the worker's next one. Safe to call for a worker that is gone.
+   */
+  async resume(clot: string, id: string, text: string): Promise<void> {
+    const w = this.d.store.getWorker(id);
+    if (!w || w.clot !== clot || (w.status !== "queued" && w.status !== "running" && w.status !== "idle")) {
+      this.waiting.delete(id);
+      return;
+    }
+    const note = `${FROM_DAEMON}\n${text}`;
+    if (this.live.get(id)?.handle?.push(note)) {
+      this.waiting.delete(id);
+      return;
+    }
+    this.d.store.addWorkerMessage(id, note);
+    // A turn still ending keeps `waiting` for `finish`, which queues the worker for the message; an idle worker starts at once.
+    if (this.d.store.getWorker(id)!.status === "idle") {
+      this.waiting.delete(id);
+      this.d.store.queueWorker(id);
+      this.dispatch();
+    }
   }
 
   /** A worker's ask_main. */
@@ -384,7 +429,11 @@ export class Workers {
       cwd: worker.worktree,
       systemPrompt: repo === null ? homeWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch),
       guard: { branch: worker.branch, base: worker.base, repo },
-      workerTools: { askMain: async ({ question }) => this.askMain(w.id, question), ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}) },
+      workerTools: {
+        askMain: async ({ question }) => this.askMain(w.id, question),
+        ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}),
+        ...(this.d.browser ? { browser: this.d.browser.tools(w.clot, { kind: "worker", id: w.id, title: worker.title }, {}) } : {}),
+      },
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
       onStep: (step) => {
@@ -411,6 +460,7 @@ export class Workers {
     const { store } = this.d;
     for (const cancel of slot.cancel) cancel();
     this.live.delete(id);
+    const waited = this.waiting.delete(id);
     const w = store.getWorker(id)!;
     // Booked first: the turn cost what it cost whatever became of the worker.
     await this.d.book?.({ clot: w.clot, who: `worker:${id}`, sessionId: id, total: result.totalCostUsd }).catch((error) => console.error(`[${w.clot}] booking worker ${id}'s cost failed:`, error));
@@ -450,6 +500,12 @@ export class Workers {
         const reason = slot.timedOut ? "ran past 90 minutes" : "its session ended with an error";
         this.toMainAndSet(w, rowId, `[Worker ${shortId(id)}, ${name}, failed: ${reason}.]`, { status: "idle", started, retries: 0, idleSince: this.d.now() });
           return;
+      }
+
+      // The turn ended waiting on the user: the worker is resumed with the outcome, and nothing is reported for it.
+      if (waited && w.asked === null) {
+        store.setWorker(id, { status: "idle", started, retries: 0, idleSince: this.d.now() });
+        return;
       }
 
       // A widget in a report is for nobody: it reaches the main session as source, with a line saying so. The main session writes its own.
@@ -496,10 +552,18 @@ ${WORKER_WIDGET_LINE}`;
     await slot.done;
   }
 
+  /** A worker's tabs close and its saved screenshots (`~/checks/<id>`) go with its worktree. */
+  private async releaseBrowser(w: WorkerRow): Promise<void> {
+    if (!this.d.browser) return;
+    await this.d.browser.closeOwner(w.clot, w.id).catch((error) => console.error(`[${w.clot}] closing worker ${w.id}'s tabs failed:`, error));
+    await this.d.browser.removeChecks(w.clot, w.id).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s screenshots failed:`, error));
+  }
+
   private async close(w: WorkerRow, note: string): Promise<void> {
     this.d.store.setWorker(w.id, { status: "closed" });
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
+    await this.releaseBrowser(w);
     this.d.store.addNote(w.clot, note);
     this.dispatch();
   }

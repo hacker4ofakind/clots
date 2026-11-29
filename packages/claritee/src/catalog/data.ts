@@ -27,7 +27,7 @@ export const dataComponents: Record<string, ComponentSpec> = {
     variantGroups: [],
     children: "text",
     optionalChildren: true,
-    doc: "A picture from an https address (or a file in ~/clapboards/assets/ in a Clapboard). The child text is the alt text.",
+    doc: "A picture from an https address, or `src=~/a.png` (PNG, JPEG, WebP, GIF, 10 MB) in a reply; assets/ in a Clapboard. Child text is the alt.",
     example: "Image src=https://example.com/a.png w=64 { A photo of the office }",
   },
   File: {

@@ -23,6 +23,10 @@ export const UI_EVENT_TYPES = [
   "workers.updated",
   "config.changed",
   "clot.build",
+  /** A Clot's browser changed: status, tabs, shown tab, control or recording. The event carries the whole BrowserState. */
+  "browser.state",
+  /** A new phone frame of a tab is available (fetch it); carries { clot, tabId, at } only. */
+  "browser.frame",
   "integration.status",
   "resync",
 ] as const;
@@ -153,6 +157,7 @@ export const askViewSchema = z.object({
   options: z.tuple([z.string(), z.string()]).optional(),
   pick: z.union([z.literal(0), z.literal(1)]).optional(),
   warning: z.string().optional(),
+  image: z.object({ file: z.string(), alt: z.string() }).optional(),
 });
 export type AskView = z.infer<typeof askViewSchema>;
 
@@ -486,3 +491,44 @@ export const putClapboardStateSchema = z.object({
     .max(50),
 });
 export type PutClapboardState = z.infer<typeof putClapboardStateSchema>;
+
+// The browser (stage 5).
+
+/** Who has the browser: the Clot, or the user (taking over, answering an intervention, or teaching). */
+export const controlViewSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("clot") }),
+  z.object({
+    mode: z.literal("user"),
+    via: z.enum(["takeover", "intervention", "teach"]),
+    instruction: z.string().optional(),
+    askId: z.string().optional(),
+  }),
+]);
+export type ControlView = z.infer<typeof controlViewSchema>;
+
+export const browserTabViewSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string(),
+  favicon: z.string().optional(),
+  /** "main" or a worker's id. */
+  owner: z.string(),
+  /** "Main", or the worker's title. */
+  ownerLabel: z.string(),
+});
+export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
+
+export const browserStateSchema = z.object({
+  clot: z.string(),
+  status: z.enum(["stopped", "starting", "waiting", "running"]),
+  /** While waiting: how many browsers are running on the machine. */
+  waitingFor: z.number().int().optional(),
+  tabs: z.array(browserTabViewSchema),
+  shownTabId: z.string().optional(),
+  control: controlViewSchema,
+  recording: z.object({ startedAt: z.number() }).optional(),
+});
+export type BrowserState = z.infer<typeof browserStateSchema>;
+
+export const browserFrameEventSchema = z.object({ clot: z.string(), tabId: z.string(), at: z.number() });
+export type BrowserFrameEvent = z.infer<typeof browserFrameEventSchema>;

@@ -62,11 +62,18 @@ main() {
     echo "web: unchanged, skipped"
   fi
 
-  if grep -q '^docker/' <<< "$changed" || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    echo "image: rebuilding $IMAGE"
-    docker build -t "$IMAGE" docker
+  # Chromium and TigerVNC get their security updates from a layer keyed by the ISO week: the image is
+  # rebuilt when docker/ changed, or when the week differs from the one recorded at the last build.
+  local week week_recorded=""
+  week=$(date +%G-W%V)
+  if [ -f data/.browser-refresh ]; then week_recorded=$(cat data/.browser-refresh); fi
+
+  if grep -q '^docker/' <<< "$changed" || ! docker image inspect "$IMAGE" >/dev/null 2>&1 || [ "$week_recorded" != "$week" ]; then
+    echo "image: rebuilding $IMAGE (browser refresh $week)"
+    docker build -t "$IMAGE" --build-arg "BROWSER_REFRESH=$week" docker
+    echo "$week" > data/.browser-refresh
   else
-    echo "image: docker/ unchanged, skipped"
+    echo "image: docker/ unchanged and this week's browser refresh done, skipped"
   fi
 
   echo "service: restarting"

@@ -21,7 +21,7 @@ const LOW: Axes = { reversible: true, visibleToOthers: false, priceAtStake: 0, c
 /** Lets the Clot, or a person, send to other people: a standing rule, an email, a merge. */
 const REACHES_OTHERS: Axes = { reversible: false, visibleToOthers: true, priceAtStake: 0, commitsUser: false };
 
-export type RatedTool = Exclude<keyof DaemonTools, "emailAccounts" | "clapboards">;
+export type RatedTool = Exclude<keyof DaemonTools, "emailAccounts" | "clapboards" | "browser">;
 
 /**
  * Every daemon tool's rating, in code: the model cannot argue an action down. A tool added without

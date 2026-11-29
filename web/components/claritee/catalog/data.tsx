@@ -37,13 +37,22 @@ export const TableImpl: Impl = ({ r, surface }) => (
   </div>
 );
 
-function ClImage({ r, alt, radius, clot }: { r: Resolved; alt: string; radius: string; clot: string | undefined }) {
+/**
+ * Where an `Image` is loaded from: a web address goes through the daemon's image proxy; a picture of a Clapboard is served from the
+ * Clot's own `~/clapboards/assets/`; any other container path is the copy made when the turn ended, shown inline.
+ */
+export function imageUrl(src: string, clot: string | undefined, files: Ctx["files"]): string | undefined {
+  if (/^https:\/\//i.test(src)) return `/api/d/img?url=${encodeURIComponent(src)}`;
+  const asset = /^(?:~\/clapboards\/)?assets\/([A-Za-z0-9._-]+)$/.exec(src)?.[1];
+  if (asset) return clot ? `/api/d/clapboards/${encodeURIComponent(clot)}/assets/${encodeURIComponent(asset)}` : undefined;
+  const file = /^(~\/|\/)/.test(src) ? files[src] : undefined;
+  return file ? `/api/d/files/${encodeURIComponent(file.id)}?inline=1` : undefined;
+}
+
+function ClImage({ r, alt, radius, clot, files }: { r: Resolved; alt: string; radius: string; clot: string | undefined; files: Ctx["files"] }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
-  const src = str(r.values.src);
-  // A web address goes through the daemon's image proxy; a picture of a Clapboard is served from the Clot's own `~/clapboards/assets/`.
-  const asset = /^(?:~\/clapboards\/)?assets\/([A-Za-z0-9._-]+)$/.exec(src)?.[1];
-  const url = /^https:\/\//i.test(src) ? `/api/d/img?url=${encodeURIComponent(src)}` : asset && clot ? `/api/d/clapboards/${encodeURIComponent(clot)}/assets/${encodeURIComponent(asset)}` : undefined;
+  const url = imageUrl(str(r.values.src), clot, files);
   if (failed || url === undefined) {
     return (
       <span data-cl="Image" className="inline-flex items-center gap-1.5 rounded-sm border border-dashed border-input px-2 py-1 text-caption text-muted-foreground">
@@ -59,7 +68,7 @@ function ClImage({ r, alt, radius, clot }: { r: Resolved; alt: string; radius: s
     </span>
   );
 }
-export const ImageImpl: Impl = ({ r, text, surface, ctx }) => <ClImage r={r} alt={text} radius={surface().radius} clot={ctx.clot} />;
+export const ImageImpl: Impl = ({ r, text, surface, ctx }) => <ClImage r={r} alt={text} radius={surface().radius} clot={ctx.clot} files={ctx.files} />;
 
 // Files -----------------------------------------------------------------------------------------
 

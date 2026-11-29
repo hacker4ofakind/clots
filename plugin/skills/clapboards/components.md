@@ -282,7 +282,7 @@ Table data=[rows] columns=Name+Price
 
 ### `Image`
 
-A picture from an https address (or a file in ~/clapboards/assets/ in a Clapboard). The child text is the alt text.
+A picture from an https address, or `src=~/a.png` (PNG, JPEG, WebP, GIF, 10 MB) in a reply; assets/ in a Clapboard. Child text is the alt.
 
 Attributes: src=*
 

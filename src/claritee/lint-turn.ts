@@ -20,7 +20,7 @@ export interface WidgetOps {
 
 /** The state a block is stored in when its message is posted: shown once it has nothing wrong and no file still to copy. */
 export function postedRows(checked: CheckedBlock[]): BlockRow[] {
-  return checked.map((b) => ({ index: b.index, status: b.errors.length === 0 && b.filePaths.length === 0 ? "ok" : "retrying", ...(b.errors.length === 0 ? {} : { errors: b.errors }) }));
+  return checked.map((b) => ({ index: b.index, status: b.errors.length === 0 && b.filePaths.length === 0 && b.imagePaths.length === 0 ? "ok" : "retrying", ...(b.errors.length === 0 ? {} : { errors: b.errors }) }));
 }
 
 const fileError = (reason: string): Diagnostic => ({ severity: "error", rule: "file", line: 1, column: 1, message: reason });
@@ -42,8 +42,8 @@ export interface TurnWidgetsDeps {
   clot: string;
   check: Checker;
   ops: WidgetOps;
-  /** Copies one file a widget names out of the container, with the checks. */
-  snapshot: (path: string) => Promise<Snapshot>;
+  /** Copies one file a widget names out of the container, with the checks; for an `Image`'s path (`"image"`) only a PNG, JPEG, WebP or GIF of at most 10 MB. */
+  snapshot: (path: string, kind?: "image") => Promise<Snapshot>;
   /** Tells the Clot something before its next turn. */
   note: (text: string) => void;
   /** The daemon's log: one line each time the Stop hook sends the turn back, and one when it gives up. */
@@ -94,8 +94,10 @@ export class TurnWidgets {
         const errors = [...b.errors];
         const files: NonNullable<BlockRow["files"]> = [];
         if (errors.length === 0) {
-          for (const path of b.filePaths) {
-            const s = await this.d.snapshot(path);
+          // A path an `Image` names is held to the picture rules, even when a `File` names it too.
+          const pictures = new Set(b.imagePaths);
+          for (const path of [...new Set([...b.filePaths, ...b.imagePaths])]) {
+            const s = await this.d.snapshot(path, pictures.has(path) ? "image" : undefined);
             if (s.ok) files.push({ path, id: s.row.id, name: s.row.name, size: s.row.size });
             else errors.push(fileError(s.reason));
           }

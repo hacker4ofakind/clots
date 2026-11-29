@@ -115,7 +115,7 @@
 **Files:** a scratch Dockerfile and script outside `src/` (not committed).
 **Build:** check each of spec 13.1 plus: `ariaSnapshot({ mode: "ai" })` and `getByRef` over `connectOverCDP`; a click and a screenshot in a background tab with the anti-throttling flags (if either stalls, give each owner its own kiosk window instead of a tab, same frame UI); Chromium's sandbox under Docker's default seccomp, else the Chromium seccomp profile; isolated-world init script and binding reaching new tabs; a held `confirm()` staying answerable through the stream; `DOM.setFileInputFiles` with container paths; noVNC's `RFB` against `Xvnc` through a WebSocket-to-TCP bridge, with the input filter's message table matching what noVNC actually sends; `tigervnc-standalone-server` and `chromium` on trixie for arm64 and amd64.
 **Done when:** each probe's result is a line in Implementation Notes, and the fallback choices above are fixed.
-- [ ] Task 0 complete
+- [x] Task 0 complete
 
 ### Task 1: Image, launcher and ports
 **Files:** `docker/Dockerfile`, `docker/browser/*`, `src/agent/container.ts`, `tests/container.test.ts`.
@@ -128,7 +128,7 @@
 - `docker run` arguments include both `-p 127.0.0.1::…` flags.
 - `browserPorts` parses `docker port` output for IPv4 and ignores the `[::]` line.
 **Done when:** `npm test` passes; built image on x64: `docker exec clot-encryptify clot-browser start` prints `ready`, and `curl 127.0.0.1:<cdp>/json/version` from the host answers.
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: Browser manager
 **Files:** `src/browser/{manager,tabs,store}.ts`, `src/config.ts`, `src/config-store.ts`, `clots.config.example.json`, `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `tests/browser-manager.test.ts`.
@@ -148,7 +148,7 @@
 - The page Chromium opens with (and any page with no known opener) is owned by "main".
 - On restart, stored tabs whose target is gone are dropped; unknown pages are closed.
 **Done when:** `npm test` passes.
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Tools, activity rows and frames
 **Files:** `src/browser/{snapshot,tools}.ts`, `src/agent/tool-server.ts`, `src/agent/prompts.ts`, `src/conversation/activity-lines.ts`, `src/workers.ts` (tab close and `~/checks` cleanup), `tests/browser-tools.test.ts`, `tests/browser-integration.test.ts` (Docker-gated like existing container tests).
@@ -165,7 +165,7 @@
 - Activity lines: "Opened github.com", "Clicked the Sign in button", "Typed in the search box"; typed text never in a line.
 - Integration (fixture site served from the daemon host, reached at a non-local name such as `fixture.test` mapped with `--add-host`): open, snapshot refs, click by ref, type, select, upload, download lands in `~/Downloads`, stale ref returns "take a fresh snapshot".
 **Done when:** `npm test` passes, integration passes with Docker up.
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: Checks and the browser action ask
 **Files:** `src/browser/{checks,reviewer}.ts`, `src/asks/browser.ts`, `src/asks.ts`, `packages/ui-api-schemas/src/index.ts`, web ask card, `tests/browser-checks.test.ts`, `tests/asks-browser.test.ts`.
@@ -181,7 +181,7 @@
 - Dry run → `{ dryRun: true }` wherever an ask would be.
 - Allow after the tab navigated → closed as withdrawn, nothing clicked; Allow on an unchanged page → clicked, worker resumed with the outcome; deadline → blocked, worker told.
 **Done when:** `npm test` passes; integration fixture "Send" button produces an ask and Allow clicks it.
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Control: takeover and intervention
 **Files:** `src/browser/control.ts`, `src/asks/intervention.ts`, `src/ui-api/routes/browser.ts` (control endpoints), `tests/browser-control.test.ts`.
@@ -204,7 +204,7 @@
 - With control the Clot's, KeyEvent, PointerEvent and ClientCutText never reach the server; with control the user's they do; FramebufferUpdateRequest always does; an unknown message type closes the connection; messages split across WebSocket frames are parsed correctly.
 - HMR upgrades in dev still work (dev server starts, page loads with HMR socket).
 **Done when:** tests pass; `npm run web` serves the app as before.
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: Live view UI
 **Files:** canvas artboard "Browser live view" (Planned page → new page "Stage 5", in the Web UI canvas, first), `web/components/browser/*`, `web/components/clots/chat-view.tsx`, ask cards, `web/e2e/fake-daemon.mts`, `web/e2e/browser.spec.ts`.
@@ -225,7 +225,7 @@
 - `Image src=~/checks/w1/01-home.png` in a main reply is snapshotted and renders inline; a 12 MB PNG or an SVG path is a lint-style error rewritten by the Clot; `File` downloads still send `attachment`.
 - Phone e2e: thumbnail appears after a frame event and updates on the next.
 **Done when:** unit and e2e pass.
-- [ ] Task 8 complete
+- [ ] Task 8 complete (Image half done; phone half open)
 
 ### Task 9: Teach and taught skills
 **Files:** `src/browser/teach/*`, `src/asks/skill.ts`, `src/browser/control.ts` (`via: "teach"`), `src/ui-api/routes/browser.ts` (teach start/stop, card actions), `web/components/browser/{teach-dialog,teach-card}.tsx`, settings pages, `src/agent/tool-server.ts` (`share_skill`), `deploy/backup.sh`, tests.
@@ -244,7 +244,7 @@
 **Files:** `plugin/skills/browser/SKILL.md`, `README.md`, `.superpowers/specs/2026-10-10-clots-design.md` status line.
 **Build:** the skill's rules from spec 11 (including the parent's when-to-use-the-computer rules and saving the per-app answer to memory); README: `maxBrowsers`, the live view, the debugging-port risk.
 **Done when:** the skill is copied into a Clot's container with the plugin, and a Clot asked "what's on example.com?" uses `browser_open` and `browser_snapshot` in its main session.
-- [ ] Task 10 complete
+- [x] Task 10 complete
 
 ## Manual Verification Checklist
 
@@ -363,3 +363,49 @@
 ## Implementation Notes
 
 _Filled in by the executor: deviations and why, changed names/interfaces, surprises, notes for the next stage's planner._
+
+### Task 0 probe results (x64, Docker Desktop, Debian trixie, Chromium 156, playwright-core 1.65.1)
+
+- Sandbox: Docker's default seccomp blocks Chromium's sandbox ("No usable sandbox"). The old published Chrome profile (jfrazelle chrome.json) does not start on current runc (missing statx). `docker/browser/chrome-seccomp.json` is Docker's current default profile plus one rule allowing `clone`, `unshare`, `setns` unconditionally; Chromium starts with its sandbox on. The container runs with `--security-opt seccomp=<that file>`.
+- CDP from the host through the published port works; `/json/version` already returns a WebSocket URL on the host port, so `connectOverCDP("http://127.0.0.1:<port>")` needs no rewriting.
+- `ariaSnapshot({ mode: "ai" })` and `getByRef` work over `connectOverCDP`. Refs look like `e3`, or `f1e3` for a frame's elements.
+- Background tab: `getByRef(...).click()` works (about 250 ms) with the anti-throttling flags; `page.screenshot()` on a background tab stalls (timeout). CDP `Page.captureScreenshot` with `fromSurface: true` works on a background tab (about 400 ms). So `browser_screenshot` and phone frames use CDP capture for any tab that is not the shown one.
+- A held `confirm()` is drawn in the stream and answerable through it (clicking OK in noVNC); Playwright's `dialog.accept()` works on it too.
+- `DOM.setFileInputFiles` with a container path works; `Browser.setDownloadBehavior` is accepted.
+- Isolated world: `Page.addScriptToEvaluateOnNewDocument({ worldName })` plus `Runtime.addBinding({ executionContextName })` fires `Runtime.bindingCalled` on clicks; the binding and script are invisible to the page's own world; it reaches new documents and new tabs once each page's CDP session is instrumented. The injected source runs before `documentElement` exists: guard DOM access.
+- noVNC 1.7.0 `RFB` works against `Xvnc` through a WebSocket-to-TCP bridge (the screen shows Chromium; pointer and keys work). Messages noVNC sent to TigerVNC: SetPixelFormat (0), SetEncodings (2), FramebufferUpdateRequest (3), PointerEvent (5), ClientCutText (6, including an extended-clipboard capability message at connect), EnableContinuousUpdates (150), Fence (248) and **QEMU Extended Key Event (255)**; plain KeyEvent (4) was not used. The relay's filter therefore treats 255 as a key event (dropped unless control is the user's, 12 bytes) and always forwards the extended-clipboard capability message (ClientCutText with a negative length and the caps flag), which carries no clipboard data.
+- `Xvnc` needs `/tmp/.X11-unix` to exist (the clot user cannot create it): the image makes it.
+- arm64: `chromium`, `tigervnc-standalone-server` and `socat` exist for arm64 in trixie; not run under arm64 here, so the Pi deploy is the first arm64 run.
+- Image size with the browser layer: 2.32 GB (x64).
+
+### Task 2 memory measurement (x64 Docker Desktop, not the Pi)
+
+- Three Clots' browsers, each with the main tab and three worker tabs on real pages (Wikipedia, Hacker News, BBC): about 550 MB of proportional memory (PSS) per browser (Chromium + Xvnc), 450 MiB per container by `docker stats`; about 1.4 GB for the three. Summed RSS (about 1.85 GB per browser) double-counts shared pages and is not used. This fits an 8 GB Pi beside the daemon, web app and three workers; the Pi itself is measured at MV-20 after the deploy, which needs the user's approval.
+
+## Differences in execution
+
+Each entry: spec section or plan task, what it said, what was done and why.
+
+- **Task 0 / Key Decisions (seccomp)**: the plan named "Chromium's published seccomp profile". That profile no longer starts on current runc; `docker/browser/chrome-seccomp.json` is Docker's default profile plus a rule allowing `clone`/`unshare`/`setns`.
+- **Task 0 / Key Decisions (relay filter)**: the plan's table drops KeyEvent (4), PointerEvent (5), ClientCutText (6). noVNC against TigerVNC sends keys as QEMU Extended Key Events (255), so 255 is dropped too; the extended-clipboard capability message is always forwarded.
+- **Task 0 / Key Decisions (screenshots)**: `page.screenshot()` stalls in background tabs; background tabs and phone frames use CDP `Page.captureScreenshot` (`fromSurface: true`).
+- **File Map (fonts)**: `fonts-noto-core` + `fonts-noto-color-emoji` + `fonts-liberation` instead of `fonts-noto`.
+- **Task 2 (memory measurement)**: the plan says to measure on the Pi. A deploy to the Pi needs the user's approval, so the measurement ran on the x64 Docker host (numbers in Implementation Notes); the Pi measurement stays with MV-20.
+- **Task 2 (`maxBrowsers` per host)**: Clots have no `host` field yet, so the limit is per machine; `BrowserManager` takes an optional `hostOf(clot)`, defaulting to one host.
+- **Task 2 (manager API additions)**: besides `page`, `pages`, `show`, `touch`, `stop`, `closeOwner`, `state`, `on`: `acquire` (page + tab id + lost tabs), `use` (a tool call the idle timer cannot interrupt), `start(clot, progress)`, `hold`/`release`, `adopt`, `switchTab`, `ownerTabs`, `tabOwner`, `pageOf`, `shownTab`, `frameAvailable`, `notify`. Events: `state`, `frame`, `tabClosed`, `navigated`, `stopped`. CDP access is injected as `Conn`/`Tab` (`src/browser/cdp.ts` is the Playwright implementation).
+- **Task 3 / Key Decisions (element identity)**: the role and name for checks came from `locator.ariaSnapshot()` of the actionable ancestor. A default-mode `ariaSnapshot` replaces Playwright's latest snapshot, so every ref then goes stale (found by the integration test). Role and name are now read from the text of the Clot's own latest `ariaSnapshot({ mode: "ai" })`, kept per page (`rememberSnapshot` in `src/browser/snapshot.ts`), walking up the tree to the nearest button/link/menuitem; the DOM's best guess is the fallback. The frame URL and tag still come from `evaluate`.
+- **Task 3 / Key Decisions (background screenshots)**: `Page.captureScreenshot` on a background tab hangs too unless the tab's lifecycle is first set active (`Page.setWebLifecycleState({ state: "active" })`, probed); `capture()` in `src/browser/tools.ts` does that, with a 10 s limit.
+- **Task 3 / Key Decisions (tab crash)**: a crashed tab is reloaded once at the next call and the result says so; replacing it with a new tab when the reload fails is not built (the error is returned and the next call tries again).
+- **Task 3 / interfaces**: `BrowserTools` (`src/browser/tools.ts`) is built once with `{ manager, exec, say, refuse?, decide?, askAction?, intervene?, shareSkill? }`; `.for(clot, caller, turn)` returns a `BrowserToolSet`. A worker's activity rows are posted by `BrowserTools` through `say`; the main session's come from its own tool calls through `activityLine` (`DAEMON_LINES`), so no row doubles. `frame(clot, tabId)` is the phone-frame capture (2 s cache) for Task 8's route. `WorkersDeps.browser` and `ToolDeps.browser` carry `{ tools, closeOwner, removeChecks }` / `{ tools }`; `DaemonTools.browser` and `WorkerTools.browser` are excluded from `RatedTool`.
+- **Task 3 / downloads**: the reported name is Chromium's suggested file name; a duplicate name Chromium renamed (`report (1).txt`) is not read back from the folder.
+- **Task 6 / Key Decisions (custom server)**: Next 16.4.6's `app.getUpgradeHandler()` is a no-op under a custom server, so `web/server.mts` calls the undocumented `app.upgradeHandler` getter (falling back to `getUpgradeHandler()`); `next()` is given a dummy unused `http.Server` so Next does not attach its own `upgrade` listener, which would end the stream path's socket; the real server dispatches upgrades itself (stream path to the relay, everything else, HMR included, to Next).
+- **Task 6 (identity)**: `web/lib/identity.ts` is `server-only`, so `server.mts` has a small `identityReader` (dev override, then the daemon's `/api/v1/identity`, cached 60 s, failing closed). `web/tsconfig.json` has `allowImportingTsExtensions: true` for `server.mts`'s `./lib/access.ts` import. `dev`/`start` run `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts [--dev]`.
+- **Task 6 (relay)**: `registerBrowserStream(ui, { ports, running, canInput, socketOpened, socketClosed, knowsClot })` in `src/browser/relay.ts`; `RfbInputFilter(canInput).push(chunk) → Buffer[]`. The extended-clipboard pass-through requires the flags' action bits to be exactly `caps`; a client text frame closes the stream (1003); a ClientCutText over 8 MiB closes it. Refusals: 404 unknown Clot, 409 browser not running, 502 VNC unreachable. `UiApi.upgrade(path, handler)` checks the shared secret first (401 on the raw socket). The dev-server HMR check is a manual run, and the automated one is the stub test that non-stream upgrades reach Next; no end-to-end stream against a real daemon was run (that is for the verifier).
+- **Task 10**: no existing test lists the plugin's skills, so none was added. The README section says the deploy rebuilds weekly; `deploy/update.sh` now does (`BROWSER_REFRESH` = ISO week, recorded in `data/.browser-refresh`). `deploy/backup.sh` backing up `data/skills` belongs to Task 9.
+- **Task 7 / Task 9 (user comments on the artboard, 2026-11-29)**: the live view frame fills the whole side pane (the picture scales; Clots' browser stays 1280x800) with no border around it; the Teach dialog has no task name field (the Teach worker names the task and the skill, so `POST .../browser/teach/start` takes `{ scope }` and `name` is optional); Done and Stop are icon-only; the browser-action ask card shows one of element or target, not both; the intervention state is a column with the URL above the instruction. Light-theme changes apply to dark as well. The artboard is being revised in its own session (card "Revise Browser live view artboard").
+- **Task 4 (dry run)**: every non-local checked action returns `dryRun`, links without a keyword included, to match the Teach text ("whatever the keyword list or reviewer would say"); the plan's Task 4 test line is narrower.
+- **Task 4 (held actions are in memory)**: the ask's performer is held in a map keyed by tab + origin+path + role + name, so a daemon restart withdraws open browser asks (`stale` also checks the map has the key). The browser hold is keyed `ask:<tab|page|role|name>`, not `ask:<id>` (`open()` does not return the id).
+- **Task 4 (interfaces)**: `BrowserChecks({ reviewer }).decide(clot, CheckInput)` / `.forget(worker)`; `sdkBrowserReviewer(onCost)`; `ActionContext` gained `pageKey`, `perform(locator?)`, `again()`, `shot()`; `BrowserToolsDeps.tabBusy(clot, tabId)` refuses every tool on a tab with an open ask except `tabs`/`tab`; `AskView.image = { file, alt }` (src/asks.ts and the zod schema; web `AskImage` in `ask-card.tsx`); `AskKind` gained `forWorker?` (no note to the main session except a typed reply) and `closed?(ask, { result, outcome, told })`; payload is the plan's fields plus `clot`, `pageKey`, `ref`, with `cropFileId: string | null`.
+- **Task 4 (resuming a worker, for Task 5 to reuse)**: `Workers.wait(id)` marks the worker waiting on the user (no report to the main session for that turn), `Workers.stopWaiting(id)` undoes it, `Workers.resume(clot, id, text)` pushes into the live turn or stores a message and queues the worker; the text reaches the worker prefixed `[From the daemon]` (`FROM_DAEMON` in `src/worker-turn.ts`).
+- **Task 4 (card)**: per the user's artboard comment the card shows the daemon-derived role and name only; the model-written `target` stays in the payload for activity rows. Activity rows on Allow read "Clicked X (allowed)".
+- **Task 4 (fixture)**: the fixture's "Comment" field is a textarea, so Enter inserts a newline; the Enter-with-Allow integration case uses the Nickname form.

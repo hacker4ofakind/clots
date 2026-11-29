@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useState } from "react";
 import { ArrowBendUpLeftIcon, ChatCircleIcon, CheckCircleIcon, ClockCountdownIcon, SpinnerIcon, WarningCircleIcon, XCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { AskCard as AskCardData, AskResult, AskSnapshot } from "@clots/ui-api-schemas";
@@ -34,6 +35,15 @@ export function AskOutcome({ text, result }: { text: string; result?: AskResult 
       <ResultIcon size={16} aria-hidden />
       {text}
     </p>
+  );
+}
+
+/** A picture the daemon took for the card (the page around what a Clot wants to click), in a box of a fixed shape so nothing jumps when it loads. */
+export function AskImage({ image }: { image: NonNullable<AskSnapshot["view"]["image"]> }) {
+  return (
+    <span className="relative block aspect-3/2 w-full max-w-150 overflow-hidden rounded-control border bg-muted" data-ask-image>
+      <Image src={`/api/d/files/${encodeURIComponent(image.file)}`} alt={image.alt} fill sizes="(min-width: 768px) 600px, 100vw" unoptimized className="object-contain" />
+    </span>
   );
 }
 
@@ -105,6 +115,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
       </div>
       {view.warning ? <p className="text-caption text-muted-foreground">{view.warning}</p> : null}
       <div className="flex flex-col gap-3">
+        {view.image ? <AskImage image={view.image} /> : null}
         <Details view={view} />
         {view.previous !== undefined ? (
           <div>

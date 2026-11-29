@@ -18,6 +18,6 @@ export default defineConfig({
   ],
   webServer: [
     { command: "node --import tsx e2e/fake-daemon.mts", cwd: ".", env, port: DAEMON + 1, reuseExistingServer: !process.env.CI, timeout: 60_000 },
-    { command: `npx next dev -H 127.0.0.1 -p ${WEB}`, cwd: ".", env, port: WEB, reuseExistingServer: !process.env.CI, timeout: 120_000},
+    { command: `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts --dev -H 127.0.0.1 -p ${WEB}`, cwd: ".", env, port: WEB, reuseExistingServer: !process.env.CI, timeout: 120_000},
   ],
 });
