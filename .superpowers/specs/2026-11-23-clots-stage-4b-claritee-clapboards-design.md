@@ -1,7 +1,7 @@
 # Clots stage 4b: Claritee and Clapboards
 
 Date: 2026-11-23
-Status: approved in brainstorming; not built. Builds on stage 4a.
+Status: built. Builds on stage 4a.
 Parent design: `.superpowers/specs/2026-10-10-clots-design.md`. First half of
 stage 4: `.superpowers/specs/2026-11-23-clots-stage-4a-web-ui-design.md` (cited
 as "4a section N"). Design system: https://claude.ai/artifact/C2iquQj5wikdWzjyFDaYmQ.
@@ -153,9 +153,15 @@ are letters, digits and `_` (no hyphens, so `a-b` is always subtraction).
 `Select`, `Checkbox`, `Switch`, `Slider`, `Options`, `Calendar picker`) and
 sends them as an ordinary message from the user, starting with "From the
 widget:" and one `label: value` line per input. An input's name is its `name=`
-attribute, or else its `Label`'s text. After sending, the widget freezes and
-shows what was submitted, on every device and after a reload; a widget is
-submitted once.
+attribute, or else its `Label`'s text. The message also carries the inputs by
+name, exactly as typed (names up to 2,000 characters); those are what the daemon
+stores and shows again, and the `label: value` lines are only what the Clot
+reads. When an input's value comes from a dynamic `value=[…]` or `checked=[…]`,
+a submit sends what the field shows now, and an input whose default changes
+takes the new default until the user edits it. After sending, the widget
+freezes and shows what was submitted, on every device and after a reload; a
+widget is submitted once. A submit for a Clot that is not running is refused
+before anything is stored, so a retry delivers it.
 
 ### 3.7 Corner radii
 
@@ -184,7 +190,7 @@ loads data.
 | `Text` | p | |
 | `Button` | Button | variants `primary` (default) `secondary` `ghost` `destructive` `outline`; sizes `sm` `lg`; `icon`; `submit` (3.6) |
 | `Input` | Input, Textarea | `multiline` for a textarea; `name`, `placeholder`, `value` |
-| `Select` | Select | children are `Item`s |
+| `Select` | Select | children are `Item`s; as wide as its value (at least 7rem, never wider than its parent), `w=full` for the full width |
 | `Checkbox` | Checkbox | |
 | `Switch` | Switch | |
 | `Slider` | Slider | |
@@ -211,7 +217,7 @@ loads data.
 
 | Component | Built on | Notes |
 |---|---|---|
-| `Title` | | sets the Clapboard's title; required, once. Metadata only: the page header shows it and nothing is drawn in the body. The checker warns when the first `H1` repeats it |
+| `Title` | | sets the Clapboard's title; required, once. Metadata only: the page shows it as a small heading above the Clapboard and nothing is drawn in the body. The checker warns (`title-repeated`) when the first `H1` has the same words |
 | `Menu` | Menubar | at the top left of the Clapboard |
 | `Crumb` | Breadcrumb | |
 | `Drawer` | Sheet | `left` or `right` |
@@ -247,7 +253,9 @@ loads data.
   writes the block again. The broken block shows as a skeleton meanwhile. After
   two failed attempts the turn ends, and the block shows "This widget couldn't
   be shown" with its source folded under it. Warnings never stop a turn; they
-  are placed as a note before the Clot's next turn.
+  are placed as a note before the Clot's next turn. Every block and every
+  give-up is a line in the daemon log (`[<clot>] widget Stop hook: blocked the
+  stop, rewrite N of 2: …`, `… giving up after 2 rewrites, shown as failed: …`).
 - **Runtime errors** (a missing variable, a failed function) replace only the
   failing component with a small error placeholder, and are reported the same
   way as warnings.
@@ -268,17 +276,28 @@ naming it in a `File` component, with no extra copying step.
   Clot's login and credential folders (`~/.claude`, the scoped credentials).
   A missing file, a directory, a file that is too big or a refused path is an
   error, handled like a lint error: the Clot gets it and writes the block
-  again, with the same two attempts.
+  again, with the same two attempts. The copy has a 120 second limit, and the
+  path is resolved again after the read: a file that moved or changed size
+  while it was being copied is refused as "changed while it was being copied".
 - **Storage**: files are kept by their content's hash under
   `data/files/<clot>/`, so the same file named twice is stored once. A file is
   kept as long as a message or a kept Clapboard version names it, and backed up
-  with the rest of `data/`.
+  with the rest of `data/`. A sweep leaves files copied in the last five
+  minutes alone, since a publish copies its files one by one.
 - **Download**: the card's button downloads the file under its name; nothing
   opens in the browser. On a phone, tapping the card downloads it.
 - **Several files**: `File`s next to each other in a block render as one card
   with one row per file, divided by lines, never as a card each.
 - A worker names a file in its report as a path; the main session writes the
   `File` for the user, since the worker's worktree is in the same container.
+- **Where files for the user live**: `~/exports/`. The main session is locked
+  to memory and `~/clapboards/`, so a worker makes or changes the file there,
+  in place, with no branch, commit or pull request (it reports "none" under
+  Pull request and names the path). A Clot never says a worker cannot reach
+  it. After a change the Clot hands the file over again with a new `File`: the
+  new card has the new content and the old card keeps the old. The main
+  prompt, the worker rules, the `start_session` tool description, the Claritee
+  prompt section and the Clapboards skill all say this.
 
 ## 6. Clapboards
 
@@ -299,14 +318,20 @@ naming it in a `File` component, with no extra copying step.
   `clapboard.updated` event. An open pane re-renders in place, keeping
   `reactful` state where the variable still exists. A save with errors is not
   stored: the hook returns the errors to the Clot, and the last good version
-  stays on screen.
+  stays on screen. A shell command is looked at only when its text names the
+  Clapboards folder or a `.clap` file, and then only the published Clapboard it
+  names, so a worker is never told about a save it did not make. Publishing,
+  saving and unpublishing one Clapboard run one after the other in the order
+  they came; a save that waited behind an unpublish does nothing.
 - `File` paths in a Clapboard are copied when its version is stored (on publish
   and on each save), with the checks of 5.1; a failed check refuses the save
   like a lint error. To give the user a newer copy of a file, the Clot saves the
   Clapboard again.
 - Other daemon tools: `clapboard_list`, `clapboard_unpublish(slug)`,
   `clapboard_state(slug)` (the `stored()` values) and
-  `clapboard_versions(slug)`.
+  `clapboard_versions(slug)`. Unpublish takes only a valid slug of a published
+  Clapboard; it removes the database rows first, and a folder that cannot be
+  removed is logged, not an error.
 - Versions are kept under `data/clapboards/<clot>/<slug>/`; the newest 50 of
   each are kept.
 
@@ -315,7 +340,14 @@ naming it in a `File` component, with no extra copying step.
 - `reactful` state lives in the open page only.
 - `stored` values are saved by the daemon per Clapboard and variable, written
   when they change (debounced), and shared across the user's devices. A new
-  version keeps the values of variables it still declares.
+  version keeps the values of variables it still declares. A change survives a
+  reload made straight after it: the page also writes each change to the
+  browser's own storage the moment it is made and removes it when a request
+  carrying it was answered; a reloaded page shows entries younger than a minute
+  over the daemon's values and sends them again (the daemon keeps the newest
+  write per variable, so a repeat changes nothing). Changes go in requests of
+  at most 50 changes and 60 KB. A Clapboard taken down drops what the page held
+  for it, so one republished under the same name starts clean.
 - Data the Clot owns (a task list it keeps up to date) lives in the Clapboard's
   source as constants; the Clot edits the file to change it. Data the user
   changes lives in `stored()`.
@@ -330,9 +362,16 @@ naming it in a `File` component, with no extra copying step.
   Clapboards and appears once it has one. A Clapboard can also be opened full width by dragging the
   pane to the left edge.
 - Phone: a ClapboardLink opens it full screen with a back button.
-- The `Title` component sets the page title (shown in the page header) and the
-  ClapboardLink's label, and draws nothing in the body; `Menu` sits at the top
-  left of the Clapboard.
+- The `Title` component sets the page title and the ClapboardLink's label, and
+  draws nothing in the body. The pane and the full-screen page show the title
+  once, as a small heading above the Clapboard; `Menu` sits at the top left of
+  the Clapboard.
+- **Render errors reach the Clot.** A part of a Clapboard that passed the
+  checker but could not be drawn in the browser is reported to the daemon
+  (once per Clapboard, version and failure, newest version only), which adds a
+  note for the Clot before its next turn. Inline widgets do the same.
+- A reload answer that is no longer the latest, or that arrives after a removal
+  event, is dropped; a Clapboard that is gone shows a "taken down" line.
 
 ## 7. Security
 
@@ -343,12 +382,16 @@ naming it in a `File` component, with no extra copying step.
 - External links open in a new tab with `rel="noopener noreferrer"`.
 - `Image` loads through the image proxy (the browser loads `/api/d/img?url=`, which the web app's daemon proxy forwards to the daemon's `/api/v1/img?url=`; images are not run through Next's optimizer, and only raster images are served): https
   only, `image/*` responses only, at most 10 MB, private and loopback addresses
-  refused, results cached. A Clot's own file can be shown from
+  refused, results cached. The connection goes to the checked address (the lookup
+  answers with a list or a single address, whichever Node asks for). A failed
+  fetch is logged as `[img] <host> could not be fetched: <reason>` next to the
+  user's generic message. A Clot's own file can be shown from
   `~/clapboards/assets/`, served by the daemon.
 - A ClapboardLink can only open a Clapboard of one of the user's own Clots.
 - `File` downloads go through the same daemon proxy as images, always as an
   attachment (`Content-Disposition: attachment`, `nosniff`), so a file is never
-  run or shown as a page. The path is resolved inside the container (no
+  run or shown as a page (the web app's `/api/d` route forwards
+  `Content-Disposition` for a file whatever its type). The path is resolved inside the container (no
   symlinks out of it), and only the Clot that wrote the block is read from.
 - Lint limits: 64 KB of source per block, 256 KB per Clapboard; loops and
   recursion capped at 10,000 steps per render, after which the component shows
@@ -424,7 +467,9 @@ Claritee section):
 - **Renderer**: component tests for every catalog component and attribute,
   submit collection, radius computation, `stored` sync, runtime error
   placeholders; Playwright screenshots of a sample of each component in both
-  themes at desktop and phone widths.
+  themes at desktop and phone widths; one test draws every catalog component
+  with every attribute the checker allows for it, so the checker and the
+  renderer cannot drift apart.
 - **Daemon**: the Stop hook (errors stop the turn, two retries, warnings as
   notes), the PostToolUse hook (versions, rejected saves keep the last good
   one), `clapboard_*` tools, the image proxy's refusals, `File` snapshots (a
