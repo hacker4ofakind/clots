@@ -46,6 +46,7 @@ import { RadarChart, type RadarSeriesOption } from "echarts/charts";
 import { motion, useReducedMotion } from "motion/react";
 import type { ComposeOption } from "echarts/core";
 import * as echarts from "echarts/core";
+import { appFontTheme } from "@/components/evilcharts/ui/echarts-chart";
 
 // Re-export the shared types that were previously declared inline here, so
 // existing consumers/examples keep importing them from the chart module.
@@ -593,7 +594,7 @@ function createTooltipFormatter(ctx: OptionBuildContext) {
     // Custom shell (not the shared tooltipShell): a radar tooltip dims the WHOLE
     // surface for a non-selected series and keeps a foreground-colored header (no
     // text-primary) — both byte-identical to the pre-refactor markup.
-    return `<div class="grid min-w-32 items-start gap-1.5 border border-border/50 px-2.5 py-1.5 text-xs shadow-xl${dimmed} ${roundnessClass[tooltipSlot.roundness]} ${tooltipVariantClass[tooltipSlot.variant]}">
+    return `<div class="grid min-w-32 items-start gap-1.5 border border-border px-2.5 py-1.5 text-xs${dimmed} ${roundnessClass[tooltipSlot.roundness]} ${tooltipVariantClass[tooltipSlot.variant]}">
       <div class="font-medium">${escapeTooltipHtml(labelText)}</div>
       <div class="grid gap-1.5">${body}</div>
     </div>`;
@@ -959,7 +960,7 @@ export function EChartsRadarChart<TData extends Record<string, unknown>>({
     const container = containerRef.current;
     if (!mount || !container) return;
 
-    const chart = echarts.init(mount, null, { renderer });
+    const chart = echarts.init(mount, appFontTheme(mount), { renderer });
     echartsRef.current = chart;
 
     const resizeObserver = new ResizeObserver(() => {

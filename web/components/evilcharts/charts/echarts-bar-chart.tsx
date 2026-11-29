@@ -56,6 +56,7 @@ import { BarChart, type BarSeriesOption } from "echarts/charts";
 import { sampleGradient } from "@/components/evilcharts/ui/echarts-dot";
 import { motion, useReducedMotion } from "motion/react";
 import * as echarts from "echarts/core";
+import { appFontTheme } from "@/components/evilcharts/ui/echarts-chart";
 
 // Re-export the shared types that were previously declared inline here, so
 // existing consumers/examples keep importing them from the chart module.
@@ -1294,7 +1295,6 @@ function buildBarSeries(ctx: OptionBuildContext): BarSeriesOption[] {
             show: false,
             position: "top",
             color: resolved.tokens.foreground,
-            fontFamily: "var(--font-mono, monospace)",
             fontSize: 11,
           }
         : undefined,
@@ -1733,7 +1733,7 @@ export function EChartsBarChart<TData extends Record<string, unknown>>({
     const container = containerRef.current;
     if (!mount || !container) return;
 
-    const chart = echarts.init(mount, null, { renderer });
+    const chart = echarts.init(mount, appFontTheme(mount), { renderer });
     echartsRef.current = chart;
 
     const resizeObserver = new ResizeObserver(() => {

@@ -218,3 +218,11 @@ export function flattenColor(color: string, base: string): string {
     Math.round(channel * a + baseChannel * (1 - a));
   return `rgb(${mix(r, baseR)}, ${mix(g, baseG)}, ${mix(b, baseB)})`;
 }
+
+// Charts draw their text on a canvas, which cannot read CSS variables, so the app's font is read from the
+// mount's computed style and registered as a theme (global `textStyle`), which axis labels, legends and the tooltip inherit.
+export function appFontTheme(mount: HTMLElement): string {
+  const fontFamily = getComputedStyle(mount).fontFamily;
+  echarts.registerTheme("clots", { textStyle: { fontFamily } });
+  return "clots";
+}

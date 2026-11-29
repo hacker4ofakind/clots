@@ -12,18 +12,26 @@ type Row = Record<string, unknown>;
 const show = (v: unknown): string => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const MAX_ROWS = 2000;
 
+/** The value of a column in a row: the key named exactly, else the key that differs only in case or in `_` and spaces, so `columns=PR+Title` finds `pr` and `title` and the header keeps the words as written. */
+const flat = (s: string) => s.toLowerCase().replace(/[\s_]+/g, "");
+function cell(row: Row, name: string): unknown {
+  if (name in row) return row[name];
+  const key = Object.keys(row).find((k) => flat(k) === flat(name));
+  return key === undefined ? undefined : row[key];
+}
+
 /** Sortable on every column and filterable by text, on TanStack Table with shadcn's Table. */
 export function ClTable({ data, columns, radius }: { data: Row[]; columns: string[] | undefined; radius: string }) {
   const rows = useMemo(() => data.slice(0, MAX_ROWS).filter((r) => r !== null && typeof r === "object"), [data]);
   const names = useMemo(() => (columns && columns.length > 0 ? columns : Array.from(new Set(rows.flatMap((r) => Object.keys(r))))), [columns, rows]);
-  const defs = useMemo<LegacyColumnDef<Row, unknown>[]>(() => names.map((n) => ({ id: n, accessorFn: (r: Row) => r[n], header: n, cell: (c) => show(c.getValue()) })), [names]);
+  const defs = useMemo<LegacyColumnDef<Row, unknown>[]>(() => names.map((n) => ({ id: n, accessorFn: (r: Row) => cell(r, n), header: n, cell: (c) => show(c.getValue()) })), [names]);
   const [filter, setFilter] = useState("");
   const table = useLegacyTable<Row>({
     data: rows,
     columns: defs,
     state: { globalFilter: filter },
     onGlobalFilterChange: setFilter,
-    globalFilterFn: (row, _id, value) => names.some((n) => show(row.original[n]).toLowerCase().includes(String(value).toLowerCase())),
+    globalFilterFn: (row, _id, value) => names.some((n) => show(cell(row.original, n)).toLowerCase().includes(String(value).toLowerCase())),
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),

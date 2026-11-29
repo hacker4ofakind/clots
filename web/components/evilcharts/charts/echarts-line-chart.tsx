@@ -63,6 +63,7 @@ import { LineChart, type LineSeriesOption } from "echarts/charts";
 import { motion, useReducedMotion } from "motion/react";
 import type { ComposeOption } from "echarts/core";
 import * as echarts from "echarts/core";
+import { appFontTheme } from "@/components/evilcharts/ui/echarts-chart";
 
 // Re-export the shared types that were previously declared inline here, so
 // existing consumers/examples keep importing them from the chart module.
@@ -1667,7 +1668,7 @@ export function EChartsLineChart<TData extends Record<string, unknown>>({
     live.brushHover = { inside: false, left: false, right: false };
     setHoveredDataKey(null);
 
-    const chart = echarts.init(mount, null, { renderer });
+    const chart = echarts.init(mount, appFontTheme(mount), { renderer });
     echartsRef.current = chart;
 
     const resizeObserver = new ResizeObserver(() => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -131,26 +132,64 @@ export const AccordionImpl: Impl = ({ r, items, surface }) => {
   );
 };
 
-export const TabsImpl: Impl = ({ r, items }) => {
-  const list = items();
-  const titleOf = (i: (typeof list)[number]) => str(i.r.values.title) || i.text;
-  const first = r.values.value !== undefined ? str(r.values.value) : list[0] ? titleOf(list[0]) : "";
+type TabEntry = { key: string; title: string; content: ReactNode };
+
+/** Tabs whose active pill slides to the chosen tab and whose content fades in (both off under reduced motion). */
+function ClTabs({ tabs, initial, style, className }: { tabs: TabEntry[]; initial: string; style: CSSProperties | undefined; className: string | undefined }) {
+  const [value, setValue] = useState(initial);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
+  const [slides, setSlides] = useState(false);
+  const measure = useCallback(() => {
+    const active = listRef.current?.querySelector<HTMLElement>('[data-state="active"]');
+    if (active) setPill({ x: active.offsetLeft, w: active.offsetWidth });
+  }, []);
+  useLayoutEffect(measure, [measure, value, tabs.length]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [measure]);
+  // The first placement must not slide in from the left edge: turn the transition on after it.
+  useEffect(() => {
+    if (pill && !slides) {
+      const id = requestAnimationFrame(() => setSlides(true));
+      return () => cancelAnimationFrame(id);
+    }
+  }, [pill, slides]);
   return (
-    <Tabs defaultValue={first} data-cl="Tabs" style={r.style} className={cn("w-full", r.className)}>
-      <TabsList>
-        {list.map((i) => (
-          <TabsTrigger key={i.key} value={titleOf(i)} className="text-foreground-soft data-[state=active]:text-foreground">
-            {titleOf(i)}
+    <Tabs value={value} onValueChange={setValue} data-cl="Tabs" style={style} className={cn("w-full", className)}>
+      <TabsList ref={listRef} className="relative">
+        {pill ? (
+          <span
+            aria-hidden
+            data-cl-pill
+            className={cn("pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-md bg-background shadow-sm motion-reduce:transition-none", slides && "transition-[transform,width] duration-200 ease-out")}
+            style={{ width: pill.w, transform: `translateX(${pill.x}px)` }}
+          />
+        ) : null}
+        {tabs.map((t) => (
+          <TabsTrigger key={t.key} value={t.title} className="z-10 text-foreground-soft transition-colors data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-transparent">
+            {t.title}
           </TabsTrigger>
         ))}
       </TabsList>
-      {list.map((i) => (
-        <TabsContent key={i.key} value={titleOf(i)} className="flex flex-col gap-3">
-          {i.content}
+      {tabs.map((t) => (
+        <TabsContent key={t.key} value={t.title} className="flex flex-col gap-3 duration-200 data-[state=active]:animate-in data-[state=active]:fade-in-0 motion-reduce:animate-none">
+          {t.content}
         </TabsContent>
       ))}
     </Tabs>
   );
+}
+
+export const TabsImpl: Impl = ({ r, items }) => {
+  const list = items();
+  const titleOf = (i: (typeof list)[number]) => str(i.r.values.title) || i.text;
+  const initial = r.values.value !== undefined ? str(r.values.value) : list[0] ? titleOf(list[0]) : "";
+  return <ClTabs tabs={list.map((i) => ({ key: i.key, title: titleOf(i), content: i.content }))} initial={initial} style={r.style} className={r.className} />;
 };
 
 /** A bare `Item` outside any list (a component's body that a list uses). */

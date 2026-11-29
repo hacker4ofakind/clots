@@ -18,8 +18,8 @@ export const dataComponents: Record<string, ComponentSpec> = {
     attrs: { data: { ...data, required: true }, columns: { kind: "value", type: "any" } },
     variantGroups: [],
     children: "none",
-    doc: "Sortable and filterable. `data` is a list of objects; `columns` names the fields to show, joined with `+` (all, when left out).",
-    example: 'rows = [{ name: "Pi", price: 80 }, { name: "NUC", price: 220 }];\nTable data=[rows] columns=name+price',
+    doc: "Sortable and filterable. `data` is a list of objects; `columns` names the fields to show, joined with `+` (all, when left out), and is also the heading text: write it as it should read (`columns=Name+Price`); a field is found whatever its case.",
+    example: 'rows = [{ name: "Pi", price: 80 }, { name: "NUC", price: 220 }];\nTable data=[rows] columns=Name+Price',
   },
   Image: {
     scope: "base",

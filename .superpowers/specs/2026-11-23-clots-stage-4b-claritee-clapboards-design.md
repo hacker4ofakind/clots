@@ -197,12 +197,12 @@ loads data.
 | `Options` | RadioGroup, ToggleGroup | variants `radio` (default) `switch` `check`; children are `Item`s |
 | `Label` | Label | |
 | `Accordion` | Accordion | children are `Item title=… { … }` |
-| `Tabs` | Tabs | children are `Item title=… { … }` |
+| `Tabs` | Tabs | children are `Item title=… { … }`; the active pill slides to the chosen tab and the content fades in (neither under reduced motion) |
 | `Progress` | Progress | `value` |
 | `Kbd` | Kbd | |
 | `Code` | a highlighted code block (Shiki) | `lang`; `diff` shows a unified diff with added and removed lines |
-| `Chart` | Evil Charts, ECharts engine | variants `line` `bar` `area` `pie` `radar`; `data`, `x`, `y` |
-| `Table` | TanStack Table in shadcn's Table | `data`, `columns`; sorting and filtering on |
+| `Chart` | Evil Charts, ECharts engine | variants `line` `bar` `area` `pie` `radar`; `data`, `x`, `y`; the chart's text and tooltip use the app's font, and the tooltip is a plain bordered card with no shadow or gradient |
+| `Table` | TanStack Table in shadcn's Table | `data`, `columns`; sorting and filtering on; `columns` is also the heading text, written as it should read (`columns=PR+Title`), and a field is found whatever its case |
 | `Calendar` | Calendar | `picker` turns it into an input that opens a calendar |
 | `Badge` | Badge | status only, and rarely |
 | `List`, `Item` | | `Item` is also the child of Select, Options, Tabs and Accordion |
@@ -239,7 +239,11 @@ loads data.
 - **The system prompt** of every main session gets a Claritee section: the
   language (section 3, condensed), the base catalog with each component's
   attributes, the token-saving rules, and when to use a widget or a
-  Clapboard. Worker sessions get none, so workers report to the main session in
+  Clapboard. Widgets are not to be avoided: the section says to use one in most
+  replies, and always when the answer has structure (an explanation in steps or
+  parts, a comparison, a list, a status, several questions, a hand-over), with
+  plain Markdown only for a one-line answer, ordinary conversation and replies
+  that are mostly prose or code. Worker sessions get none, so workers report to the main session in
   markdown and code. Because resumed sessions keep their system prompt, the
   section reaches a Clot at its next rollover or `/close`.
 - Inline widgets use the base catalog only; a Clapboard-only component in a
