@@ -6,7 +6,7 @@ import type { UiEventType } from "./ui-api/events.js";
 export type { AskRow } from "./store.js";
 export type { AskResult } from "@clots/ui-api-schemas";
 
-export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser";
+export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention";
 
 /** The inbox row an ask's close hands to its Clot, stored in the same transaction as the close. */
 export interface HandOver {
@@ -40,6 +40,8 @@ export interface AskView {
   /** A choice's two options, and the Clot's pick (0 or 1). */
   options?: [string, string];
   pick?: 0 | 1;
+  /** The card has an Open browser button (an intervention): it opens the live view with control already the user's. */
+  openBrowser?: boolean;
   /** A line above the card's details, such as "From an outsider's report.". */
   warning?: string;
   /** A picture above the details: a stored file's id, and what it shows in words. */
@@ -87,7 +89,7 @@ export interface AskKind<P> {
   /** Store writes that go with a withdrawal, in its transaction: a stop cannot fall between them. */
   withdrawn?(ask: AskRow<P>, reason: string): void;
   /** The ask belongs to a worker, not to the Clot's main session: no note is left for the session when it closes, and `closed` tells the worker. */
-  forWorker?: boolean;
+  forWorker?: boolean | ((payload: P) => boolean);
   /**
    * Once, after the ask closed, however it did (answered, a typed reply, a deadline, a withdrawal, a restart). `told` is the note the
    * closing gave, or the outcome line: what the one waiting on it is told.
@@ -402,7 +404,8 @@ export class Asks {
     const answerKey = this.keys.get(ask.id) ?? null;
     // However it ended, the Clot's session learns how: an ask that closes with no note and no row handed over still leaves one,
     // so that no outcome is only in the chat.
-    if (kind?.forWorker) {
+    const forWorker = typeof kind?.forWorker === "function" ? kind.forWorker(ask.payload) : kind?.forWorker === true;
+    if (forWorker) {
       // The worker is told, not the main session: only a message handed to the session (a typed reply) keeps its note.
       if (o.handed !== true) note = null;
     } else if (note === null && o.inbox === undefined && line !== null) note = `Your question to the user (${ask.summary}) ended: ${line}`;

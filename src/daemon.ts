@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, hasOwnLogin, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
+import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, hasOwnLogin, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
+import { slugOf } from "./clot-name.js";
 import { DockerMemoryFolders } from "./agent/memory-folder.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, HOME_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
@@ -100,6 +101,10 @@ import { BrowserTools } from "./browser/tools.js";
 import { BrowserManager } from "./browser/manager.js";
 import { BrowserChecks } from "./browser/checks.js";
 import { sdkBrowserReviewer } from "./browser/reviewer.js";
+import { BrowserControl } from "./browser/control.js";
+import { registerBrowserStream } from "./browser/relay.js";
+import { askIntervention, interventionKind, withdrawInterventionOnBrowserEvents } from "./asks/intervention.js";
+import { registerBrowserRoutes } from "./ui-api/routes/browser.js";
 import { askBrowserAction, browserKind, tabBusyFrom, withdrawOnBrowserEvents, type PendingAction } from "./asks/browser.js";
 import { GateTicker } from "./gate-ticker.js";
 import { gateAt } from "./gates.js";
@@ -309,6 +314,8 @@ const browsers = new BrowserManager({
   connect: connectCdp,
   store: store.browser,
   maxBrowsers: () => config.maxBrowsers,
+  // Who has control is the control module's: built below, read at each state.
+  control: (clot) => browserControl.view(clot),
 });
 browsers.on("state", (state) => void bus.emit("browser.state", state));
 browsers.on("frame", (frame) => void bus.emit("browser.frame", frame));
@@ -337,6 +344,30 @@ const browserTools = new BrowserTools({
       a,
     ),
   tabBusy: tabBusyFrom((clot) => store.openAsks(clot)),
+  refuse: (clot, caller) => browserControl.refuse(clot, caller),
+  intervene: (clot, caller, instruction, tabId) =>
+    askIntervention(
+      {
+        asks,
+        kind: interventionAsk,
+        control: browserControl,
+        workers: { wait: (id) => workers.wait(id), stopWaiting: (id) => workers.stopWaiting(id) },
+        hold: (c, key) => browsers.hold(c, `ask:${key}`),
+        release: (c, key) => browsers.release(c, `ask:${key}`),
+      },
+      { clot, caller, instruction, tabId, url: browsers.pageOf(clot, tabId)?.url() ?? "" },
+    ),
+});
+/** Who has the browser. Every refused caller is resumed once when control comes back: a worker through its message path, the main session through its inbox. */
+const browserControl = new BrowserControl({
+  manager: browsers,
+  store: store.browser,
+  resume: (clot, caller, text) => {
+    if (caller.kind === "worker") return workers.resume(clot, caller.id, text);
+    store.enqueue({ id: `browser-control:${randomUUID()}`, clot, text: `[From the daemon] ${text}`, receivedAt: Date.now(), kind: "message" });
+    clots.get(clot)?.kick();
+    return undefined;
+  },
 });
 const browserFor = {
   tools: (clot: string, caller: Parameters<typeof browserTools.for>[1], turn: { dryRun?: boolean }) => browserTools.for(clot, caller, turn),
@@ -404,6 +435,13 @@ const browserAsk = browserKind({
   resume: (clot, worker, text) => workers.resume(clot, worker, text),
   release: (clot, key) => browsers.release(clot, `ask:${key}`),
   say: (clot, line) => conv.activityLine(clot, line),
+});
+/** A Clot asking for the user's hands in the browser: Open browser, then Done. */
+const interventionAsk = interventionKind({
+  store: store.browser,
+  control: browserControl,
+  resume: (clot, worker, text) => workers.resume(clot, worker, text),
+  release: (clot, key) => browsers.release(clot, `ask:${key}`),
 });
 // Changing the configuration and restarting: asked of the user, and carried out by the home Clot's tools only.
 const CONFIG_FILE = "clots.config.json";
@@ -482,12 +520,13 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
 // A tab closing, a tab moving to another page, or the browser stopping withdraws the asks about it. The picture on a card is kept while its ask is open.
 withdrawOnBrowserEvents(browsers, asks);
+withdrawInterventionOnBrowserEvents(browsers, asks);
 store.files.keepIf((id) => store.openAsks().some((ask) => ask.kind === "browser" && (ask.payload as { cropFileId?: string | null }).cropFileId === id));
 let composioAuthoring: ComposioAuthoring | undefined;
 if (composio !== undefined && composioAsk !== undefined) {
@@ -597,6 +636,16 @@ registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => c
 registerWorkerRoutes(ui, { store });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
+registerBrowserRoutes(ui, { manager: browsers, control: browserControl, asks, names: () => names });
+const nameOfClot = (param: string): string | undefined => names.find((n) => n === param || slugOf(n) === param);
+registerBrowserStream(ui, {
+  ports: async (clot) => browserPorts(containerName(nameOfClot(clot) ?? clot)),
+  running: (clot) => browsers.isRunning(nameOfClot(clot) ?? clot),
+  canInput: (clot) => browserControl.isUser(nameOfClot(clot) ?? clot),
+  socketOpened: (clot) => browserControl.socketOpened(nameOfClot(clot) ?? clot),
+  socketClosed: (clot) => browserControl.socketClosed(nameOfClot(clot) ?? clot),
+  knowsClot: (clot) => nameOfClot(clot) !== undefined,
+});
 registerSettingsRoutes(ui, {
   config: configStore,
   announce: announceConfig,
@@ -880,6 +929,7 @@ for (const c of [...definitions]) await startClot(c);
 await workers.startUp();
 // Browsers still running from before the restart count against the limit and get their idle timers.
 await browsers.adopt(names);
+browserControl.restore();
 
 // The gate's clock: once now, then every minute.
 if (ownLogins.size === 0) console.log("[usage] no container has a claude.ai login, so the five-hour usage is read from turns only, and there are no connectors to sweep");

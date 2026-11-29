@@ -158,6 +158,7 @@ export const askViewSchema = z.object({
   pick: z.union([z.literal(0), z.literal(1)]).optional(),
   warning: z.string().optional(),
   image: z.object({ file: z.string(), alt: z.string() }).optional(),
+  openBrowser: z.boolean().optional(),
 });
 export type AskView = z.infer<typeof askViewSchema>;
 
