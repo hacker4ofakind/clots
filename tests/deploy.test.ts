@@ -54,4 +54,11 @@ describe("deploy and the example configuration", () => {
   it("the backup covers the uploaded icons", () => {
     expect(fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8")).toContain("data/icons");
   });
+
+  it("the backup covers the Clapboards and the files Clots handed over, and not the image cache", () => {
+    const script = fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8");
+    expect(script).toContain("data/clapboards");
+    expect(script).toContain("data/files");
+    expect(script).not.toContain("img-cache");
+  });
 });

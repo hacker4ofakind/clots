@@ -2,7 +2,7 @@
 
 Always-on agents built on Claude Code. Design: `.superpowers/specs/2026-10-10-clots-design.md`.
 
-This repository implements stages 1 to 4a:
+This repository implements stages 1 to 4b:
 
 - **Stage 1**: Clots, each in its own container.
 - **Stage 2a**: GitHub events reach the Clot, which investigates them (the pipeline).
@@ -10,6 +10,7 @@ This repository implements stages 1 to 4a:
 - **Stage 2c**: more sources: Stripe, email, Google Calendar, Linear, Notion, MCP servers and recipe webhooks.
 - **Stage 2d**: gates, digests, the spend log, the sweep and re-grounding.
 - **Stage 4a**: the web UI, which replaces Discord: a chat with each Clot, every ask and choice answered with buttons, what is waiting for you, commands, settings, creating Clots, and push notifications on a phone's home screen. Configuration applies without a restart where it can.
+- **Stage 4b**: Claritee, a small language the Clots write in their replies and the web app draws as widgets, and Clapboards, single-page sites a Clot publishes and edits live.
 - **Stage 2e**: Composio: Stripe, Linear, Notion, Google Calendar, PostHog and any other service it has a toolkit for, through one layer, with writes rated by the account's audience. Any toolkit connects from one entry whatever its auth scheme, and the Clots extend the integrations themselves with recipes.
 
 The main session runs at medium effort by default, and at low only for a message it answers without taking any action.
@@ -158,6 +159,17 @@ The app lives in `web/` (Next.js). It is the only way to use Clots: chat with ea
 - **On an iPhone.** Open the address in Safari with Tailscale connected, Share, Add to Home Screen. Open the app, go to Waiting for you, and press Turn on: notifications arrive for a new ask, an ask in its last minute, a choice the timeout decided, a Clot that paused or failed, and a reply while no device of yours has been looking for 2 minutes. "Send a test notification" checks the whole path. With Tailscale off the app shows "Connect Tailscale to reach Clots."
 - **Settings.** General (theme, content width, time zone, rollover, workers, rule asks, ask timeout, public URL), Manage Clots (state, Edit, Delete: the name typed in; volumes and chat history are kept), Integrations (inboxes, connected tools, and the `.env` keys: only their names and last four characters are ever shown). Changes to `clots.config.json` and `.env` made by hand are picked up within a second; one that does not load is ignored and reported, and the last good settings stay in force. Settings that are read only at startup (`intake`, `image`, `ui`, `publicUrl`, and the lists of sources, MCP servers and gates) are saved and take effect at the next restart; the app says so.
 
+## Claritee and Clapboards
+
+Claritee is a token-cheap markup-and-script language (`packages/claritee`, `@clots/claritee`, no dependencies) that the Clots write instead of HTML. The same package holds the parser, the checker, the catalog of components and the interpreter, so the daemon checks what the web app draws. The language and catalog are specified in `.superpowers/specs/2026-11-23-clots-stage-4b-claritee-clapboards-design.md`.
+
+- **Widgets in replies.** A main session's reply may hold a fenced ```claritee block. The daemon checks it before the user sees it: errors stop the turn and the Clot rewrites the block (at most twice), the corrected block replaces the old one in the same message, and after two failures the user sees "This widget couldn't be shown" with the source folded. `claritee-source` shows source as code. Worker sessions get none of this; a worker's report reaches the main session with its widgets turned into source. A `Button submit` sends the widget's inputs to the Clot as a message that starts "From the widget:".
+- **Files.** `File path=~/…` in a widget or Clapboard is copied out of the container when the turn ends (or the Clapboard version is stored), stored under `data/files/` by content, and downloaded as an attachment; a later change to the file leaves the copy alone. Files for the user live in `~/exports/`; a worker makes or changes them (the main session is locked to memory and Clapboards) and the Clot hands the file over again with a new `File`, whose card has the new content while the old card keeps the old.
+- **Clapboards.** A Clot writes `~/clapboards/<slug>.clap` in its container, publishes it with `clapboard_publish`, and every later save of the file is checked and stored as a new version (50 are kept, under `data/clapboards/`); a save with errors is refused and the last good version stays. The page is `/c/<clot>/<slug>`: in the side pane on a desktop, full screen with a back button on a phone, and listed by the Clapboards button in the chat header. `stored()` values are saved by the daemon and the Clot reads them with `clapboard_state`.
+- **Images.** A widget's `Image` loads through the daemon's proxy (`/api/v1/img`): https only, raster images up to 10 MB, never a private or loopback address.
+- **The skill.** `plugin/skills/clapboards/` (`SKILL.md`, `components.md`, `landing-pages.md`) is copied into every container with the rest of the plugin. `components.md` is generated from the catalog: run `npm run gen:components` after changing `packages/claritee/src/catalog/`.
+- **Backup and tests.** `deploy/backup.sh` copies `data/clapboards` and `data/files` (not the image cache). `npm test -w packages/claritee` tests the language; `npm run test:e2e -- clapboard` and `claritee-catalog` test the web side.
+
 ## Gates, digests and spend
 
 During the hours you keep for your own Claude use, the Clots step back. In **scarce** windows (default 15:00–18:00, Monday to Friday, in `timeZone`) and in a **lead-in** window (default 10:00–15:00) while the account's five-hour usage is at or above `leadInPercent` (default 50), an ordinary event gets its one-line notice ending "(waiting until 18:00)" and waits. When the gate lifts, what waited arrives as one digest turn of at most ten events (a single event runs as an ordinary investigation). Your messages, urgent events, workers' reports, choice timeouts and workers asked for in your own messages still run at once; a worker asked for anywhere else waits in the queue. While a gate holds, the main session is told to pick one step cheaper models for workers. The usage-limit pause (stage 1) is separate and always wins. The usage is the whole account's, yours included; it is read from each turn's rate-limit events, and from the SDK's usage call in a container logged in with `claude /login` (a container using the `claude setup-token` token has no plan limits to read, so the lead-in never holds there).
@@ -219,7 +231,7 @@ A Clots server runs the daemon as a systemd service, started at boot and restart
 
 To deliver new code, push it to GitHub and run `npm run deploy` on your computer. It runs `deploy/update.sh` on the server over SSH (`CLOTS_HOST` overrides the default `clots@clots`): pulls, runs `npm ci` and rebuilds the image only when the lockfile or `docker/` changed, builds the web app, restarts both services, makes sure `tailscale serve` is publishing the web UI on 8443, and prints their state. A deploy during a turn interrupts it; the daemon resumes it after the restart. If the checkout has local changes, or the service is not active afterwards, it exits non-zero, and the next deploy redoes every step.
 
-Logs: `journalctl -u clots` and `journalctl -u clots-web`. Backups: `~/clots-backups/<date>.tar.gz`, one per night at 03:30 (the database, the rulebook, `clots.config.json`, the uploaded Clot icons in `data/icons` and each Clot's home volume, which holds its Claude login; not `.env`, which you keep in a password manager), the 7 newest kept. They sit on the same disk as the data.
+Logs: `journalctl -u clots` and `journalctl -u clots-web`. Backups: `~/clots-backups/<date>.tar.gz`, one per night at 03:30 (the database, the rulebook, `clots.config.json`, the uploaded Clot icons in `data/icons`, the Clapboards in `data/clapboards`, the files Clots handed over in `data/files` and each Clot's home volume, which holds its Claude login; not `.env`, which you keep in a password manager), the 7 newest kept. They sit on the same disk as the data.
 
 Moving to another machine: Tailscale names a second machine that joins as `clots` `clots-1`, and the suffix sticks. Rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet; `publicUrl` and the GitHub webhook keep working.
 

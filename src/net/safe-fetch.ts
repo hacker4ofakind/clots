@@ -43,6 +43,8 @@ export interface SafeFetchOptions {
   /** Replaces DNS, for tests. */
   lookup?: (host: string) => Promise<string[]>;
   headers?: Record<string, string>;
+  /** Only https: an http address, or a redirect to one, is refused. */
+  httpsOnly?: boolean;
 }
 
 export interface SafeResponse {
@@ -52,6 +54,27 @@ export interface SafeResponse {
   truncated: boolean;
   /** The address that was finally fetched. */
   url: string;
+}
+
+type LookupCallback = (error: NodeJS.ErrnoException | null, address: string | { address: string; family: number }[], family?: number) => void;
+
+/**
+ * The `lookup` option of a request: resolves the name, refuses it when any answer is private, and hands the connection exactly those
+ * answers. Node (20 and later, with `autoSelectFamily`) asks for every address (`all: true`) and wants a list back; older callers want one
+ * address. Answering the second way to the first is what made every https fetch fail with `ERR_INVALID_IP_ADDRESS`.
+ */
+export function pinnedLookup(resolve: (name: string) => Promise<string[]>) {
+  return (name: string, opts: { all?: boolean } | undefined, cb: LookupCallback): void => {
+    resolve(name)
+      .then((addresses) => {
+        const bad = addresses.find(isPrivateAddress);
+        if (addresses.length === 0 || bad !== undefined) return cb(new BlockedError(`${name} resolves to an address that is not allowed`) as NodeJS.ErrnoException, "", 4);
+        const family = (address: string) => (net.isIPv6(address) ? 6 : 4);
+        if (opts?.all) return cb(null, addresses.map((address) => ({ address, family: family(address) })));
+        cb(null, addresses[0]!, family(addresses[0]!));
+      })
+      .catch((error) => cb(error as NodeJS.ErrnoException, "", 4));
+  };
 }
 
 /**
@@ -82,6 +105,7 @@ function once(raw: string, o: SafeFetchOptions): Promise<SafeResponse> {
     return Promise.reject(new BlockedError("not a URL"));
   }
   if (target.protocol !== "http:" && target.protocol !== "https:") return Promise.reject(new BlockedError("only http and https"));
+  if (o.httpsOnly && target.protocol !== "https:") return Promise.reject(new BlockedError("only https"));
   if (target.username !== "" || target.password !== "") return Promise.reject(new BlockedError("no credentials in a URL"));
   const port = target.port === "" ? (target.protocol === "https:" ? 443 : 80) : Number(target.port);
   if (port !== 80 && port !== 443) return Promise.reject(new BlockedError("only the usual web ports"));
@@ -106,15 +130,7 @@ function once(raw: string, o: SafeFetchOptions): Promise<SafeResponse> {
         servername: host,
         headers: { host: target.host, "user-agent": "clots", accept: "*/*", ...o.headers },
         // The check and the connection use the same answer.
-        lookup: (name, _opts, cb) => {
-          lookup(name)
-            .then((addresses) => {
-              const bad = addresses.find(isPrivateAddress);
-              if (addresses.length === 0 || bad !== undefined) return cb(new BlockedError(`${name} resolves to an address that is not allowed`) as NodeJS.ErrnoException, "", 4);
-              cb(null, addresses[0]!, net.isIPv6(addresses[0]!) ? 6 : 4);
-            })
-            .catch((error) => cb(error as NodeJS.ErrnoException, "", 4));
-        },
+        lookup: pinnedLookup(lookup),
       },
       (res) => {
         const chunks: Buffer[] = [];

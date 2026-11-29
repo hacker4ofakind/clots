@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AXES_NOTE, buildPrompt, CLOT_SYSTEM_PROMPT, composioNote, HOME_SYSTEM_PROMPT, workerSystemPrompt } from "../src/agent/prompts.js";
+import { AXES_NOTE, buildPrompt, CLOT_SYSTEM_PROMPT, composioNote, HOME_SYSTEM_PROMPT, homeWorkerSystemPrompt, workerSystemPrompt } from "../src/agent/prompts.js";
 
 const base = { text: "hello", seed: null, interrupted: false };
 
@@ -141,5 +141,50 @@ describe("composioNote", () => {
     const note = composioNote([{ toolkit: "linear", account: "proton", audience: "team" }]);
     expect(CLOT_SYSTEM_PROMPT + note).toContain("Composio:");
     expect(note).not.toMatch(/lin_api|rk_|ntn_|ck_|COMPOSIO_API_KEY/);
+  });
+});
+
+describe("files for the user", () => {
+  it("the main session stays locked out of ~/exports/, a worker is not, and each prompt says where the files live and who writes them", async () => {
+    const { lockDecision } = await import("../src/agent/command-check.js");
+    const { workerHookAnswer } = await import("../src/agent/runner.js");
+    const { clariteePromptSection } = await import("../src/claritee/prompt-section.js");
+    for (const file_path of ["/home/clot/exports/open-issues.csv", "~/exports/open-issues.csv"]) {
+      for (const tool of ["Write", "Edit"]) expect(lockDecision(tool, { file_path }), `${tool} ${file_path}`).toMatchObject({ ok: false });
+      expect(workerHookAnswer("Write", { file_path }, { branch: "clot/x-1", base: "main" })).toEqual({});
+      expect(workerHookAnswer("Edit", { file_path }, { branch: "clot/x-1", base: "main" })).toEqual({});
+    }
+    // The shell too: a worker's redirection into the folder is everyday work.
+    expect(workerHookAnswer("Bash", { command: "printf 'a,b\\n' > ~/exports/open-issues.csv" }, { branch: "clot/x-1", base: "main" })).toEqual({});
+    expect(CLOT_SYSTEM_PROMPT).toContain("never tell the user a worker cannot reach `~/exports/`");
+    expect(clariteePromptSection()).toContain("~/exports/");
+    expect(clariteePromptSection()).toContain("a worker may write anywhere in the container");
+    expect(workerSystemPrompt("graphite", "clot/x-1")).toContain("~/exports/report.csv");
+    expect(homeWorkerSystemPrompt("home", "clot/x-1")).toContain("~/exports/report.csv");
+  });
+});
+
+describe("the Claritee section", () => {
+  it("is in the prompts of a main session, and the home Clot's, and in no worker's", async () => {
+    const { clariteePromptSection } = await import("../src/claritee/prompt-section.js");
+    const section = clariteePromptSection();
+    expect(CLOT_SYSTEM_PROMPT).toContain(section);
+    expect(HOME_SYSTEM_PROMPT).toContain(section);
+    expect(workerSystemPrompt("graphite", "clot/x-1")).not.toContain("Claritee");
+    expect(homeWorkerSystemPrompt("home", "clot/x-1")).not.toContain("claritee");
+  });
+
+  it("lists every component of the base catalog and none that only a Clapboard may use, and stays compact", async () => {
+    const { catalog } = await import("@clots/claritee");
+    const { clariteePromptSection } = await import("../src/claritee/prompt-section.js");
+    const section = clariteePromptSection();
+    for (const [name, spec] of Object.entries(catalog)) {
+      const listed = new RegExp(`^- ${name}[ :]`, "m").test(section);
+      expect(listed, name).toBe(spec.scope === "base");
+    }
+    // About 2,500 tokens at four characters each.
+    expect(section.length).toBeLessThan(10_000);
+    expect(section).toContain("claritee-source");
+    expect(section).toContain("From the widget:");
   });
 });

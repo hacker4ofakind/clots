@@ -13,6 +13,8 @@ import { useEdgeSwipeBack } from "@/lib/edge-swipe";
 import { readableText } from "@/lib/readable-error";
 import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
+import { ClapboardIcon } from "./clapboard-icon";
+import { ClapboardList } from "./clapboard-list";
 import { Composer } from "./composer";
 import { InfoPane } from "./info-pane";
 import { MessageList } from "./message-list";
@@ -20,6 +22,7 @@ import { useSidePane } from "./side-pane";
 import { useChatScroll } from "./use-chat-scroll";
 import { useChatSend } from "./use-chat-send";
 import { useChatStream } from "./use-chat-stream";
+import { useClapboards } from "./use-clapboards";
 
 /** One Clot's chat: the messages, the activity between them, ask cards and worker cards, and the composer. */
 export function ChatView({ clot, initial, info }: { clot: string; initial: MessagePage; info: ClotInfo }) {
@@ -42,9 +45,12 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   }, [clot, setActiveClot]);
 
   // The Clot's info is a side pane on desktop.
-  const showInfo = useCallback(() => openPane({ clot, label: `Info about ${label}`, render: () => <InfoPane info={info} /> }), [openPane, clot, label, info]);
+  const showInfo = useCallback(() => openPane({ clot, id: "info", label: `Info about ${label}`, render: () => <InfoPane info={info} /> }), [openPane, clot, label, info]);
   useEffect(() => () => closePane(), [clot, closePane]);
-  const infoOpen = pane?.clot === clot;
+  const infoOpen = pane?.id === "info";
+  const clapboards = useClapboards(clot);
+  const showClapboards = useCallback(() => openPane({ clot, id: "clapboards", label: `Clapboards of ${label}`, render: () => <ClapboardList clot={clot} /> }), [openPane, clot, label]);
+  const listOpen = pane?.id === "clapboards";
 
   const state = clots.find((c) => c.name === clot);
   const lastIsStreaming = items.at(-1)?.streaming === true;
@@ -60,6 +66,11 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
         <span className="max-md:hidden" />
         <h1 className="text-chat leading-normal font-[650] max-md:text-section">{label}</h1>
         <div className="flex justify-self-end max-md:hidden">
+          {Array.isArray(clapboards) && clapboards.length > 0 ? (
+            <Button variant="ghost" size="icon" aria-label="Clapboards" aria-pressed={listOpen} onClick={() => (listOpen ? closePane() : showClapboards())} className={cn(listOpen && "bg-muted")}>
+              <ClapboardIcon size={20} />
+            </Button>
+          ) : null}
           <Button variant="ghost" size="icon" aria-label="Info" aria-pressed={infoOpen} onClick={() => (infoOpen ? closePane() : showInfo())} className={cn(infoOpen && "bg-muted")}>
             <InfoIcon size={20} />
           </Button>

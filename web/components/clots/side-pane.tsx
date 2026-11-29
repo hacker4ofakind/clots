@@ -6,6 +6,8 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 
 /** What a pane shows: the Clot's info now, a Clapboard later. */
 export interface PaneContent {
+  /** Which pane it is (`info`, `clapboards`, `clapboard:<slug>`), so a button can tell its own pane from another. */
+  id?: string;
   /** Which Clot opened it; the Info button uses it to tell its own pane from another one. */
   clot: string;
   /** Names the pane for a screen reader. */

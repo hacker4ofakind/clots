@@ -5,7 +5,8 @@ Status: approved in brainstorming. Stages 1, 2a, 2b and 2c (but for Sentry, Verc
 and PostHog), global memory, and the main session and workers (section 4) are
 implemented, and so is autonomy (sections 3 and 7: the four axes, asks, choices,
 merges and the list of what is waiting), and stage 2d. Stage 2e (Composio) is built (code
-and unit tests); its live checks are reported in its plan's Implementation Notes.
+and unit tests); its live checks are reported in its plan's Implementation Notes. Stage 4b
+(Claritee and Clapboards) is built the same way, on the stage 4a web UI.
 
 ## 1. What Clots is
 
@@ -1161,7 +1162,7 @@ Each stage gets its own specification and plan.
      notifications to an iPhone's home-screen app. It adds the conversation store,
      the UI API and hot-reloaded configuration
      (`.superpowers/specs/2026-11-23-clots-stage-4a-web-ui-design.md`).
-   - **4b. Claritee and Clapboards**: a small markup and script language Clots write
+   - **4b. Claritee and Clapboards (built)**: a small markup and script language Clots write
      in their replies, rendered as widgets, and single-page sites a Clot publishes
      and edits live, shown in the side pane
      (`.superpowers/specs/2026-11-23-clots-stage-4b-claritee-clapboards-design.md`).

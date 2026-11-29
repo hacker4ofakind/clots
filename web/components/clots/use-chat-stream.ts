@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { MessagePage, MessageView, WorkersResponse } from "@clots/ui-api-schemas";
+import type { MessagePage, MessageView, WidgetBlock, WorkersResponse } from "@clots/ui-api-schemas";
 import { api } from "@/lib/api-client";
 import { useAppState } from "./app-state";
 import { toItems, type Ended, type Item } from "./chat-items";
@@ -61,6 +61,21 @@ export function useChatStream(clot: string, initial: MessagePage) {
             return [...list, { message }];
           });
           if (message.kind === "workers" && message.ref) void refetchWorkers(message.ref);
+        } else if (event.type === "message.updated") {
+          // A widget was written again: the message as it now stands, in the place the old one was.
+          const message = d.message as MessageView;
+          setItems((list) => list.map((i) => (i.message.id === message.id ? { ...i, message, streaming: false } : i)));
+        } else if (event.type === "widget.status") {
+          // One widget changed (checked, its files copied, submitted): its block is replaced, the rest of the message is as it was.
+          const block = d.block as WidgetBlock;
+          setItems((list) =>
+            list.map((i) => {
+              if (i.message.id !== d.messageId) return i;
+              const blocks = i.message.blocks ?? [];
+              const next = blocks.some((b) => b.index === block.index) ? blocks.map((b) => (b.index === block.index ? block : b)) : [...blocks, block].sort((a, b) => a.index - b.index);
+              return { ...i, message: { ...i.message, blocks: next } };
+            }),
+          );
         } else if (event.type === "message.delta") {
           setItems((list) => {
             const at = list.findIndex((i) => i.message.id === d.id);

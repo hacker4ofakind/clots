@@ -1,7 +1,7 @@
 import http from "node:http";
 import type net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { BlockedError, isPrivateAddress, safeFetch } from "../src/net/safe-fetch.js";
+import { BlockedError, isPrivateAddress, pinnedLookup, safeFetch } from "../src/net/safe-fetch.js";
 
 describe("isPrivateAddress", () => {
   it("blocks this machine, the local network, link-local, carrier and multicast ranges, in both families", () => {
@@ -12,6 +12,33 @@ describe("isPrivateAddress", () => {
   });
   it("blocks what is not an address at all", () => {
     expect(isPrivateAddress("not-an-ip")).toBe(true);
+  });
+});
+
+describe("pinnedLookup", () => {
+  const ask = (resolve: (name: string) => Promise<string[]>, opts: { all?: boolean } | undefined) =>
+    new Promise<{ error: Error | null; address: unknown; family?: number }>((done) => pinnedLookup(resolve)("x.test", opts, (error, address, family) => done({ error, address, family })));
+
+  it("answers a list when Node asks for every address (autoSelectFamily, the default since Node 20), which a single address breaks with ERR_INVALID_IP_ADDRESS", async () => {
+    const r = await ask(async () => ["93.184.216.34", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"], { all: true });
+    expect(r.error).toBeNull();
+    expect(r.address).toEqual([
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:21f:cb07:6820:80da:af6b:8b2c", family: 6 },
+    ]);
+  });
+
+  it("answers one address, with its family, when only one is asked for", async () => {
+    const r = await ask(async () => ["2606:4700:4700::1111", "1.1.1.1"], undefined);
+    expect(r).toMatchObject({ error: null, address: "2606:4700:4700::1111", family: 6 });
+  });
+
+  it("refuses the whole name when any answer is private, in both shapes, and passes a failed lookup on", async () => {
+    for (const opts of [{ all: true }, undefined]) {
+      expect((await ask(async () => ["8.8.8.8", "10.0.0.5"], opts)).error).toBeInstanceOf(BlockedError);
+      expect((await ask(async () => [], opts)).error).toBeInstanceOf(BlockedError);
+      expect((await ask(async () => Promise.reject(new Error("ENOTFOUND")), opts)).error?.message).toBe("ENOTFOUND");
+    }
   });
 });
 
@@ -29,6 +56,14 @@ describe("safeFetch", () => {
     await expect(safeFetch("http://[::1]/")).rejects.toThrow(/not allowed/);
     await expect(safeFetch("http://metadata.test/", { lookup: async () => ["169.254.169.254"] })).rejects.toThrow(/not allowed/);
     await expect(safeFetch("http://mixed.test/", { lookup: async () => ["8.8.8.8", "10.0.0.5"] })).rejects.toThrow(/not allowed/);
+  });
+
+  it("refuses every spelling of an address that is this machine or its network, and http when only https is allowed", async () => {
+    // The URL parser turns the odd spellings into dotted form before the address is checked.
+    for (const host of ["0.0.0.0", "0x7f.0.0.1", "2130706433", "0177.0.0.1", "127.1", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "10.1.2.3", "[fd00::1]", "[fe80::1]", "100.64.0.1", "192.168.0.1", "169.254.169.254"]) {
+      await expect(safeFetch(`http://${host}/`), host).rejects.toThrow(/not allowed/);
+    }
+    await expect(safeFetch("http://example.com/", { httpsOnly: true, lookup: async () => ["93.184.216.34"] })).rejects.toThrow(/only https/);
   });
 
   it("checks every redirect again, so a public page cannot send it inside", async () => {

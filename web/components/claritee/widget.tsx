@@ -1,0 +1,131 @@
+"use client";
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
+import { createRuntime, parse, type Element, type Runtime } from "@clots/claritee";
+import { newForm, type Ctx, type FileRef } from "./ctx";
+import { WidgetFailed } from "./error-placeholder";
+import { renderChildren } from "./render";
+
+export interface ClariteeWidgetProps {
+  source: string;
+  scope: "inline" | "clapboard";
+  /** Called with the `label: value` lines of the inputs (and the values by name) when `Button submit` is pressed. Rejecting unlocks the widget again. */
+  onSubmit?: (lines: string, values: Record<string, string>) => Promise<void> | void;
+  /** What was submitted, when it already was (on this or another device): the inputs show it and stay locked. */
+  submitted?: Record<string, string>;
+  /** The stored copy of each `File` path the widget names. */
+  files?: Record<string, FileRef>;
+  /** The Clot a `ClapboardLink` without `clot=` belongs to. */
+  clot?: string;
+  /** The values the daemon kept for `stored` variables, and where a change goes. */
+  stored?: Record<string, unknown>;
+  onStored?: (name: string, value: unknown) => void;
+  onOpenClapboard?: (clot: string, slug: string) => void;
+  /** Errors in the script or in drawing a part, for the Clot to be told. */
+  onError?: (error: unknown) => void;
+}
+
+/** What a runtime keeps of a version, for the next one: the `reactful` and `stored` values by name. */
+function carryOf(runtime: Runtime | undefined): Record<string, unknown> | undefined {
+  if (!runtime) return undefined;
+  return Object.fromEntries([...runtime.vars].filter(([, cell]) => cell.kind === "reactful" || cell.kind === "stored").map(([name, cell]) => [name, cell.value]));
+}
+
+/**
+ * Draws Claritee source: parses it, runs its script in a runtime of its own, and draws the markup into the catalog's components.
+ * A new `source` (a Clapboard saved again) makes a new runtime that keeps the `reactful` values whose names still exist.
+ */
+export function ClariteeWidget(props: ClariteeWidgetProps) {
+  const { source, scope, stored, onStored, onError } = props;
+  const parsed = useMemo(() => parse(source), [source]);
+  const failed = parsed.errors.some((e) => e.severity === "error");
+  const previous = useRef<Runtime | undefined>(undefined);
+  const handlers = useRef({ onError, onStored });
+  handlers.current = { onError, onStored };
+  // A script that cannot even start (it uses up its step budget at once, say) leaves the widget's place with the failure card and tells the Clot.
+  const made = useMemo<{ runtime?: Runtime; error?: unknown }>(() => {
+    if (failed) return {};
+    try {
+      return {
+        runtime: createRuntime(parsed.ast, {
+          stored,
+          carry: carryOf(previous.current),
+          onStored: (name, value) => handlers.current.onStored?.(name, value),
+          toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
+          onError: (error) => handlers.current.onError?.(error),
+        }),
+      };
+    } catch (error) {
+      return { error };
+    }
+    // `stored` is only the first values: a later change to it must not make a new runtime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed, scope, failed]);
+  // What the next version carries over is the runtime on screen: React may call the memo twice and use only one result, so it is noted after the commit, not inside the memo.
+  useEffect(() => {
+    if (made.runtime) previous.current = made.runtime;
+  }, [made.runtime]);
+  useEffect(() => {
+    if (made.error !== undefined) handlers.current.onError?.(made.error);
+  }, [made.error]);
+  if (failed || !made.runtime) return <WidgetFailed source={source} />;
+  return <WidgetBody {...props} parsed={parsed} runtime={made.runtime} handlers={handlers} />;
+}
+
+type Handlers = { current: { onError?: (error: unknown) => void; onStored?: (name: string, value: unknown) => void } };
+
+function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapboard, parsed, runtime, handlers }: ClariteeWidgetProps & { parsed: ReturnType<typeof parse>; runtime: Runtime; handlers: Handlers }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const version = useSyncExternalStore(runtime.subscribe, () => runtime.version, () => runtime.version);
+  void version;
+
+  const form = useRef(newForm());
+  const [local, setLocal] = useState<Record<string, string>>();
+  const frozen = submitted ?? local;
+  const latest = useRef({ onSubmit, frozen, scope });
+  latest.current = { onSubmit, frozen, scope };
+  const submit = useCallback(() => {
+    const { onSubmit: send, frozen: already, scope: s } = latest.current;
+    if (already !== undefined || !send) return;
+    const values: Record<string, string> = {};
+    for (const name of form.current.order) values[name] = form.current.values.get(name) ?? "";
+    const lines = form.current.order.map((name) => `${name}: ${values[name] === "" ? "(none)" : values[name]}`).join("\n");
+    // A message widget is submitted once and then shows what was sent; a Clapboard's form can be sent again.
+    if (s === "inline") setLocal(values);
+    void Promise.resolve(send(lines, values)).catch(() => setLocal(undefined));
+  }, []);
+
+  // The script's own errors, once each.
+  useEffect(() => {
+    for (const error of runtime.errors) handlers.current.onError?.(error);
+  }, [runtime]);
+
+  runtime.resetSteps();
+  form.current.order.length = 0;
+  const css: string[] = [];
+  let n = 0;
+  const ctx: Ctx = {
+    runtime,
+    scope: runtime.globals,
+    mode: scope,
+    form: form.current,
+    frozen,
+    css,
+    nextClass: () => `cl-${id}-${n++}`,
+    onError: (error) => handlers.current.onError?.(error),
+    submit,
+    files,
+    clot,
+    openClapboard: onOpenClapboard,
+    path: "",
+  };
+  const elements = parsed.ast.body.filter((b): b is Element => b.kind === "Element");
+  const body = renderChildren(elements, ctx, "r");
+  return (
+    <div className="cl-wrap" data-claritee={scope}>
+      <div className="cl-inner flex flex-col gap-3 text-body text-foreground">{body}</div>
+      {css.length > 0 ? <style>{css.join("\n")}</style> : null}
+    </div>
+  );
+}

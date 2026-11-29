@@ -1,17 +1,20 @@
+import type { WidgetBlock } from "@clots/ui-api-schemas";
+import type { Checker } from "../claritee/check.js";
+import { postedRows } from "../claritee/lint-turn.js";
 import type { TurnActivity } from "../types.js";
 import type { Store } from "../store.js";
 import type { EventBus } from "../ui-api/events.js";
 import type { ActivityLine } from "./activity-lines.js";
-import type { ImageRow, MessageKind, MessageRow } from "./store.js";
+import type { BlockRow, ImageRow, MessageKind, MessageRow } from "./store.js";
 
 export type ClotState = "idle" | "working" | "paused" | "failed";
 
-/** A message as the UI is sent it. */
-export type MessageView = Omit<MessageRow, "seq">;
+/** A message as the UI is sent it: its row, and the widgets of a reply. */
+export type MessageView = Omit<MessageRow, "seq"> & { blocks?: WidgetBlock[] };
 
-export const toView = (row: MessageRow): MessageView => {
+export const toView = (row: MessageRow, blocks?: WidgetBlock[]): MessageView => {
   const { seq: _seq, ...view } = row;
-  return view;
+  return blocks === undefined || blocks.length === 0 ? view : { ...view, blocks };
 };
 
 export interface PostOptions {
@@ -22,6 +25,8 @@ export interface PostOptions {
   recap?: boolean;
   /** The ID to store it under. For a streamed reply it is the ID its deltas were sent under. */
   id?: string;
+  /** The text is a main session's reply: its ```claritee blocks are checked, and drawn only once they pass. */
+  widgets?: boolean;
 }
 
 /**
@@ -45,6 +50,16 @@ export interface Conversation {
   postWorkers(clot: string, turnId: string): Promise<string>;
   /** Streamed text of a reply being written, under the ID the final post will use. */
   delta(clot: string, messageId: string, text: string): void;
+  /** The widgets of a stored message. */
+  blocksOf(messageId: string): WidgetBlock[];
+  /** The text of a stored message. */
+  textOf(messageId: string): string | undefined;
+  /** Replaces the state of a message's widgets; the UI is told of each one that changed. */
+  setBlocks(clot: string, messageId: string, blocks: BlockRow[]): void;
+  /** Replaces a message's text and widgets (a widget written again); the UI is sent the message as it now stands. */
+  replaceText(clot: string, messageId: string, text: string, blocks: BlockRow[]): void;
+  /** A widget was submitted: the UI is told, so it shows what was sent on every device. */
+  widgetSubmitted(clot: string, messageId: string, index: number): void;
 }
 
 export interface ConversationDeps {
@@ -56,6 +71,8 @@ export interface ConversationDeps {
   onReply?: (clot: string, message: MessageView) => void;
   /** Called when a Clot's state changes. */
   onState?: (clot: string, state: ClotState, reason?: string) => void;
+  /** Checks the widgets of a text. Without it a reply's widgets are never drawn. */
+  check?: Checker;
 }
 
 /** The conversation store with the event stream. */
@@ -74,10 +91,20 @@ export class ConversationService implements Conversation {
     return this.conv.add({ id: o.id ?? this.d.newId(), clot, sessionId: this.d.store.activeSession(clot)?.id ?? null, kind, text, ref: o.ref ?? null, data: o.data ?? null, createdAt: this.d.now() });
   }
 
+  /** A message as the UI is sent it, with its widgets. */
+  private view(row: MessageRow): MessageView {
+    return toView(row, this.conv.blocksOf(row.id));
+  }
+
   async post(clot: string, text: string, o: PostOptions = {}): Promise<string> {
     const kind = o.kind ?? "clot";
     const { row, created } = this.store(clot, kind, text, { id: o.id, data: o.recap ? { recap: true } : (o.data ?? null) });
-    const view = toView(row);
+    // A reply's widgets are checked before the UI is told of the message, so it never draws one the checker has not passed.
+    if (created && o.widgets && this.d.check) {
+      const rows = postedRows(await this.d.check(text).catch(() => []));
+      if (rows.length > 0) this.conv.setBlocks(row.id, rows);
+    }
+    const view = this.view(row);
     const streamed = o.id !== undefined && this.streaming.delete(o.id);
     if (created || streamed) this.d.bus.emit(streamed ? "message.done" : "message.created", { clot, message: view });
     if (created && kind === "clot") this.d.onReply?.(clot, view);
@@ -130,5 +157,34 @@ export class ConversationService implements Conversation {
   delta(clot: string, messageId: string, text: string): void {
     this.streaming.add(messageId);
     this.d.bus.emit("message.delta", { clot, id: messageId, delta: text });
+  }
+
+  blocksOf(messageId: string): WidgetBlock[] {
+    return this.conv.blocksOf(messageId);
+  }
+
+  textOf(messageId: string): string | undefined {
+    return this.conv.get(messageId)?.text;
+  }
+
+  setBlocks(clot: string, messageId: string, blocks: BlockRow[]): void {
+    const before = this.conv.blocksOf(messageId);
+    this.conv.setBlocks(messageId, blocks);
+    for (const b of this.conv.blocksOf(messageId)) {
+      const was = before.find((x) => x.index === b.index);
+      if (!was || was.status !== b.status || JSON.stringify(was.files ?? null) !== JSON.stringify(b.files ?? null)) this.d.bus.emit("widget.status", { clot, messageId, block: b });
+    }
+  }
+
+  replaceText(clot: string, messageId: string, text: string, blocks: BlockRow[]): void {
+    this.conv.setText(messageId, text);
+    this.conv.setBlocks(messageId, blocks);
+    const row = this.conv.get(messageId);
+    if (row) this.d.bus.emit("message.updated", { clot, message: this.view(row) });
+  }
+
+  widgetSubmitted(clot: string, messageId: string, index: number): void {
+    const block = this.conv.blocksOf(messageId).find((b) => b.index === index);
+    if (block) this.d.bus.emit("widget.status", { clot, messageId, block });
   }
 }

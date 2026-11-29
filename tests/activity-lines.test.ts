@@ -22,6 +22,12 @@ describe("activityLine", () => {
     expect(line.text.length).toBeLessThan(140);
   });
 
+  it("names the Clapboard tools in the Clot's words", () => {
+    expect(activityLine({ name: "mcp__clots__clapboard_publish", input: { slug: "tracker" } }).text).toBe("Publishing the Clapboard tracker");
+    expect(activityLine({ name: "mcp__clots__clapboard_state", input: { slug: "tracker" } }).text).toBe("Reading what you saved in tracker");
+    for (const name of ["clapboard_publish", "clapboard_list", "clapboard_unpublish", "clapboard_state", "clapboard_versions"]) expect(activityLine({ name: `mcp__clots__${name}`, input: {} }).icon).toBe("Clapboard");
+  });
+
   it("falls back to the tool's name", () => {
     expect(activityLine({ name: "Strange", input: null })).toEqual({ icon: "Wrench", text: "Used Strange" });
   });

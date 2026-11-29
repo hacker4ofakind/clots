@@ -11,6 +11,7 @@
     "spike": "node --env-file=.env --import tsx scripts/spike.ts",
     "daemon": "node --env-file=.env --import tsx src/daemon.ts",
     "deploy": "node scripts/deploy.mjs",
+    "gen:components": "node --import tsx scripts/gen-clapboard-components.mts",
     "web": "npm run dev -w web",
     "web:build": "npm run build -w web",
     "web:start": "npm run start -w web",

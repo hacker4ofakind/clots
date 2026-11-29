@@ -1,4 +1,4 @@
-import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage } from "@clots/ui-api-schemas";
+import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage } from "@clots/ui-api-schemas";
 import type { Asks } from "../../asks.js";
 import type { Clot } from "../../clot.js";
 import type { Config } from "../../config.js";
@@ -34,6 +34,16 @@ const IMAGE_SIGNATURES: { type: string; matches: (b: Buffer) => boolean }[] = [
   { type: "image/webp", matches: (b) => b.length > 12 && b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP" },
   { type: "image/gif", matches: (b) => b.length > 6 && ["GIF87a", "GIF89a"].includes(b.subarray(0, 6).toString("latin1")) },
 ];
+
+/** The `label: value` lines of a widget's submit message, by label. */
+export function submittedValues(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split("\n").slice(1)) {
+    const at = line.indexOf(": ");
+    if (at > 0) out[line.slice(0, at)] = line.slice(at + 2);
+  }
+  return out;
+}
 
 /** An image from a data URL, with its type taken from its own bytes, not from what the URL claims. */
 export function decodeImage(dataUrl: string): ImageRow {
@@ -96,7 +106,9 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
     const before = req.query.get("before") ?? undefined;
     const rows = store.conversation.list(req.params.clot!, before, PAGE + 1);
     const hasMore = rows.length > PAGE;
-    const messages = rows.slice(0, PAGE).map(({ seq: _seq, ...view }) => {
+    const blocks = store.conversation.blocksFor(rows.slice(0, PAGE).filter((r) => r.kind === "clot").map((r) => r.id));
+    const messages = rows.slice(0, PAGE).map(({ seq: _seq, ...row }) => {
+      const view = blocks.has(row.id) ? { ...row, blocks: blocks.get(row.id) } : row;
       if (view.ref === null) return view;
       if (view.kind === "ask") return { ...view, ask: askCard(Number(view.ref)) };
       if (view.kind === "workers") return { ...view, workers: store.workersOfTurn(view.ref).map(workerView) };
@@ -126,14 +138,25 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const text = body.text;
       const images = body.images.map(decodeImage);
       if (text.trim() === "" && images.length === 0) throw new ApiError(400, "Write a message or add a picture first.");
+      // A widget is submitted once: another submit with a new message ID is refused. The same ID again is the same send retried.
+      if (body.widget && !store.conversation.get(body.id)) {
+        const target = store.conversation.get(body.widget.messageId);
+        const block = target && target.clot === name && target.kind === "clot" ? store.conversation.blocksOf(target.id).find((b) => b.index === body.widget!.block) : undefined;
+        if (!block) throw new ApiError(404, "That widget could not be found.");
+        if (block.status !== "ok") throw new ApiError(409, "That widget is not ready to be submitted.");
+        if (store.conversation.hasSubmission(target!.id, block.index)) throw new ApiError(409, "That widget was already submitted.");
+      }
+      // A widget is frozen only for a Clot that can take its answer, so a retry after a refusal still delivers it.
+      const clot = d.clots().get(name);
+      if (body.widget && !clot && !store.conversation.get(body.id)) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
       const at = d.now();
       const { message, created } = conv.addUser(name, { id: body.id, text, images, at });
       // A repeated ID is the same send retried: it is stored once and handled once.
       if (!created) return { message, duplicate: true };
-      const clot = d.clots().get(name);
+      if (body.widget && store.conversation.addSubmission(body.widget.messageId, body.widget.block, body.widget.values ?? submittedValues(text), at)) conv.widgetSubmitted(name, body.widget.messageId, body.widget.block);
       if (!clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
-      // Commands, empty text and images alone are never feedback to an open ask.
-      const feedback = text.trim() !== "" && !text.trim().startsWith("/") && images.length === 0;
+      // Commands, empty text, images alone and a widget's or Clapboard's submit are never feedback to an open ask.
+      const feedback = text.trim() !== "" && !text.trim().startsWith("/") && images.length === 0 && body.widget === undefined && body.clapboard === undefined;
       if (feedback && (await asks.onUserMessage(name, text))) return { message };
       void clot.onMessage({ id: body.id, text, at: new Date(at), images: images.length }).catch((error) => console.error(`[${name}] handling a message failed:`, error));
       return new ApiResult(201, { message });
@@ -147,6 +170,21 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
     const image = message && message.clot === req.params.clot ? store.conversation.image(message.id, Number(req.params.n)) : undefined;
     if (!image) throw new ApiError(404, "That picture could not be found.");
     return new RawResult(image.mediaType, image.data);
+  });
+
+  /** A widget's part failed while the browser drew it: the Clot is told in a note before its next turn, once per widget and message. */
+  const reported = new Set<string>();
+  api.route("POST", "/clots/:clot/messages/:id/widget-errors", (req) => {
+    known(req.params.clot!);
+    const message = store.conversation.get(req.params.id!);
+    if (!message || message.clot !== req.params.clot || message.kind !== "clot") throw new ApiError(404, "That message could not be found.");
+    const { block, message: what } = parseBody(widgetErrorSchema, req.body);
+    const key = `${message.id}:${block}:${what}`;
+    if (!reported.has(key) && reported.size < 5000) {
+      reported.add(key);
+      store.addNote(message.clot, `A part of the widget you showed (block ${block + 1} of your reply that starts "${message.text.replace(/\s+/g, " ").slice(0, 50)}") could not be drawn: ${what} Fix it if the user asks about it.`);
+    }
+    return { ok: true };
   });
 
   api.route("POST", "/clots/:clot/read", (req) => {

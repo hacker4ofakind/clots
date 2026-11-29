@@ -9,6 +9,12 @@ export const UI_EVENT_TYPES = [
   "message.created",
   "message.delta",
   "message.done",
+  /** A message's text was replaced (a widget rewritten after the checker's errors); the event carries the message as it now stands. */
+  "message.updated",
+  /** A widget's status changed (it was checked, rewritten or submitted); the event carries the block. */
+  "widget.status",
+  /** A Clapboard has a new version. */
+  "clapboard.updated",
   "activity",
   "clot.state",
   "ask.opened",
@@ -70,6 +76,36 @@ export type ClotInfo = z.infer<typeof clotInfoSchema>;
 export const MESSAGE_KINDS = ["user", "clot", "activity", "note", "ask", "workers", "onboarding"] as const;
 export type MessageKindName = (typeof MESSAGE_KINDS)[number];
 
+/** A diagnostic of the Claritee checker, as the UI shows it folded under a widget that could not be shown. */
+export const diagnosticSchema = z.object({
+  severity: z.enum(["error", "warning"]),
+  message: z.string(),
+  line: z.number().int(),
+  column: z.number().int(),
+  rule: z.string(),
+  suggestion: z.string().optional(),
+});
+
+/** What was stored of a file a widget names: the id to download it by, and what its card shows. */
+export const fileRefSchema = z.object({ path: z.string(), id: z.string(), name: z.string(), size: z.number().int() });
+export type FileRefView = z.infer<typeof fileRefSchema>;
+
+/**
+ * One ```claritee fence of a message. The UI draws a block only when its status is `ok`: `retrying` is a skeleton (the Clot is being
+ * asked to write it again), `failed` the "couldn't be shown" placeholder. A fence with no entry here is drawn as code.
+ */
+export const WIDGET_STATUSES = ["ok", "retrying", "failed"] as const;
+export const widgetBlockSchema = z.object({
+  /** Which ```claritee fence of the message, counting from 0 (a ```claritee-source fence does not count). */
+  index: z.number().int(),
+  status: z.enum(WIDGET_STATUSES),
+  errors: z.array(diagnosticSchema).optional(),
+  files: z.array(fileRefSchema).optional(),
+  /** What was submitted, by input name, once it was: the widget then shows it, frozen, on every device. */
+  submitted: z.record(z.string(), z.string()).optional(),
+});
+export type WidgetBlock = z.infer<typeof widgetBlockSchema>;
+
 export const messageViewSchema = z.object({
   id: z.string(),
   clot: z.string(),
@@ -80,6 +116,8 @@ export const messageViewSchema = z.object({
   data: z.record(z.string(), z.unknown()).nullable(),
   createdAt: z.number(),
   images: z.number().int(),
+  /** The widgets of a Clot's reply, by fence; absent when it has none. */
+  blocks: z.array(widgetBlockSchema).optional(),
 });
 export type MessageView = z.infer<typeof messageViewSchema>;
 
@@ -92,6 +130,10 @@ export const sendMessageSchema = z.object({
   id: z.string().min(8).max(64),
   text: z.string().max(100_000),
   images: z.array(z.string().max(Math.ceil(MAX_IMAGE_BYTES * 1.4))).max(MAX_IMAGES).default([]),
+  /** Set when the message is a widget's submit: which block of which message. It is never feedback to an open ask. */
+  widget: z.object({ messageId: z.string().min(1).max(64), block: z.number().int().min(0).max(1000), /** What each input held, exactly: the text lines are only for the Clot. */ values: z.record(z.string().max(2000), z.string().max(100_000)).optional() }).optional(),
+  /** Set when the message is a Clapboard's submit: the Clapboard's name. */
+  clapboard: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(),
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
 
@@ -414,3 +456,33 @@ export function readableIssue(issue: IssueLike): string {
   if (issue.code === "invalid_type") return "That isn't the kind of value this needs. Check it and try again.";
   return readableText(issue.message, "That value isn't allowed. Check it and try again.");
 }
+
+/** A part of a widget that failed while it was drawn (a missing variable, a step limit): the Clot is told in a note, once. */
+export const widgetErrorSchema = z.object({ block: z.number().int().min(0).max(1000), message: z.string().min(1).max(300) });
+export type WidgetError = z.infer<typeof widgetErrorSchema>;
+
+/** The same for a Clapboard: a part failed while the browser drew its newest version. */
+export const clapboardErrorSchema = z.object({ version: z.number().int().min(0), message: z.string().min(1).max(300) });
+export type ClapboardError = z.infer<typeof clapboardErrorSchema>;
+
+// ---------------------------------------------------------------- clapboards
+
+export const clapboardSummarySchema = z.object({ slug: z.string(), title: z.string(), version: z.number().int(), updatedAt: z.number() });
+export type ClapboardSummary = z.infer<typeof clapboardSummarySchema>;
+
+/** A Clapboard as the web app draws it: its newest source, and the stored copies of the files it names. */
+export const clapboardViewSchema = clapboardSummarySchema.extend({ source: z.string(), files: z.array(fileRefSchema) });
+export type ClapboardView = z.infer<typeof clapboardViewSchema>;
+
+/** What the user's devices saved in a Clapboard, by variable. */
+export const clapboardStateSchema = z.object({ values: z.record(z.string(), z.unknown()) });
+export type ClapboardState = z.infer<typeof clapboardStateSchema>;
+
+/** Values changed on a device, each with the time it changed there: the newest write of a variable wins. */
+export const putClapboardStateSchema = z.object({
+  changes: z
+    .array(z.object({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), value: z.unknown(), at: z.number() }))
+    .min(1)
+    .max(50),
+});
+export type PutClapboardState = z.infer<typeof putClapboardStateSchema>;

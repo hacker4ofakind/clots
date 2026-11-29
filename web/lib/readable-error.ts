@@ -64,3 +64,8 @@ export function readableReasons(error: unknown, fallback: string): string {
 
 /** A field's reason from the daemon, in words a person reads beside the field. */
 export const readableReason = (text: unknown): string => readableText(text, "That isn't valid. Check it and try again.");
+
+/** What failed while a widget was drawn, for the Clot (never shown to the user): the interpreter's own sentence, which says which name or limit. */
+export function widgetFailureText(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 300);
+}

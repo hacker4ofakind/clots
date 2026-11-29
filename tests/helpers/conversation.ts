@@ -1,6 +1,7 @@
+import type { WidgetBlock } from "@clots/ui-api-schemas";
 import type { Conversation, ClotState, MessageView, PostOptions } from "../../src/conversation/conversation.js";
 import type { ActivityLine } from "../../src/conversation/activity-lines.js";
-import type { ImageRow } from "../../src/conversation/store.js";
+import type { BlockRow, ImageRow } from "../../src/conversation/store.js";
 import type { TurnActivity } from "../../src/types.js";
 
 /** A conversation that records what was said, for tests. Same recording style as the old fake chat, keyed by Clot. */
@@ -16,13 +17,38 @@ export class FakeConversation implements Conversation {
   private current = new Map<string, { state: ClotState; reason?: string }>();
   private seen = new Set<string>();
   private counter = 0;
+  /** What was stored by message ID, so widgets can be read back. */
+  readonly texts_ = new Map<string, string>();
+  readonly blocks = new Map<string, WidgetBlock[]>();
+  replacements: { id: string; text: string }[] = [];
 
   async post(clot: string, text: string, o: PostOptions = {}): Promise<string> {
     this.counter += 1;
     const id = o.id ?? `m${this.counter}`;
     this.posts.push({ clot, text, kind: o.kind ?? "clot", id, ...(o.recap ? { recap: true } : {}) });
+    this.texts_.set(id, text);
     return id;
   }
+
+  blocksOf(messageId: string): WidgetBlock[] {
+    return this.blocks.get(messageId) ?? [];
+  }
+
+  textOf(messageId: string): string | undefined {
+    return this.texts_.get(messageId);
+  }
+
+  setBlocks(_clot: string, messageId: string, blocks: BlockRow[]): void {
+    this.blocks.set(messageId, blocks.map((b) => ({ ...b })));
+  }
+
+  replaceText(_clot: string, messageId: string, text: string, blocks: BlockRow[]): void {
+    this.texts_.set(messageId, text);
+    this.replacements.push({ id: messageId, text });
+    this.setBlocks(_clot, messageId, blocks);
+  }
+
+  widgetSubmitted(): void {}
 
   addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number }): { message: MessageView; created: boolean } {
     const created = !this.seen.has(m.id);

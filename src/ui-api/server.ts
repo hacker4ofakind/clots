@@ -24,12 +24,13 @@ export class ApiResult {
   ) {}
 }
 
-/** A binary answer: an image, an icon. The type is checked by the one who made it, and `nosniff` is always sent. */
+/** A binary answer: an image, an icon, a download. The type is checked by the one who made it, and `nosniff` is always sent. `headers` replace the defaults (a cache rule, `content-disposition`). */
 export class RawResult {
   constructor(
     readonly contentType: string,
     readonly body: Buffer,
     readonly status = 200,
+    readonly headers: Record<string, string> = {},
   ) {}
 }
 
@@ -165,7 +166,7 @@ export class UiApi {
       for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers[name] = Array.isArray(value) ? value[0]! : value;
       const result = await found.route.handler({ method, params: found.params, query: url.searchParams, headers, body });
       if (result instanceof RawResult) {
-        res.writeHead(result.status, { "content-type": result.contentType, "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600", "content-security-policy": "default-src 'none'; sandbox" }).end(result.body);
+        res.writeHead(result.status, { "content-type": result.contentType, "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600", "content-security-policy": "default-src 'none'; sandbox", ...result.headers }).end(result.body);
       } else if (result instanceof ApiResult) this.send(res, result.status, result.body);
       else this.send(res, 200, result);
     } catch (error) {

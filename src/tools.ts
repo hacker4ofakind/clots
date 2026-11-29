@@ -1,4 +1,5 @@
 import { rulesOf } from "./clot-name.js";
+import { ClapboardService } from "./clapboards/tools.js";
 import { isHigh, TOOL_AXES, type RatedTool } from "./axes.js";
 import { HOME_CLOT, type CalendarAccount, type EmailAccount } from "./config.js";
 import type { SendRequest } from "./asks/email.js";
@@ -73,12 +74,23 @@ export const UNDONE_REFUSAL = "Not applied: the user undid this rule. Ask them i
 const isAdd = (edit: RuleEdit) => edit.op.startsWith("add_") || edit.op.startsWith("set_");
 
 /** A worker's tools. Each returns the text the worker is given as the tool's result. */
+/** The tools of Clapboards, for the Clot that owns them: the same on a main session and on a worker. */
+export interface ClapboardTools {
+  publish(slug: string): Promise<string>;
+  list(): Promise<string>;
+  unpublish(slug: string): Promise<string>;
+  state(slug: string): Promise<string>;
+  versions(slug: string): Promise<string>;
+}
+
 export interface WorkerTools {
   askMain(a: { question: string }): Promise<string>;
+  clapboards?: ClapboardTools;
 }
 
 /** The daemon's tools for one turn. Each returns the text the Clot is given as the tool's result. */
 export interface DaemonTools {
+  clapboards?: ClapboardTools;
   show(): Promise<string>;
   prefilter(a: { action: "add" | "remove"; file: RuleScope; rule: Prefilter }): Promise<string>;
   guidance(a: { action: "add" | "remove"; file: RuleScope; line: string }): Promise<string>;
@@ -139,6 +151,8 @@ export interface ToolDeps {
     choice?(clot: string, a: { question: string; options: [string, string]; pick: 1 | 2 }, outsider: boolean): Promise<string>;
   };
   store: Store;
+  /** Clapboards: published from a file in the container, edited live. Absent: no Clapboard tools. */
+  clapboards?: ClapboardService;
   /** One way of sending for each value of a standing rule's `via`. */
   senders: Partial<Record<StandingRule["via"], Sender>>;
   /** Posts in a Clot's live channel. Never throws. */
@@ -228,6 +242,7 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
   };
 
   return {
+    ...(d.clapboards ? { clapboards: clapboardTools(d.clapboards, ctx.clot) } : {}),
     show: async () => showRules(d, ctx.clot),
 
     prefilter: ({ action, file, rule }) => submit("prefilter", file, { op: action === "add" ? "add_prefilter" : "remove_prefilter", rule }),
@@ -608,4 +623,15 @@ async function emailDraft(d: ToolDeps, ctx: TurnContext, a: EmailArgs): Promise<
   recordDraft(d.store, ctx.clot, { account: account.account, messageId: mail.messageId, subject: mail.subject, to: mail.to, text: mail.text, savedAt: Date.now() });
   await d.say(ctx.clot, `Draft saved in ${account.account} (${mailbox}): to ${mail.to.join(", ")}, "${mail.subject}"\n> ${mail.text.split("\n").join("\n> ")}`);
   return `Saved in ${mailbox}. Nothing was sent: the user sends it from their mail.`;
+}
+
+/** The Clapboard tools of one Clot: each acts on its own Clapboards, never on a name a tool argument gives for the Clot. */
+export function clapboardTools(service: ClapboardService, clot: string): ClapboardTools {
+  return {
+    publish: (slug) => service.publish(clot, slug),
+    list: async () => service.list(clot),
+    unpublish: async (slug) => service.unpublish(clot, slug),
+    state: async (slug) => service.stateText(clot, slug),
+    versions: async (slug) => service.versionsText(clot, slug),
+  };
 }

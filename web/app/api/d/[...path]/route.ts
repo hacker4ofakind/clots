@@ -5,7 +5,10 @@ import { guard } from "@/lib/guard";
 export const dynamic = "force-dynamic";
 
 /** The areas of the daemon's API the browser may reach. Anything else is not forwarded. */
-const AREAS = new Set(["clots", "asks", "commands", "settings", "keys", "integrations", "inboxes", "push", "turns", "uploads", "config"]);
+const AREAS = new Set(["clots", "asks", "commands", "settings", "keys", "integrations", "inboxes", "push", "turns", "uploads", "config", "clapboards", "img", "files"]);
+
+/** Areas whose files (an image, a download) the daemon says how long to keep: everything else is never cached. */
+const CACHEABLE = new Set(["clapboards", "img", "files"]);
 
 const MAX_BODY = 26 * 1024 * 1024;
 
@@ -26,8 +29,16 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
     const headers = new Headers({ "cache-control": "no-store", "x-content-type-options": "nosniff" });
     const type = res.headers.get("content-type");
     if (type) headers.set("content-type", type);
-    // Anything that is not JSON (an image) is shown as itself and nothing else.
-    if (type && !type.startsWith("application/json")) headers.set("content-security-policy", "default-src 'none'; sandbox");
+    // A file handed over keeps the daemon's `attachment` name whatever its type (a .json file included), and what is not JSON (an image or
+    // a download) is shown as itself and nothing else. Ordinary JSON replies stay uncached and carry no disposition.
+    const disposition = CACHEABLE.has(path[0] ?? "") ? res.headers.get("content-disposition") : null;
+    if (disposition || (type && !type.startsWith("application/json"))) {
+      headers.set("content-security-policy", "default-src 'none'; sandbox");
+      // An image or a download keeps the daemon's cache rule (a private day, say) and, for a file, its name and `attachment`.
+      const cacheControl = res.headers.get("cache-control");
+      if (CACHEABLE.has(path[0] ?? "") && cacheControl) headers.set("cache-control", cacheControl);
+      if (disposition) headers.set("content-disposition", disposition);
+    }
     return new Response(res.body, { status: res.status, headers });
   } catch {
     return Response.json({ error: "The Clots daemon cannot be reached.", code: "daemon-unreachable" }, { status: 502, headers: { "cache-control": "no-store" } });
