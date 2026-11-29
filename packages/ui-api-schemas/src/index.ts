@@ -131,7 +131,7 @@ export const sendMessageSchema = z.object({
   text: z.string().max(100_000),
   images: z.array(z.string().max(Math.ceil(MAX_IMAGE_BYTES * 1.4))).max(MAX_IMAGES).default([]),
   /** Set when the message is a widget's submit: which block of which message. It is never feedback to an open ask. */
-  widget: z.object({ messageId: z.string().min(1).max(64), block: z.number().int().min(0).max(1000), /** What each input held, exactly: the text lines are only for the Clot. */ values: z.record(z.string().max(200), z.string().max(100_000)).optional() }).optional(),
+  widget: z.object({ messageId: z.string().min(1).max(64), block: z.number().int().min(0).max(1000), /** What each input held, exactly: the text lines are only for the Clot. */ values: z.record(z.string().max(2000), z.string().max(100_000)).optional() }).optional(),
   /** Set when the message is a Clapboard's submit: the Clapboard's name. */
   clapboard: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(),
 });

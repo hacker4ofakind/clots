@@ -28,7 +28,10 @@ export function initialValue(component: string, r: Resolved): string {
 export function registerInput(ctx: Ctx, name: string | undefined, component: string, r: Resolved): void {
   if (name === undefined) return;
   if (!ctx.form.order.includes(name)) ctx.form.order.push(name);
-  if (!ctx.form.values.has(name)) ctx.form.values.set(name, initialValue(component, r));
+  const initial = initialValue(component, r);
+  // A new default (a dynamic `value` or `checked` changed) replaces what is held, also for an input in a tab that is not showing; a draw with the same default keeps the edit.
+  if (!ctx.form.values.has(name) || (ctx.form.defaults.has(name) && ctx.form.defaults.get(name) !== initial)) ctx.form.values.set(name, initial);
+  ctx.form.defaults.set(name, initial);
 }
 
 /** The value an input shows: what it was sent as once the widget is submitted, else its own state, which follows `value=[…]` when that changes. */

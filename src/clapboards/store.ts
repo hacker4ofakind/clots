@@ -152,7 +152,12 @@ export class ClapboardStore {
     this.db.transaction(() => {
       for (const table of ["clapboards", "clapboard_versions", "clapboard_state"]) this.db.prepare(`DELETE FROM ${table} WHERE clot = ? AND slug = ?`).run(clot, slug);
     })();
-    fs.rmSync(this.folder(clot, slug), { recursive: true, force: true });
+    // The board is already gone from the database: a folder that cannot be removed now is an orphan, never a reason to keep the board or hide its removal.
+    try {
+      fs.rmSync(this.folder(clot, slug), { recursive: true, force: true });
+    } catch (error) {
+      console.error(`[clapboards] could not remove the folder of ${clot}/${slug}:`, error);
+    }
     return true;
   }
 

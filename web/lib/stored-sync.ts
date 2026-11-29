@@ -130,8 +130,11 @@ export class StoredSync {
     this.clear();
     const all = new Map([...this.inflight, ...this.pending]);
     if (all.size === 0) return;
-    const changes = [...all].map(([name, c]) => ({ name, ...c }));
+    // A browser lets a page leave behind only 64 KB of such requests in all: one is sent, and the rest stays in storage and goes the usual way.
+    const [changes = [], ...later] = chunkChanges([...all].map(([name, c]) => ({ name, ...c })));
     this.pending.clear();
+    for (const c of later.flat()) this.pending.set(c.name, { value: c.value, at: c.at });
+    if (this.pending.size > 0) this.timer ??= this.d.schedule(() => void this.flush(), STORED_DEBOUNCE_MS);
     for (const c of changes) this.inflight.set(c.name, { value: c.value, at: c.at });
     void Promise.resolve(this.d.sendNow(changes)).then(
       () => {
@@ -144,6 +147,15 @@ export class StoredSync {
         for (const c of changes) if (this.inflight.get(c.name)?.at === c.at) this.inflight.delete(c.name);
       },
     );
+  }
+
+  /** The board was taken down: what waits for it, and what storage holds, is dropped, so a board published again under the name starts clean. */
+  discard(): void {
+    this.clear();
+    this.pending.clear();
+    this.inflight.clear();
+    this.unacked.clear();
+    this.save();
   }
 
   /** Whether anything is waiting to be sent. */
@@ -160,13 +172,14 @@ export const REQUEST_MAX_BYTES = 60_000;
 export function chunkChanges(changes: StoredChange[]): StoredChange[][] {
   const out: StoredChange[][] = [];
   let current: StoredChange[] = [];
-  let bytes = 0;
+  // The request body is {"changes":[...]}: 13 bytes around the changes and a comma between them.
+  let bytes = 13;
   for (const c of changes) {
-    const size = JSON.stringify(c).length;
+    const size = new TextEncoder().encode(JSON.stringify(c)).length + 1;
     if (current.length > 0 && (current.length >= REQUEST_MAX_CHANGES || bytes + size > REQUEST_MAX_BYTES)) {
       out.push(current);
       current = [];
-      bytes = 0;
+      bytes = 13;
     }
     current.push(c);
     bytes += size;

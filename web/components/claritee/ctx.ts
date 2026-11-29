@@ -4,12 +4,14 @@ import type { Child, Element, Runtime, Scope } from "@clots/claritee";
 /** The inputs of a widget as the user has set them, for a submit. Rebuilt in order on every render pass. */
 export interface FormStore {
   values: Map<string, string>;
+  /** The default each input had when last drawn, so a changed one (a dynamic `value`) is noticed even for an input that is not showing. */
+  defaults: Map<string, string>;
   /** The names of the inputs drawn in the last render, in the order they appear. */
   order: string[];
 }
 
 export function newForm(): FormStore {
-  return { values: new Map(), order: [] };
+  return { values: new Map(), defaults: new Map(), order: [] };
 }
 
 /** The radius of the nearest surface above, and its padding: what a surface inside takes its own radius from. */

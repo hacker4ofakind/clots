@@ -397,3 +397,15 @@ Written by the review fixer after CodeRabbit Plus round 1 on PR 24 (17 findings)
 - **One descriptor-based read for snapshots (snapshot.ts).** Only the Clot's own workers can change those files, inside the Clot's container, which already holds its credentials; the post-read recheck and the time limit close what a stray race could do. A single `docker exec` script that opens the file, checks it by descriptor and streams it is a larger rewrite than the risk calls for.
 - **Per-change outcomes for stored state (clapboard-view).** A refused change is a size or count limit, and sending it again cannot succeed; clearing it is deliberate. The part that held up (batches over the limits retried for ever) is fixed by chunking.
 - **Backup consistency (deploy/backup.sh).** The database copy is consistent; a file removed between it and the copy of the folders leaves one download missing in that archive. The window is seconds and the grace period above keeps fresh files, so not worth a lock between the backup and the daemon.
+
+### Round 2 (11 findings; the last round, so the fixes are not reviewed again)
+
+- **Spec 7 / Plan Task 7, shell saves.** The time check and the ingest of a Bash-noticed save are one step of the Clapboard's queue, with the row read after its turn came, so two overlapping commands cannot both ingest the same save.
+- **Spec 7 / Plan Task 7, unpublish.** The database rows go first and a folder that cannot be removed is logged, not thrown: the removal event is always sent and a retry is not blocked by an orphan folder.
+- **Spec 4.2 / Plan Task 5, widget submit.** `widget.values` keys may be 2000 characters (names inferred from labels can be long). A retry of a widget submit that was already accepted answers as a duplicate before the Clot's running state is checked.
+- **Spec 4.1 / Plan Task 4, inputs.** The form keeps each input's last default (`FormStore.defaults`); a changed default replaces the held value when the input is registered, also for an input in a tab that is not showing. A draw with the same default keeps the user's edit.
+- **Spec 6 / Plan Task 8, Clapboard view.** A board taken down drops what the page held for it (`StoredSync.discard`, the loaded `stored` values and the recovered ones), so a board republished under the same name starts clean. The page-exit request carries one chunk (a browser allows 64 KB of such requests in all); the rest goes the usual way. The key an earlier release used for pending changes is adopted and removed. Chunk sizes are measured in UTF-8 bytes with the body's wrapper.
+
+### Declined in round 2
+
+- **Descriptor-based read in `snapshot.ts`** (again) and **pinning snapshots for the whole publication (`files/store.ts`).** Same reasons as round 1 for the first; for the second, the 5-minute grace is far longer than the seconds a publish takes, and an unpublished file staying downloadable for those minutes is harmless. Explicit pins would add state that every failure path has to release.

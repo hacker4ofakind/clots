@@ -192,15 +192,21 @@ export class ClapboardService {
     if (published.length === 0) return undefined;
     const mtimes = await this.d.fs.clapMtimes(clot).catch(() => ({}) as Record<string, number>);
     const out: string[] = [];
-    for (const row of published) {
-      const m = mtimes[row.slug];
-      const seen = this.reported.get(`${clot}/${row.slug}`);
-      // Seconds with milliseconds: an edit in the same second as the last save still counts as newer.
-      if (m === undefined || (seen !== undefined ? m <= seen : m * 1000 <= row.updatedAt)) continue;
-      const result = await this.ingestIfPublished(clot, row.slug);
-      if (result === undefined) continue;
-      this.reported.set(`${clot}/${row.slug}`, m);
-      const text = this.report(clot, row.slug, result);
+    for (const listed of published) {
+      const m = mtimes[listed.slug];
+      if (m === undefined) continue;
+      // The check and the ingest are one step of the Clapboard's queue, with the row read after its turn came, so two commands that
+      // overlap cannot both pass the check for the same save.
+      const text = await this.exclusive(clot, listed.slug, async () => {
+        const row = this.clapboards.get(clot, listed.slug);
+        if (row === undefined) return undefined;
+        const seen = this.reported.get(`${clot}/${row.slug}`);
+        // Seconds with milliseconds: an edit in the same second as the last save still counts as newer.
+        if (seen !== undefined ? m <= seen : m * 1000 <= row.updatedAt) return undefined;
+        const result = await this.ingestNow(clot, row.slug);
+        this.reported.set(`${clot}/${row.slug}`, m);
+        return this.report(clot, row.slug, result);
+      });
       if (text) out.push(text);
     }
     return out.length === 0 ? undefined : out.join("\n\n");

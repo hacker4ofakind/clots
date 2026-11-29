@@ -148,7 +148,7 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       }
       // A widget is frozen only for a Clot that can take its answer, so a retry after a refusal still delivers it.
       const clot = d.clots().get(name);
-      if (body.widget && !clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
+      if (body.widget && !clot && !store.conversation.get(body.id)) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
       const at = d.now();
       const { message, created } = conv.addUser(name, { id: body.id, text, images, at });
       // A repeated ID is the same send retried: it is stored once and handled once.

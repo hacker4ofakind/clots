@@ -190,3 +190,26 @@ describe("splitting changes into requests", () => {
     expect(chunkChanges([])).toEqual([]);
   });
 });
+
+describe("leaving the page with a lot unsent", () => {
+  it("sends one request that fits the browser's limit and keeps the rest to go the usual way", async () => {
+    const { sync, sent, now, run } = setup();
+    for (let i = 0; i < 120; i++) sync.change(`v${i}`, i);
+    sync.flushNow();
+    expect(now.map((c) => c.length)).toEqual([50]);
+    await run();
+    expect(sent.flat().length).toBe(70);
+    expect(sync.dirty).toBe(false);
+  });
+
+  it("counts bytes, not characters, and drops what it held for a board taken down", () => {
+    const wide = Array.from({ length: 3 }, (_, i) => ({ name: `w${i}`, value: "é".repeat(12_000), at: 1 }));
+    expect(chunkChanges(wide).map((c) => c.length)).toEqual([2, 1]);
+    const { sync, sent, now, run } = setup();
+    sync.change("a", 1);
+    sync.discard();
+    sync.flushNow();
+    void run();
+    expect(sent.length + now.length).toBe(0);
+  });
+});

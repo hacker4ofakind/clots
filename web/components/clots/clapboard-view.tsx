@@ -67,13 +67,8 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
           for (const part of chunkChanges(changes)) await api(`${base}/state`, { method: "PUT", body: { changes: part } });
         },
         sendNow: async (changes) => {
-          // Sent side by side: the page may be gone before a second request could start.
-          await Promise.all(
-            chunkChanges(changes).map(async (part) => {
-              const res = await fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes: part }) });
-              if (!res.ok) throw new Error(`The daemon answered ${res.status}.`);
-            }),
-          );
+          const res = await fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes }) });
+          if (!res.ok) throw new Error(`The daemon answered ${res.status}.`);
         },
         schedule: (fn, ms) => setTimeout(fn, ms),
         cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -85,7 +80,8 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
             const found: StoredChange[] = [];
             for (let i = localStorage.length - 1; i >= 0; i--) {
               const key = localStorage.key(i);
-              if (!key?.startsWith(`${pendingKey}:`) || key === ownKey) continue;
+              // The key an earlier release used (no suffix) is adopted too, and removed once its changes are taken over.
+              if (!key || key === ownKey || (key !== pendingKey && !key.startsWith(`${pendingKey}:`))) continue;
               try {
                 found.push(...(JSON.parse(localStorage.getItem(key) ?? "[]") as StoredChange[]));
                 localStorage.removeItem(key);
@@ -106,6 +102,13 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
     if (found.length > 0) setRecovered(Object.fromEntries(found.map((c) => [c.name, c.value])));
   }, [sync]);
   const shown = useMemo(() => (stored === undefined || !recovered ? stored : { ...stored, ...recovered }), [stored, recovered]);
+  // A board taken down drops what this page held for it: the name may be used again for a new board, which starts with its own values and none of these edits.
+  useEffect(() => {
+    if (!gone) return;
+    sync.discard();
+    setStored(undefined);
+    setRecovered(undefined);
+  }, [gone, sync]);
   useEffect(() => {
     const hide = () => document.visibilityState === "hidden" && sync.flushNow();
     const leave = () => sync.flushNow();
