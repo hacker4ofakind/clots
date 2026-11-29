@@ -142,7 +142,7 @@ function ClSelect({ r, ctx, name, items }: { r: Resolved; ctx: Ctx; name: string
         r.events.change?.(v);
       }}
     >
-      <SelectTrigger data-cl="Select" aria-label={label(name, "Select")} style={r.style} className={cn("w-full", r.className)}>
+      <SelectTrigger data-cl="Select" aria-label={label(name, "Select")} style={r.style} className={cn("min-w-28 max-w-full", r.className)}>
         <SelectValue placeholder={str(r.values.placeholder) || "Choose"} />
       </SelectTrigger>
       <SelectContent>

@@ -12,7 +12,7 @@ import { useAppState } from "./app-state";
 import { useOpenClapboard } from "./clapboard-link";
 
 /**
- * One Clapboard, in the side pane or on its page: its newest source drawn by Claritee, kept live (a new version arrives on the stream and
+ * One Clapboard, in the side pane or on its page, under a small heading with its `Title` (the Title itself draws nothing): its newest source drawn by Claritee, kept live (a new version arrives on the stream and
  * replaces the source, the widget keeping `reactful` values whose names remain), its `stored` values loaded first and saved as they change,
  * and its submit sent to the Clot that owns it, naming the Clapboard.
  */
@@ -101,16 +101,23 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
   if (gone) return <p className="text-body text-muted-foreground">This Clapboard was taken down.</p>;
   if (!data || stored === undefined) return <Skeleton role="status" aria-label="Loading the Clapboard" className="h-40 w-full rounded-card" />;
   return (
-    <ClariteeWidget
-      source={data.source}
-      scope="clapboard"
-      clot={clot}
-      files={files}
-      stored={stored}
-      onStored={(name, value) => sync.change(name, value)}
-      onSubmit={onSubmit}
-      onOpenClapboard={(c, s) => open(c, s)}
-      onError={onError}
-    />
+    <>
+      <header className="mb-4">
+        <h1 data-clapboard-title="" className="text-[15px] leading-6 font-semibold text-foreground">
+          {data.title}
+        </h1>
+      </header>
+      <ClariteeWidget
+        source={data.source}
+        scope="clapboard"
+        clot={clot}
+        files={files}
+        stored={stored}
+        onStored={(name, value) => sync.change(name, value)}
+        onSubmit={onSubmit}
+        onOpenClapboard={(c, s) => open(c, s)}
+        onError={onError}
+      />
+    </>
   );
 }

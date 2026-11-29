@@ -32,6 +32,9 @@ test("a ClapboardLink opens the side pane at 1280 px and a page with a back butt
   await card.click();
   const pane = page.getByRole("complementary", { name: "Link board" });
   await expect(pane.getByText("Count: 0")).toBeVisible();
+  // The Title is drawn once, as the heading above the page; the page itself draws nothing for it.
+  await expect(pane.locator("[data-clapboard-title]")).toHaveText("Link board");
+  await expect(pane.getByText("Link board")).toHaveCount(1);
   expect(new URL(page.url()).pathname).toBe(`/c/${CLOT}`);
 
   // The same on a phone: a page of its own, and back returns to the chat.
@@ -40,6 +43,7 @@ test("a ClapboardLink opens the side pane at 1280 px and a page with a back butt
   await page.locator("[data-cl=ClapboardLink]").filter({ hasText: "Link board" }).last().click();
   await expect(page).toHaveURL(new RegExp(`/c/${CLOT}/${slug}$`));
   await expect(page.getByText("Count: 0")).toBeVisible();
+  await expect(page.locator("[data-clapboard-title]")).toHaveText("Link board");
   await page.getByRole("button", { name: CLOT }).click();
   await expect(page).toHaveURL(new RegExp(`/c/${CLOT}$`));
 });

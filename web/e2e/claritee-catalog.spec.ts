@@ -72,6 +72,14 @@ test("a nested container surface takes its parent's radius minus its padding, a 
   }
 });
 
+test("a Select is as wide as its value needs, not the whole row", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, custom('Card { Select name=plan placeholder="Pick" { Item value=a { Free } Item value=b { Pro } } }'));
+  const [select, card] = await Promise.all([page.locator('[data-cl="Select"]').boundingBox(), page.locator('[data-cl="Card"]').boundingBox()]);
+  expect(select!.width).toBeLessThan(card!.width / 2);
+  expect(select!.width).toBeGreaterThanOrEqual(112);
+});
+
 test("a colour with an opacity is drawn at that opacity, and a theme token follows the theme", async ({ page }) => {
   const source = "Text bg=blue-700/60 fg=white px=3 { Sixty }\nText bg=primary px=3 { Themed }";
   const colours = async () =>
