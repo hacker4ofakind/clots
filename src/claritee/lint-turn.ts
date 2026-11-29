@@ -46,6 +46,8 @@ export interface TurnWidgetsDeps {
   snapshot: (path: string) => Promise<Snapshot>;
   /** Tells the Clot something before its next turn. */
   note: (text: string) => void;
+  /** The daemon's log: one line each time the Stop hook sends the turn back, and one when it gives up. */
+  log?: (text: string) => void;
 }
 
 /**
@@ -132,11 +134,14 @@ export class TurnWidgets {
     this.targets = undefined;
     const failing = await this.evaluate();
     if (failing.length === 0) return undefined;
+    const what = failing.map((f) => `${f.id}#${f.index} (${[...new Set(f.errors.map((e) => e.rule))].join(", ")})`).join("; ");
     if (this.attempts >= MAX_REWRITES) {
+      this.d.log?.(`[${this.d.clot}] widget Stop hook: giving up after ${MAX_REWRITES} rewrites, shown as failed: ${what}`);
       this.markFailed(failing);
       return undefined;
     }
     this.attempts += 1;
+    this.d.log?.(`[${this.d.clot}] widget Stop hook: blocked the stop, rewrite ${this.attempts} of ${MAX_REWRITES}: ${what}`);
     this.targets = failing.map((f) => ({ id: f.id, index: f.index }));
     return rewriteReason(failing.map((f, i) => ({ number: i + 1, errors: f.errors })));
   }

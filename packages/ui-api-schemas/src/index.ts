@@ -461,6 +461,10 @@ export function readableIssue(issue: IssueLike): string {
 export const widgetErrorSchema = z.object({ block: z.number().int().min(0).max(1000), message: z.string().min(1).max(300) });
 export type WidgetError = z.infer<typeof widgetErrorSchema>;
 
+/** The same for a Clapboard: a part failed while the browser drew its newest version. */
+export const clapboardErrorSchema = z.object({ version: z.number().int().min(0), message: z.string().min(1).max(300) });
+export type ClapboardError = z.infer<typeof clapboardErrorSchema>;
+
 // ---------------------------------------------------------------- clapboards
 
 export const clapboardSummarySchema = z.object({ slug: z.string(), title: z.string(), version: z.number().int(), updatedAt: z.number() });

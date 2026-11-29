@@ -14,11 +14,8 @@ import { cn } from "@/lib/utils";
 import type { Impl, Resolved } from "../ctx";
 import { boxProps, events, str } from "./shared";
 
-export const TitleImpl: Impl = ({ r, kids }) => (
-  <h1 data-cl="Title" {...events(r)} {...boxProps(r)} className={cn("text-[20px] leading-7 font-bold text-foreground", r.className)}>
-    {kids()}
-  </h1>
-);
+/** The `Title` names the page: the header shows it (the pane's and the page's own), so nothing is drawn in the body. */
+export const TitleImpl: Impl = () => null;
 
 export const MenuImpl: Impl = ({ r, items }) => (
   <Menubar data-cl="Menu" style={r.style} className={cn("w-fit", r.className)}>

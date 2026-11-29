@@ -12,7 +12,7 @@ Read `components.md` (next to this file) for every component, its attributes and
 ## Making one
 
 1. Write `~/clapboards/<slug>.clap` with your ordinary Write and Edit tools. `<slug>` is lowercase letters, digits and `-`, at most 48, and not `assets`. Pictures go in `~/clapboards/assets/` and are used as `Image src=assets/name.png`.
-2. Every Clapboard has exactly one `Title { … }`. It names the page and the link to it.
+2. Every Clapboard has exactly one `Title { … }`. It names the page and the link to it, and the page header shows it; nothing is drawn in the body. Do not start the page with an `H1` that repeats it (the checker warns); begin with the content, or an `H1` with other words.
 3. Call `clapboard_publish(slug)`. The daemon checks the file with the full catalog (widget components and the Clapboard-only ones below). If anything is wrong it returns the errors with line numbers and publishes nothing: fix the file and publish again. On success it returns the address (`/c/<clot>/<slug>`) and the line to put in your reply.
 4. Put `ClapboardLink to=<slug>` in a ```claritee block of your reply, so the user can open it.
 
@@ -35,7 +35,7 @@ A `File path=…` in a Clapboard is copied when the version is stored. To give t
 
 These work in a Clapboard and are refused in a reply. The base components (Card, Button, Table, Chart and the rest) work in both; see `components.md`.
 
-- `Title`: sets the Clapboard's title and its link's label. Required, once.
+- `Title`: sets the Clapboard's title and its link's label. Required, once. It is metadata: the page header shows it and nothing is drawn in the body, so do not repeat it as an `H1`.
 - `Menu`: a menu bar at the top left. Each `Item title=…` is a menu; its child `Item`s are the entries, each with `click`.
 - `Crumb`: a breadcrumb for pages inside the Clapboard. The last `Item` is the current page.
 - `Drawer`: a panel from the side (`left` or `right`) for detail or a secondary task. `open` is true or a variable; `close` runs when the user closes it.
@@ -66,10 +66,10 @@ Follow these without being asked.
 - No "quiet", "real", "actual" or "actually" without a reason.
 - No closing lines, calls to action or notes made of two or three fragments of two to four words ("Your servers. Your hardware. Our dashboard.", "One gateway. Every model.").
 - No "Do X once. Then (one) Y does <seemingly impressive action or capability>." ("Install the Hostinger CLI once. Then one command gives your app a link anyone can open.").
-- No cards in cards; use `Card flat` to group inside a card.
-- Not everything in its own card.
+- No cards in cards: group inside a card with `Card flat`, a heading or spacing, never with another bordered card.
+- Not everything in its own card. A page made of many cards (a grid of day or item cards, a row of stat cards, a card per section) is the pattern to avoid: put headings, text, `Stat`s, a `Table` or plain rows on the page itself, and keep a `Card` for the one thing that stands apart.
 - `Badge` only for status, and rarely.
 - Skeletons for loading data, spinners only for running actions.
-- If another skill suggests Claude Design or an HTML file, consider a widget or a Clapboard first; it usually does the job.
+- If another skill suggests Claude Design or an HTML file, consider a widget or a Clapboard first; it usually does the job. Use Claude Design or an HTML file anyway when you need more control over colors, corner radii or themes, or need something the base components and the Clapboard components cannot make.
 
 For a landing or marketing page, also read `landing-pages.md`.

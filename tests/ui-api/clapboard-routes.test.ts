@@ -61,6 +61,26 @@ describe("Clapboards", () => {
     expect((await call("/clapboards/Truecast/nothing/state", { method: "PUT", body: JSON.stringify({ changes: [{ name: "a", value: 1, at: 1 }] }) })).status).toBe(404);
   });
 
+  it("tell the Clot in a note when a part failed to draw, once per version and failure, and only for the newest version", async () => {
+    publish();
+    const report = (version: number, message = "`nothing` is not defined.") => call("/clapboards/Truecast/tracker/render-errors", { method: "POST", body: JSON.stringify({ version, message }) });
+    expect((await report(1)).status).toBe(200);
+    expect((await report(1)).status).toBe(200);
+    expect(store.notes("Truecast")).toHaveLength(1);
+    expect(store.notes("Truecast")[0].text).toContain("`nothing` is not defined.");
+    expect(store.notes("Truecast")[0].text).toContain("tracker");
+    expect((await report(1, "another failure")).status).toBe(200);
+    expect(store.notes("Truecast")).toHaveLength(2);
+    publish();
+    // A report about the old version arrives late: nothing to tell.
+    expect((await report(1, "late")).status).toBe(200);
+    expect(store.notes("Truecast")).toHaveLength(2);
+    expect((await report(2, "new version")).status).toBe(200);
+    expect(store.notes("Truecast")).toHaveLength(3);
+    expect((await call("/clapboards/Truecast/other/render-errors", { method: "POST", body: JSON.stringify({ version: 1, message: "x" }) })).status).toBe(404);
+    expect((await call("/clapboards/Truecast/tracker/render-errors", { method: "POST", body: JSON.stringify({ version: 2 }) })).status).toBe(400);
+  });
+
   it("serve a picture of ~/clapboards/assets/ from the container, only as a raster image", async () => {
     container.set("/home/clot/clapboards/assets/a.png", PNG);
     container.set("/home/clot/clapboards/assets/b.svg", Buffer.from("<svg onload=alert(1)/>"));

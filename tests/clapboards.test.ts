@@ -199,15 +199,26 @@ describe("live editing", () => {
     expect(store.clapboards.get("c", "live")!.version).toBe(1);
   });
 
-  it("notices a published file changed by a shell command, once, and does not repeat an error", async () => {
+  it("notices a published file changed by a shell command that names it, once, and does not repeat an error", async () => {
     write("live", `${GOOD}\nText { by shell }`, Math.floor(Date.now() / 1000) + 100);
-    expect(await service.afterTool("c", "Bash", { command: "sed -i s/a/b/ x" })).toContain("version 2");
+    // A command that does not name the Clapboards folder or a .clap file did not write one, so a file another session changed is not its business.
+    expect(await service.afterTool("c", "Bash", { command: "find . -name '*.ts' | wc -l" })).toBeUndefined();
+    expect(await service.afterTool("c", "Bash", { command: "sed -i s/a/b/ ~/clapboards/live.clap" })).toContain("version 2");
     // The file's own time is older than the version just made (the shell wrote it before the daemon read it).
     container.files.get(home("clapboards/live.clap"))!.mtime = Math.floor(Date.now() / 1000);
-    expect(await service.afterTool("c", "Bash", { command: "ls" })).toBeUndefined();
+    expect(await service.afterTool("c", "Bash", { command: "ls ~/clapboards" })).toBeUndefined();
     write("live", "Title { T }\nButton primary ghost { Go }", Math.floor(Date.now() / 1000) + 300);
-    expect(await service.afterTool("c", "Bash", { command: "echo" })).toContain("NOT stored");
-    expect(await service.afterTool("c", "Bash", { command: "echo" })).toBeUndefined();
+    expect(await service.afterTool("c", "Bash", { command: "echo x > ~/clapboards/live.clap" })).toContain("NOT stored");
+    expect(await service.afterTool("c", "Bash", { command: "echo x > ~/clapboards/live.clap" })).toBeUndefined();
+  });
+
+  it("leaves another Clapboard alone when the command names the file of one", async () => {
+    write("other", GOOD);
+    await service.publish("c", "other");
+    write("live", `${GOOD}\nText { by shell }`, Math.floor(Date.now() / 1000) + 100);
+    write("other", `${GOOD}\nText { also changed }`, Math.floor(Date.now() / 1000) + 100);
+    expect(await service.afterTool("c", "Bash", { command: "sed -i s/a/b/ ~/clapboards/live.clap" })).toContain("version 2");
+    expect(store.clapboards.get("c", "other")!.version).toBe(1);
   });
 });
 
@@ -265,6 +276,13 @@ describe("the image proxy", () => {
     await expect(proxy({ body: Buffer.concat([PNG, Buffer.alloc(11 * 1024 * 1024)]) }).get("https://example.com/big.png")).rejects.toThrow(/10 MB/);
     await expect(proxy({ truncated: true }).get("https://example.com/big.png")).rejects.toThrow(/10 MB/);
     await expect(proxy({ status: 404 }).get("https://example.com/missing.png")).rejects.toThrow(/could not be loaded/);
+  });
+
+  it("writes the real reason to the log when a public image could not be fetched, while the user only reads that it could not be loaded", async () => {
+    const lines: string[] = [];
+    const broken = new ImgProxy({ dir: `${store.files.dir}-imglog`, log: (t) => lines.push(t), fetch: async () => Promise.reject(new TypeError("Invalid IP address: undefined")) });
+    await expect(broken.get("https://example.com/a.png")).rejects.toThrow(/could not be loaded/);
+    expect(lines).toEqual(["[img] example.com could not be fetched: Invalid IP address: undefined"]);
   });
 
   it("refuses private and loopback addresses, and a name that resolves to one, before any connection", async () => {

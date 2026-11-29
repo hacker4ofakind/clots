@@ -72,10 +72,7 @@ function ClInput({ r, ctx, name }: { r: Resolved; ctx: Ctx; name: string | undef
   );
 }
 
-export const InputImpl: Impl = ({ r, ctx, name, surface }) => {
-  const radius = surface().radius;
-  return <ClInput r={{ ...r, style: { borderRadius: radius, ...r.style } }} ctx={ctx} name={name} />;
-};
+export const InputImpl: Impl = ({ r, ctx, name }) => <ClInput r={r} ctx={ctx} name={name} />;
 
 function ClCheck({ r, ctx, name, kind, children }: { r: Resolved; ctx: Ctx; name: string | undefined; kind: "checkbox" | "switch"; children: React.ReactNode }) {
   const initial = r.flags.has("checked") || r.values.checked === true ? "yes" : "no";
@@ -158,7 +155,7 @@ function ClSelect({ r, ctx, name, items }: { r: Resolved; ctx: Ctx; name: string
     </Select>
   );
 }
-export const SelectImpl: Impl = ({ r, ctx, name, items, surface }) => <ClSelect r={{ ...r, style: { borderRadius: surface().radius, ...r.style } }} ctx={ctx} name={name} items={items()} />;
+export const SelectImpl: Impl = ({ r, ctx, name, items }) => <ClSelect r={r} ctx={ctx} name={name} items={items()} />;
 
 function ClOptions({ r, ctx, name, items, mode }: { r: Resolved; ctx: Ctx; name: string | undefined; items: ItemInfo[]; mode: "radio" | "switch" | "check" }) {
   const initial = str(r.values.value);
@@ -267,7 +264,7 @@ function ClCalendar({ r, ctx, name }: { r: Resolved; ctx: Ctx; name: string | un
 }
 export const CalendarImpl: Impl = ({ r, ctx, name }) => <ClCalendar r={r} ctx={ctx} name={name} />;
 
-export const ButtonImpl: Impl = ({ r, ctx, kids, surface }) => {
+export const ButtonImpl: Impl = ({ r, ctx, kids }) => {
   const variant = r.flags.has("secondary") ? "secondary" : r.flags.has("ghost") ? "ghost" : r.flags.has("destructive") ? "destructive" : r.flags.has("outline") ? "outline" : "default";
   const size = r.flags.has("icon") ? (r.flags.has("sm") ? "icon-sm" : r.flags.has("lg") ? "icon-lg" : "icon") : r.flags.has("sm") ? "sm" : r.flags.has("lg") ? "lg" : "default";
   const submit = r.flags.has("submit");
@@ -286,7 +283,7 @@ export const ButtonImpl: Impl = ({ r, ctx, kids, surface }) => {
         r.events.click?.();
         if (submit) ctx.submit();
       }}
-      style={{ borderRadius: surface().radius, ...r.style }}
+      style={r.style}
       className={cn("self-start", r.className)}
     >
       {kids()}

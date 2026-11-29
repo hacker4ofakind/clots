@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ClapboardState, ClapboardView as ClapboardData } from "@clots/ui-api-schemas";
 import { ClariteeWidget } from "@/components/claritee/widget";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
+import { widgetFailureText } from "@/lib/readable-error";
 import { StoredSync } from "@/lib/stored-sync";
 import { useAppState } from "./app-state";
 import { useOpenClapboard } from "./clapboard-link";
@@ -81,6 +82,22 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
     [clot, slug, data?.title],
   );
 
+  // A part that failed to draw is told to the Clot (the checker cannot see it), once per version and kind of failure.
+  const reported = useRef(new Set<string>());
+  const version = data?.version;
+  const onError = useCallback(
+    (error: unknown) => {
+      console.warn("Clapboard:", error);
+      if (version === undefined) return;
+      const message = widgetFailureText(error);
+      const key = `${version}:${message}`;
+      if (reported.current.has(key)) return;
+      reported.current.add(key);
+      void api(`${base}/render-errors`, { method: "POST", body: { version, message } }).catch(() => undefined);
+    },
+    [base, version],
+  );
+
   if (gone) return <p className="text-body text-muted-foreground">This Clapboard was taken down.</p>;
   if (!data || stored === undefined) return <Skeleton role="status" aria-label="Loading the Clapboard" className="h-40 w-full rounded-card" />;
   return (
@@ -93,7 +110,7 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
       onStored={(name, value) => sync.change(name, value)}
       onSubmit={onSubmit}
       onOpenClapboard={(c, s) => open(c, s)}
-      onError={(error) => console.warn("Clapboard:", error)}
+      onError={onError}
     />
   );
 }

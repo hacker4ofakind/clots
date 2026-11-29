@@ -23,7 +23,8 @@ export type StyleValue =
   | { kind: "spacing"; value: number | "auto" | "px" }
   | { kind: "size"; value: { type: "scale"; n: number } | { type: "fraction"; num: number; den: number } | { type: "keyword"; name: string } | { type: "named"; name: string } }
   | { kind: "color"; color: ColorValue }
-  | { kind: "border"; width?: number; color?: ColorValue };
+  | { kind: "border"; width?: number; color?: ColorValue }
+  | { kind: "z"; value: number };
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -89,6 +90,15 @@ export function parseBorder(parts: string[]): Parsed<StyleValue> {
   return { ok: true, value: { kind: "border", ...(width === undefined ? {} : { width }), ...(color === undefined ? {} : { color }) } };
 }
 
+/** The stacking order of `z`: a whole number from Z_MIN to Z_MAX. */
+export const Z_MIN = -10;
+export const Z_MAX = 50;
+
+export function parseZ(raw: string): Parsed<StyleValue> {
+  if (/^-?(0|[1-9][0-9]?)$/.test(raw) && Number(raw) >= Z_MIN && Number(raw) <= Z_MAX) return { ok: true, value: { kind: "z", value: Number(raw) } };
+  return { ok: false, error: `"${raw}" is not a stacking order (a whole number from ${Z_MIN} to ${Z_MAX}, such as 2)` };
+}
+
 /** Parses the value of a style attribute by its type, from the parts joined with `+`. */
 export function parseStyleValue(type: string | undefined, parts: string[]): Parsed<StyleValue> {
   if (type === "border") return parseBorder(parts);
@@ -96,6 +106,7 @@ export function parseStyleValue(type: string | undefined, parts: string[]): Pars
   const raw = parts[0];
   if (type === "spacing") return parseSpacing(raw);
   if (type === "size") return parseSize(raw);
+  if (type === "z") return parseZ(raw);
   if (type === "color") {
     const c = parseColor(raw);
     return c.ok ? { ok: true, value: { kind: "color", color: c.value } } : c;

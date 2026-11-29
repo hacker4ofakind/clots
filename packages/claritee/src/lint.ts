@@ -2,9 +2,10 @@ import type { Attr, Child, CompDecl, Diagnostic, Element, Expr, Pos, Program, St
 import { catalog, commonAttrs, RADIUS_ATTRS, variantGroupsOf } from "./catalog/index";
 import { ICON_NAMES } from "./icon-names";
 import { inferLiteral } from "./infer";
-import { inputName, isInput } from "./inputs";
+import { inputName, isInput, textOf } from "./inputs";
 import { closest, parse } from "./parser";
 import { ALLOWED_METHODS, FORBIDDEN_MEMBERS, FORBIDDEN_NAMES, GLOBAL_NAMES } from "./stdlib";
+import { eachElement } from "./refs";
 import { parseStyleString, parseStyleValue } from "./style-grammar";
 
 export const MAX_INLINE_BYTES = 64 * 1024;
@@ -46,8 +47,25 @@ class Linter {
     for (const item of ast.body) this.top(item, siblings);
     if (this.scope === "clapboard") {
       if (this.titles === 0) this.error("title-required", "A Clapboard needs a `Title { … }`: it names the page and its link.", { line: 1, column: 1 });
+      this.titleRepeated(ast);
     }
     if (this.hasSubmit) for (const pos of this.unnamedInputs) this.error("input-name", "This input has no name, so the Clot cannot tell what it was. Give it `name=…` or put a `Label { … }` before it.", pos);
+  }
+
+  /** The page's header already shows the `Title`, so a first `H1` with the same words says it twice. */
+  private titleRepeated(ast: Program): void {
+    let title: Element | undefined;
+    let h1: Element | undefined;
+    eachElement(ast, (el) => {
+      if (el.name === "Title") title ??= el;
+      if (el.name === "H1") h1 ??= el;
+    });
+    if (!title || !h1) return;
+    const same = (a: string, b: string): boolean => a.toLowerCase().replace(/\s+/g, " ") === b.toLowerCase().replace(/\s+/g, " ");
+    const words = textOf(title.children);
+    if (words !== "" && same(words, textOf(h1.children))) {
+      this.warn("title-repeated", "The first `H1` repeats the `Title`, which the page header already shows. Leave the `H1` out, or give it other words.", h1.pos);
+    }
   }
 
   // Declarations ----------------------------------------------------------------------------------

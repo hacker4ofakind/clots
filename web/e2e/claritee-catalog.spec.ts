@@ -50,17 +50,25 @@ test("a click handler changes a reactful value and the widget follows", async ({
   await expect(section).toContainText("Current count: 3");
 });
 
-test("a nested surface takes its parent's radius minus its padding, and a flat card passes it through", async ({ page }) => {
+test("a nested container surface takes its parent's radius minus its padding, a flat card passes it through, and controls keep a fixed radius", async ({ page }) => {
   const radius = (id: string) => page.locator(id).evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
+  const fixed = async (source: string) => {
+    await open(page, custom(source));
+    return [await radius('[data-cl="Button"]'), await radius('[data-cl="Input"]'), await radius('[data-cl="Badge"]')];
+  };
   for (const [width, root] of [[390, 12], [1280, 16]] as const) {
     await page.setViewportSize({ width, height: 900 });
     // Padding 4 (16px) under a 12px or 16px root leaves nothing: the floor of 4px applies.
-    await open(page, custom("Card px=4 { Button { Inside } }"));
-    expect(await radius('[data-cl="Card"]')).toBe(`${root}px`);
-    expect(await radius('[data-cl="Button"]')).toBe("4px");
-    // Padding 1 (4px): the button takes the card's radius less 4px; the flat card between changes nothing.
-    await open(page, custom("Card px=1 { Card flat px=6 { Button { Inside } } }"));
-    expect(await radius('[data-cl="Button"]')).toBe(`${root - 4}px`);
+    await open(page, custom("Card px=4 { Card { Text { Inside } } }"));
+    expect(await radius('[data-cl="Card"] [data-cl="Card"]')).toBe("4px");
+    // Padding 1 (4px): the inner card takes the outer's radius less 4px; the flat card between changes nothing.
+    await open(page, custom("Card px=1 { Card flat px=6 { Card { Text { Inside } } } }"));
+    expect(await radius('[data-cl="Card"] [data-cl="Card"] [data-cl="Card"]')).toBe(`${root - 4}px`);
+    // Controls do not follow the padding or the parent: the same radius bare, in a card and in a card with little padding.
+    const bare = await fixed('Button { A }\nInput name=a\nBadge { B }');
+    expect(await fixed('Card px=4 { Button { A }\nInput name=a\nBadge { B } }')).toEqual(bare);
+    expect(await fixed('Card px=1 { Card flat px=6 { Button { A }\nInput name=a\nBadge { B } } }')).toEqual(bare);
+    expect(bare).not.toContain("4px");
   }
 });
 

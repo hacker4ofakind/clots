@@ -29,6 +29,8 @@ export interface ImgProxyDeps {
   /** Replaces the network, for tests. */
   fetch?: (url: string, o: SafeFetchOptions) => Promise<SafeResponse>;
   lookup?: SafeFetchOptions["lookup"];
+  /** Where a fetch that failed for a reason other than a refusal is written (the user only sees "could not be loaded"). */
+  log?: (text: string) => void;
 }
 
 /**
@@ -69,8 +71,10 @@ export class ImgProxy {
       res = await (this.d.fetch ?? safeFetch)(url, { httpsOnly: true, maxBytes: MAX_IMAGE_BYTES + 1, timeoutMs: 10_000, maxRedirects: 3, lookup: this.d.lookup, headers: { accept: "image/png,image/jpeg,image/gif,image/webp,image/avif" } });
     } catch (error) {
       if (error instanceof BlockedError) throw new ImageRefused("That address cannot be used for an image.");
+      this.d.log?.(`[img] ${new URL(url).host} could not be fetched: ${error instanceof Error ? error.message : String(error)}`);
       throw new ImageRefused("That image could not be loaded.");
     }
+    if (res.status !== 200) this.d.log?.(`[img] ${new URL(url).host} answered ${res.status}`);
     if (res.status !== 200) throw new ImageRefused("That image could not be loaded.");
     if (res.truncated || res.body.length > MAX_IMAGE_BYTES) throw new ImageRefused("That image is larger than 10 MB.");
     if (!/^image\//i.test(res.headers["content-type"] ?? "")) throw new ImageRefused("That address is not an image.");

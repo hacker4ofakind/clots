@@ -5,22 +5,10 @@
  */
 import fs from "node:fs";
 import { catalog, commonAttrs, commonVariantGroups } from "../packages/claritee/src/index.js";
+import { exampleOf } from "../src/claritee/examples.js";
 import { attributesOf } from "../src/claritee/prompt-section.js";
 
-/** Examples that need something around them to stand alone (a variable they use, the parent they sit in). */
-export const EXAMPLES: Record<string, string> = {
-  Item: 'Tabs {\n  Item title=Details { Text { More here. } }\n  Item title=History { Text { Earlier changes. } }\n}',
-  Button: "count = reactful(0);\nButton secondary sm click=count++ { Add one }\nText { Clicked [count] times. }",
-  Menu: 'Toast\nMenu {\n  Item title=File {\n    Item click=toast("Reloaded") { Reload }\n  }\n}',
-  Drawer: 'menu = reactful(false);\nButton click=menu=true { Open }\nDrawer right open=[menu] close=menu=false title=Menu { Text { Hi. } }',
-  Dialog: 'sure = reactful(false);\nButton destructive click=sure=true { Delete }\nDialog open=[sure] close=sure=false title="Delete this?" { Button destructive click=sure=false { Delete } }',
-  Paginate: "page = reactful(1);\nPaginate page=[page] pages=5 change=page=value",
-  Crumb: "page = reactful(0);\nCrumb { Item click=page=0 { Home } Item { Settings } }",
-  Toast: 'Toast bottom\nButton click=toast("Saved") { Save }',
-};
-
-/** The example of a component as it appears in the skill. */
-export const exampleOf = (name: string): string => EXAMPLES[name] ?? catalog[name]!.example;
+export { exampleOf };
 
 const fence = (source: string): string => `\`\`\`claritee\n${source}\n\`\`\``;
 
@@ -35,6 +23,7 @@ export function componentsMarkdown(): string {
     groups.set(kind, [...(groups.get(kind) ?? []), name]);
   }
   for (const [kind, names] of groups) out.push(`- ${kind}: ${names.map((n) => `\`${n}\``).join(" ")}`);
+  out.push("- `gap` is the space between children, `sx` across and `sy` down; `z=2` sets the stacking order (a whole number from -10 to 50). There is no radius attribute: Card, Table, Accordion, Alert, Image and File take concentric corners, and Button, Input, Select, Checkbox, Switch, Badge and the tab list keep one fixed radius.");
   out.push(`- Flags of which one may be given: ${commonVariantGroups.map((g) => g.map((n) => `\`${n}\``).join(" | ")).join("; ")}`, "");
   out.push("In the lists below, bracketed words are flags of which one may be given, a bare word is a flag, `name=` takes a value and `name=*` is required.", "");
   for (const [heading, scope] of [["Components for widgets and Clapboards", "base"], ["Components for Clapboards only", "clapboard"]] as const) {

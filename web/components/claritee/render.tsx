@@ -67,6 +67,13 @@ export function resolveAttrs(el: Element, ctx: Ctx): Resolved {
   return { el, flags, values, style, events, className, padding };
 }
 
+/**
+ * Controls keep the design system's own corner radius, whatever their padding or parent: a small button inside a card inside a widget
+ * must not take the card's radius minus its padding. Only the container surfaces (Card, Table, Accordion, Alert, Image, File and any
+ * other component given a `bg`) are concentric.
+ */
+export const FIXED_RADIUS: ReadonlySet<string> = new Set(["Button", "Input", "Textarea", "Select", "Checkbox", "Switch", "Badge", "Tabs"]);
+
 /** The radius of a surface drawn here: the root's, or the surface above's minus its padding, never under 4px. */
 function radiusFor(ctx: Ctx): string {
   return ctx.radius ? `max(4px, calc(${ctx.radius.expr} - ${ctx.radius.padding}))` : "var(--cl-root)";
@@ -122,7 +129,7 @@ export function renderElement(el: Element, ctx: Ctx, key: string, siblings: Chil
     const r = resolveAttrs(el, ctx);
     const surfaceOf = (defaultPadding = 0) => ({ radius: radiusFor(ctx), child: { ...ctx, radius: { expr: radiusFor(ctx), padding: r.padding ?? spacing(defaultPadding) } } });
     // Any component given its own background is a surface too.
-    const withBg = r.style.backgroundColor !== undefined;
+    const withBg = r.style.backgroundColor !== undefined && !FIXED_RADIUS.has(el.name);
     if (withBg) r.style = { borderRadius: radiusFor(ctx), ...r.style };
     const props: Props = {
       el,

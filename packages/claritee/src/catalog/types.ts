@@ -5,7 +5,7 @@
 export interface AttrSpec {
   /** `flag`: no value (`flat`). `value`: a value, inferred (`value=40`). `style`: arguments joined with `+` (`b=2+red-700`). `event`: statements. */
   kind: "flag" | "value" | "style" | "event";
-  type?: "string" | "number" | "boolean" | "color" | "spacing" | "size" | "border" | "data" | "any";
+  type?: "string" | "number" | "boolean" | "color" | "spacing" | "size" | "border" | "z" | "data" | "any";
   required?: boolean;
   /** For a value that is one of a few words. */
   values?: readonly string[];

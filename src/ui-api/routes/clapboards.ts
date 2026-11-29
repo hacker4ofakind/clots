@@ -1,4 +1,4 @@
-import { putClapboardStateSchema, type ClapboardState, type ClapboardSummary, type ClapboardView } from "@clots/ui-api-schemas";
+import { clapboardErrorSchema, putClapboardStateSchema, type ClapboardState, type ClapboardSummary, type ClapboardView } from "@clots/ui-api-schemas";
 import { ImageRefused, ImgProxy, sniffRaster, MAX_IMAGE_BYTES } from "../../clapboards/img-proxy.js";
 import { assetPath } from "../../clapboards/hook.js";
 import { validSlug } from "../../clapboards/store.js";
@@ -67,6 +67,22 @@ export function registerClapboardRoutes(api: UiApi, d: ClapboardRouteDeps): void
   api.route("GET", "/clapboards/:clot/:slug/state", (req): ClapboardState => {
     const row = found(req.params.clot!, req.params.slug!);
     return { values: Object.fromEntries(Object.entries(store.clapboards.state(row.clot, row.slug)).map(([name, v]) => [name, v.value])) };
+  });
+
+  /**
+   * A part of a Clapboard failed while the browser drew it. The checker cannot see a drawing error, so the Clot is told in a note before
+   * its next turn, once per Clapboard version and kind of failure; a report about an older version than the newest is dropped.
+   */
+  const reported = new Set<string>();
+  api.route("POST", "/clapboards/:clot/:slug/render-errors", (req) => {
+    const row = found(req.params.clot!, req.params.slug!);
+    const { version, message } = parseBody(clapboardErrorSchema, req.body);
+    const key = `${row.clot}:${row.slug}:${version}:${message}`;
+    if (version === row.version && !reported.has(key) && reported.size < 5000) {
+      reported.add(key);
+      store.addNote(row.clot, `Your Clapboard "${row.title}" (${row.slug}, version ${row.version}) passed the checker, but a part of it could not be drawn in the browser: ${message} The user sees "This part couldn't be shown" there. Fix the file when you next have the chance.`);
+    }
+    return { ok: true };
   });
 
   api.route("PUT", "/clapboards/:clot/:slug/state", (req) => {

@@ -51,10 +51,10 @@ export const KbdImpl: Impl = ({ r, kids }) => (
   </Kbd>
 );
 
-export const BadgeImpl: Impl = ({ r, kids, surface }) => {
+export const BadgeImpl: Impl = ({ r, kids }) => {
   const variant = r.flags.has("secondary") ? "secondary" : r.flags.has("destructive") ? "destructive" : r.flags.has("outline") ? "outline" : "default";
   return (
-    <Badge variant={variant} {...events(r)} style={{ borderRadius: surface().radius, ...r.style }} className={cn("self-start", r.className)}>
+    <Badge data-cl="Badge" variant={variant} {...events(r)} style={r.style} className={cn("self-start", r.className)}>
       {kids()}
     </Badge>
   );
@@ -131,13 +131,13 @@ export const AccordionImpl: Impl = ({ r, items, surface }) => {
   );
 };
 
-export const TabsImpl: Impl = ({ r, items, surface }) => {
+export const TabsImpl: Impl = ({ r, items }) => {
   const list = items();
   const titleOf = (i: (typeof list)[number]) => str(i.r.values.title) || i.text;
   const first = r.values.value !== undefined ? str(r.values.value) : list[0] ? titleOf(list[0]) : "";
   return (
     <Tabs defaultValue={first} data-cl="Tabs" style={r.style} className={cn("w-full", r.className)}>
-      <TabsList style={{ borderRadius: surface().radius }}>
+      <TabsList>
         {list.map((i) => (
           <TabsTrigger key={i.key} value={titleOf(i)} className="text-foreground-soft data-[state=active]:text-foreground">
             {titleOf(i)}

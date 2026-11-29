@@ -532,7 +532,7 @@ ${request}`.slice(0, 1900), { kind: "note" }).catch(() => undefined);
     const w = this.d.widgets;
     this.turnTexts = new Set();
     this.widgets = w
-      ? new TurnWidgets({ clot: this.d.name, check: w.check, ops: this.d.conv, snapshot: (path) => w.snapshot(this.d.name, path), note: (text) => this.d.store.addNote(this.d.name, text) })
+      ? new TurnWidgets({ clot: this.d.name, check: w.check, ops: this.d.conv, snapshot: (path) => w.snapshot(this.d.name, path), note: (text) => this.d.store.addNote(this.d.name, text), log: (text) => console.log(text) })
       : undefined;
     return {
       onText: this.sayIn(),

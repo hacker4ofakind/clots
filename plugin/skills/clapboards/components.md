@@ -9,8 +9,10 @@ Generated from the checker's catalog by `npm run gen:components`; do not edit by
 - flag: `row` `column` `wrap` `justify-start` `justify-center` `justify-end` `justify-between` `justify-around` `justify-evenly` `items-start` `items-center` `items-end` `items-stretch` `items-baseline`
 - value: `grid-cols` `grid-rows` `hoverStyle` `activeStyle`
 - style (size): `w` `h` `max-w`
+- style (z): `z`
 - style (color): `bg` `fg`
 - event: `click` `hover` `change` `submit` `focus` `blur`
+- `gap` is the space between children, `sx` across and `sy` down; `z=2` sets the stacking order (a whole number from -10 to 50). There is no radius attribute: Card, Table, Accordion, Alert, Image and File take concentric corners, and Button, Input, Select, Checkbox, Switch, Badge and the tab list keep one fixed radius.
 - Flags of which one may be given: `row` | `column`; `justify-start` | `justify-center` | `justify-end` | `justify-between` | `justify-around` | `justify-evenly`; `items-start` | `items-center` | `items-end` | `items-stretch` | `items-baseline`
 
 In the lists below, bracketed words are flags of which one may be given, a bare word is a flag, `name=` takes a value and `name=*` is required.
@@ -312,7 +314,7 @@ ClapboardLink to=issue-tracker
 
 ### `Title`
 
-Sets the Clapboard's title and its link's label. Required, once.
+Sets the Clapboard's title and its link's label. Required, once. It is metadata: the page header shows it and nothing is drawn in the body, so do not repeat it as an `H1`.
 
 ```claritee
 Title { Issue tracker }

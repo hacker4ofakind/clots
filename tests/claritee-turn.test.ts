@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Clot } from "../src/clot.js";
 import { createChecker } from "../src/claritee/check.js";
 import { inlineLint } from "../src/claritee/lint-pool.js";
@@ -132,6 +132,24 @@ describe("a main turn's widgets", () => {
     expect(blocksOf(m.id)).toMatchObject([{ index: 0, status: "failed" }]);
     expect(m.text).toBe(`Hi.\n${BROKEN}`);
     expect(events.filter((e) => (e.type === "message.created" || e.type === "message.done") && e.data.message.kind === "clot")).toHaveLength(1);
+  });
+
+  it("writes one daemon log line for each time the Stop hook blocks, and one when it gives up, naming the Clot and the message", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      runner.rounds = [[`Hi.
+${BROKEN}`], [BROKEN], [BROKEN]];
+      await say("plan it");
+      const [m] = replies();
+      const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("widget Stop hook"));
+      expect(lines).toEqual([
+        `[graphite] widget Stop hook: blocked the stop, rewrite 1 of 2: ${m.id}#0 (variant-conflict)`,
+        `[graphite] widget Stop hook: blocked the stop, rewrite 2 of 2: ${m.id}#0 (variant-conflict)`,
+        `[graphite] widget Stop hook: giving up after 2 rewrites, shown as failed: ${m.id}#0 (variant-conflict)`,
+      ]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("rewrites only the broken block of several, in order", async () => {

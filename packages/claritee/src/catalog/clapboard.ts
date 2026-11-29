@@ -7,7 +7,7 @@ const event = { kind: "event" } as const;
 
 /** Components only a Clapboard may use. */
 export const clapboardComponents: Record<string, ComponentSpec> = {
-  Title: { scope: "clapboard", attrs: {}, variantGroups: [], children: "text", doc: "Sets the Clapboard's title and its link's label. Required, once.", example: "Title { Issue tracker }" },
+  Title: { scope: "clapboard", attrs: {}, variantGroups: [], children: "text", doc: "Sets the Clapboard's title and its link's label. Required, once. It is metadata: the page header shows it and nothing is drawn in the body, so do not repeat it as an `H1`.", example: "Title { Issue tracker }" },
   Menu: { scope: "clapboard", attrs: {}, variantGroups: [], children: "items", doc: "A menu bar at the top left; each `Item title=…` is a menu whose child `Item`s are its entries, each with click.", example: "Menu { Item title=File { Item click=reload() { Reload } } }" },
   Crumb: { scope: "clapboard", attrs: {}, variantGroups: [], children: "items", doc: "A breadcrumb; the last `Item` is the current page. An Item with click is a link.", example: "Crumb { Item click=page=0 { Home } Item { Settings } }" },
   Drawer: {

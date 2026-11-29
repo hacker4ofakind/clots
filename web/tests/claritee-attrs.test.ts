@@ -9,6 +9,17 @@ describe("style attributes", () => {
     expect(styleOf("p", ["px"])).toEqual({ padding: "1px" });
   });
 
+  it("maps the space between children (gap, sx, sy) and the stacking order (z)", () => {
+    expect(styleOf("gap", ["3"])).toEqual({ gap: "calc(var(--spacing) * 3)" });
+    expect(styleOf("sx", ["2"])).toEqual({ columnGap: "calc(var(--spacing) * 2)" });
+    expect(styleOf("sy", ["2"])).toEqual({ rowGap: "calc(var(--spacing) * 2)" });
+    expect(styleOf("z", ["2"])).toEqual({ zIndex: 2 });
+    expect(styleOf("z", ["-10"])).toEqual({ zIndex: -10 });
+    expect(styleOf("z", ["51"])).toEqual({});
+    expect(styleOf("z", ["1.5"])).toEqual({});
+    expect(styleOf("z", ["999999"])).toEqual({});
+  });
+
   it("maps colours to theme tokens, Tailwind variables and opacity mixes", () => {
     expect(styleOf("bg", ["primary"])).toEqual({ backgroundColor: "var(--primary)" });
     expect(styleOf("fg", ["red-600"])).toEqual({ color: "var(--color-red-600)" });

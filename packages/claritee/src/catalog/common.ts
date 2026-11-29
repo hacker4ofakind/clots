@@ -24,6 +24,7 @@ export const commonAttrs: Record<string, AttrSpec> = {
   w: style("size"),
   h: style("size"),
   "max-w": style("size"),
+  z: style("z"),
   bg: style("color"),
   fg: style("color"),
   hoverStyle: { kind: "value", type: "string" },

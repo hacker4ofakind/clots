@@ -53,6 +53,17 @@ function cssSize(v: Extract<StyleValue, { kind: "size" }>["value"], attr: string
 
 const SIDES: Record<string, string[]> = { "": [""], x: ["Inline"], y: ["Block"], t: ["Top"], r: ["Right"], b: ["Bottom"], l: ["Left"] };
 
+/** The CSS properties of a spacing attribute: padding and margin by side, and the space between children (`gap`, `sx` across, `sy` down). */
+function spacingProps(name: string): string[] {
+  if (name === "gap") return ["gap"];
+  if (name === "sx") return ["columnGap"];
+  if (name === "sy") return ["rowGap"];
+  const sides = SIDES[name.slice(1)];
+  if (!sides || (name[0] !== "p" && name[0] !== "m")) return [];
+  const kind = name[0] === "p" ? "padding" : "margin";
+  return sides.map((side) => `${kind}${side}`);
+}
+
 /** The inline style a style attribute stands for, or nothing when its value is not valid (the linter already said so). */
 export function styleOf(name: string, parts: string[]): CSSProperties {
   const spec = commonAttrs[name];
@@ -60,19 +71,20 @@ export function styleOf(name: string, parts: string[]): CSSProperties {
   const parsed = parseStyleValue(spec.type, parts);
   if (!parsed.ok) return {};
   const v = parsed.value;
-  const out: Record<string, string> = {};
+  const out: Record<string, string | number> = {};
   if (v.kind === "spacing") {
-    const kind = name[0] === "p" ? "padding" : "margin";
-    for (const side of SIDES[name.slice(1)]) out[`${kind}${side}`] = spacing(v.value);
+    for (const prop of spacingProps(name)) out[prop] = spacing(v.value);
   } else if (v.kind === "color") {
     out[name === "bg" ? "backgroundColor" : "color"] = cssColor(v.color);
   } else if (v.kind === "size") {
     out[name === "w" ? "width" : name === "h" ? "height" : "maxWidth"] = cssSize(v.value, name);
   } else if (v.kind === "border") {
-    const side = SIDES[name.slice(1)][0];
+    const side = SIDES[name.slice(1)]?.[0] ?? "";
     out[`border${side}Style`] = "solid";
     out[`border${side}Width`] = `${v.width ?? 1}px`;
     out[`border${side}Color`] = v.color ? cssColor(v.color) : "var(--border)";
+  } else if (v.kind === "z") {
+    out.zIndex = v.value;
   }
   return out as CSSProperties;
 }

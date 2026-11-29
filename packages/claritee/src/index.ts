@@ -5,7 +5,7 @@ export { inferLiteral } from "./infer";
 export { ICON_NAMES } from "./icon-names";
 export { catalog, commonAttrs, commonVariantGroups, attrSpec, variantGroupsOf, NO_CHILDREN, RADIUS_ATTRS } from "./catalog/index";
 export type { AttrSpec, ComponentSpec } from "./catalog/index";
-export { parseColor, parseSpacing, parseSize, parseBorder, parseStyleValue, parseStyleString, THEME_TOKENS, TAILWIND_PALETTES, TAILWIND_SHADES } from "./style-grammar";
+export { parseColor, parseSpacing, parseSize, parseBorder, parseZ, Z_MIN, Z_MAX, parseStyleValue, parseStyleString, THEME_TOKENS, TAILWIND_PALETTES, TAILWIND_SHADES } from "./style-grammar";
 export type { ColorValue, StyleValue, Parsed } from "./style-grammar";
 export { lint, MAX_INLINE_BYTES, MAX_CLAPBOARD_BYTES } from "./lint";
 export type { Scope as LintScope } from "./lint";

@@ -313,8 +313,10 @@
 }
 
 /*
- * Claritee widgets. The widget's own width decides the corner radius of its outermost surface (12px up to 480px, 16px above);
- * surfaces inside take their parent's radius minus its padding, worked out where they are drawn.
+ * Claritee widgets. The widget's own width decides the corner radius of its outermost container surface (12px up to 480px, 16px
+ * above); the container surfaces inside (Card, Table, Accordion, Alert, Image, File) take their parent's radius minus its padding,
+ * worked out where they are drawn. Button, Input, Textarea, Select, Checkbox, Switch, Badge and the tab list keep the design
+ * system's own fixed radius, whatever their padding or parent.
  */
 .cl-wrap {
   container: claritee / inline-size;

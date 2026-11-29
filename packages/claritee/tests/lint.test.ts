@@ -112,10 +112,23 @@ describe("errors", () => {
     has("Card bg=chartreuse { Text { x } }", "error:bad-style@1");
     has("Card px=lots { Text { x } }", "error:bad-style@1");
     has('Card hoverStyle="bg=nonsense" { Text { x } }', "error:bad-style@1");
+    has("Card z=100 { Text { x } }", "error:bad-style@1");
+    has("Card z=1.5 { Text { x } }", "error:bad-style@1");
+    clean("Card z=2 gap=3 { Text { x } }");
+    clean("Card z=-10 { Text { x } }");
     has("Image src=http://a.b/c.png { x }", "error:bad-value@1");
     has("File path=out.csv", "error:bad-value@1");
     has("ClapboardLink to=Bad_Name", "error:bad-value@1");
     has("p = reactful(1);\nFile path=[p]", "error:bad-value@2");
+  });
+
+  it("warns when the first H1 repeats the Title, which the page header already shows", () => {
+    const rules = (source: string) => ruleOf(source, "clapboard").filter((r) => r.includes("title-repeated"));
+    expect(rules("Title { Open issues }\nH1 { Open issues }\nText { x }")).toEqual(["warning:title-repeated@2"]);
+    expect(rules("Title { Open issues }\nCard { H1 { open  ISSUES } }")).toEqual(["warning:title-repeated@2"]);
+    expect(rules("Title { Open issues }\nH1 { Seven issues are open }\nText { x }")).toEqual([]);
+    // Only the first H1 counts.
+    expect(rules("Title { Open issues }\nH1 { Seven }\nH1 { Open issues }")).toEqual([]);
   });
 
   it("links to unsafe addresses", () => {

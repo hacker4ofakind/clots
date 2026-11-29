@@ -531,7 +531,7 @@ const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
 registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now() });
 registerWorkerRoutes(ui, { store });
-registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache" }), fs: dockerFs });
+registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
 registerSettingsRoutes(ui, {
   config: configStore,

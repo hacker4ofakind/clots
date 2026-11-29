@@ -150,13 +150,20 @@ export class ClapboardService {
       if (slug === undefined || this.clapboards.get(clot, slug) === undefined) return undefined;
       return this.report(clot, slug, await this.ingest(clot, slug));
     }
-    if (toolName === "Bash") return this.afterShell(clot);
+    if (toolName === "Bash") return this.afterShell(clot, (input as { command?: unknown } | null)?.command);
     return undefined;
   }
 
-  /** A worker's shell command may have changed a published file without a write tool: those newer than their version are ingested. */
-  private async afterShell(clot: string): Promise<string | undefined> {
-    const published = this.clapboards.list(clot);
+  /**
+   * A worker's shell command may have changed a published file without a write tool: those newer than their version are ingested. Only
+   * a command that names the Clapboards folder or a `.clap` file can have written one, so any other command (counting files, a build)
+   * is left alone, and a worker is never told about a save another session made. A command that names the file of one Clapboard is
+   * about that one only.
+   */
+  private async afterShell(clot: string, command: unknown): Promise<string | undefined> {
+    if (typeof command !== "string" || !/clapboards|\.clap/.test(command)) return undefined;
+    const named = this.clapboards.list(clot).filter((row) => command.includes(`${row.slug}.clap`));
+    const published = named.length > 0 ? named : this.clapboards.list(clot);
     if (published.length === 0) return undefined;
     const mtimes = await this.d.fs.clapMtimes(clot).catch(() => ({}) as Record<string, number>);
     const out: string[] = [];

@@ -6,6 +6,7 @@ import type { IconProps } from "@phosphor-icons/react";
 import { HouseIcon, SlidersIcon } from "@phosphor-icons/react";
 import type { ClotIcon as ClotIconValue } from "@clots/ui-api-schemas";
 import { cn } from "@/lib/utils";
+import { ClapboardIcon } from "./clapboard-icon";
 import { DEFAULT_ICON } from "./new-clot-state";
 
 /** The colours the picker offers, "red" being the brand's Rose. A Clot saved with "green" before keeps it. */
@@ -31,9 +32,10 @@ export function phosphorByName(name: string): ComponentType<IconProps> | undefin
   return icon;
 }
 
-/** A Phosphor icon by its component name ("GithubLogo"), loaded when first shown; an unknown name draws nothing. */
+/** A Phosphor icon by its component name ("GithubLogo"), loaded when first shown; an unknown name draws nothing. "Clapboard" is the design system's own icon, not a Phosphor one. */
 export function NamedIcon({ name, size = 16, className }: { name: string; size?: number; className?: string }) {
-  const Named = useMemo(() => phosphorByName(name), [name]);
+  const Named = useMemo(() => (name === "Clapboard" ? undefined : phosphorByName(name)), [name]);
+  if (name === "Clapboard") return <ClapboardIcon size={size} className={className} />;
   if (!Named) return null;
   return (
     <Suspense fallback={<span style={{ width: size, height: size }} className="inline-block" aria-hidden />}>

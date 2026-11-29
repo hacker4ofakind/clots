@@ -136,7 +136,8 @@ are letters, digits and `_` (no hyphens, so `a-b` is always subtraction).
     spacing scale: `px=8` is 2rem);
   - borders `b bx by bt br bb bl`, each `width+colour`;
   - `row` and `column` (flex, on any component), `sx` and `sy` (space between
-    children), `gap`, `grid-cols` and `grid-rows` (grid, by their presence:
+    children, across and down), `gap`, `z` (stacking order, CSS `z-index`, a
+    whole number from -10 to 50), `grid-cols` and `grid-rows` (grid, by their presence:
     `grid-cols=3`), `justify-*`, `items-*`, `wrap`;
   - `w`, `h`, `max-w` (Tailwind sizes or `full`).
 - **Colour attributes** (`bg`, `fg`, and the colour part of borders) take the
@@ -158,11 +159,14 @@ submitted once.
 
 ### 3.7 Corner radii
 
-The renderer gives the outermost component with a background a radius from
-its size (12px for a card up to 480px wide, 16px above). Every nested component
-whose background differs from its parent's gets the parent's radius minus the
-parent's padding, never below 4px. Components without a background, such as
-`Card flat`, pass the radius through untouched.
+The renderer gives the outermost container surface a radius from its size (12px
+for a card up to 480px wide, 16px above). Every nested container surface
+(`Card`, `Table`, `Accordion`, `Alert`, `Image`, `File`, and any other component
+given a `bg`) gets the parent's radius minus the parent's padding, never below
+4px. Components without a background, such as `Card flat`, pass the radius
+through untouched. Controls (`Button`, `Input`, `Textarea`, `Select`,
+`Checkbox`, `Switch`, `Badge` and the tab list) keep the design system's own
+fixed radius, whatever their padding or parent.
 
 ## 4. The catalog
 
@@ -207,7 +211,7 @@ loads data.
 
 | Component | Built on | Notes |
 |---|---|---|
-| `Title` | | sets the Clapboard's title; required, once |
+| `Title` | | sets the Clapboard's title; required, once. Metadata only: the page header shows it and nothing is drawn in the body. The checker warns when the first `H1` repeats it |
 | `Menu` | Menubar | at the top left of the Clapboard |
 | `Crumb` | Breadcrumb | |
 | `Drawer` | Sheet | `left` or `right` |
@@ -326,8 +330,9 @@ naming it in a `File` component, with no extra copying step.
   Clapboards and appears once it has one. A Clapboard can also be opened full width by dragging the
   pane to the left edge.
 - Phone: a ClapboardLink opens it full screen with a back button.
-- The `Title` component sets the page title and the ClapboardLink's label;
-  `Menu` sits at the top left of the Clapboard.
+- The `Title` component sets the page title (shown in the page header) and the
+  ClapboardLink's label, and draws nothing in the body; `Menu` sits at the top
+  left of the Clapboard.
 
 ## 7. Security
 
@@ -386,12 +391,18 @@ Claritee section):
 - No "Do X once. Then (one) Y does <seemingly impressive action or
   capability>." ("Install the Hostinger CLI once. Then one command gives your
   app a link anyone can open.").
-- No cards in cards; use `Card flat` to group inside a card.
-- Not everything in its own card.
+- No cards in cards: group inside a card with `Card flat`, a heading or spacing,
+  never with another bordered card.
+- Not everything in its own card. A page made of many cards (a grid of day or
+  item cards, a row of stat cards, a card per section) is the pattern to avoid:
+  put headings, text, `Stat`s, a `Table` or plain rows on the page itself, and
+  keep a `Card` for the one thing that stands apart.
 - `Badge` only for status, and rarely.
 - Skeletons for loading data, spinners only for running actions.
 - If another skill suggests Claude Design or an HTML file, consider a widget or a
-  Clapboard first; it usually does the job.
+  Clapboard first; it usually does the job. Use Claude Design or an HTML file
+  anyway when you need more control over colors, corner radii or themes, or need
+  something the base components and the Clapboard components cannot make.
 
 **`landing-pages.md`**:
 
