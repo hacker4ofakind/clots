@@ -40,8 +40,21 @@ export const addressOf = (clot: string, slug: string): string => `/c/${encodeURI
  * other answers. A save that does not pass the checker is never stored, so the last good version stays on screen.
  */
 export class ClapboardService {
-  /** The modification time of a file whose errors were already reported, so a Bash call does not report them again. */
+  /** The modification time of a file a Bash call last ingested, so a later Bash call does not report the same save again. */
   private reported = new Map<string, number>();
+  /** The work in flight per Clapboard, so saves and an unpublish run one after the other in the order they came. */
+  private chains = new Map<string, Promise<unknown>>();
+
+  private exclusive<T>(clot: string, slug: string, fn: () => Promise<T>): Promise<T> {
+    const key = `${clot}/${slug}`;
+    const run = (this.chains.get(key) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.chains.set(key, tail);
+    void tail.then(() => {
+      if (this.chains.get(key) === tail) this.chains.delete(key);
+    });
+    return run;
+  }
 
   constructor(private d: ClapboardDeps) {}
 
@@ -54,7 +67,16 @@ export class ClapboardService {
   }
 
   /** Reads, checks and stores a Clapboard's file as a new version. Nothing is stored when anything is wrong. */
-  async ingest(clot: string, slug: string): Promise<Ingested> {
+  ingest(clot: string, slug: string): Promise<Ingested> {
+    return this.exclusive(clot, slug, () => this.ingestNow(clot, slug));
+  }
+
+  /** The same, for a save noticed after the fact: nothing happens when the Clapboard was unpublished while it waited its turn. */
+  private ingestIfPublished(clot: string, slug: string): Promise<Ingested | undefined> {
+    return this.exclusive(clot, slug, async () => (this.clapboards.get(clot, slug) === undefined ? undefined : this.ingestNow(clot, slug)));
+  }
+
+  private async ingestNow(clot: string, slug: string): Promise<Ingested> {
     const file = this.pathOf(slug);
     // The path itself must be the file: a symlink out of the folder is refused, so only what is under ~/clapboards/ is ever read.
     const real = await this.d.fs.realpath(clot, file);
@@ -119,11 +141,13 @@ export class ClapboardService {
     return rows.length === 0 ? "No Clapboards are published." : rows.map((r) => `- ${r.slug}: "${r.title}", version ${r.version}, updated ${new Date(r.updatedAt).toISOString()}, ${addressOf(clot, r.slug)}`).join("\n");
   }
 
-  unpublish(clot: string, slug: string): string {
-    if (!this.clapboards.remove(clot, slug)) return `There is no published Clapboard named "${slug}". The file in ~/clapboards/ was not touched.`;
-    this.d.bus.emit("clapboard.updated", { clot, slug, version: 0, removed: true });
-    this.d.store.files.gc();
-    return `Unpublished "${slug}": its versions and saved values are gone. The file ~/clapboards/${slug}.clap is still yours.`;
+  unpublish(clot: string, slug: string): Promise<string> {
+    return this.exclusive(clot, slug, async () => {
+      if (!this.clapboards.remove(clot, slug)) return `There is no published Clapboard named "${slug}". The file in ~/clapboards/ was not touched.`;
+      this.d.bus.emit("clapboard.updated", { clot, slug, version: 0, removed: true });
+      this.d.store.files.gc();
+      return `Unpublished "${slug}": its versions and saved values are gone. The file ~/clapboards/${slug}.clap is still yours.`;
+    });
   }
 
   /** What the user has saved in a Clapboard (its `stored()` values). */
@@ -148,7 +172,8 @@ export class ClapboardService {
     if (target !== undefined) {
       const slug = clapboardSlugOf(expandHome(target));
       if (slug === undefined || this.clapboards.get(clot, slug) === undefined) return undefined;
-      return this.report(clot, slug, await this.ingest(clot, slug));
+      const result = await this.ingestIfPublished(clot, slug);
+      return result && this.report(clot, slug, result);
     }
     if (toolName === "Bash") return this.afterShell(clot, (input as { command?: unknown } | null)?.command);
     return undefined;
@@ -161,7 +186,7 @@ export class ClapboardService {
    * about that one only.
    */
   private async afterShell(clot: string, command: unknown): Promise<string | undefined> {
-    if (typeof command !== "string" || !/clapboards|\.clap/.test(command)) return undefined;
+    if (typeof command !== "string" || !/clapboards|\.clap\b/.test(command)) return undefined;
     const named = this.clapboards.list(clot).filter((row) => command.includes(`${row.slug}.clap`));
     const published = named.length > 0 ? named : this.clapboards.list(clot);
     if (published.length === 0) return undefined;
@@ -169,9 +194,12 @@ export class ClapboardService {
     const out: string[] = [];
     for (const row of published) {
       const m = mtimes[row.slug];
-      if (m === undefined || m <= Math.floor(row.updatedAt / 1000) || this.reported.get(`${clot}/${row.slug}`) === m) continue;
-      const result = await this.ingest(clot, row.slug);
-      if (!result.ok) this.reported.set(`${clot}/${row.slug}`, m);
+      const seen = this.reported.get(`${clot}/${row.slug}`);
+      // Seconds with milliseconds: an edit in the same second as the last save still counts as newer.
+      if (m === undefined || (seen !== undefined ? m <= seen : m * 1000 <= row.updatedAt)) continue;
+      const result = await this.ingestIfPublished(clot, row.slug);
+      if (result === undefined) continue;
+      this.reported.set(`${clot}/${row.slug}`, m);
       const text = this.report(clot, row.slug, result);
       if (text) out.push(text);
     }
@@ -195,10 +223,10 @@ export const dockerClapFs: ClapFs = {
   ...dockerFs,
   async clapMtimes(clot) {
     try {
-      const { stdout } = await run("docker", ["exec", containerName(clot), "sh", "-c", `stat -c '%n|%Y' ${CLAPBOARD_DIR}/*.clap 2>/dev/null || true`], { timeout: 10_000 });
+      const { stdout } = await run("docker", ["exec", containerName(clot), "sh", "-c", `stat -c '%n|%.3Y' ${CLAPBOARD_DIR}/*.clap 2>/dev/null || true`], { timeout: 10_000 });
       const out: Record<string, number> = {};
       for (const line of stdout.split("\n")) {
-        const m = /^.*\/([a-z0-9-]+)\.clap\|(\d+)$/.exec(line.trim());
+        const m = /^.*\/([a-z0-9-]+)\.clap\|(\d+(?:\.\d+)?)$/.exec(line.trim());
         if (m) out[m[1]!] = Number(m[2]);
       }
       return out;

@@ -66,6 +66,13 @@ const send = (body: Record<string, unknown>) => call("/clots/graphite/messages",
 const submit = (id: string, block = 0, text = "From the widget:\nBudget: 500") => send({ id, text, widget: { messageId, block } });
 
 describe("a message's widgets", () => {
+  it("keep the exact values the browser sent, multi-line and empty ones included", async () => {
+    const values = { "Note: a": "line one\nline two: x", Budget: "" };
+    const res = await send({ id: "submit-exact", text: "From the widget:\nNote: a: line one\nline two: x\nBudget: (none)", widget: { messageId, block: 0, values } });
+    expect(res.status).toBe(201);
+    expect(store.conversation.blocksOf(messageId)[0]).toMatchObject({ submitted: values });
+  });
+
   it("come with the message list, by fence, with what the checker made of each", async () => {
     const page = (await (await call("/clots/graphite/messages")).json()) as any;
     expect(page.messages[0].blocks).toMatchObject([{ index: 0, status: "ok" }, { index: 1, status: "retrying", errors: [{ rule: "variant-conflict" }] }]);

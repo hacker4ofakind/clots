@@ -3,6 +3,7 @@ import { lockDecision } from "../src/agent/command-check.js";
 import { turnOptions } from "../src/agent/runner.js";
 import { ImgProxy } from "../src/clapboards/img-proxy.js";
 import { assetPath, clapboardSlugOf, isClapboardFile } from "../src/clapboards/hook.js";
+import { GC_GRACE_MS } from "../src/files/store.js";
 import { KEEP_VERSIONS } from "../src/clapboards/store.js";
 import { ClapboardService, type ClapFs } from "../src/clapboards/tools.js";
 import { inlineLint } from "../src/claritee/lint-pool.js";
@@ -127,7 +128,32 @@ describe("publishing", () => {
     // A version without the file, then fifty more: the file is named by no kept version, so it goes.
     write("files", GOOD);
     for (let i = 0; i < KEEP_VERSIONS; i += 1) await service.publish("c", "files");
+    // A file copied minutes ago may belong to something still being published, so the sweep leaves it until the grace has passed.
+    expect(store.files.get(file.id)).toBeDefined();
+    store.files.gc(Date.now() + GC_GRACE_MS + 1000);
     expect(store.files.get(file.id)).toBeUndefined();
+  });
+
+  it("never lets an unpublish name reach outside the Clapboard's own folder", async () => {
+    write("a", GOOD);
+    await service.publish("c", "a");
+    for (const slug of ["../c/a", "..", "a/../a", "A", ""]) expect(await service.unpublish("c", slug), slug).toContain("no published Clapboard");
+    expect(store.clapboards.get("c", "a")).toBeDefined();
+    expect(store.clapboards.source("c", "a")).toBe(GOOD);
+  });
+
+  it("keeps saves and an unpublish in the order they came: a save after the unpublish does not bring the board back", async () => {
+    write("a", GOOD);
+    await service.publish("c", "a");
+    write("a", `${GOOD}
+Text { newer }`);
+    const save = service.afterTool("c", "Edit", { file_path: home("clapboards/a.clap") });
+    const gone = service.unpublish("c", "a");
+    const late = service.afterTool("c", "Edit", { file_path: home("clapboards/a.clap") });
+    expect(await save).toContain("version 2");
+    expect(await gone).toContain("Unpublished");
+    expect(await late).toBeUndefined();
+    expect(store.clapboards.get("c", "a")).toBeUndefined();
   });
 
   it("keeps the newest fifty versions", async () => {
@@ -145,11 +171,11 @@ describe("publishing", () => {
     await service.publish("c", "a");
     store.clapboards.setState("c", "a", "done", true, 1);
     expect(service.list("c")).toContain("a:");
-    expect(service.unpublish("c", "a")).toContain("Unpublished");
+    expect(await service.unpublish("c", "a")).toContain("Unpublished");
     expect(store.clapboards.get("c", "a")).toBeUndefined();
     expect(store.clapboards.state("c", "a")).toEqual({});
     expect(container.files.has(home("clapboards/a.clap"))).toBe(true);
-    expect(service.unpublish("c", "a")).toContain("no published Clapboard");
+    expect(await service.unpublish("c", "a")).toContain("no published Clapboard");
     expect(service.list("c")).toContain("No Clapboards");
   });
 });
@@ -207,6 +233,9 @@ describe("live editing", () => {
     // The file's own time is older than the version just made (the shell wrote it before the daemon read it).
     container.files.get(home("clapboards/live.clap"))!.mtime = Math.floor(Date.now() / 1000);
     expect(await service.afterTool("c", "Bash", { command: "ls ~/clapboards" })).toBeUndefined();
+    // A bare file name counts as naming a .clap file.
+    write("live", `${GOOD}\nText { same second }`, Date.now() / 1000 + 200);
+    expect(await service.afterTool("c", "Bash", { command: "vim live.clap" })).toContain("version 3");
     write("live", "Title { T }\nButton primary ghost { Go }", Math.floor(Date.now() / 1000) + 300);
     expect(await service.afterTool("c", "Bash", { command: "echo x > ~/clapboards/live.clap" })).toContain("NOT stored");
     expect(await service.afterTool("c", "Bash", { command: "echo x > ~/clapboards/live.clap" })).toBeUndefined();

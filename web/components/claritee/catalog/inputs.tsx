@@ -36,7 +36,11 @@ function useField(ctx: Ctx, name: string | undefined, initial: string, dynamic: 
   const frozen = name !== undefined ? ctx.frozen?.[name] : undefined;
   const [value, setValue] = useState(initial);
   useEffect(() => {
-    if (dynamic) setValue(initial);
+    if (!dynamic) return;
+    // The field now shows the new value, so a submit sends it too.
+    setValue(initial);
+    if (name !== undefined) ctx.form.values.set(name, initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, dynamic]);
   const set = (v: string) => {
     setValue(v);

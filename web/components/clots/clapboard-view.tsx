@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import type { ClapboardState, ClapboardView as ClapboardData } from "@clots/ui-api-schemas";
 import { ClariteeWidget } from "@/components/claritee/widget";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/lib/api-client";
+import { api, ApiFailure } from "@/lib/api-client";
 import { widgetFailureText } from "@/lib/readable-error";
-import { StoredSync, type StoredChange } from "@/lib/stored-sync";
+import { chunkChanges, StoredSync, type StoredChange } from "@/lib/stored-sync";
 import { useAppState } from "./app-state";
 import { useOpenClapboard } from "./clapboard-link";
 
@@ -24,14 +24,20 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
   const open = useOpenClapboard();
   const base = `/clapboards/${encodeURIComponent(clot)}/${encodeURIComponent(slug)}`;
 
+  // Only the newest read counts: an answer that was on its way when the board was taken down must not bring it back.
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++latestLoad.current;
     try {
       const [view, state] = await Promise.all([api<ClapboardData>(base), stored === undefined ? api<ClapboardState>(`${base}/state`) : Promise.resolve(undefined)]);
+      if (mine !== latestLoad.current) return;
       setData(view);
       if (state) setStored(state.values);
       setGone(false);
-    } catch {
-      // The banner says the daemon is away; the next event or resync asks again.
+    } catch (error) {
+      if (mine !== latestLoad.current) return;
+      // A board the daemon no longer has is gone, whether or not the removal event arrived; any other failure is the banner's business, and the next event or resync asks again.
+      if (error instanceof ApiFailure && error.status === 404) setGone(true);
     }
   }, [base, stored]);
 
@@ -43,32 +49,56 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
     () =>
       subscribe((event) => {
         if (event.type !== "clapboard.updated" || event.data?.clot !== clot || event.data?.slug !== slug) return;
-        if (event.data.removed) setGone(true);
-        else void load();
+        if (event.data.removed) {
+          latestLoad.current++;
+          setGone(true);
+        } else void load();
       }),
     [subscribe, clot, slug, load],
   );
 
   // What the user changes is saved 500 ms later, and at once when the page is hidden or closed. A change is also kept in this browser until
   // the daemon has answered for it, so a reload that overtakes the request does not lose it: the next page shows it and sends it again.
-  const sync = useMemo(
-    () =>
-      new StoredSync({
-        send: async (changes) => void (await api(`${base}/state`, { method: "PUT", body: { changes } })),
+  const sync = useMemo(() => {
+    const pendingKey = `clots.stored-pending:${base}`;
+    const ownKey = `${pendingKey}:${crypto.randomUUID()}`;
+    return new StoredSync({
+        send: async (changes) => {
+          for (const part of chunkChanges(changes)) await api(`${base}/state`, { method: "PUT", body: { changes: part } });
+        },
         sendNow: async (changes) => {
-          const res = await fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes }) });
-          if (!res.ok) throw new Error(`The daemon answered ${res.status}.`);
+          // Sent side by side: the page may be gone before a second request could start.
+          await Promise.all(
+            chunkChanges(changes).map(async (part) => {
+              const res = await fetch(`/api/d${base}/state`, { method: "PUT", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ changes: part }) });
+              if (!res.ok) throw new Error(`The daemon answered ${res.status}.`);
+            }),
+          );
         },
         schedule: (fn, ms) => setTimeout(fn, ms),
         cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
         now: () => Date.now(),
         store: {
-          load: () => JSON.parse(localStorage.getItem(`clots.stored-pending:${base}`) ?? "[]") as StoredChange[],
-          save: (changes) => (changes.length === 0 ? localStorage.removeItem(`clots.stored-pending:${base}`) : localStorage.setItem(`clots.stored-pending:${base}`, JSON.stringify(changes))),
+          // Each page keeps its own entry, so one tab's save never erases another tab's unsent changes. A new page adopts the entries
+          // other pages left (sending a change twice is harmless: the daemon keeps the newest write) and keeps them under its own.
+          load: () => {
+            const found: StoredChange[] = [];
+            for (let i = localStorage.length - 1; i >= 0; i--) {
+              const key = localStorage.key(i);
+              if (!key?.startsWith(`${pendingKey}:`) || key === ownKey) continue;
+              try {
+                found.push(...(JSON.parse(localStorage.getItem(key) ?? "[]") as StoredChange[]));
+                localStorage.removeItem(key);
+              } catch {
+                localStorage.removeItem(key);
+              }
+            }
+            return found;
+          },
+          save: (changes) => (changes.length === 0 ? localStorage.removeItem(ownKey) : localStorage.setItem(ownKey, JSON.stringify(changes))),
         },
-      }),
-    [base],
-  );
+      });
+  }, [base]);
   // Changes an earlier page left unsent: shown over the daemon's values (its read may have come before that page's request did) and sent again.
   const [recovered, setRecovered] = useState<Record<string, unknown>>();
   useEffect(() => {

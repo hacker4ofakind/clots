@@ -8,6 +8,9 @@ const run = promisify(execFile);
 
 const HOME = "/home/clot";
 
+/** The longest a copy out of the container may take. */
+const READ_TIMEOUT_MS = 120_000;
+
 /** Where a Clot's logins and credentials live: never handed over. */
 const REFUSED_PREFIXES = [`${HOME}/.claude`, `${HOME}/.config/gh`, `${HOME}/.ssh`, `${HOME}/.gnupg`, `${HOME}/.aws`, `${HOME}/.netrc`, `${HOME}/.git-credentials`, `${HOME}/.npmrc`, "/proc", "/sys", "/dev", "/run/secrets", "/etc/shadow"];
 
@@ -41,6 +44,11 @@ export const dockerFs: ContainerFs = {
   read(clot, p, max) {
     return new Promise((resolve, reject) => {
       const child = spawn("docker", ["exec", containerName(clot), "cat", "--", p], { stdio: ["ignore", "pipe", "ignore"] });
+      // A file replaced by a pipe that never ends must not hold the publish for ever.
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("timed out"));
+      }, READ_TIMEOUT_MS);
       const chunks: Buffer[] = [];
       let total = 0;
       child.stdout.on("data", (c: Buffer) => {
@@ -50,8 +58,11 @@ export const dockerFs: ContainerFs = {
           reject(new Error("too large"));
         } else chunks.push(c);
       });
-      child.on("error", reject);
-      child.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`cat exited ${code}`))));
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on("close", (code) => (clearTimeout(timer), code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`cat exited ${code}`))));
     });
   },
 };
@@ -89,5 +100,8 @@ export async function snapshotFile(o: { clot: string; path: string; fs: Containe
   } catch {
     return { ok: false, reason: `\`${o.path}\` could not be read (it may have changed or grown past 100 MB).` };
   }
+  // The file was checked by its path and read by it again: if the path now leads somewhere else, or the bytes are not what was checked, it changed in between.
+  const after = await o.fs.realpath(o.clot, asked);
+  if (after !== real || bytes.length !== info.size) return { ok: false, reason: `\`${o.path}\` changed while it was being copied. Wait until it is finished, then try again.` };
   return { ok: true, row: o.store.put(o.clot, path.posix.basename(normal), bytes) };
 }

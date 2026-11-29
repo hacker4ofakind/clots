@@ -29,14 +29,15 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
     const headers = new Headers({ "cache-control": "no-store", "x-content-type-options": "nosniff" });
     const type = res.headers.get("content-type");
     if (type) headers.set("content-type", type);
-    // Anything that is not JSON (an image) is shown as itself and nothing else.
-    if (type && !type.startsWith("application/json")) {
+    // A file handed over keeps the daemon's `attachment` name whatever its type (a .json file included), and what is not JSON (an image or
+    // a download) is shown as itself and nothing else. Ordinary JSON replies stay uncached and carry no disposition.
+    const disposition = CACHEABLE.has(path[0] ?? "") ? res.headers.get("content-disposition") : null;
+    if (disposition || (type && !type.startsWith("application/json"))) {
       headers.set("content-security-policy", "default-src 'none'; sandbox");
       // An image or a download keeps the daemon's cache rule (a private day, say) and, for a file, its name and `attachment`.
       const cacheControl = res.headers.get("cache-control");
       if (CACHEABLE.has(path[0] ?? "") && cacheControl) headers.set("cache-control", cacheControl);
-      const disposition = res.headers.get("content-disposition");
-      if (CACHEABLE.has(path[0] ?? "") && disposition) headers.set("content-disposition", disposition);
+      if (disposition) headers.set("content-disposition", disposition);
     }
     return new Response(res.body, { status: res.status, headers });
   } catch {

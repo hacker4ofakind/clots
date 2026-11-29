@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StoredSync, STORED_DEBOUNCE_MS } from "../lib/stored-sync";
+import { chunkChanges, StoredSync, STORED_DEBOUNCE_MS } from "../lib/stored-sync";
 
 type Change = { name: string; value: unknown; at: number };
 
@@ -178,5 +178,15 @@ describe("StoredSync", () => {
     release();
     for (let i = 0; i < 5; i++) await Promise.resolve();
     expect(shared.saved.map((c) => c.value)).toEqual([false]);
+  });
+});
+
+describe("splitting changes into requests", () => {
+  it("keeps each request within 50 changes and the byte limit, and puts a lone oversized change in a request of its own", () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ name: `v${i}`, value: i, at: 1 }));
+    expect(chunkChanges(many).map((c) => c.length)).toEqual([50, 50, 20]);
+    const big = [{ name: "a", value: "x".repeat(40_000), at: 1 }, { name: "b", value: "y".repeat(40_000), at: 1 }, { name: "c", value: "z".repeat(70_000), at: 1 }];
+    expect(chunkChanges(big).map((c) => c.map((x) => x.name))).toEqual([["a"], ["b"], ["c"]]);
+    expect(chunkChanges([])).toEqual([]);
   });
 });

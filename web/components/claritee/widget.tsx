@@ -36,29 +36,47 @@ function carryOf(runtime: Runtime | undefined): Record<string, unknown> | undefi
  * Draws Claritee source: parses it, runs its script in a runtime of its own, and draws the markup into the catalog's components.
  * A new `source` (a Clapboard saved again) makes a new runtime that keeps the `reactful` values whose names still exist.
  */
-export function ClariteeWidget({ source, scope, onSubmit, submitted, files = {}, clot, stored, onStored, onOpenClapboard, onError }: ClariteeWidgetProps) {
-  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+export function ClariteeWidget(props: ClariteeWidgetProps) {
+  const { source, scope, stored, onStored, onError } = props;
   const parsed = useMemo(() => parse(source), [source]);
   const failed = parsed.errors.some((e) => e.severity === "error");
   const previous = useRef<Runtime | undefined>(undefined);
   const handlers = useRef({ onError, onStored });
   handlers.current = { onError, onStored };
-  const runtime = useMemo(() => {
-    const rt = createRuntime(parsed.ast, {
-      stored,
-      carry: carryOf(previous.current),
-      onStored: (name, value) => handlers.current.onStored?.(name, value),
-      toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
-      onError: (error) => handlers.current.onError?.(error),
-    });
-    return rt;
+  // A script that cannot even start (it uses up its step budget at once, say) leaves the widget's place with the failure card and tells the Clot.
+  const made = useMemo<{ runtime?: Runtime; error?: unknown }>(() => {
+    if (failed) return {};
+    try {
+      return {
+        runtime: createRuntime(parsed.ast, {
+          stored,
+          carry: carryOf(previous.current),
+          onStored: (name, value) => handlers.current.onStored?.(name, value),
+          toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
+          onError: (error) => handlers.current.onError?.(error),
+        }),
+      };
+    } catch (error) {
+      return { error };
+    }
     // `stored` is only the first values: a later change to it must not make a new runtime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsed, scope]);
+  }, [parsed, scope, failed]);
   // What the next version carries over is the runtime on screen: React may call the memo twice and use only one result, so it is noted after the commit, not inside the memo.
   useEffect(() => {
-    previous.current = runtime;
-  }, [runtime]);
+    if (made.runtime) previous.current = made.runtime;
+  }, [made.runtime]);
+  useEffect(() => {
+    if (made.error !== undefined) handlers.current.onError?.(made.error);
+  }, [made.error]);
+  if (failed || !made.runtime) return <WidgetFailed source={source} />;
+  return <WidgetBody {...props} parsed={parsed} runtime={made.runtime} handlers={handlers} />;
+}
+
+type Handlers = { current: { onError?: (error: unknown) => void; onStored?: (name: string, value: unknown) => void } };
+
+function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapboard, parsed, runtime, handlers }: ClariteeWidgetProps & { parsed: ReturnType<typeof parse>; runtime: Runtime; handlers: Handlers }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const version = useSyncExternalStore(runtime.subscribe, () => runtime.version, () => runtime.version);
   void version;
 
@@ -82,8 +100,6 @@ export function ClariteeWidget({ source, scope, onSubmit, submitted, files = {},
   useEffect(() => {
     for (const error of runtime.errors) handlers.current.onError?.(error);
   }, [runtime]);
-
-  if (failed) return <WidgetFailed source={source} />;
 
   runtime.resetSteps();
   form.current.order.length = 0;

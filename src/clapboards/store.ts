@@ -147,12 +147,13 @@ export class ClapboardStore {
 
   /** Takes a Clapboard down: its versions, its saved values and its folder. */
   remove(clot: string, slug: string): boolean {
-    const existed = this.get(clot, slug) !== undefined;
+    // A name that is not a plain slug never reaches the file system, and neither does one with no board.
+    if (!validSlug(slug) || this.get(clot, slug) === undefined) return false;
     this.db.transaction(() => {
       for (const table of ["clapboards", "clapboard_versions", "clapboard_state"]) this.db.prepare(`DELETE FROM ${table} WHERE clot = ? AND slug = ?`).run(clot, slug);
     })();
     fs.rmSync(this.folder(clot, slug), { recursive: true, force: true });
-    return existed;
+    return true;
   }
 
   /** The values the user's devices saved, by variable. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo, type ComponentProps } from "react";
+import { memo, useMemo, useRef, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { findFences } from "@clots/claritee";
@@ -82,9 +82,19 @@ function widgetFor(node: unknown, text: string, w: Widgets): React.ReactNode | u
 }
 
 export const Markdown = memo(function Markdown({ text, className, widgets, ...rest }: Props) {
+  // The `pre` renderer keeps one identity for the life of the message and reads the latest text and blocks from a ref. A new function
+  // for every render would make React remount each widget, and a streamed delta elsewhere would reset its inputs.
+  const latest = useRef({ text, widgets });
+  latest.current = { text, widgets };
   const withWidgets = useMemo<Components>(
-    () => (widgets ? { ...components, pre: (props) => widgetFor(props.node, text, widgets) ?? (components.pre as (p: typeof props) => React.ReactNode)(props) } : components),
-    [widgets, text],
+    () => ({
+      ...components,
+      pre: (props) => {
+        const { text: current, widgets: w } = latest.current;
+        return (w ? widgetFor(props.node, current, w) : undefined) ?? (components.pre as (p: typeof props) => React.ReactNode)(props);
+      },
+    }),
+    [],
   );
   return (
     <div className={cn("text-chat break-words [overflow-wrap:anywhere]", className)}>

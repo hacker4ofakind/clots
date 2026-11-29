@@ -70,6 +70,8 @@ export class StoredSync {
       this.pending.set(c.name, { value: c.value, at: c.at });
       if (this.d.now() - c.at < STORED_RECENT_MS) recent.push(c);
     }
+    // What was adopted is kept under this page's own storage right away.
+    if (found.length > 0) this.save();
     if (this.pending.size > 0) this.timer ??= this.d.schedule(() => void this.flush(), 0);
     return recent;
   }
@@ -148,4 +150,27 @@ export class StoredSync {
   get dirty(): boolean {
     return this.pending.size > 0;
   }
+}
+
+/** The most changes, and the most JSON bytes, one request carries (the daemon takes 50 and 256 KB; a request that outlives the page, 64 KB). */
+export const REQUEST_MAX_CHANGES = 50;
+export const REQUEST_MAX_BYTES = 60_000;
+
+/** Splits changes into requests the daemon accepts. One change bigger than the byte limit goes alone, and the daemon decides on it. */
+export function chunkChanges(changes: StoredChange[]): StoredChange[][] {
+  const out: StoredChange[][] = [];
+  let current: StoredChange[] = [];
+  let bytes = 0;
+  for (const c of changes) {
+    const size = JSON.stringify(c).length;
+    if (current.length > 0 && (current.length >= REQUEST_MAX_CHANGES || bytes + size > REQUEST_MAX_BYTES)) {
+      out.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(c);
+    bytes += size;
+  }
+  if (current.length > 0) out.push(current);
+  return out;
 }

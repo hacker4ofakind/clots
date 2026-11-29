@@ -44,6 +44,9 @@ export function mimeOf(name: string): string {
   return MIME[ext] ?? "application/octet-stream";
 }
 
+/** How long a copied file is safe from the sweep while whatever names it is still being stored. */
+export const GC_GRACE_MS = 5 * 60_000;
+
 /**
  * The files Clots handed to the user, kept by their content's hash under `<dir>/<clot slug>/<sha256>`: the same file named
  * twice is stored once, whatever the names. A file is kept as long as something names it: a message's widget, or a kept
@@ -109,9 +112,11 @@ export class FileStore {
   }
 
   /** Deletes the files nothing names any more, and the blobs no file row uses. Returns how many rows went. */
-  gc(): number {
+  gc(at: number = this.now()): number {
     let removed = 0;
-    for (const r of this.db.prepare("SELECT id FROM files").all() as { id: string }[]) {
+    // A file copied in the last minutes may belong to a widget or Clapboard that is still being published: its reference is not stored yet.
+    const fresh = at - GC_GRACE_MS;
+    for (const r of this.db.prepare("SELECT id FROM files WHERE created_at <= ?").all(fresh) as { id: string }[]) {
       if (this.keeps.some((keep) => keep(r.id))) continue;
       this.db.prepare("DELETE FROM files WHERE id = ?").run(r.id);
       removed += 1;

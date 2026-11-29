@@ -39,7 +39,7 @@ test("a ClapboardLink opens the side pane at 1280 px and a page with a back butt
 
   // The same on a phone: a page of its own, and back returns to the chat.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`/c/${CLOT}`);
+  await gotoLive(page, `/c/${CLOT}`);
   await page.locator("[data-cl=ClapboardLink]").filter({ hasText: "Link board" }).last().click();
   await expect(page).toHaveURL(new RegExp(`/c/${CLOT}/${slug}$`));
   await expect(page.getByText("Count: 0")).toBeVisible();

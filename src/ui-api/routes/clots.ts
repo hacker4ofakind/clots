@@ -146,12 +146,14 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
         if (block.status !== "ok") throw new ApiError(409, "That widget is not ready to be submitted.");
         if (store.conversation.hasSubmission(target!.id, block.index)) throw new ApiError(409, "That widget was already submitted.");
       }
+      // A widget is frozen only for a Clot that can take its answer, so a retry after a refusal still delivers it.
+      const clot = d.clots().get(name);
+      if (body.widget && !clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
       const at = d.now();
       const { message, created } = conv.addUser(name, { id: body.id, text, images, at });
       // A repeated ID is the same send retried: it is stored once and handled once.
       if (!created) return { message, duplicate: true };
-      if (body.widget && store.conversation.addSubmission(body.widget.messageId, body.widget.block, submittedValues(text), at)) conv.widgetSubmitted(name, body.widget.messageId, body.widget.block);
-      const clot = d.clots().get(name);
+      if (body.widget && store.conversation.addSubmission(body.widget.messageId, body.widget.block, body.widget.values ?? submittedValues(text), at)) conv.widgetSubmitted(name, body.widget.messageId, body.widget.block);
       if (!clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
       // Commands, empty text, images alone and a widget's or Clapboard's submit are never feedback to an open ask.
       const feedback = text.trim() !== "" && !text.trim().startsWith("/") && images.length === 0 && body.widget === undefined && body.clapboard === undefined;

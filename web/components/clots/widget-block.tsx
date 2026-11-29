@@ -25,9 +25,9 @@ export function WidgetBlockView({ clot, messageId, block, source }: { clot: stri
   const submitId = useRef<string | undefined>(undefined);
   const reported = useRef(new Set<string>());
   const onSubmit = useCallback(
-    async (lines: string) => {
+    async (lines: string, values: Record<string, string>) => {
       submitId.current ??= crypto.randomUUID();
-      await api(`/clots/${encodeURIComponent(clot)}/messages`, { method: "POST", body: { id: submitId.current, text: `From the widget:\n${lines}`, widget: { messageId, block: block.index } } });
+      await api(`/clots/${encodeURIComponent(clot)}/messages`, { method: "POST", body: { id: submitId.current, text: `From the widget:\n${lines}`, widget: { messageId, block: block.index, values } } });
     },
     [clot, messageId, block.index],
   );
