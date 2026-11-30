@@ -1,0 +1,33 @@
+name: Update Linux screenshot baselines
+
+# The Claritee catalog e2e spec compares screenshots. Baselines are per platform: `*-win32.png` come from a local Windows run,
+# `*-linux.png` from here, on the same runner image CI uses. Run this on a branch (Actions tab > Run workflow > pick the branch)
+# after a change that moves the catalog's pixels; it commits the new `*-linux.png` files to that branch.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter web exec playwright install --with-deps chromium
+      - run: pnpm --filter web exec playwright test claritee-catalog --update-snapshots
+      - name: Commit the new baselines
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/e2e/claritee-catalog.spec.ts-snapshots
+          if git diff --cached --quiet; then echo "No baseline changed."; exit 0; fi
+          git commit -m "Update Linux screenshot baselines"
+          git push

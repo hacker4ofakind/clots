@@ -11,6 +11,9 @@ export default defineConfig({
   testMatch: /.*\.spec\.ts/,
   fullyParallel: false,
   workers: 1,
+  // CI only: a test that passes on its retry is listed as flaky in the report, not hidden. Locally a failure is a failure.
+  retries: process.env.CI ? 1 : 0,
+  globalSetup: "./e2e/global-setup.ts",
   reporter: [["list"]],
   use: { baseURL: `http://localhost:${WEB}`, extraHTTPHeaders: { "tailscale-user-login": "owner@example.com" }, trace: "retain-on-failure" },
   projects: [

@@ -1,0 +1,125 @@
+name: CI
+
+# Fast checks (typecheck, lint, unit tests, build) run on every push to master and every pull request.
+# e2e is slow: it runs on pull requests, nightly on master, and by hand, and only after the fast checks pass.
+# The "CI" gate job at the end is the one check to require for merging: it passes when every job that ran passed,
+# and also when a change only touched docs and tooling and no job ran.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "21 4 * * *" # 04:21 UTC; an odd minute because GitHub delays scheduled runs at the top of the hour
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+
+jobs:
+  changes:
+    name: Changed files
+    runs-on: ubuntu-24.04
+    outputs:
+      checks: ${{ steps.diff.outputs.checks }}
+      e2e: ${{ steps.diff.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          # Nightly and manual runs always run everything. So does a push whose range we cannot diff (a new branch, a force push).
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "checks=true" >> "$GITHUB_OUTPUT"; echo "e2e=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only "$BASE" "$HEAD")
+          echo "$files"
+          # Docs and tooling that no check reads.
+          ignored='^(\.claude/|\.impeccable/|\.superpowers/|sketches/)|(^|/)[^/]*\.md$|^(LICENSE|\.gitignore|\.gitattributes|\.env\.example|clots\.config\.example\.json)$'
+          # What the e2e stack (the web app, the packages and the fake daemon, which imports from src/) is built from.
+          e2e='^(web/|packages/|src/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.json$|\.github/workflows/)'
+          if echo "$files" | grep -Evq "$ignored"; then echo "checks=true" >> "$GITHUB_OUTPUT"; else echo "checks=false" >> "$GITHUB_OUTPUT"; fi
+          if echo "$files" | grep -Eq "$e2e"; then echo "e2e=true" >> "$GITHUB_OUTPUT"; else echo "e2e=false" >> "$GITHUB_OUTPUT"; fi
+
+  fast:
+    name: ${{ matrix.name }}
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Typecheck, run: "pnpm run typecheck && pnpm --filter web run typecheck" }
+          - { name: Lint, run: "pnpm --filter web run lint" }
+          - { name: Unit tests, run: "pnpm test && pnpm --filter web run test" }
+          - { name: Build, run: "pnpm run web:build" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5 # the version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.name == 'Build'
+        uses: actions/cache@v4
+        with:
+          path: web/.next/cache
+          key: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('web/**/*.ts', 'web/**/*.tsx') }}
+          restore-keys: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - run: ${{ matrix.run }}
+
+  e2e:
+    name: e2e
+    needs: [changes, fast]
+    # Pull requests, nightly and manual runs. Not on pushes to master: the pull request already ran it.
+    if: needs.changes.outputs.e2e == 'true' && github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: playwright
+        run: echo "version=$(pnpm --filter web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - run: pnpm --filter web exec playwright install --with-deps chromium
+      - run: pnpm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: web/test-results
+          retention-days: 7
+
+  gate:
+    name: CI
+    if: always()
+    needs: [changes, fast, e2e]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1;; esac
