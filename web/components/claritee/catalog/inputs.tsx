@@ -38,9 +38,10 @@ export function registerInput(ctx: Ctx, name: string | undefined, component: str
 function useField(ctx: Ctx, name: string | undefined, initial: string, dynamic: boolean): { value: string; set: (v: string) => void; locked: boolean } {
   const frozen = name !== undefined ? ctx.frozen?.[name] : undefined;
   const [value, setValue] = useState(initial);
-  const [initialBefore, setInitialBefore] = useState(initial);
-  if (initialBefore !== initial) {
-    setInitialBefore(initial);
+  // A field that becomes dynamic, or whose dynamic value changes, shows the new value; one whose value stays put keeps what the user typed.
+  const [seen, setSeen] = useState({ initial, dynamic });
+  if (seen.initial !== initial || seen.dynamic !== dynamic) {
+    setSeen({ initial, dynamic });
     if (dynamic) setValue(initial);
   }
   useEffect(() => {

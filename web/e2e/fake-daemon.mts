@@ -153,8 +153,9 @@ const githubFetch = (async (input: string | URL | Request) => {
 const addClot = async (name: string, repoUrl: string, icon?: unknown) => {
   if (!NAMES.some((n) => sameName(n, name))) NAMES.push(name);
   const known = (config.clots as { name: string; icon?: unknown }[]).find((c) => c.name === name);
-  if (known && icon !== undefined) known.icon = icon;
-  else (config.clots as { name: string; repoUrl: string; icon?: unknown }[]).push({ name, repoUrl, ...(icon === undefined ? {} : { icon }) });
+  if (known) {
+    if (icon !== undefined) known.icon = icon;
+  } else (config.clots as { name: string; repoUrl: string; icon?: unknown }[]).push({ name, repoUrl, ...(icon === undefined ? {} : { icon }) });
 };
 const dropClot = (name: string) => {
   NAMES.splice(0, NAMES.length, ...NAMES.filter((n) => n !== name));
