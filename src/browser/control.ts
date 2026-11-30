@@ -168,6 +168,8 @@ export class BrowserControl {
     const u = s?.user;
     if (!s || !u) return;
     const handedOver = s.intervention?.opened === true;
+    // The withdrawal tells the intervention's caller how it ended: the generic note would reach it first.
+    if (handedOver) except = ownerKey(s.intervention!.caller);
     s.user = undefined;
     this.cancelTimers(s);
     this.d.manager.release(clot, HOLD);

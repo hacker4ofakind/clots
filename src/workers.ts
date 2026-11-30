@@ -98,6 +98,8 @@ export class Workers {
   private live = new Map<string, Slot>();
   /** Workers whose turn ends, or has ended, because they wait on the user (a browser ask, the user's control): no report goes to the main session for that turn. */
   private waiting = new Set<string>();
+  /** Workers whose current turn called `wait`: only that turn's report is suppressed. `waiting` outlives the turn until the answer. */
+  private endsWaiting = new Set<string>();
   private ready = false;
   private dispatching = false;
   private again = false;
@@ -194,6 +196,7 @@ export class Workers {
     // Set first: the turn's end must not overwrite it.
     this.d.store.setWorker(w.id, { status: "stopped" });
     this.waiting.delete(w.id);
+    this.endsWaiting.delete(w.id);
     this.d.teach?.workerStopped(w.id);
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
@@ -205,11 +208,13 @@ export class Workers {
   /** A worker is about to end its turn because it waits on the user. Its report is not sent to the main session for that turn. */
   wait(id: string): void {
     this.waiting.add(id);
+    this.endsWaiting.add(id);
   }
 
   /** Undoes `wait` for a worker that is not waiting after all (the question could not be put to the user). */
   stopWaiting(id: string): void {
     this.waiting.delete(id);
+    this.endsWaiting.delete(id);
   }
 
   /**
@@ -220,17 +225,20 @@ export class Workers {
     const w = this.d.store.getWorker(id);
     if (!w || w.clot !== clot || (w.status !== "queued" && w.status !== "running" && w.status !== "idle")) {
       this.waiting.delete(id);
+      this.endsWaiting.delete(id);
       return;
     }
     const note = `${FROM_DAEMON}\n${text}`;
     if (this.live.get(id)?.handle?.push(note)) {
       this.waiting.delete(id);
+      this.endsWaiting.delete(id);
       return;
     }
     this.d.store.addWorkerMessage(id, note);
     // A turn still ending keeps `waiting` for `finish`, which queues the worker for the message; an idle worker starts at once.
     if (this.d.store.getWorker(id)!.status === "idle") {
       this.waiting.delete(id);
+      this.endsWaiting.delete(id);
       this.d.store.queueWorker(id);
       this.dispatch();
     }
@@ -486,7 +494,7 @@ export class Workers {
     const { store } = this.d;
     for (const cancel of slot.cancel) cancel();
     this.live.delete(id);
-    const waited = this.waiting.delete(id);
+    const waited = this.endsWaiting.delete(id);
     const w = store.getWorker(id)!;
     // Booked first: the turn cost what it cost whatever became of the worker.
     await this.d.book?.({ clot: w.clot, who: `worker:${id}`, sessionId: id, total: result.totalCostUsd }).catch((error) => console.error(`[${w.clot}] booking worker ${id}'s cost failed:`, error));
@@ -539,8 +547,8 @@ export class Workers {
       // The turn ended waiting on the user: the worker is resumed with the outcome, and nothing is reported for it.
       if (waited && w.asked === null) {
         store.setWorker(id, { status: "idle", started, retries: 0, idleSince: this.d.now() });
-        // Still waiting on the user's answer: not a finished worker that making room for a new one may retire. `resume` clears it.
-        if (!store.hasWorkerMessages(id)) this.waiting.add(id);
+        // Still waiting on the user's answer, so `waiting` stays (no retirement); an answer that came meanwhile ends it.
+        if (store.hasWorkerMessages(id)) this.waiting.delete(id);
         return;
       }
 

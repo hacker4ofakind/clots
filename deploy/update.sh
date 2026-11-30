@@ -68,14 +68,14 @@ main() {
 
   # Chromium and TigerVNC get their security updates from a layer keyed by the ISO week: the image is
   # rebuilt when docker/ changed, or when the week differs from the one recorded at the last build.
-  local week week_recorded=""
+  local week week_recorded="" refreshed=""
   week=$(date +%G-W%V)
   if [ -f data/.browser-refresh ]; then week_recorded=$(cat data/.browser-refresh); fi
 
   if grep -q '^docker/' <<< "$changed" || ! docker image inspect "$IMAGE" >/dev/null 2>&1 || [ "$week_recorded" != "$week" ]; then
     echo "image: rebuilding $IMAGE (browser refresh $week)"
     docker build -t "$IMAGE" --build-arg "BROWSER_REFRESH=$week" docker
-    echo "$week" > data/.browser-refresh
+    refreshed="$week"
   else
     echo "image: docker/ unchanged and this week's browser refresh done, skipped"
   fi
@@ -134,6 +134,8 @@ main() {
     return 1
   fi
 
+  # Recorded only now: a restart that failed leaves the refresh due, and the next run redoes it (the build is cached).
+  if [ -n "$refreshed" ]; then echo "$refreshed" > data/.browser-refresh; fi
   echo "$head" > data/deployed-commit
   docker image prune -f >/dev/null
   echo "Deployed $head."

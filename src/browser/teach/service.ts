@@ -164,6 +164,13 @@ export class Teach {
       this.d.store.moveTeach(id, ["recording"], "failed", { problem: "The recording could not start." });
       return { ok: false, reason: error instanceof Error ? error.message : "The recording could not start." };
     }
+    if (this.d.control.intervention(clot)) {
+      // An intervention opened while the recording started: it owns the browser.
+      this.active.delete(clot);
+      await recorder.stop().catch(() => undefined);
+      this.d.store.moveTeach(id, ["recording"], "failed", { problem: "The browser is waiting for you on a request." });
+      return { ok: false, reason: "The browser is waiting for you on a request: finish that first." };
+    }
     this.d.control.beginTeach(clot);
     await this.d.post(clot, id).catch((error) => this.log(`posting the card failed: ${String(error)}`));
     this.changed(id);

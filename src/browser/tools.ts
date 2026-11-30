@@ -359,7 +359,7 @@ export class BrowserTools {
           const real: string[] = [];
           for (const p of paths) {
             if (isRefusedUploadPath(p)) return `That file cannot be uploaded: ${p}`;
-            const target = (await this.d.exec(clot, ["readlink", "-f", "--", p]).catch(() => "")).trim();
+            const target = (await this.d.exec(clot, ["readlink", "-f", "--", p]).catch(() => "")).replace(/\n$/, "");
             if (target === "") throw new Error(`${p} is not a file in the container`);
             if (isRefusedUploadPath(target)) return `That file cannot be uploaded: ${p}`;
             await this.d.exec(clot, ["test", "-f", target]).catch(() => {

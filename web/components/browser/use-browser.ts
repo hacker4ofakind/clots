@@ -57,10 +57,27 @@ export function useBrowser(clot: string): BrowserView {
 
   // A browser that stops under an open view (it crashed, or was stopped from outside) is started again, so the view does not sit on
   // "Starting the browser" for good. It tries three times in a row; a minute of running resets the count.
+  const clotRef = useRef(clot);
+  clotRef.current = clot;
   const restarts = useRef(0);
   const wasRunning = useRef(false);
   const [attempt, setAttempt] = useState(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const status = state?.status;
+  // The pending retry belongs to the view: a status change in between (starting, waiting) does not cancel it, recovery, closing or another Clot does.
+  useEffect(() => {
+    if (status === "running" && retry.current !== undefined) {
+      clearTimeout(retry.current);
+      retry.current = undefined;
+    }
+  }, [status]);
+  useEffect(
+    () => () => {
+      if (retry.current !== undefined) clearTimeout(retry.current);
+      retry.current = undefined;
+    },
+    [clot],
+  );
   useEffect(() => {
     if (status === "running") {
       wasRunning.current = true;
@@ -70,24 +87,19 @@ export function useBrowser(clot: string): BrowserView {
     if (status === "stopped" && wasRunning.current && restarts.current < 3) {
       wasRunning.current = false;
       restarts.current += 1;
-      let live = true;
-      let retry: ReturnType<typeof setTimeout> | undefined;
+      const forClot = clot;
       void browserCall<unknown>(clot, "start").then(
         (answer) => {
           const parsed = browserStateSchema.safeParse(answer);
           if (parsed.success) setState(parsed.data);
         },
         () => {
-          // The start failed and the state stays "stopped": try again shortly, up to the three attempts.
-          if (!live) return;
+          // The start failed (a cooldown refusal included, which waits it out): try again shortly, up to the three attempts.
+          if (forClot !== clotRef.current) return;
           wasRunning.current = true;
-          retry = setTimeout(() => setAttempt((n) => n + 1), 5_000);
+          retry.current = setTimeout(() => setAttempt((n) => n + 1), 10_000);
         },
       );
-      return () => {
-        live = false;
-        if (retry !== undefined) clearTimeout(retry);
-      };
     }
   }, [clot, status, attempt]);
   useEffect(() => {

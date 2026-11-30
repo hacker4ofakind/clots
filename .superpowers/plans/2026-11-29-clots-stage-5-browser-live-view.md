@@ -499,3 +499,15 @@ Declined, with the reason given on the PR:
 - **Secret redaction in Teach crops** (`recorder.ts`): crops are 400x300 around a click the user made while recording, go to the user's own Clot's writer, and typed values are already redacted. Masking page regions is a feature of its own; left as a follow-up.
 - **RFB 3.3 handshake** (`relay.ts`): the VNC server is our pinned TigerVNC, which offers 3.8, and noVNC answers 3.8; 3.3 cannot be negotiated.
 - **Slot kept after a failed stop** (`manager.ts`): a stop that fails is logged, and the next start for that Clot starts the host again (the launcher is idempotent); the slot is not held for a browser nobody can reach.
+
+### Round 2 (review of the round 1 fixes)
+
+- **Task 10 / `deploy/update.sh`**: the browser refresh was recorded as soon as the image built, so a failed restart on an unchanged commit was reported as done next time. It is recorded after both services are ready.
+- **Task 5 / intervention (give-up)**: a caller that tried again while the user had control was resumed with the generic give-back note as well as the withdrawal. The intervention's caller is left out of the generic resumes when the withdrawal will tell it.
+- **Task 2 / manager (failed start)**: cleanup also covers a launcher that fails half-way (`hostStarted` is set before `host.start`), and an adopted browser that could not be reached and was stopped gives up its place and its running flag.
+- **Task 9 / Teach start**: if an intervention opened while the recording was starting, the recording is unwound and refused instead of `beginTeach` taking the browser.
+- **Task 3 / `browser_upload`**: only the trailing newline of `readlink` is removed, not other whitespace of the file name.
+- **Task 9 / Workers (waiting)**: round 1's kept `waiting` mark also suppressed the report of a later turn. `waiting` (no retirement until the answer) and `endsWaiting` (this turn's report is suppressed) are separate.
+- **Task 7 / `use-browser`**: a retry no longer dies when the status moves through `starting`; it is cancelled by recovery, closing the view or another Clot, and waits 10 s (a cooldown refusal is waited out).
+
+Declined in round 2: serializing the duplicate-ask callback with a failed first post (a double failure on one action in the same moment; the second ask is filed on the next turn); binding Save to every file of the bundle (the card shows `SKILL.md` only, and the folder is the Clot's own); binding an upload to the file's bytes and re-checking later Enters (the accepted risk of the checks being guidance).

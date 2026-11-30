@@ -305,14 +305,15 @@ export class BrowserManager {
     }
     const hadSlot = this.slot(e.clot).holders.has(e.clot);
     let hostStarted = false;
+    let stoppedClean = false;
     try {
       await this.acquireSlot(e);
       e.status = "starting";
       e.waitingFor = undefined;
       this.say(e, "Starting the browser");
       this.notify(e.clot);
-      const ports = await this.d.host.start(e.clot);
       hostStarted = true;
+      const ports = await this.d.host.start(e.clot);
       const conn = await this.d.connect(ports.cdp);
       e.conn = conn;
       e.closing = false;
@@ -340,7 +341,7 @@ export class BrowserManager {
         const conn = e.conn;
         e.conn = undefined;
         e.closing = true;
-        await this.d.host.stop(e.clot).catch((stopError) => this.log(`${e.clot}: stop after a failed start failed: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
+        await this.d.host.stop(e.clot).then(() => (stoppedClean = true)).catch((stopError) => this.log(`${e.clot}: stop after a failed start failed: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
         await conn?.disconnect().catch(() => undefined);
       }
       e.lastError = message;
@@ -349,7 +350,9 @@ export class BrowserManager {
       e.conn = undefined;
       e.status = "stopped";
       e.waitingFor = undefined;
-      if (!hadSlot) this.releaseSlot(e.clot);
+      // A browser adopted after a restart that could not be reached and was stopped is not running any more: its place goes too.
+      if (stoppedClean) this.d.store.setRunning(e.clot, false);
+      if (!hadSlot || stoppedClean) this.releaseSlot(e.clot);
       this.notify(e.clot);
       throw error instanceof Error ? error : new Error(message);
     }
