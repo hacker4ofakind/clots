@@ -7,6 +7,8 @@ loadRootEnv(path.join(__dirname, "..", ".env"));
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // `next dev` otherwise writes `AGENTS.md` here whenever it detects a coding agent.
+  agentRules: false,
   // A second dev server in this folder needs a build folder of its own (`NEXT_DIST_DIR=.next-2`).
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // `next dev` behind `tailscale serve` is reached on the tailnet host, whose dev resources (the HMR socket)

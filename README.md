@@ -17,7 +17,7 @@ The main session runs at medium effort by default, and at low only for a message
 
 ## Requirements
 
-- Node 22.22.3 or later
+- Node 22.22.3 or later, and pnpm (the version named in `package.json`'s `packageManager`; `npm install -g pnpm` installs it)
 - Docker (Docker Desktop on Windows; open it before starting)
 - A Claude subscription, and a GitHub account for the Clots with a classic token, invited to each Clot's repository
 - Tailscale with Funnel, so GitHub's and Composio's webhooks can reach the daemon, and with `tailscale serve`, which publishes the web UI to your tailnet
@@ -26,9 +26,9 @@ The main session runs at medium effort by default, and at low only for a message
 ## Setup
 
 ```bash
-npm install
-npm run preflight     # checks CPU, memory, disk and Docker
-npm run image         # builds the Clot image
+pnpm install
+pnpm run preflight    # checks CPU, memory, disk and Docker
+pnpm run image        # builds the Clot image
 cp .env.example .env  # then fill in the three tokens and the webhook secret
 cp clots.config.example.json clots.config.json  # then fill in the IDs, time zone and repository
 ```
@@ -38,7 +38,7 @@ cp clots.config.example.json clots.config.json  # then fill in the IDs, time zon
 ## Run
 
 ```bash
-npm run daemon
+pnpm run daemon
 ```
 
 ## Events
@@ -154,7 +154,7 @@ The app lives in `web/` (Next.js). It is the only way to use Clots: chat with ea
 
 - **Who may use it.** Set `"ui": { "owner": "<your Tailscale login>" }` in `clots.config.json`. The app answers only a request that `tailscale serve` has marked with that login, on the machine's own tailnet name; anything else gets a 403 page, and an app with no `ui.owner` refuses everyone.
 - **Publishing it.** `tailscale serve --bg --https=8443 http://127.0.0.1:3000` (the deploy does this). Funnel stays on 443 for webhooks, nothing else. The address is `https://<machine>.<tailnet>.ts.net:8443`.
-- **On your computer.** `npm run web` runs it in development on port 3000; `npm run web:build` then `npm run web:start` run it as the server does. `npm run test:e2e` runs its end-to-end tests against a fake daemon.
+- **On your computer.** `pnpm run web` runs it in development on port 3000; `pnpm run web:build` then `pnpm run web:start` run it as the server does. `pnpm run test:e2e` runs its end-to-end tests against a fake daemon.
 - **Development behind `tailscale serve`.** `next dev` serves its scripts and hot-reload socket only to hosts it knows. Reached on the tailnet name, a dev page never hydrates (it renders, and nothing works) unless that name is listed: start it with `CLOTS_UI_DEV_ORIGINS=<machine>.<tailnet>.ts.net` (comma-separated for more), together with `CLOTS_DAEMON_URL=http://127.0.0.1:8788` and `CLOTS_UI_SECRET` from `.env`. The setting is read in development only. These variables (and `NEXT_DIST_DIR`) can also go in the repository's `.env`: the web app takes only its own keys from that file (`CLOTS_UI_SECRET`, `CLOTS_DAEMON_URL`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST`, `CLOTS_UI_DEV_ORIGINS`, `NEXT_DIST_DIR`), never the daemon's credentials, and a variable already in the environment wins. On the server the web service gets its environment from `data/web.env`. A second dev server in the same folder needs a build folder of its own: `NEXT_DIST_DIR=.next-2`. To try the app without `tailscale serve`, `CLOTS_UI_DEV_OWNER=<login>` (with `CLOTS_UI_DEV_HOST=<host>`, the host the app should expect) stands in for the header `tailscale serve` adds; both are ignored in production.
 - **On an iPhone.** Open the address in Safari with Tailscale connected, Share, Add to Home Screen. Open the app, go to Waiting for you, and press Turn on: notifications arrive for a new ask, an ask in its last minute, a choice the timeout decided, a Clot that paused or failed, and a reply while no device of yours has been looking for 2 minutes. "Send a test notification" checks the whole path. With Tailscale off the app shows "Connect Tailscale to reach Clots."
 - **Settings.** General (theme, content width, time zone, rollover, workers, rule asks, ask timeout, public URL), Manage Clots (state, Edit, Delete: the name typed in; volumes and chat history are kept), Integrations (inboxes, connected tools, and the `.env` keys: only their names and last four characters are ever shown). Changes to `clots.config.json` and `.env` made by hand are picked up within a second; one that does not load is ignored and reported, and the last good settings stay in force. Settings that are read only at startup (`intake`, `image`, `ui`, `publicUrl`, and the lists of sources, MCP servers and gates) are saved and take effect at the next restart; the app says so.
@@ -167,8 +167,8 @@ Claritee is a token-cheap markup-and-script language (`packages/claritee`, `@clo
 - **Files.** `File path=~/…` in a widget or Clapboard is copied out of the container when the turn ends (or the Clapboard version is stored), stored under `data/files/` by content, and downloaded as an attachment; a later change to the file leaves the copy alone. Files for the user live in `~/exports/`; a worker makes or changes them (the main session is locked to memory and Clapboards) and the Clot hands the file over again with a new `File`, whose card has the new content while the old card keeps the old.
 - **Clapboards.** A Clot writes `~/clapboards/<slug>.clap` in its container, publishes it with `clapboard_publish`, and every later save of the file is checked and stored as a new version (50 are kept, under `data/clapboards/`); a save with errors is refused and the last good version stays. The page is `/c/<clot>/<slug>`: in the side pane on a desktop, full screen with a back button on a phone, and listed by the Clapboards button in the chat header. `stored()` values are saved by the daemon and the Clot reads them with `clapboard_state`.
 - **Images.** A widget's `Image` loads through the daemon's proxy (`/api/v1/img`): https only, raster images up to 10 MB, never a private or loopback address.
-- **The skill.** `plugin/skills/clapboards/` (`SKILL.md`, `components.md`, `landing-pages.md`) is copied into every container with the rest of the plugin. `components.md` is generated from the catalog: run `npm run gen:components` after changing `packages/claritee/src/catalog/`.
-- **Backup and tests.** `deploy/backup.sh` copies `data/clapboards` and `data/files` (not the image cache). `npm test -w packages/claritee` tests the language; `npm run test:e2e -- clapboard` and `claritee-catalog` test the web side.
+- **The skill.** `plugin/skills/clapboards/` (`SKILL.md`, `components.md`, `landing-pages.md`) is copied into every container with the rest of the plugin. `components.md` is generated from the catalog: run `pnpm run gen:components` after changing `packages/claritee/src/catalog/`.
+- **Backup and tests.** `deploy/backup.sh` copies `data/clapboards` and `data/files` (not the image cache). `pnpm --filter @clots/claritee test` tests the language; `pnpm run test:e2e -- clapboard` and `claritee-catalog` test the web side.
 
 ## Browser and live view
 
@@ -233,7 +233,7 @@ A Clots server runs the daemon as a systemd service, started at boot and restart
    git clone https://github.com/hacker4ofakind/clots.git ~/clots && cd ~/clots && sudo ./deploy/setup-pi.sh
    ```
 
-   It installs Docker and Node.js 26.13.1 (held at that version; change `NODE_VERSION` in the script to move), builds the Clot image, installs the systemd units (`clots.service` for the daemon and `clots-web.service` for the web app) and a sudoers rule that lets `clots` run `systemctl restart clots` and `clots-web`, turns on Tailscale Funnel for port 8787 (webhooks only) and `tailscale serve` for the web UI on port 8443 (your tailnet only), and prints which config files are still missing.
+   It installs Docker, Node.js 26.13.1 (held at that version; change `NODE_VERSION` in the script to move) and pnpm, builds the Clot image, installs the systemd units (`clots.service` for the daemon and `clots-web.service` for the web app) and a sudoers rule that lets `clots` run `systemctl restart clots` and `clots-web`, turns on Tailscale Funnel for port 8787 (webhooks only) and `tailscale serve` for the web UI on port 8443 (your tailnet only), and prints which config files are still missing.
 
 2. Create `~/clots/.env` (`chmod 600`) with `CLAUDE_CODE_OAUTH_TOKEN`, `CLOT_GITHUB_TOKEN` and `GITHUB_WEBHOOK_SECRET`, and `~/clots/clots.config.json` from `clots.config.example.json` (`publicUrl` is the Funnel address; `ui.owner` is your Tailscale login). The daemon makes `CLOTS_UI_SECRET` and the push keys itself at its first start. A `discord` or `sendReview` key an older file still has is ignored (the daemon says so once in its log), and `choiceTimeoutMinutes` is read as `askTimeoutMinutes`.
 
@@ -241,7 +241,7 @@ A Clots server runs the daemon as a systemd service, started at boot and restart
 
 4. Log each container in to Claude once: `docker exec -it clot-<name> claude /login`, then `sudo systemctl restart clots`. The daemon looks for a login only when it prepares a container, so until the restart it keeps using the token from `.env`.
 
-To deliver new code, push it to GitHub and run `npm run deploy` on your computer. It runs `deploy/update.sh` on the server over SSH (`CLOTS_HOST` overrides the default `clots@clots`): pulls, runs `npm ci` and rebuilds the image only when the lockfile or `docker/` changed, builds the web app, restarts both services, makes sure `tailscale serve` is publishing the web UI on 8443, and prints their state. A deploy during a turn interrupts it; the daemon resumes it after the restart. If the checkout has local changes, or the service is not active afterwards, it exits non-zero, and the next deploy redoes every step.
+To deliver new code, push it to GitHub and run `pnpm run deploy` on your computer. It runs `deploy/update.sh` on the server over SSH (`CLOTS_HOST` overrides the default `clots@clots`): pulls, runs `pnpm install --frozen-lockfile` and rebuilds the image only when the lockfile or `docker/` changed, builds the web app, restarts both services, makes sure `tailscale serve` is publishing the web UI on 8443, and prints their state. A deploy during a turn interrupts it; the daemon resumes it after the restart. If the checkout has local changes, or the service is not active afterwards, it exits non-zero, and the next deploy redoes every step.
 
 Logs: `journalctl -u clots` and `journalctl -u clots-web`. Backups: `~/clots-backups/<date>.tar.gz`, one per night at 03:30 (the database, the rulebook, `clots.config.json`, the uploaded Clot icons in `data/icons`, the Clapboards in `data/clapboards`, the files Clots handed over in `data/files` and each Clot's home volume, which holds its Claude login; not `.env`, which you keep in a password manager), the 7 newest kept. They sit on the same disk as the data.
 
@@ -250,12 +250,12 @@ Moving to another machine: Tailscale names a second machine that joins as `clots
 ## Test
 
 ```bash
-npm test
-npm run typecheck
+pnpm test
+pnpm run typecheck
 ```
 
 ## Running in a Claude Code cloud environment
 
-Run `npm run preflight` first. If it fails, the environment cannot run a Clot; use a local machine.
+Run `pnpm run preflight` first. If it fails, the environment cannot run a Clot; use a local machine.
 
 <!-- mid-turn deploy test -->

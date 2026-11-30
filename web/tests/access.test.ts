@@ -33,7 +33,8 @@ describe("checkAccess", () => {
   });
 });
 
-describe("proxy", () => {
+// The first test loads `../proxy` and Next's server code cold, which takes several seconds (more than the default five on a slow disk).
+describe("proxy", { timeout: 30_000 }, () => {
   beforeEach(() => vi.resetModules());
   const load = async (identity: { owner?: string; serveHost?: string }) => {
     vi.doMock("@/lib/identity", () => ({ getIdentity: async () => identity, devLogin: () => undefined, daemonUrl: () => "http://x" }));

@@ -12,13 +12,15 @@
     "daemon": "node --env-file=.env --import tsx src/daemon.ts",
     "deploy": "node scripts/deploy.mjs",
     "gen:components": "node --import tsx scripts/gen-clapboard-components.mts",
-    "web": "npm run dev -w web",
-    "web:build": "npm run build -w web",
-    "web:start": "npm run start -w web",
-    "test:e2e": "npm run test:e2e -w web"
+    "web": "pnpm --filter web dev",
+    "web:build": "pnpm --filter web build",
+    "web:start": "pnpm --filter web start",
+    "test:e2e": "pnpm --filter web test:e2e"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.296",
+    "@clots/claritee": "workspace:*",
+    "@clots/ui-api-schemas": "workspace:*",
     "@composio/core": "0.28.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "better-sqlite3": "^13.0.3",
@@ -43,8 +45,5 @@
     "typescript": "^7.0.2",
     "vitest": "^4.1.11"
   },
-  "workspaces": [
-    "web",
-    "packages/*"
-  ]
+  "packageManager": "pnpm@12.16.1"
 }

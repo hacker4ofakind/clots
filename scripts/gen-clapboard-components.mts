@@ -1,6 +1,6 @@
 /**
  * Writes `plugin/skills/clapboards/components.md` from the Claritee catalog, so the skill's component list cannot drift from the
- * checker. Run with `npm run gen:components` after changing `packages/claritee/src/catalog/`; `tests/skill.test.ts` fails when the
+ * checker. Run with `pnpm run gen:components` after changing `packages/claritee/src/catalog/`; `tests/skill.test.ts` fails when the
  * file is stale or an example stops linting clean.
  */
 import fs from "node:fs";
@@ -15,7 +15,7 @@ const fence = (source: string): string => `\`\`\`claritee\n${source}\n\`\`\``;
 export function componentsMarkdown(): string {
   const out: string[] = [];
   out.push("# Claritee components", "");
-  out.push("Generated from the checker's catalog by `npm run gen:components`; do not edit by hand. Every example below passes the checker in a Clapboard (a Clapboard also needs one `Title { … }`, which the examples leave out except where they show it).", "");
+  out.push("Generated from the checker's catalog by `pnpm run gen:components`; do not edit by hand. Every example below passes the checker in a Clapboard (a Clapboard also needs one `Title { … }`, which the examples leave out except where they show it).", "");
   out.push("## Attributes every component takes", "");
   const groups = new Map<string, string[]>();
   for (const [name, a] of Object.entries(commonAttrs)) {

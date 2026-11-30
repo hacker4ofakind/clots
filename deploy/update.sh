@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The server side of `npm run deploy`. Run as the clots user, over SSH.
+# The server side of `pnpm run deploy`. Run as the clots user, over SSH.
 set -euo pipefail
 
 IMAGE=clots-clot:dev
@@ -24,7 +24,7 @@ main() {
   mkdir -p data
 
   # The last commit that deployed successfully, not the pre-pull HEAD: a deploy that failed after the
-  # pull (npm ci, the image build, the restart) must be redone in full by the next one.
+  # pull (pnpm install, the image build, the restart) must be redone in full by the next one.
   local last=""
   if [ -f data/deployed-commit ]; then last=$(cat data/deployed-commit); fi
   if [ -n "$last" ] && ! git cat-file -e "$last^{commit}" 2>/dev/null; then last=""; fi
@@ -41,7 +41,7 @@ main() {
   local changed
   if [ -z "$last" ]; then
     echo "No successful deploy recorded: running every step."
-    changed=$'package-lock.json\ndocker/'
+    changed=$'pnpm-lock.yaml\ndocker/'
   else
     changed=$(git diff --name-only "$last" HEAD)
   fi
@@ -50,18 +50,31 @@ main() {
   node_now=$(node --version)
   if [ -f data/node-version ]; then node_recorded=$(cat data/node-version); fi
 
-  if grep -qx 'package-lock.json' <<< "$changed" || [ ! -d node_modules ] || [ "$node_recorded" != "$node_now" ]; then
-    echo "npm ci: running"
-    npm ci
+  if ! command -v pnpm >/dev/null 2>&1; then
+    echo "pnpm is not installed on this server. Run: sudo ./deploy/setup-pi.sh" >&2
+    return 1
+  fi
+
+  # A node_modules that npm made (it leaves .package-lock.json) is replaced, not converted: pnpm would ask first, and there is no terminal.
+  local npm_made=0
+  if [ -f node_modules/.package-lock.json ]; then
+    echo "node_modules: made by npm, removing"
+    rm -rf node_modules web/node_modules packages/*/node_modules
+    npm_made=1
+  fi
+
+  if grep -qxE 'pnpm-lock.yaml|pnpm-workspace.yaml' <<< "$changed" || [ ! -d node_modules ] || [ "$npm_made" -eq 1 ] || [ "$node_recorded" != "$node_now" ]; then
+    echo "pnpm install: running"
+    pnpm install --frozen-lockfile
     echo "$node_now" > data/node-version
   else
-    echo "npm ci: lockfile unchanged, skipped"
+    echo "pnpm install: lockfile unchanged, skipped"
   fi
 
   # The web app is built on the server, and only when what it is made of changed (or was never built).
-  if grep -qE '^(web/|packages/|package-lock.json)' <<< "$changed" || [ ! -d web/.next ]; then
+  if grep -qE '^(web/|packages/|pnpm-lock.yaml)' <<< "$changed" || [ ! -d web/.next ] || [ "$npm_made" -eq 1 ]; then
     echo "web: building"
-    npm run web:build
+    pnpm run web:build
   else
     echo "web: unchanged, skipped"
   fi

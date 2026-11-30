@@ -9,6 +9,7 @@ CHECKOUT=$CLOTS_HOME/clots
 REPO_URL=https://github.com/hacker4ofakind/clots.git
 NODE_VERSION=26.13.1
 NODE_MAJOR=26
+PNPM_VERSION=12.16.1
 IMAGE=clots-clot:dev
 FUNNEL_PORT=8787
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -139,6 +140,15 @@ fi
 held=" $(apt-mark showhold | tr '\n' ' ') "
 [[ $held == *" nodejs "* ]] || apt-mark hold nodejs
 
+# --- pnpm ----------------------------------------------------------------------------------------
+say "pnpm $PNPM_VERSION"
+# Installed next to Node (/usr/bin/pnpm), where the systemd unit expects it. package.json's packageManager pins the version a checkout uses.
+if [ "$(pnpm --version 2>/dev/null || true)" != "$PNPM_VERSION" ]; then
+  npm install -g "pnpm@$PNPM_VERSION"
+else
+  done_already "pnpm $PNPM_VERSION"
+fi
+
 # --- cloud-init ----------------------------------------------------------------------------------
 say "cloud-init"
 if [ -d /etc/cloud ] && [ ! -f /etc/cloud/cloud-init.disabled ]; then
@@ -155,13 +165,14 @@ else
   as_clots git clone "$REPO_URL" "$CHECKOUT"
 fi
 
-say "npm ci"
+say "pnpm install"
 cur_node=$(node --version)
 recorded=""
 if [ -f "$CHECKOUT/data/node-version" ]; then recorded=$(cat "$CHECKOUT/data/node-version"); fi
-if [ ! -d "$CHECKOUT/node_modules" ] || [ "$recorded" != "$cur_node" ]; then
+if [ ! -d "$CHECKOUT/node_modules" ] || [ -f "$CHECKOUT/node_modules/.package-lock.json" ] || [ "$recorded" != "$cur_node" ]; then
+  # An npm-made node_modules is replaced, not converted.
   # shellcheck disable=SC2016
-  as_clots bash -c 'cd "$1" && mkdir -p data && npm ci && node --version > data/node-version' _ "$CHECKOUT"
+  as_clots bash -c 'cd "$1" && mkdir -p data && { [ ! -f node_modules/.package-lock.json ] || rm -rf node_modules web/node_modules packages/*/node_modules; } && pnpm install --frozen-lockfile && node --version > data/node-version' _ "$CHECKOUT"
 else
   done_already "node_modules built with $cur_node"
 fi

@@ -1,6 +1,6 @@
 # Claritee components
 
-Generated from the checker's catalog by `npm run gen:components`; do not edit by hand. Every example below passes the checker in a Clapboard (a Clapboard also needs one `Title { … }`, which the examples leave out except where they show it).
+Generated from the checker's catalog by `pnpm run gen:components`; do not edit by hand. Every example below passes the checker in a Clapboard (a Clapboard also needs one `Title { … }`, which the examples leave out except where they show it).
 
 ## Attributes every component takes
 

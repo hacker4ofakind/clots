@@ -11,7 +11,7 @@ WorkingDirectory=/home/clots/clots/web
 # deploy/update.sh writes it from .env.
 EnvironmentFile=/home/clots/clots/data/web.env
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/npm run start
+ExecStart=/usr/bin/pnpm run start
 Restart=always
 RestartSec=5
 
