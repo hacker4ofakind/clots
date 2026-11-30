@@ -8,7 +8,7 @@ import { api, ApiFailure } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
 import { INPUT_REPORT_MS } from "./stream-math";
 
-export type BrowserAction = "start" | "takeover" | "giveback" | "done" | "show" | "navigate" | "back" | "forward" | "reload" | "pane-closed" | "input" | "open-intervention" | "teach/stop";
+export type BrowserAction = "start" | "takeover" | "giveback" | "done" | "show" | "new-tab" | "close-tab" | "navigate" | "back" | "forward" | "reload" | "pane-closed" | "input" | "open-intervention" | "teach/stop";
 
 /** Calls one of the live view's endpoints. Bodies are always JSON (`{}` when empty): a body-less POST is answered with 415. */
 export function browserCall<T = unknown>(clot: string, action: BrowserAction, body: object = {}): Promise<T> {

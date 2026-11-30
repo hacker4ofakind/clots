@@ -11,11 +11,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
+import { labelOfName } from "@/lib/clots";
 import { readableError } from "@/lib/readable-error";
 
 const lines = (text: string): number => text.replace(/\n$/, "").split("\n").length;
 
-/** A step that is waiting on the daemon: Clots is still recording, or still writing the skill. */
+/** A step that is waiting on the daemon: the Clot is still recording, or still writing the skill. */
 function Working({ icon, children }: { icon: "record" | "spinner"; children: string }) {
   return (
     <Card role="region" aria-label="Teach" data-teach-status={icon === "record" ? "recording" : "writing"} className="flex-row items-center gap-3 px-4.5 py-4 shadow-card">
@@ -32,7 +33,7 @@ function Working({ icon, children }: { icon: "record" | "spinner"; children: str
  * does, what the dry run did and the actual SKILL.md (folded), with Save, Redo and Discard. It is not an ask: it has no timer. What
  * has ended folds to one quiet line, as an ask's card does.
  */
-export function TeachCard({ card }: { card: TeachCardData }) {
+export function TeachCard({ card, clot }: { card: TeachCardData; clot: string }) {
   const { connection } = useAppState();
   const [busy, setBusy] = useState<"save" | "redo" | "discard">();
   const [error, setError] = useState<string>();
@@ -50,7 +51,7 @@ export function TeachCard({ card }: { card: TeachCardData }) {
   };
 
   if (card.status === "recording") return <Working icon="record">Recording a task. Do it in the browser, then press Stop.</Working>;
-  if (card.status === "writing") return <Working icon="spinner">Clots is writing the skill and trying it in the browser. It stops before anything that would be sent or changed.</Working>;
+  if (card.status === "writing") return <Working icon="spinner">{`${labelOfName(clot)} is writing the skill and trying it in the browser. It stops before anything that would be sent or changed.`}</Working>;
   if (card.status === "saved") return <AskOutcome text={`Saved the skill${card.skillName ? ` ${card.skillName}` : ""} for ${card.scope === "all" ? "every Clot" : "this Clot"}.`} result="approved" />;
   if (card.status === "discarded") return <AskOutcome text="Discarded the recording." result="declined" />;
   if (card.status === "redone") return <AskOutcome text="Recording again." result="withdrawn" />;

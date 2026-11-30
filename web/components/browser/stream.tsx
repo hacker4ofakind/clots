@@ -17,7 +17,8 @@ function streamUrl(clot: string): string {
 /**
  * The Clot's screen, drawn by noVNC straight into the pane (no iframe, no controls of its own). The picture covers the pane: the screen
  * is scaled until it fills both sides, centred, and what overflows is cropped, so a wider pane shows more. noVNC scales to its container,
- * so the container is given the covering size and clipped to the pane. View-only until `control` (the relay drops input anyway).
+ * so the container is given the covering size and clipped to the pane. View-only until `control` (the relay drops input anyway). noVNC hides the local cursor over its canvas (the remote one is drawn in the picture); that is right
+ * while the user steers, and wrong while the Clot does, so without control the canvas shows the user's own cursor.
  * A broken stream is opened again after a growing wait with a "Reconnecting" overlay; a page hidden for a minute closes it.
  */
 export function Stream({ clot, control }: { clot: string; control: boolean }) {
@@ -128,7 +129,7 @@ export function Stream({ clot, control }: { clot: string; control: boolean }) {
   const layout = coverLayout(pane);
   return (
     <div ref={area} data-stream data-link={link} className="relative size-full overflow-hidden bg-muted">
-      <div ref={host} data-stream-screen className={cn("absolute", control ? "cursor-text" : "cursor-default")} style={{ left: layout.left, top: layout.top, width: layout.width, height: layout.height }} />
+      <div ref={host} data-stream-screen className={cn("absolute", control ? "cursor-text" : "[&_canvas]:cursor-default!")} style={{ left: layout.left, top: layout.top, width: layout.width, height: layout.height }} />
       {link !== "up" ? (
         <div role="status" className="absolute inset-0 grid place-items-center bg-background/70 text-body text-muted-foreground backdrop-blur-[1px]">
           <p className="flex items-center gap-2">

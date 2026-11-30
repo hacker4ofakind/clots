@@ -412,7 +412,7 @@ export class BrowserManager {
   }
 
   private onPage(e: Entry, tab: Tab, openerId: string | undefined): void {
-    if (e.tabs.has(tab.id)) return;
+    if (e.tabs.has(tab.id) || !e.conn) return;
     const creating = e.creating;
     let owner: string;
     let label: string;
@@ -457,7 +457,11 @@ export class BrowserManager {
 
   private onClosed(e: Entry, id: string): void {
     const gone = e.tabs.get(id);
-    if (!gone) return;
+    if (!gone) {
+      // A late close for a tab that is no longer tracked must not leave its stored row behind.
+      this.d.store.deleteTab(e.clot, id);
+      return;
+    }
     e.tabs.delete(id);
     this.d.store.deleteTab(e.clot, id);
     for (const [owner, tabId] of [...e.current]) if (tabId === id) e.current.delete(owner);
@@ -611,14 +615,17 @@ export class BrowserManager {
   private createTab(e: Entry, owner: string, label: string): Promise<string> {
     const run = async (): Promise<string> => {
       if (this.ownerTabs(e.clot, owner).length >= MAX_TABS_PER_OWNER) throw new Error(`${MAX_TABS_PER_OWNER} tabs are already open: close one first`);
-      if (!e.conn) throw new Error("the browser is not connected");
+      const conn = e.conn;
+      if (!conn) throw new Error("the browser is not connected");
       e.creating = { owner, label };
       let tab: Tab;
       try {
-        tab = await e.conn.newTab();
+        tab = await conn.newTab();
       } finally {
         e.creating = undefined;
       }
+      // The browser went away while the tab was opening: nothing may be stored for a tab that is gone with it.
+      if (e.conn !== conn) throw new Error("the browser stopped while the tab was opening");
       if (!e.tabs.has(tab.id)) this.register(e, tab, owner, label);
       if (e.shown === undefined) e.shown = tab.id;
       else this.refront(e);
@@ -647,6 +654,29 @@ export class BrowserManager {
     await t.tab.front();
     e.shown = tabId;
     this.notify(clot);
+    return true;
+  }
+
+  /** A blank tab the user opens by hand: the main session's, and the one shown. Undefined while the browser is not running. */
+  async openTab(clot: string): Promise<string | undefined> {
+    const e = this.entry(clot);
+    if (e.status !== "running" || !e.conn) return undefined;
+    const id = await this.createTab(e, "main", "Main");
+    await this.show(clot, id);
+    return id;
+  }
+
+  /** Closes a tab of the main session's by the user's hand: a worker's tab is its worker's, and the browser always keeps one tab. */
+  async closeMainTab(clot: string, tabId: string): Promise<boolean> {
+    const e = this.entry(clot);
+    const t = e.tabs.get(tabId);
+    if (!t || t.owner !== "main") return false;
+    // Chromium exits when its last window closes.
+    if (e.tabs.size === 1 && e.conn) await this.createTab(e, "main", "Main").catch(() => undefined);
+    e.ownClose.add(tabId);
+    await t.tab.close().catch(() => undefined);
+    this.onClosed(e, tabId);
+    e.ownClose.delete(tabId);
     return true;
   }
 

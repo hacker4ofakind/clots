@@ -333,6 +333,29 @@ describe("tab ownership", () => {
   });
 });
 
+describe("tabs opened and closed by the user's hand", () => {
+  it("opens a blank tab for the main session and shows it, and not while the browser is stopped", async () => {
+    expect(await manager.openTab("a")).toBeUndefined();
+    await manager.acquire("a", main);
+    const id = await manager.openTab("a");
+    expect(id).toBeDefined();
+    expect(manager.state("a").shownTabId).toBe(id);
+    expect(manager.state("a").tabs.filter((t) => t.owner === "main")).toHaveLength(2);
+  });
+
+  it("closes a main tab but never a worker's, and keeps one tab open", async () => {
+    const first = await manager.acquire("a", main);
+    const w = await manager.acquire("a", worker("w1"));
+    expect(await manager.closeMainTab("a", w.tabId)).toBe(false);
+    expect(await manager.closeMainTab("a", "nope")).toBe(false);
+    await manager.closeOwner("a", "w1");
+    expect(await manager.closeMainTab("a", first.tabId)).toBe(true);
+    expect(manager.state("a").tabs).toHaveLength(1);
+    expect(manager.state("a").tabs[0]).toMatchObject({ owner: "main" });
+    expect(manager.state("a").tabs[0]!.id).not.toBe(first.tabId);
+  });
+});
+
 describe("a crashed browser", () => {
   it("starts again at the next call and lists the caller's lost tabs", async () => {
     await manager.acquire("a", main);
@@ -356,6 +379,22 @@ describe("a crashed browser", () => {
     conns.get("a")!.crash(true);
     const again = await manager.acquire("a", worker("w1"));
     expect(again.lost).toEqual([expect.objectContaining({ title: "The report", owner: "w1" })]);
+  });
+
+  it("leaves the stored tabs matching the real ones across crashes and restarts", async () => {
+    for (let round = 0; round < 3; round++) {
+      initialTabs = [`t${round}`];
+      await manager.acquire("a", main);
+      await manager.acquire("a", worker("w1"));
+      conns.get("a")!.crash(true);
+      expect(store.tabs("a")).toEqual([]);
+      await manager.stop("a");
+      await manager.acquire("a", main);
+      const live = conns.get("a")!.tabs().map((t) => t.id).sort();
+      expect(store.tabs("a").map((t) => t.tabId).sort()).toEqual(live);
+      expect(store.tabs("a").filter((t) => t.owner === "main")).toHaveLength(1);
+      await manager.stop("a");
+    }
   });
 
   it("does not count a tab the manager closed itself", async () => {

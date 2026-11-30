@@ -62,7 +62,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { 
           case "workers":
             return item.workers ? <WorkerCard key={message.id} workers={item.workers} /> : null;
           case "teach":
-            return item.teach ? <TeachCard key={message.id} card={item.teach} /> : null;
+            return item.teach ? <TeachCard key={message.id} clot={message.clot} card={item.teach} /> : null;
           case "onboarding":
             return <OnboardingCard key={message.id} message={message} />;
           case "ask": {

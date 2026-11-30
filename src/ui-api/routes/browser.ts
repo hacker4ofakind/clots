@@ -21,8 +21,8 @@ export interface BrowserRouteDeps {
 }
 
 /**
- * The live view's control endpoints. Bodies are JSON (`{}` when empty, as the web app sends them). `show`, `navigate`, `back`, `forward`
- * and `reload` are the user's own and unchecked, so they are refused unless the user has control.
+ * The live view's control endpoints. Bodies are JSON (`{}` when empty, as the web app sends them). `navigate`, `back`, `forward`, `reload`,
+ * `new-tab` and `close-tab` are the user's own and unchecked, so they are refused unless the user has control; `show` needs none.
  */
 export function registerBrowserRoutes(api: UiApi, d: BrowserRouteDeps): void {
   const clotOf = (param: string): string => {
@@ -123,6 +123,31 @@ export function registerBrowserRoutes(api: UiApi, d: BrowserRouteDeps): void {
     const clot = clotOf(req.params.clot!);
     const { tabId } = parseBody(showSchema, req.body);
     if (!(await d.manager.show(clot, tabId))) throw new ApiError(404, "That tab is closed.");
+    return state(clot);
+  });
+
+  // A blank tab by the user's hand (the main session's), shown at once; it needs control, like the navigation buttons.
+  api.route("POST", "/clots/:clot/browser/new-tab", async (req) => {
+    const clot = clotOf(req.params.clot!);
+    parseBody(empty, req.body);
+    userOnly(clot);
+    try {
+      if ((await d.manager.openTab(clot)) === undefined) throw new ApiError(409, "The browser is not running.");
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(409, error instanceof Error ? error.message : "The tab could not be opened.");
+    }
+    d.control.input(clot);
+    return state(clot);
+  });
+
+  // Closing a tab of the main session's (never a worker's), with control.
+  api.route("POST", "/clots/:clot/browser/close-tab", async (req) => {
+    const clot = clotOf(req.params.clot!);
+    const { tabId } = parseBody(showSchema, req.body);
+    userOnly(clot);
+    if (!(await d.manager.closeMainTab(clot, tabId))) throw new ApiError(409, "That tab belongs to a worker, or is already closed.");
+    d.control.input(clot);
     return state(clot);
   });
 

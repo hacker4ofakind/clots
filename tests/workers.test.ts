@@ -407,11 +407,25 @@ describe("Workers", () => {
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("failed");
   });
 
+  it("stops the oldest finished worker to make room when the list is full of finished ones", async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await workers.start("graphite", { ...fix, title: `Task ${i}` });
+      finishTurn(runner.turns.at(-1)!);
+      await settle();
+    }
+    expect(store.listedWorkers("graphite").every((w) => w.status === "idle")).toBe(true);
+    const text = await workers.start("graphite", { ...fix, title: "One more" });
+    expect(text).toContain("Started worker");
+    expect(text).toContain('the finished worker "Task 0" was stopped');
+    expect(store.workersOf("graphite").find((w) => w.title === "Task 0")!.status).toBe("stopped");
+    expect(store.listedWorkers("graphite")).toHaveLength(20);
+  });
+
   it("refuses Haiku at high, a bad title and a twenty-first listed worker", async () => {
     expect(await workers.start("graphite", { ...fix, model: "haiku", effort: "high" })).toBe("Refused: Haiku is not run at high. Use sonnet at high.");
     expect(await workers.start("graphite", { ...fix, title: "X" })).toContain("Refused");
     for (let i = 0; i < 20; i += 1) await workers.start("graphite", { ...fix, title: `Task ${i}` });
-    expect(await workers.start("graphite", { ...fix, title: "One more" })).toBe("Refused: graphite already has 20 workers listed. Stop one first.");
+    expect(await workers.start("graphite", { ...fix, title: "One more" })).toBe("Refused: graphite already has 20 workers listed, all busy or waiting. Stop one first.");
   });
 
   it("closes a worker when its pull request closes, once, and ignores a fork's", async () => {

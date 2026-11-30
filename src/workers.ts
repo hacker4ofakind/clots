@@ -130,7 +130,16 @@ export class Workers {
     if (a.brief.trim() === "" || a.brief.length > MAX_BRIEF) return `Refused: the brief must be given, and at most ${MAX_BRIEF} characters.`;
     if (!(a.model in WORKER_MODELS) || !EFFORTS.includes(a.effort)) return "Refused: the model is opus, sonnet or haiku, and the effort low, medium, high or xhigh.";
     if (a.model === "haiku" && (a.effort === "high" || a.effort === "xhigh")) return "Refused: Haiku is not run at high. Use sonnet at high.";
-    if (store.listedWorkers(clot).length >= MAX_LISTED) return `Refused: ${clot} already has ${MAX_LISTED} workers listed. Stop one first.`;
+    // Finished workers (idle, nothing waiting for them) pile up in the list: at the limit the oldest are stopped to make room, as
+    // stop_worker would (the branch and pull request stay). Only a full list of workers that are busy or waited on refuses.
+    const retired: string[] = [];
+    while (store.listedWorkers(clot).length >= MAX_LISTED) {
+      const finished = store.listedWorkers(clot).find((w) => w.status === "idle" && !this.live.has(w.id) && !this.waiting.has(w.id) && !store.hasWorkerMessages(w.id));
+      if (!finished) return `Refused: ${clot} already has ${MAX_LISTED} workers listed, all busy or waiting. Stop one first.`;
+      await this.stop(clot, finished.id);
+      retired.push(finished.title);
+    }
+    const made = retired.length === 0 ? "" : ` (The list was full, so the finished worker${retired.length === 1 ? "" : "s"} ${retired.map((t) => `"${t}"`).join(", ")} ${retired.length === 1 ? "was" : "were"} stopped; ${retired.length === 1 ? "its" : "their"} branch stays.)`;
 
     const id = a.id ?? this.d.newId();
     const home = this.d.repoOf(clot) === null;
@@ -145,14 +154,14 @@ export class Workers {
     // Under a gate a worker the daemon did not mark as allowed waits in the queue until the gate lifts.
     if (this.heldByGate(store.getWorker(id)!)) {
       const why = describeGate(this.gate(), this.d.timeZone ?? "UTC", this.d.now());
-      return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.`;
+      return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.${made}`;
     }
     if (this.canStartNow()) {
       const failure = await this.begin(store.getWorker(id)!);
-      if (failure !== undefined) return `Not started: ${failure}.`;
-      return `Started worker ${short} on branch ${branch}. Its report reaches you as a turn of its own.`;
+      if (failure !== undefined) return `Not started: ${failure}.${made}`;
+      return `Started worker ${short} on branch ${branch}. Its report reaches you as a turn of its own.${made}`;
     }
-    return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.`;
+    return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.${made}`;
   }
 
   /** Teach's writer: Sonnet 5.5 at high, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */

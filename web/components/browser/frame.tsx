@@ -38,7 +38,14 @@ export function Frame({ clot, view }: { clot: string; view: BrowserView }) {
   const intervention = control.mode === "user" && control.via === "intervention";
   return (
     <div className="flex h-full min-h-0 flex-col bg-card" data-browser-frame>
-      <TabStrip tabs={tabs} shownTabId={shown?.id} onShow={(tabId) => view.run("show", { tabId })} />
+      <TabStrip
+        tabs={tabs}
+        shownTabId={shown?.id}
+        onShow={(tabId) => view.run("show", { tabId })}
+        canEdit={user && state.status === "running"}
+        onNew={() => void view.run("new-tab")}
+        onClose={(tabId) => void view.run("close-tab", { tabId })}
+      />
       <NavRow
         url={shown?.url ?? ""}
         editable={user && state.status === "running"}

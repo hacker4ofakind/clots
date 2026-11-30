@@ -13,6 +13,9 @@ const originAndPath = (url: string): string => {
 };
 
 /** Chromium's own address for downloads: the folder the policy names, with events on, which `connectOverCDP` would otherwise override. */
+/** The largest favicon, in bytes, that is sent to the web app inline. */
+const FAVICON_LIMIT = 24 * 1024;
+
 export const DOWNLOAD_DIR = "/home/clot/Downloads";
 
 /**
@@ -58,11 +61,24 @@ export async function connectCdp(port: number): Promise<Conn> {
         const refresh = async () => {
           t.url = page.url();
           t.title = await page.title().catch(() => t.title);
+          // The web app may only draw an inline image (its policy allows no other image hosts), so the icon is read inside the page, which
+          // is allowed to load its own, and sent as a data URL. A page that blocks it, or an icon over the limit, shows the globe.
           t.favicon = await page
-            .evaluate(() => {
+            .evaluate(async (limit) => {
               const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
-              return link?.href;
-            })
+              const href = link?.href || new URL("/favicon.ico", location.href).href;
+              if (href.startsWith("data:")) return href.length <= limit ? href : undefined;
+              const res = await fetch(href, { credentials: "same-origin" });
+              if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return undefined;
+              const blob = await res.blob();
+              if (blob.size > limit) return undefined;
+              return await new Promise<string | undefined>((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+                reader.onerror = () => resolve(undefined);
+                reader.readAsDataURL(blob);
+              });
+            }, FAVICON_LIMIT)
             .catch(() => undefined);
           handlers?.changed(t);
         };
