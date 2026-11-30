@@ -8,7 +8,7 @@
     "start": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts -H 127.0.0.1 -p 3000",
     "lint": "eslint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "gen:icons": "node scripts/gen-phosphor-names.mjs",
     "test:e2e": "playwright test"
   },
