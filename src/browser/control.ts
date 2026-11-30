@@ -43,7 +43,8 @@ export interface ControlDeps {
   resume(clot: string, caller: Caller, text: string): Promise<void> | void;
   clock?: Clock;
   /** Runs when control returns to the Clot, whatever the reason (Teach stops its recording here). */
-  onRelease?(clot: string, reason: string): void;
+  /** `intervention` is true when the user had the browser for an open intervention and gave it up without Done: its ask is withdrawn. */
+  onRelease?(clot: string, reason: string, intervention: boolean): void;
   log?(line: string): void;
 }
 
@@ -166,13 +167,14 @@ export class BrowserControl {
     const s = this.slots.get(clot);
     const u = s?.user;
     if (!s || !u) return;
+    const handedOver = s.intervention?.opened === true;
     s.user = undefined;
     this.cancelTimers(s);
     this.d.manager.release(clot, HOLD);
     this.save(clot);
     this.d.manager.notify(clot);
     this.d.log?.(`[browser] ${clot}: control back to the Clot (${reason})`);
-    this.d.onRelease?.(clot, reason);
+    this.d.onRelease?.(clot, reason, handedOver);
     for (const [key, caller] of u.refused) {
       if (key === except) continue;
       void Promise.resolve(this.d.resume(clot, caller, GIVE_BACK_NOTE)).catch(() => undefined);

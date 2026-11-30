@@ -304,6 +304,7 @@ export class BrowserManager {
       throw new Error(`${e.lastError ?? "the browser did not start"} (it failed to start a moment ago; trying again in ${Math.ceil((e.retryAt - now) / 1000)} s)`);
     }
     const hadSlot = this.slot(e.clot).holders.has(e.clot);
+    let hostStarted = false;
     try {
       await this.acquireSlot(e);
       e.status = "starting";
@@ -311,6 +312,7 @@ export class BrowserManager {
       this.say(e, "Starting the browser");
       this.notify(e.clot);
       const ports = await this.d.host.start(e.clot);
+      hostStarted = true;
       const conn = await this.d.connect(ports.cdp);
       e.conn = conn;
       e.closing = false;
@@ -333,6 +335,14 @@ export class BrowserManager {
       void this.d.host.rss?.(e.clot).then((kb) => this.log(`${e.clot}: started, ${kb === undefined ? "?" : Math.round(kb / 1024)} MB (PSS)`));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // Chromium and the X server may be up with no connection to them: stopped before the slot is given away.
+      if (hostStarted) {
+        const conn = e.conn;
+        e.conn = undefined;
+        e.closing = true;
+        await this.d.host.stop(e.clot).catch((stopError) => this.log(`${e.clot}: stop after a failed start failed: ${stopError instanceof Error ? stopError.message : String(stopError)}`));
+        await conn?.disconnect().catch(() => undefined);
+      }
       e.lastError = message;
       e.failures += 1;
       e.retryAt = this.clock.now() + (START_BACKOFF_MS[Math.min(e.failures, START_BACKOFF_MS.length) - 1] ?? 0);
@@ -348,7 +358,8 @@ export class BrowserManager {
   private acquireSlot(e: Entry): Promise<void> {
     const s = this.slot(e.clot);
     if (s.holders.has(e.clot)) return Promise.resolve();
-    if (s.holders.size < this.d.maxBrowsers()) {
+    // Those already waiting come first.
+    if (s.holders.size < this.d.maxBrowsers() && s.waiters.length === 0) {
       s.holders.add(e.clot);
       return Promise.resolve();
     }
@@ -373,9 +384,18 @@ export class BrowserManager {
     });
   }
 
+  /** The `maxBrowsers` setting went up: Clots waiting for a browser get the new places, first come first served. */
+  limitChanged(): void {
+    for (const s of this.slots.values()) this.grantWaiting(s);
+  }
+
   private releaseSlot(clot: string): void {
     const s = this.slot(clot);
     s.holders.delete(clot);
+    this.grantWaiting(s);
+  }
+
+  private grantWaiting(s: { holders: Set<string>; waiters: Waiter[] }): void {
     while (s.waiters.length > 0 && s.holders.size < this.d.maxBrowsers()) s.waiters.shift()!.grant();
   }
 

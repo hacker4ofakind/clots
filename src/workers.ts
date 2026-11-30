@@ -193,6 +193,7 @@ export class Workers {
     if (w.status === "stopped" || w.status === "closed") return `Worker ${shortId(w.id)} is already ${w.status}.`;
     // Set first: the turn's end must not overwrite it.
     this.d.store.setWorker(w.id, { status: "stopped" });
+    this.waiting.delete(w.id);
     this.d.teach?.workerStopped(w.id);
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
@@ -380,7 +381,10 @@ export class Workers {
             }
             this.nextStartAt = this.d.now() + RESTART_PACE_MS;
           }
-          void this.begin(w);
+          // A Teach writer that was queued has already been told it started: a failure in setup goes to its card.
+          void this.begin(w).then((failure) => {
+            if (failure !== undefined && this.d.teach?.owns(w.id)) return this.endTeach(w, false, failure);
+          });
         }
       } while (this.again);
     } finally {
@@ -535,6 +539,8 @@ export class Workers {
       // The turn ended waiting on the user: the worker is resumed with the outcome, and nothing is reported for it.
       if (waited && w.asked === null) {
         store.setWorker(id, { status: "idle", started, retries: 0, idleSince: this.d.now() });
+        // Still waiting on the user's answer: not a finished worker that making room for a new one may retire. `resume` clears it.
+        if (!store.hasWorkerMessages(id)) this.waiting.add(id);
         return;
       }
 

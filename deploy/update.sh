@@ -30,8 +30,12 @@ main() {
   if [ -n "$last" ] && ! git cat-file -e "$last^{commit}" 2>/dev/null; then last=""; fi
 
   if [ "$last" = "$head" ]; then
-    echo "Already up to date ($head)."
-    return 0
+    # An unchanged commit still gets this week's Chromium and TigerVNC refresh, once.
+    if [ "$(cat data/.browser-refresh 2>/dev/null || true)" = "$(date +%G-W%V)" ]; then
+      echo "Already up to date ($head)."
+      return 0
+    fi
+    echo "Already at $head, but this week's browser refresh is due."
   fi
 
   local changed

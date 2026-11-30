@@ -355,13 +355,19 @@ export class BrowserTools {
         }),
       upload: ({ ref, paths, target }) =>
         run("upload", { target }, async (a) => {
+          // Each path is resolved in the container first (symlinks followed), and the policy applies to where it really points.
+          const real: string[] = [];
           for (const p of paths) {
             if (isRefusedUploadPath(p)) return `That file cannot be uploaded: ${p}`;
-            await this.d.exec(clot, ["test", "-f", p]).catch(() => {
+            const target = (await this.d.exec(clot, ["readlink", "-f", "--", p]).catch(() => "")).trim();
+            if (target === "") throw new Error(`${p} is not a file in the container`);
+            if (isRefusedUploadPath(target)) return `That file cannot be uploaded: ${p}`;
+            await this.d.exec(clot, ["test", "-f", target]).catch(() => {
               throw new Error(`${p} is not a file in the container`);
             });
+            real.push(target);
           }
-          await setFiles(a.page, resolve(a, ref), paths);
+          await setFiles(a.page, resolve(a, ref), real);
           return `Chose ${paths.length} file${paths.length === 1 ? "" : "s"} to upload in ${target}.`;
         }),
       dialog: ({ accept, target }) =>
@@ -451,9 +457,9 @@ export class BrowserTools {
 
   private async pressEnter(a: Ctx, loc: Locator, rest: string[], target: string): Promise<string> {
     await loc.press("Enter", { timeout: CLICK_TIMEOUT, noWaitAfter: true });
-    for (const line of rest) {
+    for (const [i, line] of rest.entries()) {
       await a.page.keyboard.type(line);
-      if (rest.length > 0 && line !== rest[rest.length - 1]) await a.page.keyboard.press("Enter");
+      if (i < rest.length - 1) await a.page.keyboard.press("Enter");
     }
     await settle(a.page);
     return `Pressed Enter in ${target}.${await this.reportEffects(a)}`;

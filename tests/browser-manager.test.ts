@@ -199,6 +199,18 @@ describe("maxBrowsers", () => {
     expect(manager.state("d").status).toBe("running");
   });
 
+  it("lets waiting starts in when the limit goes up, before any browser stops", async () => {
+    max = 1;
+    await manager.start("a");
+    const second = manager.start("b");
+    await settle();
+    expect(manager.state("b").status).toBe("waiting");
+    max = 2;
+    manager.limitChanged();
+    await second;
+    expect(manager.state("b").status).toBe("running");
+  });
+
   it("applies a reloaded limit to the next start", async () => {
     max = 1;
     await manager.start("a");

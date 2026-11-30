@@ -146,6 +146,14 @@ describe("opening a browser ask", () => {
     expect(rowsOf()).toHaveLength(3);
   });
 
+  it("keeps the first card's callback when the same action is asked again", async () => {
+    await open();
+    const [row] = rowsOf();
+    const first = pending.get(row.dedupe!);
+    expect(await open({ perform: async () => "second" })).toBe(BROWSER_ALREADY);
+    expect(pending.get(row.dedupe!)).toBe(first);
+  });
+
   it("does not wait for the user when it could not be asked: too many open", async () => {
     for (let i = 0; i < 5; i++) await open({ info: { role: "button", name: `Send ${i}`, isLink: false, url: "https://shop.example/cart", tag: "button" } });
     held = [];

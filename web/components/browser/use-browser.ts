@@ -59,24 +59,37 @@ export function useBrowser(clot: string): BrowserView {
   // "Starting the browser" for good. It tries three times in a row; a minute of running resets the count.
   const restarts = useRef(0);
   const wasRunning = useRef(false);
+  const [attempt, setAttempt] = useState(0);
   const status = state?.status;
   useEffect(() => {
     if (status === "running") {
       wasRunning.current = true;
       const settled = setTimeout(() => (restarts.current = 0), 60_000);
       return () => clearTimeout(settled);
-    } else if (status === "stopped" && wasRunning.current && restarts.current < 3) {
+    }
+    if (status === "stopped" && wasRunning.current && restarts.current < 3) {
       wasRunning.current = false;
       restarts.current += 1;
+      let live = true;
+      let retry: ReturnType<typeof setTimeout> | undefined;
       void browserCall<unknown>(clot, "start").then(
         (answer) => {
           const parsed = browserStateSchema.safeParse(answer);
           if (parsed.success) setState(parsed.data);
         },
-        () => undefined,
+        () => {
+          // The start failed and the state stays "stopped": try again shortly, up to the three attempts.
+          if (!live) return;
+          wasRunning.current = true;
+          retry = setTimeout(() => setAttempt((n) => n + 1), 5_000);
+        },
       );
+      return () => {
+        live = false;
+        if (retry !== undefined) clearTimeout(retry);
+      };
     }
-  }, [clot, status]);
+  }, [clot, status, attempt]);
   useEffect(() => {
     restarts.current = 0;
     wasRunning.current = false;

@@ -65,12 +65,16 @@ export async function checkUpgrade(req: http.IncomingMessage, deps: Pick<Upgrade
   if (header(req, "sec-fetch-site") === "cross-site") return { ok: false, status: 403, reason: "cross-site request" };
   const origin = header(req, "origin");
   let originHost: string | undefined;
+  let originAuthority: string | undefined;
   try {
-    originHost = origin === null ? undefined : new URL(origin).hostname.toLowerCase();
+    const url = origin === null ? undefined : new URL(origin);
+    originHost = url?.hostname.toLowerCase();
+    originAuthority = url?.host.toLowerCase();
   } catch {
     originHost = undefined;
   }
-  if (originHost === undefined || originHost !== identity.serveHost?.toLowerCase() || bareHost(header(req, "host")) !== originHost) return { ok: false, status: 403, reason: "the request did not come from this site" };
+  // The host and the port: another port on the same host is another site.
+  if (originHost === undefined || originHost !== identity.serveHost?.toLowerCase() || bareHost(header(req, "host")) !== originHost || originAuthority !== header(req, "host")?.toLowerCase()) return { ok: false, status: 403, reason: "the request did not come from this site" };
   return { ok: true };
 }
 
@@ -106,7 +110,7 @@ function pipe(from: WebSocket, to: WebSocket): void {
 /** Opens the daemon's stream for a Clot; resolves with the open socket or the HTTP status the daemon refused with. */
 function openUpstream(url: string, secret: string): Promise<{ ws: WebSocket } | { status: number }> {
   return new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers: { "x-clots-ui-secret": secret }, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
+    const ws = new WebSocket(url, { headers: { "x-clots-ui-secret": secret }, handshakeTimeout: 10_000, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
     ws.once("open", () => resolve({ ws }));
     ws.once("unexpected-response", (_req, res) => {
       res.resume();
@@ -138,6 +142,8 @@ export function createUpgradeHandler(deps: UpgradeDeps): (req: http.IncomingMess
     if ("status" in upstream) return refuse(socket, upstream.status === 404 || upstream.status === 409 ? upstream.status : 502, "The browser's screen is not available.");
     const up = upstream.ws;
     if (socket.destroyed) return up.terminate();
+    // A handshake the WebSocket server refuses never installs the bridge's close handlers: the daemon's stream goes with the socket.
+    socket.once("close", () => up.terminate());
     wss.handleUpgrade(req, socket as import("node:net").Socket, head, (client) => {
       const stops = [keepAlive(client, pingMs), keepAlive(up, pingMs)];
       let done = false;

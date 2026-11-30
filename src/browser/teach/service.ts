@@ -93,6 +93,8 @@ export function recordingFiles(result: RecordingResult): { steps: Step[]; files:
  */
 export class Teach {
   private active = new Map<string, Active>();
+  /** Clots whose recording is starting (the browser is being shown): a second Teach click is refused until it has settled. */
+  private starting = new Set<string>();
   private shown = new Set<string>();
 
   constructor(private d: TeachDeps) {
@@ -130,7 +132,16 @@ export class Teach {
   // ---- recording -----------------------------------------------------------------------------------------------------
 
   async start(clot: string, scope: "clot" | "all"): Promise<Result<{ id: string }>> {
-    if (this.active.has(clot)) return { ok: false, reason: "A recording is already running." };
+    if (this.active.has(clot) || this.starting.has(clot)) return { ok: false, reason: "A recording is already running." };
+    this.starting.add(clot);
+    try {
+      return await this.startClaimed(clot, scope);
+    } finally {
+      this.starting.delete(clot);
+    }
+  }
+
+  private async startClaimed(clot: string, scope: "clot" | "all"): Promise<Result<{ id: string }>> {
     if (this.d.control.intervention(clot)) return { ok: false, reason: "The browser is waiting for you on a request: finish that first." };
     const view = this.d.control.view(clot);
     if (view.mode === "user" && view.via === "intervention") return { ok: false, reason: "The browser is waiting for you on a request: finish that first." };
@@ -271,6 +282,13 @@ export class Teach {
     if ("problem" in read) return refuse(read.problem);
     const check = validateSkill(read.files);
     if (!check.ok) return refuse(check.reason);
+    if (row.skillMd !== null && check.skillMd !== row.skillMd) {
+      // The folder changed after the card showed it: the card shows what is there now, and Save needs a second press.
+      const reason = "The skill changed after the card showed it. Read the text again, then save.";
+      store.moveTeach(id, ["ready"], "ready", { problem: reason, skillMd: check.skillMd });
+      this.changed(id);
+      return { ok: false, reason };
+    }
     const scope = row.scope === "all" ? ALL : this.d.scopeOf(row.clot);
     if (scope !== ALL && check.name.startsWith("all-")) return refuse(`A skill's name cannot start with "all-": ${check.name}.`);
     if (this.d.skills.has(scope, check.name)) return refuse(`A skill named ${check.name} already exists here. Delete it in Settings first, or record the task again.`);

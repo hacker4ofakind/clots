@@ -219,12 +219,14 @@ export async function askBrowserAction(d: AskBrowserDeps, a: ActionContext): Pro
     worker,
   };
   const key = askKey(payload);
-  d.pending.set(key, { again: a.again, perform: a.perform });
+  // A card for this action may be open already: its callback stays, the duplicate's is not kept.
+  const owned = !d.pending.has(key);
+  if (owned) d.pending.set(key, { again: a.again, perform: a.perform });
   d.workers.wait(worker);
   d.hold(a.clot, key);
   const text = await d.asks.open(d.kind, a.clot, payload, { summary: `${what(payload)} on ${hostOf(payload.url)}`, dedupe: key, max: d.max ?? 5 }).catch(() => d.kind.texts.notAsked());
   if (text !== d.kind.texts.filed && text !== d.kind.texts.already) {
-    d.pending.delete(key);
+    if (owned) d.pending.delete(key);
     d.workers.stopWaiting(worker);
     d.release(a.clot, key);
   }

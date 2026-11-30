@@ -103,7 +103,7 @@ import { BrowserChecks } from "./browser/checks.js";
 import { sdkBrowserReviewer } from "./browser/reviewer.js";
 import { BrowserControl } from "./browser/control.js";
 import { registerBrowserStream } from "./browser/relay.js";
-import { askIntervention, interventionKind, withdrawInterventionOnBrowserEvents } from "./asks/intervention.js";
+import { askIntervention, interventionKind, withdrawInterventionOnBrowserEvents, type InterventionPayload } from "./asks/intervention.js";
 import { registerBrowserRoutes } from "./ui-api/routes/browser.js";
 import { DockerTeachContainer } from "./browser/teach/container.js";
 import { TeachRecorder } from "./browser/teach/recorder.js";
@@ -373,7 +373,11 @@ const browserControl = new BrowserControl({
   manager: browsers,
   store: store.browser,
   // Teach's recording ends whenever control comes back to the Clot, however it did.
-  onRelease: (clot) => teach.released(clot),
+  onRelease: (clot, _reason, intervention) => {
+    teach.released(clot);
+    // The user gave up an opened intervention without pressing Done (the pane closed, or control lapsed): the ask no longer waits on them.
+    if (intervention) void asks.withdrawWhere<InterventionPayload>("intervention", (p) => p.clot === clot, "the user left the browser without pressing Done").catch((error) => console.error("[intervention] withdrawing an ask failed:", error));
+  },
   resume: (clot, caller, text) => {
     if (caller.kind === "worker") return workers.resume(clot, caller.id, text);
     store.enqueue({ id: `browser-control:${randomUUID()}`, clot, text: `[From the daemon] ${text}`, receivedAt: Date.now(), kind: "message" });
@@ -850,6 +854,7 @@ configStore.onChange(["clots"], async (next, prev) => {
 // before the parts built later exist: a part that does not exist yet is built from the configuration as it is then, so nothing is missed.
 registerLiveConfig(configStore, {
   maxWorkers: (limit) => workers.setLimit(limit),
+  maxBrowsers: () => browsers.limitChanged(),
   rolloverPercent: (rolloverPercent) => {
     for (const clot of clots.values()) clot.configure({ rolloverPercent });
   },

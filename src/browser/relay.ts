@@ -160,6 +160,8 @@ export function registerBrowserStream(ui: UiApi, deps: BrowserStreamDeps, o: { p
       tcp.destroy();
       return;
     }
+    // A handshake the WebSocket server refuses never reaches `bridge`: the VNC connection goes with the socket.
+    socket.once("close", () => tcp.destroy());
     wss.handleUpgrade(req, socket as net.Socket, head, (ws) => bridge(ws, tcp, clot, deps, pingMs));
   });
 }

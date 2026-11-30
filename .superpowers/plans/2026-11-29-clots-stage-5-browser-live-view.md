@@ -470,3 +470,32 @@ Each entry: spec section or plan task, what it said, what was done and why. Roun
 - Done: round 1 and round 2 (reports `verifier-r1-report.md`, `verifier-r2-report.md` in the notes folder), the three findings, the artboard, the later requests; commits 31c156f, 17ec27b, a5d75c5 and the plan commits. Nothing pushed.
 - Open: the user's captcha and slowness need a check on their laptop; the new tab, close and favicon code is covered by unit tests and a headless check, not by the e2e fake daemon (it has no `new-tab` or `close-tab` route); the artboard does not draw Settings > Skills or the Teach card's recording and writing states; a Teach Save once showed `discard 200` then `save 409` for one recording (not reproduced, a person may have clicked in the chat).
 - Leftovers on this machine: the daemon and the dev web server (:3000) are running; `web/tsconfig.json` has the dev-mode `.next-verify` lines (never commit them); measurement scripts are in the fixer's scratchpad, not the repo.
+
+## Differences after review rounds
+
+Each entry: spec section or plan task, what it said, what was done and why. Round 1 is the CodeRabbit Plus full review of PR 25.
+
+- **Task 3 / `browser_type` (Enter between lines)**: the Enter between typed lines was skipped for any line equal to the last one, so `["a", "a"]` typed `aa`. The loop now uses the line's position.
+- **Task 3 / `browser_upload`**: the path check was lexical, so a symlink to a refused file passed. Each path is resolved in the container (`readlink -f`), the refusal policy applies to the resolved path, and the resolved path is what Playwright is given.
+- **Task 4 / ask opening (`src/asks/browser.ts`)**: a duplicate ask for the same action overwrote the first card's callback in `pending`, so Allow on the first card ran the second's. The callback is now kept from the first and a duplicate or failed open leaves it alone.
+- **Task 5 / intervention**: once Open browser was pressed, the ask's deadline stopped applying for good, so a user who closed the pane or let control lapse without Done left the Clot waiting. Losing control with an opened intervention now withdraws the ask (`BrowserControl`'s `onRelease` gained a third argument, `intervention`), which resumes the caller with the withdrawal note.
+- **Task 9 / Teach start**: two quick Teach clicks both passed the guard while the browser was being shown. `Teach.start` claims the Clot (`starting`) before the first await and releases it when it settles.
+- **Task 9 / Save**: Save re-read the skill folder, which the worker could still write. If `SKILL.md` differs from what the card showed, Save refuses, updates the card to the text now on disk, and needs a second press.
+- **Task 9 / Workers (queued Teach writer)**: a queued writer whose worktree setup failed left its card `writing`. The failure from `begin` in `dispatch` now ends the Teach through `endTeach`, so Redo and Discard appear.
+- **Task 9 / Workers (making room)**: a worker whose turn ended waiting for a browser ask lost its `waiting` mark at once and could be retired to make room. The mark now stays (unless a message is already stored) until `resume` or `stop`.
+- **Task 2 / manager (failed start)**: a failed CDP connection after the host started left Chromium and VNC running with the slot released. The start's failure path stops the host and drops the connection before releasing the slot.
+- **Task 2 / manager (limit)**: a raised `maxBrowsers` reached waiting starts only when a browser stopped, and a new start could pass the queue. `BrowserManager.limitChanged()` (called from the live-config handler for `maxBrowsers`) grants waiting starts first come first served, and a start never takes a free place ahead of a waiter.
+- **Task 6 / relay**: if the WebSocket handshake was refused after the VNC connection was made, the TCP connection stayed open. It is destroyed when the socket closes. The same for the web server's upstream socket, and the upstream attempt has a 10 s handshake limit.
+- **Task 6 / web server Origin**: the check compared host names only. It also compares the Origin's host and port with the request's Host header.
+- **Task 7 / `use-browser`**: after a stopped browser failed to restart, the later attempts never ran. A failed start schedules the next attempt after 5 s (three in all), cancelled when the status changes or the pane closes.
+- **Task 10 / `deploy/update.sh`**: the same-commit early return skipped the weekly browser refresh. It returns early only when this week's refresh is recorded; otherwise the image is rebuilt and the service restarted.
+
+Declined, with the reason given on the PR:
+
+- **Isolating VNC, CDP and X11 from the Clot's shell** (`docker/browser/clot-browser`): the user's decision (spec section 3): Chromium runs in the Clot's own container and the checks are guidance against its own shell, an accepted risk.
+- **Binding a review to the action as inspected, and re-checking later Enters** (`tools.ts`), **keying cached low verdicts by form state** (`checks.ts`): the same accepted risk; the checks catch the model's honest mistakes, not a Clot that races its own browser. Not built.
+- **Mutual exclusion between in-flight tool calls and takeover** (`control.ts`): a click already past its control check can land as the user starts typing; the window is a few hundred ms and the click is the Clot's own approved action. Not built.
+- **`openBrowser` bound to the exact ask** (`control.ts`): one intervention at a time per Clot, so the ask the route checked is the only one that can be current; an expired ask closes the intervention first.
+- **Secret redaction in Teach crops** (`recorder.ts`): crops are 400x300 around a click the user made while recording, go to the user's own Clot's writer, and typed values are already redacted. Masking page regions is a feature of its own; left as a follow-up.
+- **RFB 3.3 handshake** (`relay.ts`): the VNC server is our pinned TigerVNC, which offers 3.8, and noVNC answers 3.8; 3.3 cannot be negotiated.
+- **Slot kept after a failed stop** (`manager.ts`): a stop that fails is logged, and the next start for that Clot starts the host again (the launcher is idempotent); the slot is not held for a browser nobody can reach.
