@@ -262,6 +262,57 @@ describe("Workers", () => {
     expect(runner.turns[1].req.prompt).toBe("[From the main session]\nAnd c.ts.");
   });
 
+  it("reports nothing to the main session for a turn that ended waiting on the user, and resumes the worker with the outcome once", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    workers.wait("00000001-0000-0000-0000-000000000000");
+    finishTurn(t);
+    await settle();
+    expect(toMain).toEqual([]);
+    expect(store.getWorker("00000001-0000-0000-0000-000000000000")).toMatchObject({ status: "idle" });
+
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "The user allowed it.");
+    await settle();
+    expect(runner.turns).toHaveLength(2);
+    expect(runner.turns[1].req.prompt).toBe("[From the daemon]\nThe user allowed it.");
+    // The next turn ends with an ordinary report.
+    finishTurn(runner.turns[1]);
+    await settle();
+    expect(toMain).toHaveLength(1);
+  });
+
+  it("resumes a worker whose turn has not ended yet by pushing into it, and keeps its report", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    workers.wait("00000001-0000-0000-0000-000000000000");
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "The user blocked it.");
+    expect(t.pushes).toEqual(["[From the daemon]\nThe user blocked it."]);
+    finishTurn(t);
+    await settle();
+    expect(toMain).toHaveLength(1);
+  });
+
+  it("queues the outcome for a turn that is ending when the push is refused, and still reports nothing for that turn", async () => {
+    await workers.start("graphite", fix);
+    const t = runner.turns[0];
+    workers.wait("00000001-0000-0000-0000-000000000000");
+    t.acceptPushes = false;
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "The deadline passed.");
+    finishTurn(t);
+    await settle();
+    expect(toMain).toEqual([]);
+    expect(runner.turns).toHaveLength(2);
+    expect(runner.turns[1].req.prompt).toBe("[From the daemon]\nThe deadline passed.");
+  });
+
+  it("does nothing for a worker that is gone", async () => {
+    await workers.start("graphite", fix);
+    await workers.stop("graphite", "00000001");
+    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "late");
+    await settle();
+    expect(runner.turns).toHaveLength(1);
+  });
+
   it("puts a message to a queued worker in its first prompt, after the brief", async () => {
     for (const title of ["One", "Two", "Three", "Four"]) await workers.start("graphite", { ...fix, title });
     await workers.message("graphite", "00000004", "Use the new client.");
@@ -356,11 +407,25 @@ describe("Workers", () => {
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("failed");
   });
 
+  it("stops the oldest finished worker to make room when the list is full of finished ones", async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await workers.start("graphite", { ...fix, title: `Task ${i}` });
+      finishTurn(runner.turns.at(-1)!);
+      await settle();
+    }
+    expect(store.listedWorkers("graphite").every((w) => w.status === "idle")).toBe(true);
+    const text = await workers.start("graphite", { ...fix, title: "One more" });
+    expect(text).toContain("Started worker");
+    expect(text).toContain('the finished worker "Task 0" was stopped');
+    expect(store.workersOf("graphite").find((w) => w.title === "Task 0")!.status).toBe("stopped");
+    expect(store.listedWorkers("graphite")).toHaveLength(20);
+  });
+
   it("refuses Haiku at high, a bad title and a twenty-first listed worker", async () => {
     expect(await workers.start("graphite", { ...fix, model: "haiku", effort: "high" })).toBe("Refused: Haiku is not run at high. Use sonnet at high.");
     expect(await workers.start("graphite", { ...fix, title: "X" })).toContain("Refused");
     for (let i = 0; i < 20; i += 1) await workers.start("graphite", { ...fix, title: `Task ${i}` });
-    expect(await workers.start("graphite", { ...fix, title: "One more" })).toBe("Refused: graphite already has 20 workers listed. Stop one first.");
+    expect(await workers.start("graphite", { ...fix, title: "One more" })).toBe("Refused: graphite already has 20 workers listed, all busy or waiting. Stop one first.");
   });
 
   it("closes a worker when its pull request closes, once, and ignores a fork's", async () => {

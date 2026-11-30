@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePanelRef } from "react-resizable-panels";
+import { cn } from "@/lib/utils";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 
 /** What a pane shows: the Clot's info now, a Clapboard later. */
@@ -14,6 +15,10 @@ export interface PaneContent {
   label: string;
   /** The width it opens at, in pixels. Panes that need more room than the default give their own. */
   width?: number;
+  /** The pane's content runs to the pane's edges (no padding), as the live view's frame does. */
+  bleed?: boolean;
+  /** Called when the pane is closed (the grip, the header button, leaving the chat), not when another pane replaces it. */
+  onClose?: () => void;
   render: () => ReactNode;
 }
 
@@ -33,8 +38,15 @@ export function useSidePane(): SidePaneApi {
 
 export function SidePaneProvider({ children }: { children: ReactNode }) {
   const [pane, setPane] = useState<PaneContent>();
+  const current = useRef<PaneContent>(undefined);
+  current.current = pane;
   const open = useCallback((next: PaneContent) => setPane(next), []);
-  const close = useCallback(() => setPane(undefined), []);
+  const close = useCallback(() => {
+    const closing = current.current;
+    current.current = undefined;
+    setPane(undefined);
+    closing?.onClose?.();
+  }, []);
   return <Context.Provider value={{ pane, open, close }}>{children}</Context.Provider>;
 }
 
@@ -87,7 +99,7 @@ export function PaneLayout({ children }: { children: ReactNode }) {
       <ResizableHandle id="pane-grip" aria-label="Resize the side pane" disableDoubleClick className={opened ? "max-md:hidden" : "pointer-events-none invisible after:hidden [&>span]:hidden"} />
       <ResizablePanel id="pane" panelRef={panel} defaultSize="0%" minSize="0%" groupResizeBehavior="preserve-pixel-size" className="h-full">
         {pane ? (
-          <aside aria-label={pane.label} className="h-full overflow-y-auto bg-background py-5 pr-5 pl-6">
+          <aside aria-label={pane.label} className={cn("h-full bg-background", pane.bleed ? "overflow-hidden" : "overflow-y-auto py-5 pr-5 pl-6")}>
             {pane.render()}
           </aside>
         ) : null}

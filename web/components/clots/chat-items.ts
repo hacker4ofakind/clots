@@ -1,10 +1,12 @@
-import type { AskCard as AskCardData, AskResult, MessagePage, MessageView, WorkerView } from "@clots/ui-api-schemas";
+import type { AskCard as AskCardData, AskResult, MessagePage, MessageView, TeachCard, WorkerView } from "@clots/ui-api-schemas";
 
 /** One thing in a chat: a message from the daemon, with the ask or workers it carries and what the browser knows about it. */
 export interface Item {
   message: MessageView;
   ask?: AskCardData;
   workers?: WorkerView[];
+  /** A taught task's card: where the recording stands, and the skill once it is written. */
+  teach?: TeachCard;
   /** A message of the user's own that the daemon has not confirmed yet. */
   status?: "sending" | "failed";
   streaming?: boolean;
@@ -16,7 +18,7 @@ export interface Item {
 export const GROUP_MS = 5 * 60_000;
 
 /** A page of messages, oldest first. */
-export const toItems = (page: MessagePage): Item[] => [...page.messages].reverse().map((m) => ({ message: m, ask: m.ask, workers: m.workers }));
+export const toItems = (page: MessagePage): Item[] => [...page.messages].reverse().map((m) => ({ message: m, ask: m.ask, workers: m.workers, teach: m.teach }));
 
 export const time = (ms: number) => new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(ms);
 

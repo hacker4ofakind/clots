@@ -6,7 +6,7 @@ import type { AskResult, FileRefView, WidgetBlock } from "@clots/ui-api-schemas"
  * is a tool-activity line or the turn's summary; `note` is the daemon speaking (a rollover, the outcome of
  * an ask, a notice); `ask` points at an ask by its ID; `workers` points at a turn's workers.
  */
-export type MessageKind = "user" | "clot" | "activity" | "note" | "ask" | "workers" | "onboarding";
+export type MessageKind = "user" | "clot" | "activity" | "note" | "ask" | "workers" | "teach" | "onboarding";
 
 export interface MessageRow {
   /** Rows are ordered by this. */
@@ -17,7 +17,7 @@ export interface MessageRow {
   sessionId: string | null;
   kind: MessageKind;
   text: string;
-  /** An ask's ID for `ask`; a turn's ID for `workers`. */
+  /** An ask's ID for `ask`; a turn's ID for `workers`; a recording's ID for `teach`. */
   ref: string | null;
   /** Extra structure: an activity line's icon, a turn summary's files and commands, a note's recap flag. */
   data: Record<string, unknown> | null;

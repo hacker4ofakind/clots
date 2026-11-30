@@ -1,0 +1,85 @@
+#!/bin/bash
+# Starts, stops and reports the Clot's browser: Xvnc (display :1, VNC on 5901),
+# Chromium (kiosk, CDP on 127.0.0.1:9222) and a socat forwarder (9223). The
+# daemon runs it with `docker exec`. Idempotent and serialised.
+set -u
+export DISPLAY=:1
+PROFILE=/home/clot/.config/clot-chromium
+LOGDIR=/tmp/clot-browser
+mkdir -p "$LOGDIR" /home/clot/Downloads "$PROFILE"
+
+exec 9>/tmp/clot-browser.lock
+flock 9
+
+xvnc_up()   { pgrep -x Xvnc >/dev/null; }
+chrome_up() { pgrep -u "$(id -u)" -x chromium >/dev/null; }
+socat_up()  { pgrep -f 'socat TCP-LISTEN:9223' >/dev/null; }
+cdp_up()    { curl -fsS --max-time 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1; }
+vnc_up()    { (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null; }
+
+all_up() { xvnc_up && chrome_up && socat_up && cdp_up && vnc_up; }
+
+stop_one() { # name signal-wait
+  local pat="$1"
+  pkill -TERM -f "$pat" 2>/dev/null || return 0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$pat" >/dev/null || return 0; sleep 0.5; done
+  pkill -KILL -f "$pat" 2>/dev/null || true
+}
+
+do_stop() {
+  pkill -TERM -x chromium 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8 9 10; do chrome_up || break; sleep 0.5; done
+  pkill -KILL -x chromium 2>/dev/null
+  stop_one 'socat TCP-LISTEN:9223'
+  pkill -TERM -x Xvnc 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8 9 10; do xvnc_up || break; sleep 0.5; done
+  pkill -KILL -x Xvnc 2>/dev/null
+  rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+  return 0
+}
+
+tail_logs() {
+  for f in xvnc chromium; do
+    echo "--- $f.log" >&2
+    tail -n 50 "$LOGDIR/$f.log" >&2 2>/dev/null
+  done
+}
+
+do_start() {
+  if all_up; then echo ready; return 0; fi
+  # A partial or dead set: clear what is left, then start fresh.
+  do_stop
+  if ! pgrep -u "$(id -u)" -x chromium >/dev/null; then rm -f "$PROFILE"/Singleton*; fi
+
+  nohup Xvnc :1 -geometry 1280x800 -depth 24 -FrameRate=30 -AcceptCutText=1 -SendCutText=1 \
+    -AcceptSetDesktopSize=0 -localhost=0 -SecurityTypes=None -rfbport 5901 \
+    >"$LOGDIR/xvnc.log" 2>&1 9>&- &
+  for _ in $(seq 1 60); do [ -S /tmp/.X11-unix/X1 ] && vnc_up && break; sleep 0.25; done
+  xset s off -dpms 2>/dev/null
+
+  nohup socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222 >"$LOGDIR/socat.log" 2>&1 9>&- &
+
+  nohup choom -n 800 -- chromium \
+    --kiosk --no-first-run --no-default-browser-check \
+    --window-position=0,0 --window-size=1280,800 \
+    --user-data-dir="$PROFILE" --remote-debugging-port=9222 \
+    --disable-dev-shm-usage --password-store=basic --disable-session-crashed-bubble \
+    --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
+    --disable-renderer-backgrounding --enable-unsafe-swiftshader ${CLOT_CHROMIUM_FLAGS:-} about:blank \
+    >"$LOGDIR/chromium.log" 2>&1 9>&- &
+
+  for _ in $(seq 1 120); do
+    all_up && { echo ready; return 0; }
+    sleep 0.25
+  done
+  echo "the browser did not start within 30 seconds" >&2
+  tail_logs
+  return 1
+}
+
+case "${1:-}" in
+  start) do_start ;;
+  stop) do_stop; echo stopped ;;
+  status) if all_up; then echo running; else echo stopped; fi ;;
+  *) echo "usage: clot-browser start|stop|status" >&2; exit 2 ;;
+esac

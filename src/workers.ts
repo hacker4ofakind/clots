@@ -7,8 +7,10 @@ import { demoteFences, WORKER_WIDGET_LINE } from "@clots/claritee";
 import type { Store, WorkerRow } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
 import type { ClapboardService } from "./clapboards/tools.js";
+import type { Caller } from "./browser/tabs.js";
+import type { BrowserToolSet } from "./browser/tools.js";
 import { clapboardTools } from "./tools.js";
-import { FROM_MAIN, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
+import { FROM_DAEMON, FROM_MAIN, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
 
 const MINUTE = 60_000;
 const TIME_LIMIT_MS = 90 * MINUTE;
@@ -25,6 +27,18 @@ const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
 export interface WorkersDeps {
   /** Clapboards: a worker may publish and edit them too. */
   clapboards?: ClapboardService;
+  /** The browser: its tools for a worker, and what goes when the worker does (its tabs and its saved screenshots). */
+  browser?: {
+    tools(clot: string, caller: Caller, turn: { dryRun?: boolean }): BrowserToolSet;
+    closeOwner(clot: string, owner: string): Promise<void>;
+    removeChecks(clot: string, id: string): Promise<void>;
+  };
+  /** Teach: a worker the daemon started to write a taught skill. Its first turn is a dry run, and its report goes to the Teach card, never to the main session. */
+  teach?: {
+    owns(workerId: string): boolean;
+    report(workerId: string, outcome: { ok: boolean; text: string }): Promise<void>;
+    workerStopped(workerId: string): void;
+  };
   store: Store;
   /** The Clot's SdkRunner. */
   runnerFor(clot: string): AgentRunner;
@@ -82,6 +96,10 @@ interface Slot {
  */
 export class Workers {
   private live = new Map<string, Slot>();
+  /** Workers whose turn ends, or has ended, because they wait on the user (a browser ask, the user's control): no report goes to the main session for that turn. */
+  private waiting = new Set<string>();
+  /** Workers whose current turn called `wait`: only that turn's report is suppressed. `waiting` outlives the turn until the answer. */
+  private endsWaiting = new Set<string>();
   private ready = false;
   private dispatching = false;
   private again = false;
@@ -107,16 +125,25 @@ export class Workers {
   }
 
   /** The main session's start_session. Returns the text the tool gives back. */
-  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string }): Promise<string> {
+  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; id?: string }): Promise<string> {
     const { store } = this.d;
     const title = a.title.trim();
     if (title.length < 3 || title.length > 80) return "Refused: the title must be 3 to 80 characters.";
     if (a.brief.trim() === "" || a.brief.length > MAX_BRIEF) return `Refused: the brief must be given, and at most ${MAX_BRIEF} characters.`;
     if (!(a.model in WORKER_MODELS) || !EFFORTS.includes(a.effort)) return "Refused: the model is opus, sonnet or haiku, and the effort low, medium, high or xhigh.";
     if (a.model === "haiku" && (a.effort === "high" || a.effort === "xhigh")) return "Refused: Haiku is not run at high. Use sonnet at high.";
-    if (store.listedWorkers(clot).length >= MAX_LISTED) return `Refused: ${clot} already has ${MAX_LISTED} workers listed. Stop one first.`;
+    // Finished workers (idle, nothing waiting for them) pile up in the list: at the limit the oldest are stopped to make room, as
+    // stop_worker would (the branch and pull request stay). Only a full list of workers that are busy or waited on refuses.
+    const retired: string[] = [];
+    while (store.listedWorkers(clot).length >= MAX_LISTED) {
+      const finished = store.listedWorkers(clot).find((w) => w.status === "idle" && !this.live.has(w.id) && !this.waiting.has(w.id) && !store.hasWorkerMessages(w.id));
+      if (!finished) return `Refused: ${clot} already has ${MAX_LISTED} workers listed, all busy or waiting. Stop one first.`;
+      await this.stop(clot, finished.id);
+      retired.push(finished.title);
+    }
+    const made = retired.length === 0 ? "" : ` (The list was full, so the finished worker${retired.length === 1 ? "" : "s"} ${retired.map((t) => `"${t}"`).join(", ")} ${retired.length === 1 ? "was" : "were"} stopped; ${retired.length === 1 ? "its" : "their"} branch stays.)`;
 
-    const id = this.d.newId();
+    const id = a.id ?? this.d.newId();
     const home = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
     store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: home ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null });
@@ -129,14 +156,20 @@ export class Workers {
     // Under a gate a worker the daemon did not mark as allowed waits in the queue until the gate lifts.
     if (this.heldByGate(store.getWorker(id)!)) {
       const why = describeGate(this.gate(), this.d.timeZone ?? "UTC", this.d.now());
-      return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.`;
+      return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.${made}`;
     }
     if (this.canStartNow()) {
       const failure = await this.begin(store.getWorker(id)!);
-      if (failure !== undefined) return `Not started: ${failure}.`;
-      return `Started worker ${short} on branch ${branch}. Its report reaches you as a turn of its own.`;
+      if (failure !== undefined) return `Not started: ${failure}.${made}`;
+      return `Started worker ${short} on branch ${branch}. Its report reaches you as a turn of its own.${made}`;
     }
-    return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.`;
+    return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.${made}`;
+  }
+
+  /** Teach's writer: Sonnet 5.5 at high, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
+  async startTeach(clot: string, a: { id: string; title: string; brief: string }): Promise<{ started: boolean; text: string }> {
+    const text = await this.start(clot, { title: a.title, brief: a.brief, model: "sonnet", effort: "high", urgent: false, gateOk: true, id: a.id });
+    return { started: /^(Started|Queued) worker/.test(text), text };
   }
 
   /** The main session's message_worker. A message from an outsider's turn marks the worker as an outsider's for good. */
@@ -162,10 +195,53 @@ export class Workers {
     if (w.status === "stopped" || w.status === "closed") return `Worker ${shortId(w.id)} is already ${w.status}.`;
     // Set first: the turn's end must not overwrite it.
     this.d.store.setWorker(w.id, { status: "stopped" });
+    this.waiting.delete(w.id);
+    this.endsWaiting.delete(w.id);
+    this.d.teach?.workerStopped(w.id);
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
+    await this.releaseBrowser(w);
     this.dispatch();
     return `Stopped worker ${shortId(w.id)}. Its branch${w.prUrl ? " and pull request stay" : " stays"}.`;
+  }
+
+  /** A worker is about to end its turn because it waits on the user. Its report is not sent to the main session for that turn. */
+  wait(id: string): void {
+    this.waiting.add(id);
+    this.endsWaiting.add(id);
+  }
+
+  /** Undoes `wait` for a worker that is not waiting after all (the question could not be put to the user). */
+  stopWaiting(id: string): void {
+    this.waiting.delete(id);
+    this.endsWaiting.delete(id);
+  }
+
+  /**
+   * What the daemon tells a worker that waited on the user: how the ask ended, or that the browser was given back. It goes the way a
+   * message from the main session does: into the running turn, else it starts the worker's next one. Safe to call for a worker that is gone.
+   */
+  async resume(clot: string, id: string, text: string): Promise<void> {
+    const w = this.d.store.getWorker(id);
+    if (!w || w.clot !== clot || (w.status !== "queued" && w.status !== "running" && w.status !== "idle")) {
+      this.waiting.delete(id);
+      this.endsWaiting.delete(id);
+      return;
+    }
+    const note = `${FROM_DAEMON}\n${text}`;
+    if (this.live.get(id)?.handle?.push(note)) {
+      this.waiting.delete(id);
+      this.endsWaiting.delete(id);
+      return;
+    }
+    this.d.store.addWorkerMessage(id, note);
+    // A turn still ending keeps `waiting` for `finish`, which queues the worker for the message; an idle worker starts at once.
+    if (this.d.store.getWorker(id)!.status === "idle") {
+      this.waiting.delete(id);
+      this.endsWaiting.delete(id);
+      this.d.store.queueWorker(id);
+      this.dispatch();
+    }
   }
 
   /** A worker's ask_main. */
@@ -313,7 +389,10 @@ export class Workers {
             }
             this.nextStartAt = this.d.now() + RESTART_PACE_MS;
           }
-          void this.begin(w);
+          // A Teach writer that was queued has already been told it started: a failure in setup goes to its card.
+          void this.begin(w).then((failure) => {
+            if (failure !== undefined && this.d.teach?.owns(w.id)) return this.endTeach(w, false, failure);
+          });
         }
       } while (this.again);
     } finally {
@@ -384,7 +463,11 @@ export class Workers {
       cwd: worker.worktree,
       systemPrompt: repo === null ? homeWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch),
       guard: { branch: worker.branch, base: worker.base, repo },
-      workerTools: { askMain: async ({ question }) => this.askMain(w.id, question), ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}) },
+      workerTools: {
+        askMain: async ({ question }) => this.askMain(w.id, question),
+        ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}),
+        ...(this.d.browser ? { browser: this.d.browser.tools(w.clot, { kind: "worker", id: w.id, title: worker.title }, { dryRun: this.d.teach?.owns(w.id) === true }) } : {}),
+      },
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
       onStep: (step) => {
@@ -411,6 +494,7 @@ export class Workers {
     const { store } = this.d;
     for (const cancel of slot.cancel) cancel();
     this.live.delete(id);
+    const waited = this.endsWaiting.delete(id);
     const w = store.getWorker(id)!;
     // Booked first: the turn cost what it cost whatever became of the worker.
     await this.d.book?.({ clot: w.clot, who: `worker:${id}`, sessionId: id, total: result.totalCostUsd }).catch((error) => console.error(`[${w.clot}] booking worker ${id}'s cost failed:`, error));
@@ -442,14 +526,36 @@ export class Workers {
           });
           return;
         }
+        if (this.d.teach?.owns(id)) {
+          await this.endTeach(w, false, "its session could not be started");
+          return;
+        }
         this.toMainAndSet(w, rowId, `[Worker ${shortId(id)}, ${name}, failed: its session could not be started.]`, { status: "failed", failure: "its session could not be started", retries });
           return;
       }
 
       if (slot.timedOut || !result.ok) {
         const reason = slot.timedOut ? "ran past 90 minutes" : "its session ended with an error";
+        if (this.d.teach?.owns(id)) {
+          await this.endTeach(w, false, reason);
+          return;
+        }
         this.toMainAndSet(w, rowId, `[Worker ${shortId(id)}, ${name}, failed: ${reason}.]`, { status: "idle", started, retries: 0, idleSince: this.d.now() });
           return;
+      }
+
+      // The turn ended waiting on the user: the worker is resumed with the outcome, and nothing is reported for it.
+      if (waited && w.asked === null) {
+        store.setWorker(id, { status: "idle", started, retries: 0, idleSince: this.d.now() });
+        // Still waiting on the user's answer, so `waiting` stays (no retirement); an answer that came meanwhile ends it.
+        if (store.hasWorkerMessages(id)) this.waiting.delete(id);
+        return;
+      }
+
+      // A Teach writer's report is for its card: the main session never hears of it.
+      if (this.d.teach?.owns(id)) {
+        await this.endTeach(w, w.asked === null, w.asked ?? slot.buffer.report());
+        return;
       }
 
       // A widget in a report is for nobody: it reaches the main session as source, with a line saying so. The main session writes its own.
@@ -496,10 +602,26 @@ ${WORKER_WIDGET_LINE}`;
     await slot.done;
   }
 
+  /** A worker's tabs close and its saved screenshots (`~/checks/<id>`) go with its worktree. */
+  private async releaseBrowser(w: WorkerRow): Promise<void> {
+    if (!this.d.browser) return;
+    await this.d.browser.closeOwner(w.clot, w.id).catch((error) => console.error(`[${w.clot}] closing worker ${w.id}'s tabs failed:`, error));
+    await this.d.browser.removeChecks(w.clot, w.id).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s screenshots failed:`, error));
+  }
+
+  /** A Teach writer is done, whatever came of it: its card is told, and its worktree and tabs go with no note in the chat. */
+  private async endTeach(w: WorkerRow, ok: boolean, text: string): Promise<void> {
+    this.d.store.setWorker(w.id, { status: "closed", started: true });
+    await this.d.teach!.report(w.id, { ok, text }).catch((error) => console.error(`[${w.clot}] reporting Teach worker ${w.id} failed:`, error));
+    await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
+    await this.releaseBrowser(w);
+  }
+
   private async close(w: WorkerRow, note: string): Promise<void> {
     this.d.store.setWorker(w.id, { status: "closed" });
     await this.endLive(w.id);
     await this.d.container.removeWorktree(w.clot, w.worktree).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s worktree failed:`, error));
+    await this.releaseBrowser(w);
     this.d.store.addNote(w.clot, note);
     this.dispatch();
   }

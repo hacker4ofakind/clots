@@ -169,6 +169,8 @@ const FileSchema = z.object({
   maxProposals: z.number().int().min(1).default(3),
   // How many worker turns run at once across the daemon.
   maxWorkers: z.number().int().min(1).max(20).default(3),
+  // How many Clots' browsers run at once on this machine; a start beyond it waits.
+  maxBrowsers: z.number().int().min(1).max(10).default(3),
   // How long any ask waits for the user: a choice then goes with the Clot's pick, every other ask is blocked.
   askTimeoutMinutes: z.number().int().min(1).max(1440).default(10),
   // The address the tunnel gives the intake port, for webhooks and OAuth logins.
@@ -267,6 +269,8 @@ export interface Config {
   maxProposals: number;
   /** How many worker turns run at once across the daemon. */
   maxWorkers: number;
+  /** How many Clots' browsers run at once on this machine; a start beyond it waits. */
+  maxBrowsers: number;
   /** How long any ask waits for the user: a choice then goes with the Clot's pick, every other ask is blocked. */
   askTimeoutMinutes: number;
   /** The tunnel's address, without a trailing slash; "" when not set. */
@@ -521,6 +525,7 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     maxProposals: file.maxProposals,
     askTimeoutMinutes: file.askTimeoutMinutes,
     maxWorkers: file.maxWorkers,
+    maxBrowsers: file.maxBrowsers,
     publicUrl,
     gates: file.gates,
     sweep: file.sweep,

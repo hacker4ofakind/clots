@@ -26,6 +26,7 @@ it("merges the config file and the environment", () => {
     home: false,
     maxProposals: 3,
     maxWorkers: 3,
+    maxBrowsers: 3,
     askTimeoutMinutes: 10,
     publicUrl: "",
     gates: expect.any(Object),
@@ -322,6 +323,13 @@ it("reads the worker limit, from 1 to 20, and names maxWorkers when it is wrong"
   expect(loadConfig({ ...json, maxWorkers: 1 }, env).maxWorkers).toBe(1);
   expect(loadConfig({ ...json, maxWorkers: 20 }, env).maxWorkers).toBe(20);
   for (const bad of [0, 21, 2.5, "many"]) expect(() => loadConfig({ ...json, maxWorkers: bad }, env)).toThrow("maxWorkers");
+});
+
+it("reads the browser limit, from 1 to 10, defaulting to 3, and names maxBrowsers when it is wrong", () => {
+  expect(loadConfig(json, env).maxBrowsers).toBe(3);
+  expect(loadConfig({ ...json, maxBrowsers: 1 }, env).maxBrowsers).toBe(1);
+  expect(loadConfig({ ...json, maxBrowsers: 10 }, env).maxBrowsers).toBe(10);
+  for (const bad of [0, 11, 2.5, "many"]) expect(() => loadConfig({ ...json, maxBrowsers: bad }, env)).toThrow("maxBrowsers");
 });
 
 it("reads the ask timeout, from 1 to 1440 minutes, and names askTimeoutMinutes when it is wrong", () => {

@@ -25,14 +25,18 @@ export interface LiveTargets {
   email(accounts: Config["sources"]["email"]): Promise<void>;
   /** The MCP servers: new ones connect, changed ones reconnect, removed ones are closed. */
   mcpServers(next: Config["mcpServers"], prev: Config["mcpServers"]): Promise<void>;
+  /** `maxBrowsers` changed: browser starts that are waiting for a place are let in. */
+  maxBrowsers?(): void;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Registers the apply handler of every key that can be applied live. `askTimeoutMinutes` and `maxProposals` are read at the moment of use. */
+/** Registers the apply handler of every key that can be applied live. `askTimeoutMinutes`, `maxProposals` and `maxBrowsers` are read at the moment of use. */
 export function registerLiveConfig(store: Pick<ConfigStore, "onChange">, t: LiveTargets): void {
   // Read from the configuration at the moment they are used (the ask's deadline, the proposal cap): nothing to do, but the key is live.
   store.onChange(["askTimeoutMinutes", "maxProposals"], () => undefined);
+  // Read at the moment of use too, but Clots waiting for a free browser are given the new places.
+  store.onChange(["maxBrowsers"], () => t.maxBrowsers?.());
   store.onChange(["maxWorkers"], (next) => t.maxWorkers(next.maxWorkers));
   store.onChange(["rolloverPercent"], (next) => t.rolloverPercent(next.rolloverPercent));
   store.onChange(["timeZone"], (next) => t.timeZone(next.timeZone));

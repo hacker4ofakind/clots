@@ -124,6 +124,29 @@ describe("a file Clots handed over", () => {
     expect(evil.headers.get("content-disposition")).toMatch(/^attachment/);
   });
 
+  it("serves a picture inline with ?inline=1 only when its own bytes say PNG, JPEG, WebP or GIF, and a File still downloads as an attachment", async () => {
+    const shot = store.files.put("Truecast", "01-home.png", PNG, "image/png");
+    const inline = await call(`/files/${shot.id}?inline=1`);
+    expect(inline.status).toBe(200);
+    expect(inline.headers.get("content-type")).toBe("image/png");
+    expect(inline.headers.get("content-disposition")).toBe("inline");
+    expect(inline.headers.get("x-content-type-options")).toBe("nosniff");
+    // Without the query it is the same download as any file.
+    expect((await call(`/files/${shot.id}`)).headers.get("content-disposition")).toMatch(/^attachment/);
+    // The type is the bytes', whatever the row or the name say.
+    const jpeg = store.files.put("Truecast", "a.txt", Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(8)]), "text/plain");
+    expect((await call(`/files/${jpeg.id}?inline=1`)).headers.get("content-type")).toBe("image/jpeg");
+    for (const [name, bytes] of [["x.svg", "<svg onload=alert(1)/>"], ["x.png", "<script>alert(1)</script>"], ["x.html", "<html></html>"], ["x.csv", "a,b"]] as const) {
+      const row = store.files.put("Truecast", name, Buffer.from(bytes), "image/png");
+      expect((await call(`/files/${row.id}?inline=1`)).status, name).toBe(404);
+    }
+    const avif = store.files.put("Truecast", "x.avif", Buffer.concat([Buffer.alloc(4), Buffer.from("ftypavif"), Buffer.alloc(8)]));
+    expect((await call(`/files/${avif.id}?inline=1`)).status).toBe(404);
+    // Another Clot's picture is no more reachable inline than as a download.
+    const foreign = store.files.put("Stranger", "x.png", PNG, "image/png");
+    expect((await call(`/files/${foreign.id}?inline=1`)).status).toBe(404);
+  });
+
   it("is 404 for an unknown file and for the file of a Clot that is not the user's", async () => {
     const foreign = store.files.put("Stranger", "x.txt", Buffer.from("x"));
     expect((await call(`/files/${foreign.id}`)).status).toBe(404);

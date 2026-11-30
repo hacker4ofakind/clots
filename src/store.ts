@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import type { AskResult } from "@clots/ui-api-schemas";
+import { BrowserStore } from "./browser/store.js";
 import { ComposioStore } from "./composio/store.js";
 import { ClapboardStore } from "./clapboards/store.js";
 import { ConversationStore } from "./conversation/store.js";
@@ -481,6 +482,8 @@ export class Store {
   readonly files: FileStore;
   /** The Clapboards Clots published, their versions and the values the user saved in them. */
   readonly clapboards: ClapboardStore;
+  /** The browser's tab owners, whether it runs, and who has control. */
+  readonly browser: BrowserStore;
 
   constructor(path: string, o: { filesDir?: string; clapboardsDir?: string } = {}) {
     this.db = new Database(path);
@@ -492,6 +495,7 @@ export class Store {
     this.push = new PushStore(this.db);
     this.files = new FileStore(this.db, o.filesDir ?? (path === ":memory:" ? undefined : "data/files"));
     this.clapboards = new ClapboardStore(this.db, o.clapboardsDir ?? (path === ":memory:" ? undefined : "data/clapboards"));
+    this.browser = new BrowserStore(this.db);
     this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
     this.files.keepIf((id) => this.clapboards.usesFile(id));
     this.addColumn("sessions", "seed_reason", "TEXT NOT NULL DEFAULT 'context'");

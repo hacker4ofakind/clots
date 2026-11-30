@@ -68,7 +68,7 @@ export interface ClotDeps {
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
   roster?: () => RosterEntry[];
   /** Checks the widgets a main session writes, and copies the files they name. Absent: no widget is ever drawn. */
-  widgets?: { check: Checker; snapshot: (clot: string, path: string) => Promise<Snapshot> };
+  widgets?: { check: Checker; snapshot: (clot: string, path: string, kind?: "image") => Promise<Snapshot> };
 }
 
 /** A command the daemon answers at once, without a turn and without the session. */
@@ -532,7 +532,7 @@ ${request}`.slice(0, 1900), { kind: "note" }).catch(() => undefined);
     const w = this.d.widgets;
     this.turnTexts = new Set();
     this.widgets = w
-      ? new TurnWidgets({ clot: this.d.name, check: w.check, ops: this.d.conv, snapshot: (path) => w.snapshot(this.d.name, path), note: (text) => this.d.store.addNote(this.d.name, text), log: (text) => console.log(text) })
+      ? new TurnWidgets({ clot: this.d.name, check: w.check, ops: this.d.conv, snapshot: (path, kind) => w.snapshot(this.d.name, path, kind), note: (text) => this.d.store.addNote(this.d.name, text), log: (text) => console.log(text) })
       : undefined;
     return {
       onText: this.sayIn(),

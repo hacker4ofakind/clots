@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { containerName } from "../agent/container.js";
+import { MAX_INLINE_IMAGE_BYTES, sniffInlineImage } from "./raster.js";
 import { FileStore, MAX_FILE_BYTES, type FileRow } from "./store.js";
 
 const run = promisify(execFile);
@@ -12,7 +13,7 @@ const HOME = "/home/clot";
 const READ_TIMEOUT_MS = 120_000;
 
 /** Where a Clot's logins and credentials live: never handed over. */
-const REFUSED_PREFIXES = [`${HOME}/.claude`, `${HOME}/.config/gh`, `${HOME}/.ssh`, `${HOME}/.gnupg`, `${HOME}/.aws`, `${HOME}/.netrc`, `${HOME}/.git-credentials`, `${HOME}/.npmrc`, "/proc", "/sys", "/dev", "/run/secrets", "/etc/shadow"];
+const REFUSED_PREFIXES = [`${HOME}/.claude`, `${HOME}/.config/gh`, `${HOME}/.config/clot-chromium`, `${HOME}/.ssh`, `${HOME}/.gnupg`, `${HOME}/.aws`, `${HOME}/.netrc`, `${HOME}/.git-credentials`, `${HOME}/.npmrc`, "/proc", "/sys", "/dev", "/run/secrets", "/etc/shadow"];
 
 /** What the daemon asks of a Clot's container: three small reads, behind an interface so tests need no Docker. */
 export interface ContainerFs {
@@ -81,8 +82,13 @@ const shown = (p: string) => (p.startsWith(`${HOME}/`) ? `~/${p.slice(HOME.lengt
  * Copies one file a widget names out of the container into the store (spec 5.1): a regular file of at most 100 MB, not under a
  * login or credentials folder. The path is resolved inside the container first, so a symlink out of an allowed place is seen for what
  * it points at. A refusal is a sentence the Clot is sent, like a lint error.
+ *
+ * With `image` (an `Image` naming a container path) the same checks apply with two differences: at most 10 MB, and the bytes must be
+ * a PNG, JPEG, WebP or GIF by their own first bytes (never the name's extension); the row's type is the one sniffed.
  */
-export async function snapshotFile(o: { clot: string; path: string; fs: ContainerFs; store: FileStore; label?: string }): Promise<Snapshot> {
+export async function snapshotFile(o: { clot: string; path: string; fs: ContainerFs; store: FileStore; label?: string; image?: boolean }): Promise<Snapshot> {
+  const max = o.image ? MAX_INLINE_IMAGE_BYTES : MAX_FILE_BYTES;
+  const limit = o.image ? "10 MB for a picture shown in the chat" : "100 MB can be handed over";
   const asked = expandHome(o.path);
   if (!asked.startsWith("/") || asked.split("/").includes("..")) return { ok: false, reason: `\`${o.path}\` is not a path in your container: write it as \`~/…\` or an absolute path, with no \`..\`.` };
   const real = await o.fs.realpath(o.clot, asked);
@@ -93,15 +99,20 @@ export async function snapshotFile(o: { clot: string; path: string; fs: Containe
   if (info === undefined) return { ok: false, reason: `There is no file at \`${o.path}\`.` };
   if (info.type === "directory") return { ok: false, reason: `\`${o.path}\` is a folder, not a file. Zip it or name a file inside it.` };
   if (info.type !== "file") return { ok: false, reason: `\`${o.path}\` is not a regular file.` };
-  if (info.size > MAX_FILE_BYTES) return { ok: false, reason: `\`${shown(normal)}\` is ${Math.ceil(info.size / 1024 / 1024)} MB; at most 100 MB can be handed over.` };
+  if (info.size > max) return { ok: false, reason: `\`${shown(normal)}\` is ${Math.ceil(info.size / 1024 / 1024)} MB; at most ${limit}.` };
   let bytes: Buffer;
   try {
-    bytes = await o.fs.read(o.clot, normal, MAX_FILE_BYTES);
+    bytes = await o.fs.read(o.clot, normal, max);
   } catch {
-    return { ok: false, reason: `\`${o.path}\` could not be read (it may have changed or grown past 100 MB).` };
+    return { ok: false, reason: `\`${o.path}\` could not be read (it may have changed or grown past ${o.image ? 10 : 100} MB).` };
   }
   // The file was checked by its path and read by it again: if the path now leads somewhere else, or the bytes are not what was checked, it changed in between.
   const after = await o.fs.realpath(o.clot, asked);
   if (after !== real || bytes.length !== info.size) return { ok: false, reason: `\`${o.path}\` changed while it was being copied. Wait until it is finished, then try again.` };
+  if (o.image) {
+    const type = sniffInlineImage(bytes);
+    if (type === undefined) return { ok: false, reason: `\`${o.path}\` is not a PNG, JPEG, WebP or GIF picture, so \`Image\` cannot show it (an SVG never can). Use \`File\` to hand a file over for download.` };
+    return { ok: true, row: o.store.put(o.clot, path.posix.basename(normal), bytes, type) };
+  }
   return { ok: true, row: o.store.put(o.clot, path.posix.basename(normal), bytes) };
 }

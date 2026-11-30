@@ -13,6 +13,6 @@ export { inputName, isInput, textOf } from "./inputs";
 export { ALLOWED_METHODS, FORBIDDEN_MEMBERS, FORBIDDEN_NAMES, GLOBAL_NAMES, MAX_ARRAY, MAX_CALL_DEPTH, MAX_STEPS, MAX_STRING_LENGTH } from "./stdlib";
 export { createRuntime, Scope, Closure, MarkupValue, StepLimitError, RuntimeError, formatDate } from "./interpreter";
 export type { Cell, Runtime, RuntimeOptions } from "./interpreter";
-export { eachElement, filePaths, hasComputedFilePath, storedVariables, titleOf } from "./refs";
+export { eachElement, filePaths, hasComputedFilePath, imagePaths, isClapboardAsset, isContainerPath, namesContainerPath, storedVariables, titleOf } from "./refs";
 export { findFences, replaceFence, fenceText, demoteFences, WORKER_WIDGET_LINE } from "./fences";
 export type { Fence } from "./fences";

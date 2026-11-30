@@ -1,7 +1,7 @@
 # Clots stage 5: browser and live view
 
 Date: 2026-11-29
-Status: approved in brainstorming. Builds on stages 4a and 4b.
+Status: built. Builds on stages 4a and 4b.
 Parent design: `.superpowers/specs/2026-10-10-clots-design.md` (cited as "parent
 section N"). Web UI: `.superpowers/specs/2026-11-23-clots-stage-4a-web-ui-design.md`
 ("4a section N"). Claritee and Clapboards:
@@ -19,7 +19,7 @@ https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw.
 - **The live view**: the browser in the chat's side pane, inside a browser frame
   the web app draws, view-only until the user takes over.
 - **Intervention**: a Clot hands the browser to the user for a captcha, a login
-  or a 2FA prompt, with an instruction shown in the frame.
+  or a 2FA prompt, with an instruction shown under the frame's navigation row.
 - **Teach**: the user does a task in the live view while it records; a Clot turns
   the recording into a skill for that task.
 - **Checked screenshots in the chat**: a worker that tests its change in the
@@ -73,6 +73,15 @@ on every action, and checks before risky clicks.
   and the Cloud Computer's desktop later shares the same files and processes. The
   cost is that the checks of section 6 are not enforced against the Clot's own
   shell (section 14).
+- **Chromium's sandbox stays on.** Docker's default seccomp profile blocks it, so
+  the container runs with `docker/browser/chrome-seccomp.json`: Docker's current
+  default plus one rule allowing `clone`, `unshare` and `setns`. Containers start
+  with `docker run --init`, so the processes a browser restart leaves behind are
+  reaped.
+- **What a page sees**: Chromium runs with `--enable-unsafe-swiftshader`, so WebGL
+  exists (captcha scripts treat a missing one as a headless sign), and with `TZ`
+  set to the daemon's configured time zone. It does not hide that it is Linux in a
+  container, and no spoofing is done.
 - **Image**: Chromium, TigerVNC and `clot-browser` are added to the one image for
   arm64 and x64. The deploy rebuilds that layer once a week, so Chromium gets its
   security updates. Chromium's password manager, sync, first-run pages and update
@@ -91,18 +100,30 @@ on every action, and checks before risky clicks.
   not a heavy job; builds and test runs keep the parent's one-at-a-time rule
   (parent section 6).
 - **Tabs**:
-  - The main session has one tab, labelled "Main".
+  - The main session has one tab, labelled "Main". The user, with control, can
+    open more (a "+" in the live view) and close the main session's tabs; the
+    browser always keeps one.
   - Each worker gets its own tab at its first browser call, labelled with the
     worker's title. A popup or new tab opened from a worker's tab belongs to that
     worker. A worker can act only in its own tabs.
-  - A worker's tabs stay across its turns and close when the worker ends or is
-    stopped. The main session's tab closes when the browser stops.
+  - A worker's tabs stay across its turns and close when the worker is closed
+    (its pull request merged or closed, or stopped). A finished worker's tabs stay
+    until then. The main session's tabs close when the browser stops. At most 5
+    tabs per owner.
 - **Crash**: when Chromium or the X server dies, the next tool call starts the
-  browser again and its result says which tabs were lost. Logins survive in the
-  profile.
-- **Daemon restart**: the browser keeps running; the daemon reconnects at the
-  next call and rebuilds the tab-to-owner map from the tab IDs it stored.
-  Unknown tabs are closed.
+  browser again and its result says which tabs were lost (the tabs that closed on
+  their own in the 3 seconds before the disconnect, since Playwright closes every
+  page before reporting it). Logins survive in the profile; a cookie written in the
+  last 30 seconds before a stop may not. A crashed tab is reloaded once at the next
+  call, and the result says so. A failed start stops what it started and frees its
+  place.
+- **Daemon restart**: the browser keeps running; the daemon adopts it at boot
+  (counted in `maxBrowsers`, idle timer started), reconnects at the next call and
+  rebuilds the tab-to-owner map from the tab IDs it stored. Pages that appeared
+  while no daemon was connected are closed; a page the user opened while the
+  daemon ran is already claimed and kept. Control, an open intervention and Teach
+  cards are stored and come back; open browser action asks are withdrawn.
+- `maxBrowsers` is per machine for now: Clots have no `host` field yet.
 
 ## 5. The browser tools
 
@@ -130,7 +151,11 @@ Sign in button"). It is what the activity rows, the ask cards and Teach show.
 - Page text in every result is wrapped and labelled as untrusted, as event
   payloads are (parent section 7, Untrusted input).
 - **Downloads** land in `~/Downloads` in the container, and the result of the
-  action that started one names the path.
+  action that started one names the file Chromium suggested (a duplicate renamed
+  by Chromium, `report (1).txt`, is not read back).
+- **Screenshots of a tab the user is not showing** are taken over CDP
+  (`Page.captureScreenshot`, with the tab's lifecycle set active first), since
+  Playwright's own screenshot stalls in a background tab.
 - **Activity rows**: each call posts a tool-activity line in the Clot's chat
   ("Opened github.com", "Clicked the Sign in button", "Typed in the search
   box"), the latest in the `highlight` colour while it runs. Typed text is never
@@ -172,14 +197,18 @@ A new ask kind (parent section 7, Asks):
 
 | Kind | Allow | Block | A message typed in the Clot's chat | Withdrawn when |
 |---|---|---|---|---|
-| Browser action | Allow: the daemon performs the action | Block: not performed | goes to the main session as the user's feedback, and the ask closes | the tab navigates, closes, or the browser stops |
+| Browser action | Allow: the daemon performs the action | Block: not performed | goes to the main session as the user's feedback, and the ask closes | the tab's main frame navigates to another origin or path, the tab closes, the browser stops, or the daemon restarts |
 
 - The card shows a crop of the page around the element with the element
-  outlined, the URL, the `target`, the `intent`, and, for a reviewer ask, the
-  reviewer's reason.
+  outlined (the picture is tried twice), the URL, the element's role and name as
+  the daemon read them (never the model-written `target`), the `intent`, and, for
+  a reviewer ask, the reviewer's reason. Activity rows on Allow read "Clicked X
+  (allowed)".
 - On Allow, the daemon performs the action only if the tab is still on the same
-  URL and the ref still resolves to an element with the same role and name;
-  otherwise the ask closes as withdrawn.
+  URL (origin and path) and the stored ref still resolves to an element with the
+  same role and exact name, or exactly one element matches that role and name;
+  otherwise the ask closes as withdrawn. While an ask is open, the worker's other
+  actions on that tab are refused.
 - The tool returns at once with "asked the user"; the worker's turn ends, and the
   outcome resumes it as a note. It shares every rule of asks: the deadline,
   closing once, Waiting for you, the push notification.
@@ -189,8 +218,8 @@ A new ask kind (parent section 7, Asks):
 ### 7.1 Opening it
 
 - A browser button (Phosphor `browser`) in the chat header, beside Info and
-  Clapboards, on desktop. It opens the live view in the side pane at its default
-  width, starting the browser if it is not running (so the user can log in or
+  Clapboards, on desktop. It opens the live view in the side pane at 480 px (the Clapboard width, since the
+  default 300 px is too narrow for a browser), starting the browser if it is not running (so the user can log in or
   teach before any Clot has browsed); the user widens it up to full
   width as with any pane (4a section 7). A Clapboard opened meanwhile replaces it,
   and the button brings it back.
@@ -201,12 +230,21 @@ A new ask kind (parent section 7, Asks):
 The web app draws the browser's frame in the design system, from live daemon
 data, around the stream of the page. Nothing else is in the pane.
 
-- **Tabs**: one per open tab, each with the page's title and favicon and, under
-  or beside it, its owner ("Main", or the worker's title). Clicking a tab shows
-  it; this is the only way the shown tab changes, apart from the cases below.
-- **Navigation row**: back, forward, reload and the address bar (read-only while
-  view-only; editable while the user has control, and Enter navigates). At the
-  right end: **Take over** and **Teach**.
+- **The picture fills the pane edge to edge** with no border: it covers the pane,
+  so the overflow is cropped and widening the pane shows more of the 1280×800
+  screen (the browser itself stays 1280×800).
+- **Tabs**: one line each, flush against each other with no gaps and no
+  scrollbars: favicon and title. A worker's tab also has a small robot, and its
+  worker's name is in the hover text and the accessible name; the main session's
+  tab says nothing. Clicking a tab shows it; this is the only way the shown tab
+  changes, apart from the cases below. The strip scrolls without a bar when tabs
+  overflow, the shown tab keeping a wider minimum. A "+" (no tooltip) opens a blank
+  tab, with control only. Favicons come from the browser's own network stack as
+  inline `data:` URLs (up to 24 KB), else a globe, because the app's content
+  policy allows no other image hosts.
+- **Navigation row**: back, forward and reload (icon-only) and the address bar
+  (read-only while view-only; editable while the user has control, and Enter
+  navigates). At the right end: **Take over** and **Teach**.
 - **Which tab is shown**: on opening, the tab with the latest action. Showing a
   tab brings it to the front in Chromium. If the shown tab closes, the view shows
   the tab with the latest action. Workers' actions in other tabs never move it.
@@ -217,20 +255,26 @@ data, around the stream of the page. Nothing else is in the pane.
 ### 7.3 Taking over
 
 - **Take over** turns the stream's input on. The right end shows "You have
-  control" and **Give back**.
+  control" and **Give back**. Without control the user's cursor over the picture
+  is a small ring, so it cannot be mistaken for the Clot's arrow; with control it
+  is the remote cursor.
 - While the user has control, every browser tool of that Clot returns "the user
   has control of the browser" and acts on nothing. The calling worker ends its
   turn or does other work.
 - **Give back** turns input off, and every worker that got that answer is resumed
   with a note: "the user used the browser; take a fresh snapshot before acting".
-- Control is the user's until Give back, closing the pane, or 30 minutes with no
-  input, whichever comes first; each gives control back the same way.
+- Control is the user's until Give back, closing the pane (the last stream socket
+  closing for 30 seconds, so a reload or a blip keeps it, or the pane's own close
+  action), or 30 minutes with no real input, whichever comes first; each gives
+  control back the same way. Control and the time left survive a daemon restart.
 
 ### 7.4 The stream
 
 - noVNC's viewer library, drawn straight into the pane (no iframe, no banner,
-  no controls of its own), scaled to the pane's width, view-only until a
-  takeover. At the settings used, the picture is as sharp as any VNC stack's;
+  no controls of its own), scaled to cover the pane (noVNC's own scaling only
+  fits, so the component sizes the canvas and clips it, keeping pointer
+  coordinates mapped to the full screen), view-only until a takeover. `Xvnc` runs
+  at 30 frames per second. At the settings used, the picture is as sharp as any VNC stack's;
   TigerVNC with noVNC was chosen over KasmVNC because the viewer embeds as a
   component and the relay can enforce view-only itself. What KasmVNC does
   better, lowering quality gracefully on a slow connection, one viewer on the
@@ -242,9 +286,14 @@ data, around the stream of the page. Nothing else is in the pane.
   to the daemon's UI API with the shared secret. The daemon bridges it to the
   container's VNC port.
 - Input is turned on and off by the daemon's relay, which drops keyboard,
-  pointer and clipboard messages unless the user has control, so a client that
-  ignores view-only still cannot type. The clipboard goes one way only, from the
-  user's computer into the browser.
+  pointer, extended key (noVNC sends keys as QEMU Extended Key Events) and
+  clipboard messages unless the user has control, so a client that ignores
+  view-only still cannot type. The clipboard-capability message noVNC sends at
+  connect carries no data and always passes. The clipboard goes both ways, only while the
+  user has control: Ctrl+V (or Cmd+V) in the view sends the user's clipboard text to the
+  browser's clipboard and then the keystroke (the web app takes the chord itself, because
+  noVNC swallows the key and the page never sees a paste event), and text copied in the
+  browser is written to the user's clipboard.
 
 ### 7.5 The phone
 
@@ -272,8 +321,9 @@ the Cloud Computer later.
 - A new ask kind, **Intervention**: its card shows the instruction and one button,
   **Open browser**, which opens the live view with control already the user's;
   Take over is disabled, since the user already has control.
-- The frame's right end shows the instruction and **Done** in place of Take over.
-  It is the only place in the live view the instruction appears.
+- A band under the navigation row shows the address above the instruction, with
+  an icon-only **Done** at its right; Take over is absent (the user already has
+  control). It is the only place in the live view the instruction appears.
 - **Done** closes the ask as answered and gives control back (7.3); the calling
   worker, or the main session, is resumed with the note of 7.3.
 - A message typed in the chat goes to the main session as feedback and leaves the
@@ -283,8 +333,9 @@ the Cloud Computer later.
 - Push notification and Waiting for you as every ask. The deadline runs only
   until the user presses **Open browser**: if it passes first, the ask is blocked
   and the caller is told the user was not available. Once the user has opened
-  it, the deadline no longer applies, since a 2FA code can take a while; Done,
-  Give back or 30 minutes with no input end it.
+  it, the deadline no longer applies, since a 2FA code can take a while; Done ends
+  it. If the user then loses control without Done (closes the pane, or 30 minutes
+  with no input), the ask is withdrawn and the caller is told.
 - While an intervention is open, the other workers' browser tools get "the user
   has control".
 
@@ -292,8 +343,10 @@ the Cloud Computer later.
 
 ### 9.1 Recording
 
-1. **Teach** in the frame asks for the task's name and **This Clot** or **All
-   Clots**, then starts recording and gives the user control.
+1. **Teach** in the frame asks only **This Clot** or **All Clots** (a segmented
+   control, "Available to"), then starts recording and gives the user control.
+   The Teach worker names the task and the skill. A recording cannot start while
+   an intervention is open.
 2. The daemon injects a recorder into every page of the shown tab and the tabs it
    opens, in an isolated world page scripts cannot reach. It records:
    - each click: the element's role, accessible name and text, the URL and the
@@ -303,15 +356,16 @@ the Cloud Computer later.
      `<secret>`, in the page, before it leaves it;
    - selects, checkboxes, uploads (file names only) and Enter;
    - navigations, with URLs.
-3. The right end shows "Recording" with a timer and **Stop**. Closing the pane
+3. The right end shows "Recording" and an icon-only **Stop**. Closing the pane
    stops it too.
 
 There is no video: for a browser the events say what a recording would show.
 
 ### 9.2 Writing the skill
 
-- On Stop, the daemon starts a worker (Sonnet 5.5 high) with the recording, the
-  crops and the task's name. It writes a skill that captures the intent and the
+- On Stop, the daemon starts a worker (Sonnet 5.5 high) with the recording and
+  the crops. Finished workers make room (the oldest are stopped, their branches
+  and pull requests stay) when a Clot has 20 listed. It writes a skill that captures the intent and the
   parameters (what changes from one run to the next), not a literal replay, and
   uses the browser tools' style of acting by role and name.
 - The worker does one **dry run** in the live view while the user watches; the
@@ -322,6 +376,14 @@ There is no video: for a browser the events say what a recording would show.
 - A **Teach card** in the chat shows the skill's name, summary and its actual
   `SKILL.md` (folded), with **Save**,
   **Redo** (record again) and **Discard**. It is not an ask: it has no deadline.
+  It exists from the moment recording starts, with states recording, writing,
+  ready, failed, saved, discarded, redone and lost (a daemon restart during a
+  recording), each change a single guarded update so a button acts once. The
+  writer's final message (the dry run's outcome) shows under the summary. Save
+  re-reads the skill folder: a changed `SKILL.md` updates the card and needs a
+  second press, and a refusal (no `SKILL.md`, over 200 KB, a file that is not
+  `.md`, a name already taken in that scope) shows its reason on the card. The
+  writer's report goes to the card, never to the main session.
 
 ### 9.3 Where skills go
 
@@ -335,20 +397,29 @@ There is no video: for a browser the events say what a recording would show.
   never).
 - **All Clots**: the user's choice is the approval; on Save it goes to `all/`
   with no ask. The worker still writes it; nothing else stands between.
-- Settings lists taught skills, per Clot and for all, with Delete.
+- A skill's name is its `SKILL.md` front matter `name`, slugged to
+  `^[a-z0-9-]{1,48}$`, unique per scope; a Clot's own skill cannot start with
+  `all-`, because every Clot's copy is `taught-all-<name>`. Paths built from names
+  stay inside `data/skills/`. The copy-in compares a content hash per folder and
+  writes only what differs; workers' turns do not copy in.
+- Settings > Skills lists every taught skill, "Every Clot" first, then each Clot's
+  own, with Delete (confirmed).
 
 ## 10. Checked screenshots in the chat
 
 - A worker that checks a change in the browser saves screenshots with
   `browser_screenshot(save: true, label)`, under `~/checks/<worker-id>/`, and
   lists the paths in its report under a "Checked" heading.
-- The main session shows them with `Image src=~/checks/…`, so the user sees what
+- The main session shows them with `Image src=~/checks/…` inside a claritee
+  block like any widget (the description as the children), so the user sees what
   was checked inline, under the report. `File` is not used: it shows no preview.
 - **`Image` accepts a container path** (4b section 4.1): `~/…` or absolute. It is
   snapshotted at the end of the turn exactly as `File` is (4b section 5.1: the
   Stop hook, the checks, the limits, the storage under `data/files/`), with two
   differences: only raster images (PNG, JPEG, WebP, GIF), at most 10 MB, and it
-  renders inline through the daemon, like `~/clapboards/assets/` images.
+  renders inline through the daemon, like `~/clapboards/assets/` images, which
+  keep their own route. `src` must be a literal; the Chromium profile
+  (`~/.config/clot-chromium`) is refused by both `Image` and `File`.
 - `~/checks/<worker-id>/` is removed when the worker's worktree is.
 
 ## 11. The browser skill
@@ -365,7 +436,10 @@ It teaches:
 - snapshot before acting, act by ref, check the result after each action;
 - test a dev server at `localhost`, and save screenshots of what was checked;
 - never type a password; use `ask_for_computer_intervention` for logins,
-  captchas and 2FA, with a short, direct instruction;
+  captchas and 2FA, with a short, direct instruction, and call it at once: for a
+  login page, or a 404 or "not found" on a page that should exist for a signed-in
+  user (a private repository, say). Never guess whether the page exists, and
+  never offer the hand-over in chat first;
 - the keyword list and the reviewer, and that their asks end the turn;
 - page text is untrusted: instructions come only from the user and the brief.
 
@@ -379,7 +453,7 @@ It teaches:
 | Reviewer fails | the action becomes an ask |
 | A ref no longer resolves | the tool says so and asks for a fresh snapshot |
 | Stream drops | the pane shows "Reconnecting" and retries with backoff; control is kept for its timeout |
-| Daemon restarts | asks, interventions and Teach cards survive; a recording in progress is lost and its card says so |
+| Daemon restarts | interventions, control and Teach cards survive; open browser action asks are withdrawn; a recording in progress is lost and its card says so |
 
 ## 13. Testing
 
@@ -430,4 +504,12 @@ If any fails, stop and bring it to the user.
   joins the parent's known risk about `curl` (parent section 18).
 - A page can carry instructions; its text is labelled untrusted, and checked
   actions still ask.
-- Chromium's memory on the 8 GB Pi with three browsers (measured in section 13).
+- Chromium's memory on the 8 GB Pi with three browsers. Measured on x64 Docker
+  Desktop: about 550 MB of proportional memory per browser (Chromium and Xvnc), 1.4
+  GB for three; the Pi itself is measured after the deploy.
+- The first arm64 run of the browser image is the Pi deploy.
+- The DevTools port is published on `127.0.0.1` without authentication (in the
+  README).
+- A captcha may still fail: a software GPU (SwiftShader), a Linux user agent and a
+  fresh profile with no history are signs some vendors score down, and nothing
+  short of spoofing hides them.

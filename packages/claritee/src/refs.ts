@@ -112,6 +112,47 @@ export function hasComputedFilePath(ast: Program): boolean {
   return computed;
 }
 
+/** Whether a written-out value is a path in the Clot's container (`~/…` or absolute). */
+export const isContainerPath = (value: string): boolean => /^(~\/|\/)/.test(value);
+
+/** A picture of a Clapboard's `assets/`, which the daemon serves from the container itself: it is never copied. */
+export const isClapboardAsset = (value: string): boolean => /^(~\/clapboards\/)?assets\/[A-Za-z0-9._-]+$/.test(value);
+
+/** The container paths the `Image` components of a program name, written out, in order and without repeats (a Clapboard's own pictures excluded). */
+export function imagePaths(ast: Program): string[] {
+  const out: string[] = [];
+  eachElement(ast, (el) => {
+    if (el.name !== "Image") return;
+    const src = el.attrs.find((a) => a.name === "src");
+    if (src?.value.kind === "literal" && isContainerPath(String(src.value.raw)) && !isClapboardAsset(String(src.value.raw)) && !out.includes(String(src.value.raw))) out.push(String(src.value.raw));
+  });
+  return out;
+}
+
+/** Whether an expression writes out a container path somewhere in it (a computed `src` that names a file). */
+export function namesContainerPath(e: Expr): boolean {
+  switch (e.kind) {
+    case "Literal":
+      return typeof e.value === "string" && isContainerPath(e.value);
+    case "Member":
+      return namesContainerPath(e.object);
+    case "Index":
+      return namesContainerPath(e.object) || namesContainerPath(e.index);
+    case "Call":
+      return namesContainerPath(e.callee) || e.args.some(namesContainerPath);
+    case "Unary":
+      return namesContainerPath(e.arg);
+    case "Binary":
+      return namesContainerPath(e.left) || namesContainerPath(e.right);
+    case "Ternary":
+      return namesContainerPath(e.then) || namesContainerPath(e.otherwise) || namesContainerPath(e.test);
+    case "Array":
+      return e.items.some(namesContainerPath);
+    default:
+      return false;
+  }
+}
+
 /** The names of the `stored` variables a program declares at its top level. */
 export function storedVariables(ast: Program): string[] {
   const out: string[] = [];

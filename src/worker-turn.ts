@@ -46,6 +46,8 @@ export function prLink(text: string): string | undefined {
 }
 
 export const FROM_MAIN = "[From the main session]";
+/** A message the daemon itself puts in a worker's next turn: how an ask it waited on ended, or that the user gave the browser back. */
+export const FROM_DAEMON = "[From the daemon]";
 
 /**
  * The prompt of a worker's next turn: the cut-off note when its last turn was cut off, then the
@@ -55,7 +57,7 @@ export function workerPrompt(o: { interrupted: boolean; brief?: string; messages
   const parts: string[] = [];
   if (o.interrupted) parts.push(INTERRUPTED_NOTE);
   if (o.brief !== undefined) parts.push(o.brief);
-  for (const message of o.messages) parts.push(`${FROM_MAIN}\n${message}`);
+  for (const message of o.messages) parts.push(message.startsWith(FROM_DAEMON) ? message : `${FROM_MAIN}\n${message}`);
   if (parts.length === (o.interrupted ? 1 : 0) && o.continueText !== undefined) parts.push(o.continueText);
   return parts.join("\n\n");
 }

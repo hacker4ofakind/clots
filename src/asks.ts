@@ -6,7 +6,7 @@ import type { UiEventType } from "./ui-api/events.js";
 export type { AskRow } from "./store.js";
 export type { AskResult } from "@clots/ui-api-schemas";
 
-export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart";
+export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill";
 
 /** The inbox row an ask's close hands to its Clot, stored in the same transaction as the close. */
 export interface HandOver {
@@ -40,8 +40,12 @@ export interface AskView {
   /** A choice's two options, and the Clot's pick (0 or 1). */
   options?: [string, string];
   pick?: 0 | 1;
+  /** The card has an Open browser button (an intervention): it opens the live view with control already the user's. */
+  openBrowser?: boolean;
   /** A line above the card's details, such as "From an outsider's report.". */
   warning?: string;
+  /** A picture above the details: a stored file's id, and what it shows in words. */
+  image?: { file: string; alt: string };
 }
 
 /** What a kind can do with its ask. Every close goes through `close`, which closes it exactly once. */
@@ -84,6 +88,13 @@ export interface AskKind<P> {
   stale?(ask: AskRow<P>, now: number): string | undefined;
   /** Store writes that go with a withdrawal, in its transaction: a stop cannot fall between them. */
   withdrawn?(ask: AskRow<P>, reason: string): void;
+  /** The ask belongs to a worker, not to the Clot's main session: no note is left for the session when it closes, and `closed` tells the worker. */
+  forWorker?: boolean | ((payload: P) => boolean);
+  /**
+   * Once, after the ask closed, however it did (answered, a typed reply, a deadline, a withdrawal, a restart). `told` is the note the
+   * closing gave, or the outcome line: what the one waiting on it is told.
+   */
+  closed?(ask: AskRow<P>, how: { result: AskResult; outcome: string; told: string | null }): Promise<void> | void;
 }
 
 /** An ask as the API and the stream show it. */
@@ -361,7 +372,7 @@ export class Asks {
         const session = store.activeSession(ask.clot);
         // With no session to hand it to, the Clot still learns it from a note.
         const inbox: InboxInsert | undefined = then === undefined || session === undefined ? undefined : { ...then.inbox, clot: ask.clot, receivedAt: this.d.now() };
-        return this.finish(ask, result, inbox === undefined && then !== undefined ? (note ?? then.inbox.text) : note, line, { inbox, outcome });
+        return this.finish(ask, result, inbox === undefined && then !== undefined ? (note ?? then.inbox.text) : note, line, { inbox, outcome, handed: then !== undefined });
       },
       say: async (text) => {
         await this.d.conv.post(ask.clot, text, { kind: "note" }).catch(() => undefined);
@@ -383,14 +394,21 @@ export class Asks {
   }
 
   /** Closes an ask, then shows the outcome, tells the UI and kicks the Clot. False when it was closed already. */
-  private async finish(ask: AskRow, result: AskResult, note: string | null, line: string | null, o: { inbox?: InboxInsert; onlyOpen?: boolean; also?: () => void; outcome?: string }): Promise<boolean> {
+  private async finish(ask: AskRow, result: AskResult, note: string | null, line: string | null, o: { inbox?: InboxInsert; onlyOpen?: boolean; also?: () => void; outcome?: string; handed?: boolean }): Promise<boolean> {
     const outcome = o.outcome ?? line ?? "Closed";
+    const kind = this.kinds.get(ask.kind);
+    // What a worker's ask closing tells the worker: the note it was closed with, else the line.
+    const told = note ?? line;
     const snapshot = this.snapshot(ask);
     const closedAt = this.d.now();
     const answerKey = this.keys.get(ask.id) ?? null;
     // However it ended, the Clot's session learns how: an ask that closes with no note and no row handed over still leaves one,
     // so that no outcome is only in the chat.
-    if (note === null && o.inbox === undefined && line !== null) note = `Your question to the user (${ask.summary}) ended: ${line}`;
+    const forWorker = typeof kind?.forWorker === "function" ? kind.forWorker(ask.payload) : kind?.forWorker === true;
+    if (forWorker) {
+      // The worker is told, not the main session: only a message handed to the session (a typed reply) keeps its note.
+      if (o.handed !== true) note = null;
+    } else if (note === null && o.inbox === undefined && line !== null) note = `Your question to the user (${ask.summary}) ended: ${line}`;
     // Ask numbers can start again (a database rebuilt by an update), and an old hand-over row under the same name would make this close do
     // nothing and leave the ask busy for good: the row is named for this ask as it was opened.
     const inbox = o.inbox === undefined ? undefined : { ...o.inbox, id: `${o.inbox.id}@${ask.openedAt}` };
@@ -401,6 +419,11 @@ export class Asks {
     this.d.emit("ask.closed", { id: ask.id, clot: ask.clot, kind: ask.kind, outcome, result });
     this.changed();
     if (o.inbox !== undefined) this.d.kick(ask.clot);
+    try {
+      await kind?.closed?.(ask, { result, outcome, told });
+    } catch (error) {
+      console.error(`[${ask.clot}] telling who waited on an ask that closed failed:`, error);
+    }
     return true;
   }
 }

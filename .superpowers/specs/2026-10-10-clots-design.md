@@ -6,7 +6,9 @@ and PostHog), global memory, and the main session and workers (section 4) are
 implemented, and so is autonomy (sections 3 and 7: the four axes, asks, choices,
 merges and the list of what is waiting), and stage 2d. Stage 2e (Composio) is built (code
 and unit tests); its live checks are reported in its plan's Implementation Notes. Stage 4b
-(Claritee and Clapboards) is built the same way, on the stage 4a web UI.
+(Claritee and Clapboards) is built the same way, on the stage 4a web UI, and so is stage 5
+(browser and live view). Stage 5
+(browser and live view) is built, on the same footing.
 
 ## 1. What Clots is
 
@@ -1171,7 +1173,7 @@ Each stage gets its own specification and plan.
      in their replies, rendered as widgets, and single-page sites a Clot publishes
      and edits live, shown in the side pane
      (`.superpowers/specs/2026-11-23-clots-stage-4b-claritee-clapboards-design.md`).
-5. **Browser and live view**: a headed Chromium per Clot driven by daemon tools on
+5. **Browser and live view (built)**: a headed Chromium per Clot driven by daemon tools on
    Playwright, checks on actions that leave the sandbox, the live view with
    takeover and intervention, Teach, and checked screenshots shown inline in the
    chat (`.superpowers/specs/2026-11-29-clots-stage-5-browser-live-view-design.md`).

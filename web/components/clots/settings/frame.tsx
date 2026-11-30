@@ -10,6 +10,7 @@ const PAGES = [
   { href: "/settings/schedule", label: "Schedule" },
   { href: "/settings/clots", label: "Manage Clots" },
   { href: "/settings/integrations", label: "Integrations" },
+  { href: "/settings/skills", label: "Skills" },
 ];
 
 /**

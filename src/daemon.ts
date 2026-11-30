@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, hasOwnLogin, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
+import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, hasOwnLogin, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
+import { slugOf } from "./clot-name.js";
 import { DockerMemoryFolders } from "./agent/memory-folder.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, HOME_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
@@ -94,6 +95,23 @@ import { Store } from "./store.js";
 import { makeTools, showRules, type ToolDeps } from "./tools.js";
 import { SdkTriage } from "./triage.js";
 import { Workers } from "./workers.js";
+import { connectCdp } from "./browser/cdp.js";
+import { containerExec, dockerBrowserHost } from "./browser/docker-host.js";
+import { BrowserTools } from "./browser/tools.js";
+import { BrowserManager } from "./browser/manager.js";
+import { BrowserChecks } from "./browser/checks.js";
+import { sdkBrowserReviewer } from "./browser/reviewer.js";
+import { BrowserControl } from "./browser/control.js";
+import { registerBrowserStream } from "./browser/relay.js";
+import { askIntervention, interventionKind, withdrawInterventionOnBrowserEvents, type InterventionPayload } from "./asks/intervention.js";
+import { registerBrowserRoutes } from "./ui-api/routes/browser.js";
+import { DockerTeachContainer } from "./browser/teach/container.js";
+import { TeachRecorder } from "./browser/teach/recorder.js";
+import { Teach } from "./browser/teach/service.js";
+import { DockerSkillFolders, SkillStore, TaughtSkills } from "./browser/teach/skills.js";
+import { askShareSkill, skillKind } from "./asks/skill.js";
+import { registerTeachRoutes } from "./ui-api/routes/teach.js";
+import { askBrowserAction, browserKind, tabBusyFrom, withdrawOnBrowserEvents, type PendingAction } from "./asks/browser.js";
 import { GateTicker } from "./gate-ticker.js";
 import { gateAt } from "./gates.js";
 import { UsageMeter } from "./usage-meter.js";
@@ -296,9 +314,92 @@ rulebook.ensure();
 rulebook.load();
 rulebook.watch();
 
+/** The skills the user taught (per Clot and for every Clot), copied into the containers before each turn. */
+const skillStore = new SkillStore("data/skills");
+/** Each Clot's browser: started on demand, stopped when idle, at most `maxBrowsers` at once. */
+const browsers = new BrowserManager({
+  host: dockerBrowserHost({ timeZone: config.timeZone }),
+  connect: connectCdp,
+  store: store.browser,
+  maxBrowsers: () => config.maxBrowsers,
+  // Who has control is the control module's: built below, read at each state.
+  control: (clot) => browserControl.view(clot),
+  recording: (clot) => teach.recording(clot),
+});
+browsers.on("state", (state) => void bus.emit("browser.state", state));
+browsers.on("frame", (frame) => void bus.emit("browser.frame", frame));
+/** The tools every browser caller uses. Its activity rows are posted by the conversation service, built below: reached late. */
+/** The checks on browser actions: local pages, keywords, then a Haiku reviewer whose cost is booked to the Clot, as the Composio reviewer's is. */
+const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer((usd, clot) => bookCall("triage")(usd, clot)) });
+/** The actions held for an open browser ask, by the ask's key: only in memory, so a restart ends those asks. */
+const browserPending = new Map<string, PendingAction>();
+const browserTools = new BrowserTools({
+  manager: browsers,
+  exec: (clot, args, input) => containerExec(clot, args, input),
+  say: (clot, line) => conv.activityLine(clot, line),
+  decide: (clot, input) => browserChecks.decide(clot, input),
+  // The asks component is built below: reached late.
+  askAction: (a) =>
+    askBrowserAction(
+      {
+        asks,
+        kind: browserAsk,
+        files: store.files,
+        pending: browserPending,
+        workers: { wait: (id) => workers.wait(id), stopWaiting: (id) => workers.stopWaiting(id) },
+        hold: (clot, key) => browsers.hold(clot, `ask:${key}`),
+        release: (clot, key) => browsers.release(clot, `ask:${key}`),
+      },
+      a,
+    ),
+  tabBusy: tabBusyFrom((clot) => store.openAsks(clot)),
+  refuse: (clot, caller) => browserControl.refuse(clot, caller),
+  shareSkill: (clot, name) => askShareSkill({ asks, kind: skillAsk, skills: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c) }, { clot, name }),
+  intervene: (clot, caller, instruction, tabId) =>
+    askIntervention(
+      {
+        asks,
+        kind: interventionAsk,
+        control: browserControl,
+        workers: { wait: (id) => workers.wait(id), stopWaiting: (id) => workers.stopWaiting(id) },
+        hold: (c, key) => browsers.hold(c, `ask:${key}`),
+        release: (c, key) => browsers.release(c, `ask:${key}`),
+      },
+      { clot, caller, instruction, tabId, url: browsers.pageOf(clot, tabId)?.url() ?? "" },
+    ),
+});
+/** Who has the browser. Every refused caller is resumed once when control comes back: a worker through its message path, the main session through its inbox. */
+const browserControl = new BrowserControl({
+  manager: browsers,
+  store: store.browser,
+  // Teach's recording ends whenever control comes back to the Clot, however it did.
+  onRelease: (clot, _reason, intervention) => {
+    teach.released(clot);
+    // The user gave up an opened intervention without pressing Done (the pane closed, or control lapsed): the ask no longer waits on them.
+    if (intervention) void asks.withdrawWhere<InterventionPayload>("intervention", (p) => p.clot === clot, "the user left the browser without pressing Done").catch((error) => console.error("[intervention] withdrawing an ask failed:", error));
+  },
+  resume: (clot, caller, text) => {
+    if (caller.kind === "worker") return workers.resume(clot, caller.id, text);
+    store.enqueue({ id: `browser-control:${randomUUID()}`, clot, text: `[From the daemon] ${text}`, receivedAt: Date.now(), kind: "message" });
+    clots.get(clot)?.kick();
+    return undefined;
+  },
+});
+const browserFor = {
+  tools: (clot: string, caller: Parameters<typeof browserTools.for>[1], turn: { dryRun?: boolean }) => browserTools.for(clot, caller, turn),
+  closeOwner: async (clot: string, owner: string) => {
+    browserChecks.forget(owner);
+    await browsers.closeOwner(clot, owner);
+  },
+  removeChecks: async (clot: string, id: string) => void (await containerExec(clot, ["rm", "-rf", `/home/clot/checks/${id}`]).catch(() => undefined)),
+};
+
 const workers = new Workers({
   store,
   clapboards,
+  browser: browserFor,
+  // A Teach writer: its first turn is a dry run, and its report goes to its card, never to the main session.
+  teach: { owns: (id) => teach.owns(id), report: (id, outcome) => teach.report(id, outcome), workerStopped: (id) => teach.workerStopped(id) },
   runnerFor: (clot) => runners.get(clot)!,
   container: {
     defaultBranch: (clot) => defaultBranch(containerName(clot)),
@@ -345,6 +446,40 @@ let memory: GlobalMemory;
 const memoryAsk = memoryKind({ resolve: (payload, answer) => memory.resolve(payload, answer), restore: (payload) => memory.restore(payload), inForce: (payload) => memory.inForce(payload) });
 const mergeAsk = mergeKind({ token: config.githubToken });
 const choiceAsk = choiceKind();
+/** A checked browser action put to the user: Allow makes the daemon do it, and every way it ends resumes the worker that waits on it. */
+const browserAsk = browserKind({
+  store: store.browser,
+  pending: browserPending,
+  resume: (clot, worker, text) => workers.resume(clot, worker, text),
+  release: (clot, key) => browsers.release(clot, `ask:${key}`),
+  say: (clot, line) => conv.activityLine(clot, line),
+});
+/** A Clot asking for the user's hands in the browser: Open browser, then Done. */
+const interventionAsk = interventionKind({
+  store: store.browser,
+  control: browserControl,
+  resume: (clot, worker, text) => workers.resume(clot, worker, text),
+  release: (clot, key) => browsers.release(clot, `ask:${key}`),
+});
+/** A Clot offering one of its taught skills to every Clot: Allow moves it to all/. */
+const skillAsk = skillKind({ skills: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c) });
+/** Teach: the user records a task in the live view, a worker writes the skill from it, and a card in the chat saves it. */
+const teach: Teach = new Teach({
+  store: store.browser,
+  manager: browsers,
+  control: browserControl,
+  workers: { startTeach: (clot, a) => workers.startTeach(clot, a), stop: (clot, id) => workers.stop(clot, id), statusOf: (id) => store.getWorker(id)?.status },
+  skills: skillStore,
+  scopeOf: (c) => skillStore.scopeOfClot(c),
+  container: new DockerTeachContainer((clot, args, input, timeout) => containerExec(clot, args, input, timeout)),
+  recorder: (clot) => new TeachRecorder({ manager: browsers, clot, log: (line) => console.log(line) }),
+  post: async (clot, id) => void (await conv.postTeach(clot, id)),
+  emit: (clot, card) => void bus.emit("teach.updated", { clot, card }),
+  newId: randomUUID,
+  now: () => Date.now(),
+  log: (line) => console.log(line),
+});
+const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)) });
 // Changing the configuration and restarting: asked of the user, and carried out by the home Clot's tools only.
 const CONFIG_FILE = "clots.config.json";
 const configAsk = configKind({ apply: (key, value) => applyChangeLive(configStore, liveEnv.all(), key, value) });
@@ -422,10 +557,14 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
+// A tab closing, a tab moving to another page, or the browser stopping withdraws the asks about it. The picture on a card is kept while its ask is open.
+withdrawOnBrowserEvents(browsers, asks);
+withdrawInterventionOnBrowserEvents(browsers, asks);
+store.files.keepIf((id) => store.openAsks().some((ask) => ask.kind === "browser" && (ask.payload as { cropFileId?: string | null }).cropFileId === id));
 let composioAuthoring: ComposioAuthoring | undefined;
 if (composio !== undefined && composioAsk !== undefined) {
   composioActions = new ComposioActions({
@@ -495,6 +634,7 @@ function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
 const toolDeps: ToolDeps = {
   watchBudgetProblem: (recipe) => rulebook.watchBudgetProblem(recipe),
   clapboards,
+  browser: browserFor,
   rulebook,
   writer,
   asks: {
@@ -529,10 +669,21 @@ memory = new GlobalMemory({
 // The UI's API: loopback only, on a port of its own (8788), refusing every request without the shared secret.
 const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
-registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now() });
+registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id) });
 registerWorkerRoutes(ui, { store });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
+registerTeachRoutes(ui, { teach, skills: skillStore, names: () => names });
+registerBrowserRoutes(ui, { manager: browsers, control: browserControl, asks, names: () => names, frame: (clot, tabId) => browserTools.frame(clot, tabId) });
+const nameOfClot = (param: string): string | undefined => names.find((n) => n === param || slugOf(n) === param);
+registerBrowserStream(ui, {
+  ports: async (clot) => browserPorts(containerName(nameOfClot(clot) ?? clot)),
+  running: (clot) => browsers.isRunning(nameOfClot(clot) ?? clot),
+  canInput: (clot) => browserControl.isUser(nameOfClot(clot) ?? clot),
+  socketOpened: (clot) => browserControl.socketOpened(nameOfClot(clot) ?? clot),
+  socketClosed: (clot) => browserControl.socketClosed(nameOfClot(clot) ?? clot),
+  knowsClot: (clot) => nameOfClot(clot) !== undefined,
+});
 registerSettingsRoutes(ui, {
   config: configStore,
   announce: announceConfig,
@@ -703,6 +854,7 @@ configStore.onChange(["clots"], async (next, prev) => {
 // before the parts built later exist: a part that does not exist yet is built from the configuration as it is then, so nothing is missed.
 registerLiveConfig(configStore, {
   maxWorkers: (limit) => workers.setLimit(limit),
+  maxBrowsers: () => browsers.limitChanged(),
   rolloverPercent: (rolloverPercent) => {
     for (const clot of clots.values()) clot.configure({ rolloverPercent });
   },
@@ -776,7 +928,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     timeZone: config.timeZone,
     gate,
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
-    widgets: { check: checkWidgets, snapshot: (clot, path) => snapshotFile({ clot, path, fs: dockerFs, store: store.files }) },
+    widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
     reground: makeReground({ run: (name, req) => runners.get(name)!.runOneOff(req), workerLines: (name) => workers.lines(name), book: (a) => spend.book(a) }),
     rolloverPercent: config.rolloverPercent,
     now: () => new Date(),
@@ -789,6 +941,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     beforeTurn: async (name) => {
       await drafts.check(name);
       await memory.beforeTurn(name);
+      await taughtSkills.beforeTurn(name);
       // The main session cannot pull, so the daemon keeps its clone on the latest default branch. Old code is better than none.
       if (repoOf.get(name)) await refreshMainCheckout(containerName(name), config.githubToken).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
     },
@@ -814,6 +967,11 @@ for (const c of [...definitions]) await startClot(c);
 
 // Every Clot is ready: the workers' queue starts, after a check of their worktrees and pull requests.
 await workers.startUp();
+// Browsers still running from before the restart count against the limit and get their idle timers.
+await browsers.adopt(names);
+browserControl.restore();
+// A recording lived only in memory: its card says it was lost, and the user's control returns.
+teach.recover();
 
 // The gate's clock: once now, then every minute.
 if (ownLogins.size === 0) console.log("[usage] no container has a claude.ai login, so the five-hour usage is read from turns only, and there are no connectors to sweep");

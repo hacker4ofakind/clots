@@ -1,4 +1,4 @@
-import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage } from "@clots/ui-api-schemas";
+import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage, type TeachCard } from "@clots/ui-api-schemas";
 import type { Asks } from "../../asks.js";
 import type { Clot } from "../../clot.js";
 import type { Config } from "../../config.js";
@@ -20,6 +20,8 @@ export interface ClotRouteDeps {
   /** The Clots' names in the order the rail shows them. */
   names: () => string[];
   now: () => number;
+  /** A Teach recording's card, for the chat's `teach` messages. */
+  teachCard?: (id: string) => TeachCard | undefined;
 }
 
 const PAGE = 50;
@@ -112,6 +114,10 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       if (view.ref === null) return view;
       if (view.kind === "ask") return { ...view, ask: askCard(Number(view.ref)) };
       if (view.kind === "workers") return { ...view, workers: store.workersOfTurn(view.ref).map(workerView) };
+      if (view.kind === "teach") {
+        const card = d.teachCard?.(view.ref);
+        return card ? { ...view, teach: card } : view;
+      }
       return view;
     });
     return { messages, hasMore };

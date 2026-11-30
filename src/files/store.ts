@@ -81,8 +81,8 @@ export class FileStore {
     return path.join(this.dir, slugOf(clot), sha256);
   }
 
-  /** Stores a copy. The bytes go to disk once per content; the row says what it is called. */
-  put(clot: string, name: string, bytes: Buffer): FileRow {
+  /** Stores a copy. The bytes go to disk once per content; the row says what it is called. `mime` is for a type the caller sniffed itself; otherwise it follows the name. */
+  put(clot: string, name: string, bytes: Buffer, mime?: string): FileRow {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const target = this.blobPath(clot, sha256);
     if (!fs.existsSync(target)) {
@@ -92,7 +92,7 @@ export class FileStore {
       fs.writeFileSync(tmp, bytes);
       fs.renameSync(tmp, target);
     }
-    const row: FileRow = { id: randomUUID(), clot, sha256, name, size: bytes.length, mime: mimeOf(name), createdAt: this.now() };
+    const row: FileRow = { id: randomUUID(), clot, sha256, name, size: bytes.length, mime: mime ?? mimeOf(name), createdAt: this.now() };
     this.db.prepare("INSERT INTO files (id, clot, sha256, name, size, mime, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(row.id, row.clot, row.sha256, row.name, row.size, row.mime, row.createdAt);
     return row;
   }

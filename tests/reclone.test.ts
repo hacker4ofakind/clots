@@ -34,8 +34,8 @@ describe("moving a Clot to another repository", () => {
   it("clones into a fresh volume in a throwaway container, then puts the Clot's container on it, keeping the old volume", async () => {
     const { volume } = await recloneWorkspace(o);
     expect(volume).toBe(`clot-graphite-work-${o.at.toString(36)}`);
-    expect(verbs()).toEqual(["volume create", "run --rm", "stop clot-graphite", "rename clot-graphite", "run -d", "rm -f"]);
-    const run = calls[4]!.args;
+    expect(verbs()).toEqual(["volume create", "run --rm", "stop clot-graphite", "rename clot-graphite", "network create", "run -d", "rm -f"]);
+    const run = calls[5]!.args;
     expect(run).toContain(`${volume}:/workspace`);
     expect(run).toContain("clot-graphite-home:/home/clot");
     // The old container is removed by name, and no volume is ever removed on success.
@@ -59,7 +59,7 @@ describe("moving a Clot to another repository", () => {
   it("puts the old container back when the new one will not start", async () => {
     fail = (args) => (args[0] === "run" && args[1] === "-d" ? "port is already allocated" : undefined);
     await expect(recloneWorkspace(o)).rejects.toThrow(/new container could not start/);
-    expect(calls.slice(4).map((c) => c.args[0])).toEqual(["run", "rm", "rename", "start", "volume"]);
+    expect(calls.slice(4).map((c) => c.args[0])).toEqual(["network", "run", "rm", "rename", "start", "volume"]);
     const back = calls.find((c) => c.args[0] === "rename" && c.args[2] === "clot-graphite")!;
     expect(back.args[1]).toBe(calls[3]!.args[2]);
   });
@@ -71,16 +71,16 @@ describe("the old container waits for what follows the swap", () => {
   it("keeps the old container until the follow-up step has worked, then removes it", async () => {
     let seen: string[] = [];
     await recloneWorkspace({ ...o, after: async () => void (seen = verbs()) });
-    expect(seen).toEqual(["volume create", "run --rm", "stop clot-graphite", "rename clot-graphite", "run -d"]);
+    expect(seen).toEqual(["volume create", "run --rm", "stop clot-graphite", "rename clot-graphite", "network create", "run -d"]);
     expect(verbs().at(-1)).toBe("rm -f");
   });
 
   it("puts the old container back and drops the new volume when the follow-up step fails", async () => {
     await expect(recloneWorkspace({ ...o, after: async () => Promise.reject(new Error("its entry could not be saved")) })).rejects.toThrow(/entry could not be saved/);
-    expect(calls.slice(5).map((c) => c.args[0])).toEqual(["rm", "rename", "start", "volume"]);
+    expect(calls.slice(6).map((c) => c.args[0])).toEqual(["rm", "rename", "start", "volume"]);
     // The container removed is the new one, by the Clot's name; the old one was renamed back, never removed.
-    expect(calls[5]!.args).toEqual(["rm", "-f", "clot-graphite"]);
-    expect(calls[6]!.args[2]).toBe("clot-graphite");
+    expect(calls[6]!.args).toEqual(["rm", "-f", "clot-graphite"]);
+    expect(calls[7]!.args[2]).toBe("clot-graphite");
     expect(calls.filter((c) => c.args[0] === "rm" && c.args[2] !== "clot-graphite")).toEqual([]);
   });
 });

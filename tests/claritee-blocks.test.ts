@@ -58,6 +58,16 @@ describe("checking a text's widgets", () => {
     expect(files.filePaths).toEqual(["~/a.csv", "/tmp/b.pdf"]);
   });
 
+  it("finds the container paths an Image names, leaving a Clapboard's own pictures and web addresses to their routes", async () => {
+    const [b] = await check("```claritee\nImage src=~/checks/w1/01-home.png\nImage src=~/checks/w1/01-home.png\nImage src=/tmp/b.webp\nImage src=~/clapboards/assets/x.png\nImage src=https://example.com/a.png\nFile path=~/a.csv\n```");
+    expect(b.errors).toEqual([]);
+    expect(b.imagePaths).toEqual(["~/checks/w1/01-home.png", "/tmp/b.webp"]);
+    expect(b.filePaths).toEqual(["~/a.csv"]);
+    expect(postedRows([b])[0].status).toBe("retrying");
+    const [web] = await check("```claritee\nImage src=https://example.com/a.png\n```");
+    expect(postedRows([web])[0].status).toBe("ok");
+  });
+
   it("shows a block as ok only when it has no errors and no file still to copy", async () => {
     const blocks = await check("```claritee\nText { hi }\n```\n```claritee\nFile path=~/a.csv\n```\n```claritee\nButton primary ghost { Go }\n```");
     expect(postedRows(blocks).map((r) => r.status)).toEqual(["ok", "retrying", "retrying"]);

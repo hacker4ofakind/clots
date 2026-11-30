@@ -19,6 +19,8 @@ import { checkSend, matchStanding, MAX_CHANGED_WORDS, mentionsNotify } from "./s
 import type { CalendarChangeRow, Store } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
 import type { Workers } from "./workers.js";
+import type { BrowserToolSet } from "./browser/tools.js";
+import type { Caller } from "./browser/tabs.js";
 
 /**
  * A turn the user's message started, the investigation of an event, or a turn for a worker's
@@ -86,11 +88,15 @@ export interface ClapboardTools {
 export interface WorkerTools {
   askMain(a: { question: string }): Promise<string>;
   clapboards?: ClapboardTools;
+  /** The browser's tools: all of them, in the worker's own tabs. */
+  browser?: BrowserToolSet;
 }
 
 /** The daemon's tools for one turn. Each returns the text the Clot is given as the tool's result. */
 export interface DaemonTools {
   clapboards?: ClapboardTools;
+  /** The browser's tools, read-only: the main session looks and never acts. */
+  browser?: BrowserToolSet;
   show(): Promise<string>;
   prefilter(a: { action: "add" | "remove"; file: RuleScope; rule: Prefilter }): Promise<string>;
   guidance(a: { action: "add" | "remove"; file: RuleScope; line: string }): Promise<string>;
@@ -153,6 +159,8 @@ export interface ToolDeps {
   store: Store;
   /** Clapboards: published from a file in the container, edited live. Absent: no Clapboard tools. */
   clapboards?: ClapboardService;
+  /** The browser's tools for a caller; absent: no browser tools. */
+  browser?: { tools(clot: string, caller: Caller, turn: { dryRun?: boolean }): BrowserToolSet };
   /** One way of sending for each value of a standing rule's `via`. */
   senders: Partial<Record<StandingRule["via"], Sender>>;
   /** Posts in a Clot's live channel. Never throws. */
@@ -243,6 +251,7 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
 
   return {
     ...(d.clapboards ? { clapboards: clapboardTools(d.clapboards, ctx.clot) } : {}),
+    ...(d.browser ? { browser: d.browser.tools(ctx.clot, { kind: "main" }, {}) } : {}),
     show: async () => showRules(d, ctx.clot),
 
     prefilter: ({ action, file, rule }) => submit("prefilter", file, { op: action === "add" ? "add_prefilter" : "remove_prefilter", rule }),

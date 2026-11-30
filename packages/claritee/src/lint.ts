@@ -5,7 +5,7 @@ import { inferLiteral } from "./infer";
 import { inputName, isInput, textOf } from "./inputs";
 import { closest, parse } from "./parser";
 import { ALLOWED_METHODS, FORBIDDEN_MEMBERS, FORBIDDEN_NAMES, GLOBAL_NAMES } from "./stdlib";
-import { eachElement } from "./refs";
+import { eachElement, isClapboardAsset, isContainerPath, namesContainerPath } from "./refs";
 import { parseStyleString, parseStyleValue } from "./style-grammar";
 
 export const MAX_INLINE_BYTES = 64 * 1024;
@@ -418,8 +418,14 @@ class Linter {
     };
     if (el.name === "Image") {
       const src = literal("src");
-      if (src !== undefined && !/^https:\/\//i.test(src) && !(this.scope === "clapboard" && /^(~\/clapboards\/)?assets\/[A-Za-z0-9._-]+$/.test(src))) {
-        this.error("bad-value", /^http:\/\//i.test(src) ? "`Image` loads https addresses only." : `\`src=${src}\` is not an https address${this.scope === "clapboard" ? " or a file in assets/" : ""}.`, el.pos);
+      const computed = el.attrs.find((x) => x.name === "src" && x.value.kind === "dynamic");
+      if (computed?.value.kind === "dynamic" && namesContainerPath(computed.value.expr)) {
+        this.error("bad-value", "`Image src` naming a file in your container must be written out (`src=~/checks/w1/01-home.png`), not computed: the file is copied when your turn ends.", el.pos);
+      }
+      // A container path is copied when the turn ends, in a widget; a Clapboard's own pictures are the only ones a Clapboard may name.
+      const container = src !== undefined && isContainerPath(src) && (this.scope === "inline" || isClapboardAsset(src));
+      if (src !== undefined && !/^https:\/\//i.test(src) && !container && !(this.scope === "clapboard" && isClapboardAsset(src))) {
+        this.error("bad-value", /^http:\/\//i.test(src) ? "`Image` loads https addresses only." : `\`src=${src}\` is not an https address${this.scope === "clapboard" ? " or a file in assets/" : " or a path in your container (`~/…` or absolute)"}.`, el.pos);
       }
     } else if (el.name === "File") {
       const path = literal("path");
