@@ -41,8 +41,13 @@ export function useBrowser(clot: string): BrowserView {
     }
   }, [clot]);
 
-  useEffect(() => {
+  const [clotBefore, setClotBefore] = useState(clot);
+  if (clotBefore !== clot) {
+    setClotBefore(clot);
     setState(undefined);
+  }
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
     void load();
     // Opening the live view starts the browser. Its answer is the state, which an event may already have said.
     void browserCall<unknown>(clot, "start").then(
@@ -58,7 +63,9 @@ export function useBrowser(clot: string): BrowserView {
   // A browser that stops under an open view (it crashed, or was stopped from outside) is started again, so the view does not sit on
   // "Starting the browser" for good. It tries three times in a row; a minute of running resets the count.
   const clotRef = useRef(clot);
-  clotRef.current = clot;
+  useEffect(() => {
+    clotRef.current = clot;
+  }, [clot]);
   const restarts = useRef(0);
   const wasRunning = useRef(false);
   const [attempt, setAttempt] = useState(0);

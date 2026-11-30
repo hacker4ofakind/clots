@@ -39,7 +39,9 @@ export function useSidePane(): SidePaneApi {
 export function SidePaneProvider({ children }: { children: ReactNode }) {
   const [pane, setPane] = useState<PaneContent>();
   const current = useRef<PaneContent>(undefined);
-  current.current = pane;
+  useEffect(() => {
+    current.current = pane;
+  }, [pane]);
   const open = useCallback((next: PaneContent) => setPane(next), []);
   const close = useCallback(() => {
     const closing = current.current;
@@ -67,26 +69,28 @@ export function PaneLayout({ children }: { children: ReactNode }) {
   const panel = usePanelRef();
   const isOpen = pane !== undefined;
   const width = useRef(PANE_WIDTH);
-  width.current = pane?.width ?? PANE_WIDTH;
+  const paneWidth = pane?.width ?? PANE_WIDTH;
+  useEffect(() => {
+    width.current = paneWidth;
+  }, [paneWidth]);
   const [opened, setOpened] = useState(false);
 
   // Opening always starts at the pane's own width, never the last one dragged to; closing folds it away.
   useEffect(() => {
     panel.current?.resize(isOpen ? width.current : 0);
+    // The grip shows once the pane has been resized, which is after this render, so this has to follow the resize.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setOpened(isOpen);
   }, [isOpen, panel]);
 
-  const onLayoutChanged = useCallback(
-    (_layout: unknown, meta: { isUserInteraction: boolean }) => {
-      if (!meta.isUserInteraction) return;
-      const size = panel.current?.getSize();
-      if (!size) return;
-      const space = size.asPercentage > 0 ? (size.inPixels / size.asPercentage) * 100 : 0;
-      // Nothing left of it (the End key, or a drag to the right edge) is below the mark too.
-      if (size.inPixels < Math.max(CLOSE_FLOOR, space * CLOSE_BELOW)) close();
-    },
-    [panel, close],
-  );
+  const onLayoutChanged = (_layout: unknown, meta: { isUserInteraction: boolean }) => {
+    if (!meta.isUserInteraction) return;
+    const size = panel.current?.getSize();
+    if (!size) return;
+    const space = size.asPercentage > 0 ? (size.inPixels / size.asPercentage) * 100 : 0;
+    // Nothing left of it (the End key, or a drag to the right edge) is below the mark too.
+    if (size.inPixels < Math.max(CLOSE_FLOOR, space * CLOSE_BELOW)) close();
+  };
 
   return (
     // The group lets the page's 1px ring show outside it (the rail's side); the page panel carries the ring and the rounded corners.

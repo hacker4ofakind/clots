@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import type { Ctx, Impl, Resolved } from "../ctx";
 import { ClapboardLinkCard } from "@/components/clots/clapboard-link";
 import { ClCode } from "./code";
-import { boxProps, events, str } from "./shared";
+import { boxProps, str } from "./shared";
 
 /** Charts and tables are the heaviest parts: they load when a widget first shows one. */
 const ClChart = dynamic(() => import("./chart").then((m) => m.ClChart), { ssr: false, loading: () => <Skeleton className="h-56 w-full" /> });

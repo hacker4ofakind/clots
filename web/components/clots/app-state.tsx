@@ -75,7 +75,7 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
       seen.opened.clear();
       seen.closed.clear();
     }
-  }, []);
+  }, [setPrefs]);
 
   const onEvent = useCallback((event: StreamEvent) => {
     switch (event.type) {
@@ -118,7 +118,7 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
         break;
     }
     for (const fn of listeners.current) fn(event);
-  }, []);
+  }, [setPrefs]);
 
   const connection = useStream({
     onEvent,
@@ -142,7 +142,9 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
     if (clot !== undefined) setClots((list) => (list.some((c) => c.name === clot && c.unread > 0) ? list.map((c) => (c.name === clot ? { ...c, unread: 0 } : c)) : list));
   }, []);
   const prefsRef = useRef(prefs);
-  prefsRef.current = prefs;
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
   const updatePrefs = useCallback(async (patch: Partial<UiPrefs>) => {
     const before = prefsRef.current;
     setPrefs({ ...before, ...patch, paneWidths: { ...before.paneWidths, ...(patch.paneWidths ?? {}) } });
@@ -151,7 +153,7 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
     } catch {
       setPrefs(before);
     }
-  }, []);
+  }, [setPrefs]);
   const answer = useCallback(async (id: number, body: AskAnswerBody, key: string): Promise<AnswerOutcome> => {
     try {
       const res = await api<AnswerResponse>(`/asks/${id}/answer`, { method: "POST", body: { answer: body, key } });

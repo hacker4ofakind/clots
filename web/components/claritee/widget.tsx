@@ -42,14 +42,18 @@ export function ClariteeWidget(props: ClariteeWidgetProps) {
   const failed = parsed.errors.some((e) => e.severity === "error");
   const previous = useRef<Runtime | undefined>(undefined);
   const handlers = useRef({ onError, onStored });
-  handlers.current = { onError, onStored };
+  useEffect(() => {
+    handlers.current = { onError, onStored };
+  }, [onError, onStored]);
   // A script that cannot even start (it uses up its step budget at once, say) leaves the widget's place with the failure card and tells the Clot.
   const made = useMemo<{ runtime?: Runtime; error?: unknown }>(() => {
     if (failed) return {};
     try {
       return {
+        // eslint-disable-next-line react-hooks/refs -- the handlers are read when the script calls them, never while rendering
         runtime: createRuntime(parsed.ast, {
           stored,
+          // eslint-disable-next-line react-hooks/refs -- the runtime on screen, noted after the commit; the memo reads it only to carry values over
           carry: carryOf(previous.current),
           onStored: (name, value) => handlers.current.onStored?.(name, value),
           toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
@@ -84,7 +88,9 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
   const [local, setLocal] = useState<Record<string, string>>();
   const frozen = submitted ?? local;
   const latest = useRef({ onSubmit, frozen, scope });
-  latest.current = { onSubmit, frozen, scope };
+  useEffect(() => {
+    latest.current = { onSubmit, frozen, scope };
+  }, [onSubmit, frozen, scope]);
   const submit = useCallback(() => {
     const { onSubmit: send, frozen: already, scope: s } = latest.current;
     if (already !== undefined || !send) return;
@@ -99,9 +105,10 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
   // The script's own errors, once each.
   useEffect(() => {
     for (const error of runtime.errors) handlers.current.onError?.(error);
-  }, [runtime]);
+  }, [runtime, handlers]);
 
   runtime.resetSteps();
+  // eslint-disable-next-line react-hooks/refs -- the form's field list starts empty and is filled while the markup renders
   form.current.order.length = 0;
   const css: string[] = [];
   let n = 0;
@@ -109,6 +116,7 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
     runtime,
     scope: runtime.globals,
     mode: scope,
+    // eslint-disable-next-line react-hooks/refs -- the same form object, filled while rendering
     form: form.current,
     frozen,
     css,
@@ -121,6 +129,7 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
     path: "",
   };
   const elements = parsed.ast.body.filter((b): b is Element => b.kind === "Element");
+  // eslint-disable-next-line react-hooks/refs -- the form's field list is filled while the markup renders: that is how the order of the inputs is known
   const body = renderChildren(elements, ctx, "r");
   return (
     <div className="cl-wrap" data-claritee={scope}>

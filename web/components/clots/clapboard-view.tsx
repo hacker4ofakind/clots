@@ -11,6 +11,8 @@ import { chunkChanges, StoredSync, type StoredChange } from "@/lib/stored-sync";
 import { useAppState } from "./app-state";
 import { useOpenClapboard } from "./clapboard-link";
 
+const now = () => Date.now();
+
 /**
  * One Clapboard, in the side pane or on its page, under a small heading with its `Title` (the Title itself draws nothing): its newest source drawn by Claritee, kept live (a new version arrives on the stream and
  * replaces the source, the widget keeping `reactful` values whose names remain), its `stored` values loaded first and saved as they change,
@@ -42,6 +44,7 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
   }, [base, stored]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
     if (!data) void load();
   }, [data, load]);
   useEffect(() => onResync(() => void load()), [onResync, load]);
@@ -72,7 +75,7 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
         },
         schedule: (fn, ms) => setTimeout(fn, ms),
         cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-        now: () => Date.now(),
+        now,
         store: {
           // Each page keeps its own entry, so one tab's save never erases another tab's unsent changes. A new page adopts the entries
           // other pages left (sending a change twice is harmless: the daemon keeps the newest write) and keeps them under its own.
@@ -99,6 +102,7 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
   const [recovered, setRecovered] = useState<Record<string, unknown>>();
   useEffect(() => {
     const found = sync.recover();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage can only be read in the browser, after hydration
     if (found.length > 0) setRecovered(Object.fromEntries(found.map((c) => [c.name, c.value])));
   }, [sync]);
   const shown = useMemo(() => (stored === undefined || !recovered ? stored : { ...stored, ...recovered }), [stored, recovered]);
@@ -106,6 +110,7 @@ export function ClapboardView({ clot, slug, initial, initialState }: { clot: str
   useEffect(() => {
     if (!gone) return;
     sync.discard();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- runs once, when the board is taken down
     setStored(undefined);
     setRecovered(undefined);
   }, [gone, sync]);

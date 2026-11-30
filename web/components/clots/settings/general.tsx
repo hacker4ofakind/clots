@@ -76,13 +76,18 @@ export function GeneralSettings() {
       }),
     [subscribe],
   );
-  dirtyNow.current = dirty;
+  useEffect(() => {
+    dirtyNow.current = dirty;
+  }, [dirty]);
+  const weeklyWarnUsd = form?.spend.weeklyWarnUsd;
+  useEffect(() => {
+    if (weeklyWarnUsd !== null && weeklyWarnUsd !== undefined) lastSpend.current = weeklyWarnUsd;
+  }, [weeklyWarnUsd]);
   // Leaving with unsaved edits asks first.
   const leave = useUnsavedGuard(dirty);
 
   if (!form) return <PageHeader title="General" />;
   const set = <K extends keyof General>(key: K, value: General[K]) => setForm({ ...form, [key]: value });
-  if (form.spend.weeklyWarnUsd !== null) lastSpend.current = form.spend.weeklyWarnUsd;
 
   const save = async () => {
     setSaving(true);

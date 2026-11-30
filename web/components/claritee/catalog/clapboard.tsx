@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { Impl, Resolved } from "../ctx";
-import { boxProps, events, str } from "./shared";
+import { str } from "./shared";
 
 /** The `Title` names the page: the header shows it (the pane's and the page's own), so nothing is drawn in the body. */
 export const TitleImpl: Impl = () => null;
@@ -64,7 +64,11 @@ export const CrumbImpl: Impl = ({ r, items }) => {
 function useOpen(r: Resolved): [boolean, (open: boolean) => void] {
   const given = r.flags.has("open") || r.values.open === true;
   const [open, setOpen] = useState(given);
-  useEffect(() => setOpen(given), [given]);
+  const [givenBefore, setGivenBefore] = useState(given);
+  if (givenBefore !== given) {
+    setGivenBefore(given);
+    setOpen(given);
+  }
   return [open, (next) => {
     setOpen(next);
     if (!next) r.events.close?.();

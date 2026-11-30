@@ -37,10 +37,15 @@ export function useClapboards(clot: string | undefined): ClapboardSummary[] | "u
     }
   }, [clot]);
 
-  useEffect(() => {
+  const [clotBefore, setClotBefore] = useState(clot);
+  if (clotBefore !== clot) {
+    setClotBefore(clot);
     setValue(clot === undefined ? undefined : known.get(clot));
+  }
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
     void load();
-  }, [clot, load]);
+  }, [load]);
   useEffect(() => onResync(() => void load()), [onResync, load]);
   useEffect(
     () =>

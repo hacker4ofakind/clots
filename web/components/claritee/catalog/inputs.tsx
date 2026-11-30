@@ -38,10 +38,14 @@ export function registerInput(ctx: Ctx, name: string | undefined, component: str
 function useField(ctx: Ctx, name: string | undefined, initial: string, dynamic: boolean): { value: string; set: (v: string) => void; locked: boolean } {
   const frozen = name !== undefined ? ctx.frozen?.[name] : undefined;
   const [value, setValue] = useState(initial);
+  const [initialBefore, setInitialBefore] = useState(initial);
+  if (initialBefore !== initial) {
+    setInitialBefore(initial);
+    if (dynamic) setValue(initial);
+  }
   useEffect(() => {
     if (!dynamic) return;
     // The field now shows the new value, so a submit sends it too.
-    setValue(initial);
     if (name !== undefined) ctx.form.values.set(name, initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, dynamic]);

@@ -30,14 +30,15 @@ export async function highlight(code: string, lang: string): Promise<string | un
 
 /** A code block, plain at first (so the text is there at once) and highlighted when Shiki is ready. */
 export function ClCode({ code, lang, diff, className }: { code: string; lang?: string; diff?: boolean; className?: string }) {
-  const [html, setHtml] = useState<string>();
+  // The highlighted markup with what it was made from: markup for other code or another language is not shown.
+  const [done, setDone] = useState<{ code: string; language: string; html: string | undefined }>();
   const language = diff ? "diff" : (lang ?? "").toLowerCase();
+  const html = done?.code === code && done.language === language ? done.html : undefined;
   useEffect(() => {
     let alive = true;
-    setHtml(undefined);
     if (language !== "") {
       highlight(code, language)
-        .then((h) => alive && setHtml(h))
+        .then((h) => alive && setDone({ code, language, html: h }))
         .catch(() => undefined);
     }
     return () => {
