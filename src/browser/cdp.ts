@@ -1,4 +1,4 @@
-import { type Page, chromium } from "playwright-core";
+import { type BrowserContext, type Page, chromium } from "playwright-core";
 import type { Conn, Tab } from "./manager.js";
 
 type Handlers = Parameters<Conn["on"]>[0];
@@ -15,6 +15,71 @@ const originAndPath = (url: string): string => {
 /** Chromium's own address for downloads: the folder the policy names, with events on, which `connectOverCDP` would otherwise override. */
 /** The largest favicon, in bytes, that is sent to the web app inline. */
 const FAVICON_LIMIT = 24 * 1024;
+
+/** The mime type of a data URL or an icon's headers, lower case, without parameters. */
+const mimeOf = (type: string | undefined): string => (type ?? "").split(";")[0]!.trim().toLowerCase();
+
+/**
+ * An icon as a data URL, or undefined when it cannot be had. It is loaded by the browser's own network stack with `Network.loadNetworkResource`
+ * (cookies and proxy as the page has them, and no content policy of the page in the way, which a fetch made inside the page would meet).
+ */
+async function faviconOf(ctx: BrowserContext, page: Page, href: string): Promise<string | undefined> {
+  if (href.startsWith("data:")) return href.length <= FAVICON_LIMIT * 2 ? href : undefined;
+  if (!/^https?:/i.test(href)) return undefined;
+  let session: Awaited<ReturnType<BrowserContext["newCDPSession"]>> | undefined;
+  try {
+    session = await ctx.newCDPSession(page);
+    const tree = (await session.send("Page.getFrameTree")) as { frameTree: { frame: { id: string } } };
+    const loaded = (await session.send("Network.loadNetworkResource", { frameId: tree.frameTree.frame.id, url: href, options: { disableCache: false, includeCredentials: true } })) as {
+      resource: { success: boolean; httpStatusCode?: number; stream?: string; headers?: Record<string, string> };
+    };
+    const { resource } = loaded;
+    if (!resource.success || !resource.stream || (resource.httpStatusCode ?? 200) >= 400) return undefined;
+    const headers = Object.fromEntries(Object.entries(resource.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const type = mimeOf(headers["content-type"]);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for (;;) {
+      const part = (await session.send("IO.read", { handle: resource.stream, size: 16 * 1024 })) as { data: string; base64Encoded?: boolean; eof: boolean };
+      const bytes = Buffer.from(part.data, part.base64Encoded ? "base64" : "utf8");
+      size += bytes.length;
+      if (size > FAVICON_LIMIT) {
+        await session.send("IO.close", { handle: resource.stream }).catch(() => undefined);
+        return undefined;
+      }
+      chunks.push(bytes);
+      if (part.eof) break;
+    }
+    await session.send("IO.close", { handle: resource.stream }).catch(() => undefined);
+    return type.startsWith("image/") && size > 0 ? `data:${type};base64,${Buffer.concat(chunks).toString("base64")}` : undefined;
+  } catch {
+    // The page's own policy refused the load (an icon on another host, say): the page may still be allowed to fetch it itself.
+    return inPageIcon(page, href);
+  } finally {
+    await session?.detach().catch(() => undefined);
+  }
+}
+
+/** The icon fetched by the page itself, as a data URL; undefined if its policy or the host refuses. */
+function inPageIcon(page: Page, href: string): Promise<string | undefined> {
+  return page
+    .evaluate(
+      async ({ href, limit }) => {
+        const res = await fetch(href, { credentials: "same-origin" });
+        if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return undefined;
+        const blob = await res.blob();
+        if (blob.size === 0 || blob.size > limit) return undefined;
+        return await new Promise<string | undefined>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(blob);
+        });
+      },
+      { href, limit: FAVICON_LIMIT },
+    )
+    .catch(() => undefined);
+}
 
 export const DOWNLOAD_DIR = "/home/clot/Downloads";
 
@@ -61,25 +126,13 @@ export async function connectCdp(port: number): Promise<Conn> {
         const refresh = async () => {
           t.url = page.url();
           t.title = await page.title().catch(() => t.title);
-          // The web app may only draw an inline image (its policy allows no other image hosts), so the icon is read inside the page, which
-          // is allowed to load its own, and sent as a data URL. A page that blocks it, or an icon over the limit, shows the globe.
-          t.favicon = await page
-            .evaluate(async (limit) => {
-              const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
-              const href = link?.href || new URL("/favicon.ico", location.href).href;
-              if (href.startsWith("data:")) return href.length <= limit ? href : undefined;
-              const res = await fetch(href, { credentials: "same-origin" });
-              if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return undefined;
-              const blob = await res.blob();
-              if (blob.size > limit) return undefined;
-              return await new Promise<string | undefined>((resolve) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
-                reader.onerror = () => resolve(undefined);
-                reader.readAsDataURL(blob);
-              });
-            }, FAVICON_LIMIT)
+          // The web app may only draw an inline image (its policy allows no other image hosts), so the icon is loaded through the
+          // browser's own network stack (see faviconOf) and sent
+          // as a data URL. An icon that is missing, not an image or over the limit shows the globe.
+          const href = await page
+            .evaluate(() => (document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href || new URL("/favicon.ico", location.href).href))
             .catch(() => undefined);
+          t.favicon = href === undefined ? undefined : await faviconOf(ctx, page, href);
           handlers?.changed(t);
         };
         page.on("framenavigated", (frame) => {

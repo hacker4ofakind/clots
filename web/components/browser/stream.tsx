@@ -6,6 +6,9 @@ import { cn } from "@/lib/utils";
 import { coverLayout, HIDDEN_CLOSE_MS, reconnectDelay, type Size } from "./stream-math";
 import { useInputReport } from "./use-browser";
 
+/** The user's own cursor over the picture while the Clot has the browser: a small ring, not an arrow. noVNC sets its cursor inline, hence !important. */
+const RING_CURSOR = `[data-stream-screen][data-view-only] canvas { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Ccircle cx='11' cy='11' r='8' fill='none' stroke='white' stroke-width='4'/%3E%3Ccircle cx='11' cy='11' r='8' fill='none' stroke='%23111' stroke-width='2'/%3E%3C/svg%3E") 11 11, crosshair !important; }`;
+
 type Link = "connecting" | "up" | "reconnecting" | "paused";
 
 /** The relay's address: the web app's own host, which forwards to the daemon (the browser never talks to the daemon). */
@@ -17,8 +20,9 @@ function streamUrl(clot: string): string {
 /**
  * The Clot's screen, drawn by noVNC straight into the pane (no iframe, no controls of its own). The picture covers the pane: the screen
  * is scaled until it fills both sides, centred, and what overflows is cropped, so a wider pane shows more. noVNC scales to its container,
- * so the container is given the covering size and clipped to the pane. View-only until `control` (the relay drops input anyway). noVNC hides the local cursor over its canvas (the remote one is drawn in the picture); that is right
- * while the user steers, and wrong while the Clot does, so without control the canvas shows the user's own cursor.
+ * so the container is given the covering size and clipped to the pane. View-only until `control` (the relay drops input anyway). noVNC hides the local cursor over its canvas (the Clot's own pointer is drawn in the picture); that is right
+ * while the user steers, and wrong while the Clot does, so without control the user's cursor is a small ring, which cannot be mistaken for
+ * the Clot's arrow (the rule below). It is only how the cursor looks: view-only sends the browser no pointer events.
  * A broken stream is opened again after a growing wait with a "Reconnecting" overlay; a page hidden for a minute closes it.
  */
 export function Stream({ clot, control }: { clot: string; control: boolean }) {
@@ -129,7 +133,8 @@ export function Stream({ clot, control }: { clot: string; control: boolean }) {
   const layout = coverLayout(pane);
   return (
     <div ref={area} data-stream data-link={link} className="relative size-full overflow-hidden bg-muted">
-      <div ref={host} data-stream-screen className={cn("absolute", control ? "cursor-text" : "[&_canvas]:cursor-default!")} style={{ left: layout.left, top: layout.top, width: layout.width, height: layout.height }} />
+      <div ref={host} data-stream-screen data-view-only={control ? undefined : ""} className={cn("absolute", control ? "cursor-text" : "cursor-default")} style={{ left: layout.left, top: layout.top, width: layout.width, height: layout.height }} />
+      {control ? null : <style>{RING_CURSOR}</style>}
       {link !== "up" ? (
         <div role="status" className="absolute inset-0 grid place-items-center bg-background/70 text-body text-muted-foreground backdrop-blur-[1px]">
           <p className="flex items-center gap-2">

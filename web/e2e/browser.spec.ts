@@ -30,15 +30,16 @@ for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     });
 
-    test("tabs show their owners; a click shows that tab, and nothing else moves it", async ({ page, request }) => {
+    test("tabs are one line each and name a worker's owner; a click shows that tab, and nothing else moves it", async ({ page, request }) => {
       await running(request);
       const pane = await openLiveView(page);
       const tabs = pane.getByRole("tab");
       await expect(tabs).toHaveCount(3);
       await expect(tabs.nth(0)).toContainText("Pricing");
-      await expect(tabs.nth(0)).toContainText("Main");
-      await expect(tabs.nth(1)).toContainText("Docs lookup");
-      await expect(tabs.nth(2)).toContainText("Billing check");
+      // The main session's tab says nothing of its owner; a worker's tab is named for it (hover text and accessible name).
+      await expect(tabs.nth(0)).not.toContainText("Main");
+      await expect(tabs.nth(1)).toHaveAccessibleName(/Docs lookup/);
+      await expect(tabs.nth(2)).toHaveAccessibleName(/Billing check/);
       await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
       await expectNoSeriousViolations(page);
 
