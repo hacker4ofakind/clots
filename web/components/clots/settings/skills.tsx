@@ -30,6 +30,7 @@ export function SkillSettings() {
       setFailed(true);
     }
   }, []);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
   useEffect(() => void load(), [load]);
 
   const remove = async (skill: SkillView) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { createRuntime, parse, type Element, type Runtime } from "@clots/claritee";
 import { newForm, type Ctx, type FileRef } from "./ctx";
@@ -42,21 +42,30 @@ export function ClariteeWidget(props: ClariteeWidgetProps) {
   const failed = parsed.errors.some((e) => e.severity === "error");
   const previous = useRef<Runtime | undefined>(undefined);
   const handlers = useRef({ onError, onStored });
-  handlers.current = { onError, onStored };
+  useEffect(() => {
+    handlers.current = { onError, onStored };
+  }, [onError, onStored]);
   // A script that cannot even start (it uses up its step budget at once, say) leaves the widget's place with the failure card and tells the Clot.
   const made = useMemo<{ runtime?: Runtime; error?: unknown }>(() => {
     if (failed) return {};
+    // What the script reports while it is being made goes to this render's callbacks: the ref below still holds the previous version's
+    // until the commit, and the daemon discards what the previous version's callback sends. After that the ref is the latest.
+    let making = true;
+    const current = () => (making ? { onError, onStored } : handlers.current);
     try {
-      return {
-        runtime: createRuntime(parsed.ast, {
-          stored,
-          carry: carryOf(previous.current),
-          onStored: (name, value) => handlers.current.onStored?.(name, value),
-          toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
-          onError: (error) => handlers.current.onError?.(error),
-        }),
-      };
+      // eslint-disable-next-line react-hooks/refs -- the ref is read when the script calls a callback, never while rendering
+      const runtime = createRuntime(parsed.ast, {
+        stored,
+        // eslint-disable-next-line react-hooks/refs -- the runtime on screen, noted after the commit; the memo reads it only to carry values over
+        carry: carryOf(previous.current),
+        onStored: (name, value) => current().onStored?.(name, value),
+        toast: scope === "clapboard" ? (message) => void toast(message) : undefined,
+        onError: (error) => current().onError?.(error),
+      });
+      making = false;
+      return { runtime };
     } catch (error) {
+      making = false;
       return { error };
     }
     // `stored` is only the first values: a later change to it must not make a new runtime.
@@ -70,12 +79,10 @@ export function ClariteeWidget(props: ClariteeWidgetProps) {
     if (made.error !== undefined) handlers.current.onError?.(made.error);
   }, [made.error]);
   if (failed || !made.runtime) return <WidgetFailed source={source} />;
-  return <WidgetBody {...props} parsed={parsed} runtime={made.runtime} handlers={handlers} />;
+  return <WidgetBody {...props} parsed={parsed} runtime={made.runtime} />;
 }
 
-type Handlers = { current: { onError?: (error: unknown) => void; onStored?: (name: string, value: unknown) => void } };
-
-function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapboard, parsed, runtime, handlers }: ClariteeWidgetProps & { parsed: ReturnType<typeof parse>; runtime: Runtime; handlers: Handlers }) {
+function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapboard, onError, parsed, runtime }: ClariteeWidgetProps & { parsed: ReturnType<typeof parse>; runtime: Runtime }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const version = useSyncExternalStore(runtime.subscribe, () => runtime.version, () => runtime.version);
   void version;
@@ -84,7 +91,9 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
   const [local, setLocal] = useState<Record<string, string>>();
   const frozen = submitted ?? local;
   const latest = useRef({ onSubmit, frozen, scope });
-  latest.current = { onSubmit, frozen, scope };
+  useEffect(() => {
+    latest.current = { onSubmit, frozen, scope };
+  }, [onSubmit, frozen, scope]);
   const submit = useCallback(() => {
     const { onSubmit: send, frozen: already, scope: s } = latest.current;
     if (already !== undefined || !send) return;
@@ -96,12 +105,15 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
     void Promise.resolve(send(lines, values)).catch(() => setLocal(undefined));
   }, []);
 
-  // The script's own errors, once each.
+  // The script's own errors, once each, to the callback of the version that made them: an Effect Event reads this render's, and runs
+  // before the parent's effect has refreshed the shared ref.
+  const reportError = useEffectEvent((error: unknown) => onError?.(error));
   useEffect(() => {
-    for (const error of runtime.errors) handlers.current.onError?.(error);
+    for (const error of runtime.errors) reportError(error);
   }, [runtime]);
 
   runtime.resetSteps();
+  // eslint-disable-next-line react-hooks/refs -- the form's field list starts empty and is filled while the markup renders
   form.current.order.length = 0;
   const css: string[] = [];
   let n = 0;
@@ -109,11 +121,12 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
     runtime,
     scope: runtime.globals,
     mode: scope,
+    // eslint-disable-next-line react-hooks/refs -- the same form object, filled while rendering
     form: form.current,
     frozen,
     css,
     nextClass: () => `cl-${id}-${n++}`,
-    onError: (error) => handlers.current.onError?.(error),
+    onError: (error) => onError?.(error),
     submit,
     files,
     clot,
@@ -121,6 +134,7 @@ function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapbo
     path: "",
   };
   const elements = parsed.ast.body.filter((b): b is Element => b.kind === "Element");
+  // eslint-disable-next-line react-hooks/refs -- the form's field list is filled while the markup renders: that is how the order of the inputs is known
   const body = renderChildren(elements, ctx, "r");
   return (
     <div className="cl-wrap" data-claritee={scope}>

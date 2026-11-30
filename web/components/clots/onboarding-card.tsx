@@ -75,6 +75,7 @@ export function OnboardingCard({ message }: { message: MessageView }) {
 
   const allDone = steps?.every((s) => s.done) === true;
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
     void load();
     if (allDone) return;
     // GitHub's ping reaches the daemon without any event the page hears, so a step that is still open is asked about every few seconds

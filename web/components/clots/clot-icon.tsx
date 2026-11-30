@@ -5,7 +5,6 @@ import Image from "next/image";
 import type { IconProps } from "@phosphor-icons/react";
 import { HouseIcon, SlidersIcon } from "@phosphor-icons/react";
 import type { ClotIcon as ClotIconValue } from "@clots/ui-api-schemas";
-import { cn } from "@/lib/utils";
 import { ClapboardIcon } from "./clapboard-icon";
 import { DEFAULT_ICON } from "./new-clot-state";
 
@@ -39,6 +38,7 @@ export function NamedIcon({ name, size = 16, className }: { name: string; size?:
   if (!Named) return null;
   return (
     <Suspense fallback={<span style={{ width: size, height: size }} className="inline-block" aria-hidden />}>
+      {/* eslint-disable-next-line react-hooks/static-components -- the component comes from phosphorByName's module-level cache, one per name, so it is the same on every render */}
       <Named size={size} className={className} aria-hidden />
     </Suspense>
   );
@@ -60,6 +60,7 @@ export function ClotIcon({ icon, home, active = false, size = 24, tile, label }:
   if (Named) {
     return (
       <Suspense fallback={<span style={{ width: size, height: size }} className="inline-block" aria-hidden />}>
+        {/* eslint-disable-next-line react-hooks/static-components -- the component comes from phosphorByName's module-level cache, one per name, so it is the same on every render */}
         <Named size={size} weight={weight} color={color} aria-hidden aria-label={label} />
       </Suspense>
     );

@@ -153,8 +153,9 @@ const githubFetch = (async (input: string | URL | Request) => {
 const addClot = async (name: string, repoUrl: string, icon?: unknown) => {
   if (!NAMES.some((n) => sameName(n, name))) NAMES.push(name);
   const known = (config.clots as { name: string; icon?: unknown }[]).find((c) => c.name === name);
-  if (known) (icon !== undefined && (known.icon = icon));
-  else (config.clots as { name: string; repoUrl: string; icon?: unknown }[]).push({ name, repoUrl, ...(icon === undefined ? {} : { icon }) });
+  if (known) {
+    if (icon !== undefined) known.icon = icon;
+  } else (config.clots as { name: string; repoUrl: string; icon?: unknown }[]).push({ name, repoUrl, ...(icon === undefined ? {} : { icon }) });
 };
 const dropClot = (name: string) => {
   NAMES.splice(0, NAMES.length, ...NAMES.filter((n) => n !== name));
@@ -269,7 +270,7 @@ for (const action of ["start", "takeover", "giveback", "done", "open-interventio
     if (action === "takeover") b.control = { mode: "user", via: "takeover" };
     if (action === "giveback" || action === "done" || action === "pane-closed") b.control = { mode: "clot" };
     if (action === "show") b.shownTabId = (req.body as { tabId: string }).tabId;
-    if (action === "teach/stop") (b.control = { mode: "clot" }, delete b.recording);
+    if (action === "teach/stop") { b.control = { mode: "clot" }; delete b.recording; }
     if (action !== "input") announceBrowser(b);
     return b;
   });
@@ -298,7 +299,7 @@ const control = http.createServer(async (req, res) => {
     for (const key of ["status", "tabs", "shownTabId", "control", "recording", "waitingFor"]) if (key in data.state) (b as Record<string, unknown>)[key] = data.state[key];
     announceBrowser(b);
   } else if (url === "/browser-calls") out = browserCalls.filter((c) => c.action !== "input" || data.input);
-  else if (url === "/browser-reset") (browsers.clear(), (browserCalls.length = 0));
+  else if (url === "/browser-reset") { browsers.clear(); browserCalls.length = 0; }
   else if (url === "/browser-frame") {
     framed.add(data.tabId ?? "t1");
     await bus.emit("browser.frame", { clot: data.clot ?? "home", tabId: data.tabId ?? "t1", at: data.at ?? Date.now() });
@@ -338,7 +339,7 @@ const control = http.createServer(async (req, res) => {
   else if (url === "/slow") slowMs = data.ms ?? 0;
   else if (url === "/sent") out = sent;
   else if (url === "/stop") await api.close();
-  else if (url === "/start") { if (!server.listening) (server = await api.listen(PORT), track(server)); }
+  else if (url === "/start") { if (!server.listening) { server = await api.listen(PORT); track(server); } }
   // The daemon killed outright: every connection is reset and the listener is gone, with no chance to end a stream.
   else if (url === "/kill") {
     for (const sock of live) sock.resetAndDestroy();

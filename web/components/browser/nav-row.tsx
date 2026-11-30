@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowClockwiseIcon, ArrowLeftIcon, ArrowRightIcon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,11 @@ function NavButton({ label, disabled, onClick, children }: { label: string; disa
 export function NavRow({ url, editable, onBack, onForward, onReload, onNavigate, children }: { url: string; editable: boolean; onBack: () => void; onForward: () => void; onReload: () => void; onNavigate: (url: string) => void; children: ReactNode }) {
   const [draft, setDraft] = useState<string>();
   // The page moving on (a link, a redirect) replaces what was typed.
-  useEffect(() => setDraft(undefined), [url]);
+  const [draftFor, setDraftFor] = useState(url);
+  if (draftFor !== url) {
+    setDraftFor(url);
+    setDraft(undefined);
+  }
   const shown = draft ?? url;
   return (
     <div className="flex items-center gap-1.5 border-b bg-card p-1.5">

@@ -122,7 +122,9 @@ export function ScheduleSettings() {
       }),
     [subscribe],
   );
-  dirtyNow.current = dirty;
+  useEffect(() => {
+    dirtyNow.current = dirty;
+  }, [dirty]);
   const leave = useUnsavedGuard(dirty);
 
   if (!form) return <PageHeader title="Schedule" />;

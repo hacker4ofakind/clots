@@ -30,7 +30,9 @@ export function Stream({ clot, control }: { clot: string; control: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<{ viewOnly: boolean; focus: () => void; clipboardPasteFrom: (text: string) => void; sendKey: (keysym: number, code: string | null, down?: boolean) => void }>(undefined);
   const controlRef = useRef(control);
-  controlRef.current = control;
+  useEffect(() => {
+    controlRef.current = control;
+  }, [control]);
   const [pane, setPane] = useState<Size>({ width: 0, height: 0 });
   const [link, setLink] = useState<Link>("connecting");
 

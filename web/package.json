@@ -6,7 +6,7 @@
     "dev": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts --dev -H 127.0.0.1 -p 3000",
     "build": "next build",
     "start": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts -H 127.0.0.1 -p 3000",
-    "lint": "eslint",
+    "lint": "eslint --max-warnings 0",
     "test": "vitest run",
     "typecheck": "next typegen && tsc --noEmit",
     "gen:icons": "node scripts/gen-phosphor-names.mjs",

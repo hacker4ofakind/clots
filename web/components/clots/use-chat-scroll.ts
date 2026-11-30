@@ -73,7 +73,7 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     } else if (added > 0 && items.slice(-added).some((i) => i.message.kind !== "user" && i.message.kind !== "activity")) {
       setNewBelow(true);
     }
-  }, [items, toEnd]);
+  }, [items, toEnd, clot]);
 
   // What changes the height without changing the messages (a picture arriving, the composer growing, the keyboard opening)
   // keeps the end in view too, when that is where the user is.

@@ -20,6 +20,7 @@ export function ClIcon({ name, weight }: { name: string; weight?: string }) {
   if (!Named) return null;
   return (
     <Suspense fallback={<span className="inline-block size-4 align-text-bottom" aria-hidden />}>
+      {/* eslint-disable-next-line react-hooks/static-components -- the component comes from phosphorByName's module-level cache, one per name, so it is the same on every render */}
       <Named size={16} weight={w} className="inline-block shrink-0 align-text-bottom" aria-hidden />
     </Suspense>
   );

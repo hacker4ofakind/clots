@@ -79,6 +79,7 @@ export function NewClot() {
   useEffect(() => {
     if (edit === undefined || existing === undefined || prefilled.current) return;
     prefilled.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- starts the form from the saved Clot once, when it has loaded
     if (iconFromParam(params.get("icon")) === undefined && existing.icon) setIcon(existing.icon);
     if (!params.has("repo") && existing.repository) setRepo(existing.repository);
   }, [edit, existing, params]);

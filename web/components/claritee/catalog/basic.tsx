@@ -19,9 +19,8 @@ const HEADING = {
   clapboard: { H1: "text-title", H2: "text-section", H3: "text-chat font-semibold" },
 } as const;
 
-const heading =
-  (tag: "H1" | "H2" | "H3"): Impl =>
-  ({ r, ctx, kids }) => {
+const heading = (tag: "H1" | "H2" | "H3"): Impl => {
+  const Heading: Impl = ({ r, ctx, kids }) => {
     const Tag = tag === "H1" ? "h1" : tag === "H2" ? "h2" : "h3";
     return (
       <Tag data-cl={tag} {...events(r)} {...boxProps(r)} className={cn("text-foreground", HEADING[ctx.mode][tag], r.className)}>
@@ -29,6 +28,8 @@ const heading =
       </Tag>
     );
   };
+  return Heading;
+};
 
 export const H1 = heading("H1");
 export const H2 = heading("H2");
