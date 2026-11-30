@@ -55,15 +55,7 @@ main() {
     return 1
   fi
 
-  # A node_modules that npm made (it leaves .package-lock.json) is replaced, not converted: pnpm would ask first, and there is no terminal.
-  local npm_made=0
-  if [ -f node_modules/.package-lock.json ]; then
-    echo "node_modules: made by npm, removing"
-    rm -rf node_modules web/node_modules packages/*/node_modules
-    npm_made=1
-  fi
-
-  if grep -qxE 'pnpm-lock.yaml|pnpm-workspace.yaml' <<< "$changed" || [ ! -d node_modules ] || [ "$npm_made" -eq 1 ] || [ "$node_recorded" != "$node_now" ]; then
+  if grep -qxE 'pnpm-lock.yaml|pnpm-workspace.yaml' <<< "$changed" || [ ! -d node_modules ] || [ "$node_recorded" != "$node_now" ]; then
     echo "pnpm install: running"
     pnpm install --frozen-lockfile
     echo "$node_now" > data/node-version
@@ -72,7 +64,7 @@ main() {
   fi
 
   # The web app is built on the server, and only when what it is made of changed (or was never built).
-  if grep -qE '^(web/|packages/|pnpm-lock.yaml)' <<< "$changed" || [ ! -d web/.next ] || [ "$npm_made" -eq 1 ]; then
+  if grep -qE '^(web/|packages/|pnpm-lock.yaml)' <<< "$changed" || [ ! -d web/.next ]; then
     echo "web: building"
     pnpm run web:build
   else

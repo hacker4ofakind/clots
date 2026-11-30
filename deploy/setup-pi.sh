@@ -169,10 +169,9 @@ say "pnpm install"
 cur_node=$(node --version)
 recorded=""
 if [ -f "$CHECKOUT/data/node-version" ]; then recorded=$(cat "$CHECKOUT/data/node-version"); fi
-if [ ! -d "$CHECKOUT/node_modules" ] || [ -f "$CHECKOUT/node_modules/.package-lock.json" ] || [ "$recorded" != "$cur_node" ]; then
-  # An npm-made node_modules is replaced, not converted.
+if [ ! -d "$CHECKOUT/node_modules" ] || [ "$recorded" != "$cur_node" ]; then
   # shellcheck disable=SC2016
-  as_clots bash -c 'cd "$1" && mkdir -p data && { [ ! -f node_modules/.package-lock.json ] || rm -rf node_modules web/node_modules packages/*/node_modules; } && pnpm install --frozen-lockfile && node --version > data/node-version' _ "$CHECKOUT"
+  as_clots bash -c 'cd "$1" && mkdir -p data && pnpm install --frozen-lockfile && node --version > data/node-version' _ "$CHECKOUT"
 else
   done_already "node_modules built with $cur_node"
 fi
