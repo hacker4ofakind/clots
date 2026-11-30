@@ -124,34 +124,46 @@ export function Stream({ clot, control }: { clot: string; control: boolean }) {
     if (control) rfb.focus();
   }, [control, link]);
 
-  // Paste: noVNC swallows the Ctrl+V keydown, so the page never gets a paste event. The chord is taken here instead: the user's clipboard text
-  // is sent to the browser's clipboard first, then Ctrl+V is sent to the browser. Only while the user has control.
+  // Paste: noVNC stops the paste keystroke, so the page would never get a paste event. The keystroke is kept from noVNC but not cancelled, so the
+  // browser still fires its own paste event (no permission prompt); that event's text goes to the remote clipboard, then the keystroke is sent on.
+  // Only while the user has control. The text is never stored or logged: it is often a password.
   useEffect(() => {
     const el = area.current;
     if (!el || !control) return;
     const CTRL = 0xffe3;
+    const SHIFT = 0xffe1;
+    let chord: { shift: boolean; insert: boolean } | undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.type !== "keydown" || event.key.toLowerCase() !== "v" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      const rfb = rfbRef.current;
-      if (!rfb || !navigator.clipboard?.readText) return;
-      event.preventDefault();
+      const insert = event.key === "Insert" && event.shiftKey && !event.ctrlKey && !event.metaKey;
+      const paste = event.key.toLowerCase() === "v" && (event.ctrlKey || event.metaKey) && !event.altKey;
+      if (!insert && !paste) return;
+      chord = { shift: event.shiftKey, insert };
       event.stopImmediatePropagation();
-      const send = () => {
-        rfb.sendKey(CTRL, "ControlLeft", true);
-        rfb.sendKey(0x76, "KeyV", true);
-        rfb.sendKey(0x76, "KeyV", false);
-        rfb.sendKey(CTRL, "ControlLeft", false);
-      };
-      navigator.clipboard.readText().then(
-        (text) => {
-          if (text) rfb.clipboardPasteFrom(text);
-          setTimeout(send, 60);
-        },
-        send,
-      );
+    };
+    const send = (c: { shift: boolean; insert: boolean }) => {
+      const rfb = rfbRef.current;
+      if (!rfb) return;
+      const keys: [number, string][] = c.insert ? [[SHIFT, "ShiftLeft"], [0xff63, "Insert"]] : [[CTRL, "ControlLeft"], ...(c.shift ? [[SHIFT, "ShiftLeft"] as [number, string]] : []), [c.shift ? 0x56 : 0x76, "KeyV"]];
+      for (const [sym, code] of keys) rfb.sendKey(sym, code, true);
+      for (const [sym, code] of [...keys].reverse()) rfb.sendKey(sym, code, false);
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData("text/plain");
+      const c = chord;
+      chord = undefined;
+      // Only a paste meant for the view: after its keystroke, or into the view itself (not the chat's composer).
+      if (!text || (!c && !el.contains(event.target as Node))) return;
+      event.preventDefault();
+      rfbRef.current?.clipboardPasteFrom(text);
+      // From the context menu there is no keystroke: the text is on the remote clipboard for its own paste.
+      if (c) setTimeout(() => send(c), 60);
     };
     el.addEventListener("keydown", onKey, true);
-    return () => el.removeEventListener("keydown", onKey, true);
+    document.addEventListener("paste", onPaste);
+    return () => {
+      el.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("paste", onPaste);
+    };
   }, [control]);
 
   const layout = coverLayout(pane);
