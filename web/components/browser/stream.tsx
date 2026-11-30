@@ -28,7 +28,7 @@ function streamUrl(clot: string): string {
 export function Stream({ clot, control }: { clot: string; control: boolean }) {
   const area = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
-  const rfbRef = useRef<{ viewOnly: boolean; focus: () => void; clipboardPasteFrom: (text: string) => void }>(undefined);
+  const rfbRef = useRef<{ viewOnly: boolean; focus: () => void; clipboardPasteFrom: (text: string) => void; sendKey: (keysym: number, code: string | null, down?: boolean) => void }>(undefined);
   const controlRef = useRef(control);
   controlRef.current = control;
   const [pane, setPane] = useState<Size>({ width: 0, height: 0 });
@@ -73,6 +73,12 @@ export function Stream({ clot, control }: { clot: string; control: boolean }) {
       next.background = "transparent";
       rfb = next;
       rfbRef.current = next;
+      // Text copied in the browser goes to the user's clipboard, while the user has control (the relay lets the request through only then).
+      next.addEventListener("clipboard", (event) => {
+        const detail = (event as CustomEvent<{ text: string }>).detail;
+        if (!controlRef.current) return;
+        void navigator.clipboard?.writeText(detail.text).catch(() => undefined);
+      });
       next.addEventListener("connect", () => {
         attempt = 0;
         setLink("up");
@@ -118,16 +124,34 @@ export function Stream({ clot, control }: { clot: string; control: boolean }) {
     if (control) rfb.focus();
   }, [control, link]);
 
-  // Text pasted into the pane goes to the browser's clipboard (one way only, from the user into the browser).
+  // Paste: noVNC swallows the Ctrl+V keydown, so the page never gets a paste event. The chord is taken here instead: the user's clipboard text
+  // is sent to the browser's clipboard first, then Ctrl+V is sent to the browser. Only while the user has control.
   useEffect(() => {
     const el = area.current;
     if (!el || !control) return;
-    const onPaste = (event: ClipboardEvent) => {
-      const text = event.clipboardData?.getData("text/plain");
-      if (text) rfbRef.current?.clipboardPasteFrom(text);
+    const CTRL = 0xffe3;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.type !== "keydown" || event.key.toLowerCase() !== "v" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const rfb = rfbRef.current;
+      if (!rfb || !navigator.clipboard?.readText) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const send = () => {
+        rfb.sendKey(CTRL, "ControlLeft", true);
+        rfb.sendKey(0x76, "KeyV", true);
+        rfb.sendKey(0x76, "KeyV", false);
+        rfb.sendKey(CTRL, "ControlLeft", false);
+      };
+      navigator.clipboard.readText().then(
+        (text) => {
+          if (text) rfb.clipboardPasteFrom(text);
+          setTimeout(send, 60);
+        },
+        send,
+      );
     };
-    el.addEventListener("paste", onPaste);
-    return () => el.removeEventListener("paste", onPaste);
+    el.addEventListener("keydown", onKey, true);
+    return () => el.removeEventListener("keydown", onKey, true);
   }, [control]);
 
   const layout = coverLayout(pane);

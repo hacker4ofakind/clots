@@ -289,8 +289,11 @@ data, around the stream of the page. Nothing else is in the pane.
   pointer, extended key (noVNC sends keys as QEMU Extended Key Events) and
   clipboard messages unless the user has control, so a client that ignores
   view-only still cannot type. The clipboard-capability message noVNC sends at
-  connect carries no data and always passes. The clipboard goes one way only, from the
-  user's computer into the browser.
+  connect carries no data and always passes. The clipboard goes both ways, only while the
+  user has control: Ctrl+V (or Cmd+V) in the view sends the user's clipboard text to the
+  browser's clipboard and then the keystroke (the web app takes the chord itself, because
+  noVNC swallows the key and the page never sees a paste event), and text copied in the
+  browser is written to the user's clipboard.
 
 ### 7.5 The phone
 
