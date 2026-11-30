@@ -2,6 +2,8 @@
 
 /** The browser stops after this long with no tool call, nobody watching and no control held. */
 export const IDLE_STOP_MS = 10 * 60_000;
+/** A tab that closed this shortly before a disconnect is counted as lost to a crash. */
+export const LOST_WINDOW_MS = 3_000;
 /** A start waiting for a free slot gives up after this long. */
 export const SLOT_WAIT_MS = 10 * 60_000;
 /** The takeover lapses after this long with no input from the user. */

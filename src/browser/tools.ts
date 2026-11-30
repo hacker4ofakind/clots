@@ -245,11 +245,17 @@ export class BrowserTools {
       };
       const shot = async () => {
         try {
-          const png = await capture(a.page, "png", undefined, this.d.manager.shownTab(clot) === a.tabId);
+          const shown = this.d.manager.shownTab(clot) === a.tabId;
+          // A tab that is not painting yet (just loaded, or in the background) can fail once: try again before giving the card no picture.
+          const png = await capture(a.page, "png", undefined, shown).catch(async () => {
+            await new Promise((r) => setTimeout(r, 700));
+            return capture(a.page, "png", undefined, shown);
+          });
           const box = c.locator ? await c.locator.boundingBox({ timeout: 2_000 }).catch(() => null) : null;
           const viewport = await a.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })).catch(() => ({ width: 0, height: 0 }));
           return { png, ...(box ? { box } : {}), viewport };
-        } catch {
+        } catch (error) {
+          console.error(`[${clot}] the page picture for an ask failed:`, error instanceof Error ? error.message : error);
           return undefined;
         }
       };

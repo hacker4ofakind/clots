@@ -9,6 +9,8 @@
   "MetricsReportingEnabled": false,
   "SafeBrowsingProtectionLevel": 0,
   "BackgroundModeEnabled": false,
+  "AIModeSettings": 1,
+  "SearchSuggestEnabled": false,
   "TranslateEnabled": false,
   "PromptForDownloadLocation": false,
   "DownloadDirectory": "/home/clot/Downloads",

@@ -29,7 +29,7 @@ Save the answer for each app in your memory, and follow it from then on without 
 
 To test a dev server, open it at `localhost` (or `127.0.0.1`); actions there are not checked. Save a screenshot of each thing you checked with `browser_screenshot(save: true, label)`. It lands in `~/checks/<worker-id>/` and the tool returns the path. End your report with a `Checked` heading and list the paths.
 
-When you are the main session and a report lists checked screenshots, show them with `Image src=~/checks/…` under the report, not `File`: `File` shows no preview.
+When you are the main session and a report lists checked screenshots, show them with `Image src=~/checks/… { what it shows }` under the report, inside a ```claritee block like any widget (outside one it is only text), not `File`: `File` shows no preview.
 
 ## Logins, captchas and 2FA
 

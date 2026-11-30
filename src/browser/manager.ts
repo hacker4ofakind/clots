@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Page } from "playwright-core";
 import type { BrowserState, ControlView } from "@clots/ui-api-schemas";
-import { IDLE_STOP_MS, MAX_TABS_PER_OWNER, SLOT_WAIT_MS, START_BACKOFF_MS, STATE_DEBOUNCE_MS } from "./limits.js";
+import { IDLE_STOP_MS, LOST_WINDOW_MS, MAX_TABS_PER_OWNER, SLOT_WAIT_MS, START_BACKOFF_MS, STATE_DEBOUNCE_MS } from "./limits.js";
 import type { BrowserStore } from "./store.js";
 import { type Caller, latestActionTab, ownerKey, ownerLabel, ownerOfNewPage } from "./tabs.js";
 
@@ -118,6 +118,10 @@ interface Entry {
   inflight: number;
   idle?: unknown;
   lost: LostTab[];
+  /** Tabs whose page closed on its own lately: when Chromium dies Playwright closes every page before it reports the disconnect. */
+  recentlyClosed: { at: number; tab: LostTab }[];
+  /** Tabs the manager is closing itself, which are not a crash's doing. */
+  ownClose: Set<string>;
   failures: number;
   retryAt: number;
   lastError?: string;
@@ -182,6 +186,8 @@ export class BrowserManager {
         holds: new Set(),
         inflight: 0,
         lost: [],
+        recentlyClosed: [],
+        ownClose: new Set(),
         failures: 0,
         retryAt: 0,
         createChain: Promise.resolve(),
@@ -310,7 +316,7 @@ export class BrowserManager {
       e.closing = false;
       conn.on({
         page: (tab, openerId) => this.onPage(e, tab, openerId),
-        closed: (id) => this.onClosed(e, id),
+        closed: (id) => this.onClosedByPage(e, id),
         changed: () => this.notify(e.clot),
         navigated: (tab, url) => this.emit("navigated", { clot: e.clot, tabId: tab.id, url }),
         disconnected: () => this.onDisconnected(e, conn),
@@ -438,6 +444,17 @@ export class BrowserManager {
     if (shown) void shown.tab.front().catch(() => undefined);
   }
 
+  /** A page closed by itself (or because Chromium died): remember it for a moment in case a disconnect follows. */
+  private onClosedByPage(e: Entry, id: string): void {
+    const gone = e.tabs.get(id);
+    if (gone && !e.ownClose.has(id) && !e.closing) {
+      const now = this.clock.now();
+      e.recentlyClosed = e.recentlyClosed.filter((r) => now - r.at < LOST_WINDOW_MS);
+      e.recentlyClosed.push({ at: now, tab: { title: gone.tab.title, url: gone.tab.url, owner: gone.owner, ownerLabel: gone.ownerLabel } });
+    }
+    this.onClosed(e, id);
+  }
+
   private onClosed(e: Entry, id: string): void {
     const gone = e.tabs.get(id);
     if (!gone) return;
@@ -458,6 +475,8 @@ export class BrowserManager {
     if (!e.closing) {
       // Chromium or the X server died: the next call starts the browser again and says which tabs were lost.
       for (const t of e.tabs.values()) e.lost.push({ title: t.tab.title, url: t.tab.url, owner: t.owner, ownerLabel: t.ownerLabel });
+      const now = this.clock.now();
+      for (const r of e.recentlyClosed) if (now - r.at < LOST_WINDOW_MS) e.lost.push(r.tab);
       this.log(`${e.clot}: the browser disconnected`);
       this.finishStopped(e);
     }
@@ -467,6 +486,7 @@ export class BrowserManager {
     if (e.idle !== undefined) this.clock.clearTimeout(e.idle);
     e.idle = undefined;
     e.status = "stopped";
+    e.recentlyClosed = [];
     e.tabs.clear();
     e.current.clear();
     e.shown = undefined;
@@ -640,8 +660,10 @@ export class BrowserManager {
     for (const id of mine) {
       const t = e.tabs.get(id);
       if (!t) continue;
+      e.ownClose.add(id);
       await t.tab.close().catch(() => undefined);
       this.onClosed(e, id);
+      e.ownClose.delete(id);
     }
     e.current.delete(owner);
   }

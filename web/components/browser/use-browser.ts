@@ -54,6 +54,33 @@ export function useBrowser(clot: string): BrowserView {
     );
   }, [clot, load]);
   useEffect(() => onResync(() => void load()), [onResync, load]);
+
+  // A browser that stops under an open view (it crashed, or was stopped from outside) is started again, so the view does not sit on
+  // "Starting the browser" for good. It tries three times in a row; a minute of running resets the count.
+  const restarts = useRef(0);
+  const wasRunning = useRef(false);
+  const status = state?.status;
+  useEffect(() => {
+    if (status === "running") {
+      wasRunning.current = true;
+      const settled = setTimeout(() => (restarts.current = 0), 60_000);
+      return () => clearTimeout(settled);
+    } else if (status === "stopped" && wasRunning.current && restarts.current < 3) {
+      wasRunning.current = false;
+      restarts.current += 1;
+      void browserCall<unknown>(clot, "start").then(
+        (answer) => {
+          const parsed = browserStateSchema.safeParse(answer);
+          if (parsed.success) setState(parsed.data);
+        },
+        () => undefined,
+      );
+    }
+  }, [clot, status]);
+  useEffect(() => {
+    restarts.current = 0;
+    wasRunning.current = false;
+  }, [clot]);
   useEffect(
     () =>
       subscribe((event) => {

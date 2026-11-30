@@ -91,7 +91,9 @@ class FakeConn implements Conn {
   async disconnect() {
     this.disconnected = true;
   }
-  crash() {
+  /** `pagesFirst`: like Playwright, every page closes before the disconnect is reported. */
+  crash(pagesFirst = false) {
+    if (pagesFirst) for (const t of [...this.tabList]) this.h.closed(t.id);
     this.h.disconnected();
   }
 }
@@ -344,6 +346,25 @@ describe("a crashed browser", () => {
     const again = await manager.acquire("a", worker("w1"));
     expect(host.starts.filter((c) => c === "a")).toHaveLength(2);
     expect(again.lost).toEqual([expect.objectContaining({ title: "The report", owner: "w1" })]);
+    expect((await manager.acquire("a", worker("w1"))).lost).toEqual([]);
+  });
+
+  it("lists the lost tabs when every page closes before the disconnect, as Playwright reports a crash", async () => {
+    await manager.acquire("a", main);
+    const w = await manager.acquire("a", worker("w1"));
+    conns.get("a")!.tabs().find((t) => t.id === w.tabId)!.title = "The report";
+    conns.get("a")!.crash(true);
+    const again = await manager.acquire("a", worker("w1"));
+    expect(again.lost).toEqual([expect.objectContaining({ title: "The report", owner: "w1" })]);
+  });
+
+  it("does not count a tab the manager closed itself", async () => {
+    await manager.acquire("a", main);
+    await manager.acquire("a", worker("w1"));
+    await manager.closeOwner("a", "w1");
+    conns.get("a")!.crash(true);
+    const again = await manager.acquire("a", main);
+    expect(again.lost.map((l) => l.owner)).toEqual(["main"]);
     expect((await manager.acquire("a", worker("w1"))).lost).toEqual([]);
   });
 });
