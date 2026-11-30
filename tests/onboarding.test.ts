@@ -133,6 +133,8 @@ describe("creating a Clot", () => {
   let started: string[];
   let creator: ClotCreator;
   let ready: string[];
+  let readyRepos: (string | undefined)[];
+  let moves: { name: string; repoUrl: string; adopt: boolean }[];
 
   const waitDone = async () => {
     for (let i = 0; i < 50 && !steps.some((s) => s.step === "done" || s.step === "failed"); i++) await new Promise((r) => setTimeout(r, 10));
@@ -143,11 +145,13 @@ describe("creating a Clot", () => {
     const file = path.join(dir, "clots.config.json");
     const envFile = path.join(dir, ".env");
     fs.writeFileSync(envFile, "CLAUDE_CODE_OAUTH_TOKEN=c\nCLOT_GITHUB_TOKEN=ghp_secret123\nGITHUB_WEBHOOK_SECRET=w\n");
-    fs.writeFileSync(file, JSON.stringify({ timeZone: "UTC", image: "i", ui: { owner: "me" }, home: true, clots: [{ name: "graphite", repoUrl: "https://github.com/o/r.git" }] }));
+    fs.writeFileSync(file, JSON.stringify({ timeZone: "UTC", image: "i", ui: { owner: "me" }, clots: [{ name: "graphite", repoUrl: "https://github.com/o/r.git" }] }));
     config = new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}) });
     steps = [];
     started = [];
     ready = [];
+    readyRepos = [];
+    moves = [];
     startFails = undefined;
     access = { "GET /repos/o/new": { status: 200 } };
     const { fetchFn } = { fetchFn: (async (url: string, init: RequestInit = {}) => {
@@ -164,17 +168,24 @@ describe("creating a Clot", () => {
         if (startFails) throw new Error(startFails);
       },
       emit: (e) => void steps.push(e),
-      onReady: async (name) => void ready.push(name),
+      onReady: async (name, repo) => void (ready.push(name), readyRepos.push(repo)),
+      reclone: async (def, step, commit) => {
+        step("cloning");
+        moves.push(def);
+        await commit();
+      },
     });
   });
 
   it("finds a taken name, a bad container name, a reserved one, a bad repository and an unreachable one", async () => {
     expect((await creator.validate({ name: "graphite", repo: "o/new" })).errors.name).toContain("already");
     expect((await creator.validate({ name: "Bad_Name", repo: "o/new" })).errors.name).toContain("letters, digits, hyphens");
-    expect((await creator.validate({ name: "home", repo: "o/new" })).errors.name).toContain("is reserved");
-    // A name keeps its capitals, but is checked on its slug: Graphite is graphite, and Home is home.
+    expect((await creator.validate({ name: "global", repo: "o/new" })).errors.name).toContain("is reserved");
+    // A name keeps its capitals, but is checked on its slug: Graphite is graphite, and Global is global.
     expect((await creator.validate({ name: "Graphite", repo: "o/new" })).errors.name).toContain("already");
-    expect((await creator.validate({ name: "Home", repo: "o/new" })).errors.name).toContain("is reserved");
+    expect((await creator.validate({ name: "Global", repo: "o/new" })).errors.name).toContain("is reserved");
+    // home is no longer reserved: it is a name like any other.
+    expect((await creator.validate({ name: "home", repo: "o/new" })).errors.name).toBeUndefined();
     expect((await creator.validate({ name: "Truecast", repo: "o/new" })).errors.name).toBeUndefined();
     expect((await creator.validate({ name: "fresh", repo: "nope" })).errors.repo).toContain("owner/name");
     const none = await creator.validate({ name: "fresh", repo: "o/private" });
@@ -182,6 +193,45 @@ describe("creating a Clot", () => {
     expect(none.errors.repo).toContain("cannot reach");
     expect(none.errors.repo?.match(/Invite/g)).toHaveLength(1);
     expect(none.errors.repo).toMatch(/press Check again\.$/);
+  });
+
+  it("makes a Clot with no repository: nothing to reach, no clone, its description kept, and no repository added later", async () => {
+    expect(await creator.validate({ name: "life" })).toMatchObject({ ok: true, errors: {} });
+    expect(await creator.validate({ name: "life", repo: "" })).toMatchObject({ ok: true, errors: {} });
+    expect((await creator.validate({ name: "life", repo: "nope" })).errors.repo).toContain("owner/name");
+    expect(await creator.create({ name: "life", repo: "", about: "  family and errands ", icon: { phosphor: "House", color: "teal" } })).toEqual({ ok: true });
+    await waitDone();
+    // Nothing to clone: it starts at the container (the fake start reports "building" again itself).
+    expect(steps.map((s) => s.step)).toEqual(["building", "building", "done"]);
+    const entry = config.current.clots.find((c) => c.name === "life")!;
+    expect(entry).toEqual({ name: "life", about: "family and errands", icon: { phosphor: "House", color: "teal" } });
+    expect(entry).not.toHaveProperty("repoUrl");
+    expect(started).toEqual(["life"]);
+    expect(ready).toEqual(["life"]);
+    // A repository can be added later, once: the Clot moves onto a workspace with it like any other move, keeping what its owner wrote about it.
+    expect(await creator.changeRepo("life", "")).toEqual({ ok: true, moving: false });
+    expect(await creator.changeRepo("life", "nope")).toMatchObject({ ok: false, status: 400 });
+    steps = [];
+    expect(await creator.changeRepo("life", "o/new")).toEqual({ ok: true, moving: true });
+    await waitDone();
+    expect(moves).toEqual([{ name: "life", repoUrl: "https://github.com/o/new.git", adopt: true }]);
+    expect(steps.map((s) => s.step)).toEqual(["cloning", "cloning", "done"]);
+    expect(config.current.clots.find((c) => c.name === "life")).toEqual({ name: "life", repoUrl: "https://github.com/o/new.git", about: "family and errands", icon: { phosphor: "House", color: "teal" } });
+    // Its chat gets the checklist of a new Clot, with the repository.
+    expect(ready).toEqual(["life", "life"]);
+    expect(readyRepos).toEqual([undefined, "o/new"]);
+    expect(creator.building.has("life")).toBe(false);
+    // A Clot that has one is not moved onto the same one again, and a project Clot's move is not an adoption.
+    expect(await creator.changeRepo("life", "O/New")).toEqual({ ok: true, moving: false });
+    steps = [];
+    expect(await creator.changeRepo("graphite", "o/new")).toEqual({ ok: true, moving: true });
+    await waitDone();
+    expect(moves.at(-1)).toEqual({ name: "graphite", repoUrl: "https://github.com/o/new.git", adopt: false });
+    expect(ready).toEqual(["life", "life"]);
+    // Without a description it has none of its own (the daemon says what belongs to no project).
+    expect(await creator.create({ name: "bare" })).toEqual({ ok: true });
+    await waitDone();
+    expect(config.current.clots.find((c) => c.name === "bare")).toEqual({ name: "bare" });
   });
 
   it("accepts a pending invitation while checking", async () => {

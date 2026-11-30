@@ -2,7 +2,6 @@ import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSch
 import type { Asks } from "../../asks.js";
 import type { Clot } from "../../clot.js";
 import type { Config } from "../../config.js";
-import { HOME_CLOT } from "../../config.js";
 import type { ConversationService } from "../../conversation/conversation.js";
 import type { ImageRow } from "../../conversation/store.js";
 import type { Store } from "../../store.js";
@@ -27,7 +26,7 @@ export interface ClotRouteDeps {
 const PAGE = 50;
 
 /** A repository URL as owner/name. */
-const repositoryOf = (repoUrl: string): string => /github\.com[/:]([^/]+\/[^/.]+)/.exec(repoUrl)?.[1] ?? repoUrl;
+const repositoryOf = (repoUrl: string | undefined): string | null => repoUrl === undefined ? null : (/github\.com[/:]([^/]+\/[^/.]+)/.exec(repoUrl)?.[1] ?? repoUrl);
 
 /** The image types a message may carry, and what their first bytes look like. */
 const IMAGE_SIGNATURES: { type: string; matches: (b: Buffer) => boolean }[] = [
@@ -83,7 +82,7 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const icon = definition?.icon;
       const last = store.conversation.latest(name, "clot");
       const preview = last === undefined ? null : last.text.replace(/\s+/g, " ").trim().slice(0, 120) || null;
-      return { name, ...(icon === undefined ? {} : { icon }), state, ...(reason === undefined ? {} : { reason }), unread: store.conversation.unread(name), waiting: waitingFor(name), home: name === HOME_CLOT, repository: definition === undefined ? null : repositoryOf(definition.repoUrl), preview, resumesAt: state === "paused" ? (store.getClot(name)?.pausedUntil ?? null) : null };
+      return { name, ...(icon === undefined ? {} : { icon }), state, ...(reason === undefined ? {} : { reason }), unread: store.conversation.unread(name), waiting: waitingFor(name), repository: definition === undefined ? null : repositoryOf(definition.repoUrl), preview, resumesAt: state === "paused" ? (store.getClot(name)?.pausedUntil ?? null) : null };
     }),
   );
 

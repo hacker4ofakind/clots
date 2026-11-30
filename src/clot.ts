@@ -90,6 +90,11 @@ const HANDOFF_TEXT: Record<SeedReason, { notice: string; failed: string; intro: 
     failed: "The recap could not be written, so this session stays open. Send `/close` to try again, or `/close nosummary` to start without one.",
     intro: "New session, started at your request. This is the recap of the previous one. Correct anything that is wrong before I continue.",
   },
+  move: {
+    notice: "Moving to a repository. Writing a recap for the new session...",
+    failed: "The recap could not be written, so nothing was moved.",
+    intro: "New session, started because I was moved onto a repository. This is the recap of the previous one. Correct anything that is wrong before I continue.",
+  },
 };
 
 /** What the model is told in place of a message that holds only an image. */
@@ -230,6 +235,41 @@ export class Clot {
     return this.live !== undefined;
   }
 
+  /**
+   * First step of a move onto a repository: the session that ran in the empty workspace gets a successor that starts from a recap,
+   * because a resumed session keeps its system prompt and its working directory. It takes the drain, so no message can start a
+   * turn on the old session meanwhile; messages that arrive wait in the queue. On success the drain stays held: the old workspace is
+   * about to go, and `endMove` gives it back only when the move fails and this Clot carries on as it was (in the new session). A
+   * Clot replaced by the move is never released: the new one picks the waiting messages up.
+   * A session that has not run yet has nothing to recap, and whatever recap it already carries stays.
+   */
+  async beginMove(): Promise<{ ok: true } | { ok: false; error: string }> {
+    const { store, name } = this.d;
+    if (this.draining || this.live) return { ok: false, error: `${name} is working right now. Try again when its turn has ended.` };
+    this.draining = true;
+    let held = false;
+    try {
+      if (store.getClot(name)!.pausedUntil !== null) return { ok: false, error: `${name} has paused at the usage limit. Try again after it resumes.` };
+      if (store.activeSession(name)!.started) {
+        const outcome = await this.handoff("move", true);
+        if (outcome === "failed") return { ok: false, error: `${name} could not write the recap for its new session, so nothing was moved. Try again.` };
+        if (outcome === "paused" || outcome === "resumed") return { ok: false, error: `${name} reached the usage limit while writing the recap, so nothing was moved. Try again after it resumes.` };
+        // The new session exists: a retry finds nothing to recap, and the move can go on once the limit has reset.
+        if (outcome === "done-paused") return { ok: false, error: `${name} reached the usage limit after writing the recap for its new session, so nothing was moved. Try again after it resumes.` };
+      }
+      held = true;
+      return { ok: true };
+    } finally {
+      if (!held) this.endMove();
+    }
+  }
+
+  /** Gives back the drain `beginMove` took, when the move did not happen: the messages that waited run now. */
+  endMove(): void {
+    this.draining = false;
+    this.kick();
+  }
+
   /** When this Clot's last turn that reached the model ended (kept across restarts), or undefined before its first. */
   lastTurnAt(): number | undefined {
     const value = this.d.store.getState(`last-turn:${this.d.name}`);
@@ -295,22 +335,6 @@ export class Clot {
     }
     // A message that came in during the ping was left pending.
     this.kick();
-  }
-
-  /** A request the user made of another Clot that only this one can carry out: queued as the user's own message here, and posted in this Clot's chat. */
-  async queueRequest(from: string, request: string): Promise<string> {
-    const { store, conv, name } = this.d;
-    store.enqueue({
-      id: `request:${name}:${this.d.now().getTime()}:${from}`,
-      clot: name,
-      text: `[The user asked the ${from} Clot for the following, and it passed it to you. Carry it out as if the user said it here; answer here.]
-${request}`,
-      receivedAt: this.d.now().getTime(),
-    });
-    await conv.post(name, `Passed on from ${from}, at the user's request:
-${request}`.slice(0, 1900), { kind: "note" }).catch(() => undefined);
-    this.kick();
-    return `${name}'s chat`;
   }
 
   /**

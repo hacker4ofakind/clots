@@ -15,7 +15,6 @@ const LABELS: Record<string, string> = {
   image: "The Clot image",
   ui: "The UI owner",
   rulebookDir: "The rulebook folder",
-  home: "The Home Clot",
   hold: "The wait for events",
   sweep: "Looking through the connectors",
   spend: "The spending warning",

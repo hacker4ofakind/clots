@@ -133,7 +133,7 @@ test("every settings page has its heading, and Manage Clots shows capitals as ty
   await page.goto("/settings/clots");
   await expect(page.getByRole("heading", { name: "Manage Clots" })).toBeVisible();
   await expect(page.getByText("Truecast", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Delete Home" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Delete Home" })).toBeEnabled();
   await expect(page.getByText("A project")).toHaveCount(0);
   await page.goto("/settings/integrations");
   await expect(page.getByRole("heading", { name: "Integrations" })).toBeVisible();

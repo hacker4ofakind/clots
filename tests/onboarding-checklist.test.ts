@@ -27,6 +27,8 @@ describe("a new Clot's checklist", () => {
     const deps = { secret, insertEvent: () => true, now: () => 1, onPing: (repo: string) => (pinged.push(repo), markWebhook(store, repo)) };
     expect(acceptGithub(delivery({ zen: "x", repository: { full_name: "Octo/Other" } }, "ping"), deps)).toEqual({ status: 200, text: "ignored" });
     expect(item(checklist({ marks: store, repo: "octo/widgets", tools: [], hasPullRequest: false }), "webhook").done).toBe(false);
+    // A Clot with no repository has no webhook and no branch to push: only its tools.
+    expect(checklist({ marks: store, repo: null, tools: [{ id: "linear:team", active: false }], hasPullRequest: true }).map((i) => [i.id, i.done])).toEqual([["tools", false]]);
     acceptGithub(delivery({ zen: "x", repository: { full_name: "Octo/Widgets" } }, "ping"), deps);
     expect(pinged).toEqual(["octo/other", "octo/widgets"]);
     // The marks are in the store, not in memory: a new checklist over the same store still has them.

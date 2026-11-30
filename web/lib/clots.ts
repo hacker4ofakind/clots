@@ -1,10 +1,10 @@
 import type { ClotSummary } from "@clots/ui-api-schemas";
 
-/** What a Clot is called on screen: its name exactly as typed, and "Home" for the home Clot. */
-export const clotLabel = (clot: Pick<ClotSummary, "name" | "home">): string => (clot.home ? "Home" : clot.name);
-
-/** The name a Clot is called on screen, given only its name. */
+/** The name a Clot is called on screen, given only its name: exactly as typed, except that the lowercase `home` (the first Clot of an install that began with the home Clot) reads "Home". */
 export const labelOfName = (name: string): string => (name === "home" ? "Home" : name);
+
+/** What a Clot is called on screen. */
+export const clotLabel = (clot: Pick<ClotSummary, "name">): string => labelOfName(clot.name);
 
 const time = (seconds: number): string => new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(seconds * 1000)).replace(":00", "");
 

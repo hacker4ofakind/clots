@@ -6,6 +6,7 @@ import { TrashIcon } from "@phosphor-icons/react";
 import type { SkillView, SkillsResponse } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
+import { clotLabel } from "@/lib/clots";
 import { readableError } from "@/lib/readable-error";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
@@ -45,7 +46,7 @@ export function SkillSettings() {
 
   const groups: { title: string; skills: SkillView[] }[] = [
     { title: "Every Clot", skills: (skills ?? []).filter((s) => s.scope === "all") },
-    ...clots.map((c) => ({ title: c.home ? "Home" : c.name, skills: (skills ?? []).filter((s) => s.scope === "clot" && s.clot === c.name) })),
+    ...clots.map((c) => ({ title: clotLabel(c), skills: (skills ?? []).filter((s) => s.scope === "clot" && s.clot === c.name) })),
   ].filter((g) => g.skills.length > 0);
 
   return (

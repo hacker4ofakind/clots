@@ -184,7 +184,7 @@ describe("a watch on a Composio account", () => {
   beforeEach(() => {
     store = new Store(":memory:");
     api = new FakeComposioApi();
-    composio = new Composio({ api, store, accounts, publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => 1000, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+    composio = new Composio({ api, store, accounts, publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => 1000, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
     delivered = [];
     posts = [post("t3_a", "First")];
     api.tools.set("REDDIT_GET_NEW_POSTS", tool("REDDIT_GET_NEW_POSTS", ["readOnlyHint"]));

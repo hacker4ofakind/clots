@@ -13,7 +13,7 @@ import { IconTile } from "../icon-tile";
 import { ListCard, ListRow } from "../list-card";
 import { StatusDot } from "../status-dot";
 
-/** Every Clot with its icon, repository, state, Edit and Delete. Delete asks for the name typed in; the home Clot has none. */
+/** Every Clot with its icon, repository, state, Edit and Delete. Delete asks for the name typed in; the only Clot there is cannot be deleted. */
 export function ManageClots() {
   const { clots } = useAppState();
   const [target, setTarget] = useState<string>();
@@ -30,12 +30,12 @@ export function ManageClots() {
         {clots.map((clot) => (
           <ListRow key={clot.name} className="gap-3.5 py-3">
             <IconTile>
-              <ClotIcon icon={clot.icon} home={clot.home} size={22} />
+              <ClotIcon icon={clot.icon} noRepo={clot.repository === null} size={22} />
             </IconTile>
             <div className="min-w-0 flex-1">
               <p className="truncate text-chat font-semibold">{clotLabel(clot)}</p>
-              {clot.home || clot.repository === null ? (
-                <p className="truncate text-label font-normal text-muted-foreground">No repository · takes what belongs to no project</p>
+              {clot.repository === null ? (
+                <p className="truncate text-label font-normal text-muted-foreground">No repository</p>
               ) : (
                 <p className="truncate font-mono text-caption text-muted-foreground">{clot.repository}</p>
               )}
@@ -49,7 +49,7 @@ export function ManageClots() {
                 <PencilSimpleIcon />
               </Link>
             </Button>
-            <Button variant="ghost" size="icon" aria-label={`Delete ${clotLabel(clot)}`} disabled={clot.home} onClick={() => setTarget(clot.name)}>
+            <Button variant="ghost" size="icon" aria-label={`Delete ${clotLabel(clot)}`} disabled={clots.length === 1} onClick={() => setTarget(clot.name)}>
               <TrashIcon />
             </Button>
           </ListRow>

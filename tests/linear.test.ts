@@ -87,7 +87,7 @@ let store: Store;
 beforeEach(async () => {
   api = new FakeComposioApi();
   store = new Store(":memory:");
-  composio = new Composio({ api, store, accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+  composio = new Composio({ api, store, accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
   api.answers.set(LINEAR.listTeams, { ok: true, data: { teams: [] } });
   api.answers.set(LINEAR.whoAmI, { ok: true, data: { data: { id: "member-1" } } });
   await composio.reconcile();
@@ -178,7 +178,7 @@ describe("Linear's comment sender", () => {
 
   it("sends nothing until the Clots' member is known, so its own comment could be told apart", async () => {
     store.composio.setAccount("linear:tady", { identity: undefined });
-    const fresh = new Composio({ api, store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+    const fresh = new Composio({ api, store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
     const event = linearMapper(account, LINEAR.issueCreated, issueCreated, "m", NOW)!.event;
     expect(linearCommentSender(fresh).reach(event)).toContain("not known yet");
   });

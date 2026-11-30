@@ -16,7 +16,7 @@ class FakeCall implements RoutingCall {
   }
 }
 
-function router(o: { binding?: Binding; rules?: RoutingRule[]; home?: string; call?: FakeCall }) {
+function router(o: { binding?: Binding; rules?: RoutingRule[]; first?: string; call?: FakeCall }) {
   const call = o.call ?? new FakeCall();
   return {
     call,
@@ -29,7 +29,7 @@ function router(o: { binding?: Binding; rules?: RoutingRule[]; home?: string; ca
         { name: "graphite", about: "A drawing app." },
       ],
       guidance: () => "Global guidance.",
-      home: o.home,
+      first: () => o.first,
     }),
   };
 }
@@ -50,28 +50,28 @@ describe("EventRouter", () => {
   it("asks the routing call when no rule matches, and takes a confident answer naming a Clot", async () => {
     const call = new FakeCall();
     call.answer = { clot: "shop", confident: true };
-    const { router: r } = router({ binding: "shared", call, home: "home" });
+    const { router: r } = router({ binding: "shared", call, first: "life" });
     expect(await r.route(mail)).toEqual({ clot: "shop", how: "routing call" });
     expect(call.inputs[0]).toMatchObject({ guidance: "Global guidance.", clots: [{ name: "shop" }, { name: "graphite" }] });
   });
 
-  it("goes home when the call is not confident, names no Clot that exists, or fails", async () => {
+  it("goes to the first Clot when the call is not confident, names no Clot that exists, or fails", async () => {
     for (const answer of [{ clot: "shop", confident: false }, { clot: "nobody", confident: true }, { clot: null, confident: true }, new Error("down")]) {
       const call = new FakeCall();
       call.answer = answer;
-      const { router: r } = router({ binding: "shared", call, home: "home" });
-      expect((await r.route(mail)).clot).toBe("home");
+      const { router: r } = router({ binding: "shared", call, first: "life" });
+      expect((await r.route(mail)).clot).toBe("life");
     }
   });
 
-  it("goes nowhere without a home Clot, and says why", async () => {
+  it("goes nowhere without a first Clot, and says why", async () => {
     const { router: r } = router({ binding: "shared" });
-    expect(await r.route(mail)).toEqual({ how: "no routing rule matched and the routing call was not sure, and there is no home Clot" });
+    expect(await r.route(mail)).toEqual({ how: "no routing rule matched and the routing call was not sure, and there is no Clot" });
   });
 
-  it("sends an event from an unbound GitHub repository home, without asking", async () => {
-    const { router: r, call } = router({ binding: undefined, home: "home" });
-    expect(await r.route({ ...mail, source: "github" })).toEqual({ clot: "home", how: "no Clot is bound to this repository" });
+  it("sends an event from an unbound GitHub repository to the first Clot, without asking", async () => {
+    const { router: r, call } = router({ binding: undefined, first: "life" });
+    expect(await r.route({ ...mail, source: "github" })).toEqual({ clot: "life", how: "no Clot is bound to this repository" });
     const { router: none } = router({ binding: undefined });
     expect(await none.route({ ...mail, source: "github" })).toEqual({ how: "no Clot is bound to this repository" });
     expect(call.inputs).toEqual([]);

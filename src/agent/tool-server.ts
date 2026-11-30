@@ -131,7 +131,7 @@ export function toolServer(tools: DaemonTools) {
             ),
             tool(
               "config_set",
-              "Sets one key of clots.config.json to a whole new value (for a list or object, the whole of it). Every change is put to the user, who sees the old and the new value, and a yes saves it. home, publicUrl, ui and image can never be changed here, and an MCP server that runs a command cannot be set. Once the user allows it, it is saved and in force at once, with no restart; the few settings the daemon reads only when it starts (such as the intake port) wait for the user to restart it. Never put a secret in it: name the .env key that holds it.",
+              "Sets one key of clots.config.json to a whole new value (for a list or object, the whole of it). Every change is put to the user, who sees the old and the new value, and a yes saves it. publicUrl, ui and image can never be changed here, and an MCP server that runs a command cannot be set. Once the user allows it, it is saved and in force at once, with no restart; the few settings the daemon reads only when it starts (such as the intake port) wait for the user to restart it. Never put a secret in it: name the .env key that holds it.",
               { key: z.string().min(1).describe("A key of the file, or one inside it as `a.b`, such as `sources.composio`."), value: z.unknown().describe("The key's whole new value, as JSON.") },
               (a) => reply(() => tools.configSet!({ key: a.key, value: a.value })),
               always,
@@ -144,17 +144,6 @@ export function toolServer(tools: DaemonTools) {
               always,
             ),
           ]),
-      ...(tools.handToHome === undefined
-        ? []
-        : [
-            tool(
-              "hand_to_home",
-              "Passes a request to change the daemon's configuration (add a service or an account, change a setting, restart the daemon) to the home Clot, which alone can do it. Use it when the user asks for that. Give the whole request with every detail the user gave. Tell the user the home Clot has it and where to follow it.",
-              { request: z.string().min(1).describe("The user's request, in full.") },
-              (a) => reply(() => tools.handToHome!(a)),
-              always,
-            ),
-          ]),
       ...(tools.mergePullRequest === undefined
         ? []
         : [
@@ -163,7 +152,7 @@ export function toolServer(tools: DaemonTools) {
               "Asks the user to merge one of your workers' pull requests, on a clot/ branch, into the default branch. The daemon shows the user its title, link, checks and head commit in a separate channel, and squash-merges it on their yes, at that commit. The result says it was put to the user, or why not. Call it only for a pull request whose worker is idle with its report in, not again for every push.",
               {
                 number: z.number().int().positive().describe("The pull request's number."),
-                repo: z.string().optional().describe("owner/name. Needed for the home Clot; a project Clot's own repository otherwise."),
+                repo: z.string().optional().describe("owner/name. Needed for a Clot with no repository; a Clot's own repository otherwise."),
               },
               (a) => reply(() => tools.mergePullRequest!({ number: a.number, repo: a.repo })),
               always,

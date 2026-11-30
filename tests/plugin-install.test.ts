@@ -82,12 +82,13 @@ describe("the system prompt", () => {
 describe("the configuring-the-daemon skill", () => {
   const CONFIGURING = fs.readFileSync("plugin/skills/configuring-the-daemon/SKILL.md", "utf8");
 
-  it("is named, and names the four tools, so a rename breaks this", () => {
+  it("is named, and names the three tools, so a rename breaks this", () => {
     expect(CONFIGURING).toMatch(/^---\nname: configuring-the-daemon\n/);
-    for (const name of ["config_get", "config_set", "daemon_restart", "hand_to_home"]) expect(CONFIGURING).toContain(name);
+    for (const name of ["config_get", "config_set", "daemon_restart"]) expect(CONFIGURING).toContain(name);
+    expect(CONFIGURING).not.toContain("hand_to_home");
   });
 
   it("states the keys that can never be changed", () => {
-    for (const key of ["home", "publicUrl", "ui", "image"]) expect(CONFIGURING).toContain(`\`${key}\``);
+    for (const key of ["publicUrl", "ui", "image"]) expect(CONFIGURING).toContain(`\`${key}\``);
   });
 });

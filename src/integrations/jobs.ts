@@ -1,7 +1,6 @@
 import { readableText, type ConfigureBody, type IntegrationJob, type IntegrationStatus, type ToolkitSummaryView } from "@clots/ui-api-schemas";
 import type { ComposioApi } from "../composio/api.js";
 import type { ToolkitInfo } from "../composio/auth.js";
-import { HOME_CLOT } from "../config.js";
 import type { ConfigStore } from "../config-store.js";
 import { CLOT_NAME, sameClot } from "../clot-name.js";
 import { isBuiltinToolkit } from "../events/kinds.js";
@@ -242,7 +241,7 @@ export class IntegrationJobs {
 
   private clotExists(name: string): boolean {
     const c = this.d.config.current;
-    return (name === HOME_CLOT && c.home) || c.clots.some((x) => x.name === name);
+    return c.clots.some((x) => x.name === name);
   }
 
   private composioEntries(): Record<string, unknown>[] {
@@ -336,7 +335,7 @@ export class IntegrationJobs {
   private async run(job: Job, gen: number, current: Record<string, unknown> | undefined, info: ToolkitInfo): Promise<void> {
     const stale = () => job.gen !== gen || this.jobs.get(job.id) !== job;
     try {
-      const clots = [...this.d.config.current.clots.map((c) => c.name), ...(this.d.config.current.home ? [HOME_CLOT] : []), ...(job.clot !== undefined && !this.clotExists(job.clot) ? [job.clot] : [])];
+      const clots = [...this.d.config.current.clots.map((c) => c.name), ...(job.clot !== undefined && !this.clotExists(job.clot) ? [job.clot] : [])];
       const result = await this.d.configurer.configure({
         toolkit: job.toolkit,
         name: info.name || job.toolkit,

@@ -85,7 +85,7 @@ describe("what a failed call is taken for", () => {
       accounts: [reddit],
       publicUrl: "https://x.example",
       tell: async (a, text) => void told.push({ to: `${a.toolkit}:${a.account}`, text }),
-      tellHome: async (text) => void told.push({ to: "home", text }),
+      tellFirst: async (text) => void told.push({ to: "home", text }),
       now: () => Date.UTC(2026, 10, 21),
       schedule,
       supervisor: new Supervisor({ schedule }),

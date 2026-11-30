@@ -54,7 +54,7 @@ beforeEach(() => {
   store = new Store(":memory:");
   stored = [];
   const schedule = () => () => {};
-  const composio = new Composio({ api: new FakeComposioApi(), store, accounts: [posthog], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, recipe: (t) => rulebook.composioRecipe(t) });
+  const composio = new Composio({ api: new FakeComposioApi(), store, accounts: [posthog], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, recipe: (t) => rulebook.composioRecipe(t) });
   store.composio.setAccount("posthog:prod", { connectionId: "ca_ph", status: "active" });
   handler = composioHandler({
     composio,

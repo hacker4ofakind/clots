@@ -62,6 +62,5 @@ export const TOOL_AXES: Record<RatedTool, Axes> = {
   configGet: LOW,
   configSet: LOW,
   daemonRestart: LOW,
-  handToHome: LOW,
   askChoice: LOW,
 };

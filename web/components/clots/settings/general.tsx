@@ -27,7 +27,6 @@ interface General {
   maxProposals: number;
   askTimeoutMinutes: number;
   publicUrl: string;
-  home: boolean;
   hold: { quietSeconds: number; capSeconds: number };
   sweep: { enabled: boolean; everyMinutes: number };
   /** `null`: no warning. */
@@ -151,9 +150,6 @@ export function GeneralSettings() {
       </div>
       <Section title="Clots">
         <div>
-          <FieldRow label="Home Clot" help="Takes what belongs to no project. Takes effect after a restart" htmlFor="home" error={errors.home}>
-            <Switch id="home" checked={form.home} onCheckedChange={(on) => set("home", on)} />
-          </FieldRow>
         <FieldRow label="Start a new session at" help="How full a Clot's context gets before it sums up and starts fresh" htmlFor="rollover" error={errors.rolloverPercent}>
           <Stepper id="rollover" label="Start a new session at" value={form.rolloverPercent} min={1} max={100} unit="%" onChange={(v) => set("rolloverPercent", v)} />
         </FieldRow>

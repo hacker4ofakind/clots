@@ -112,7 +112,7 @@ ${text}`;
 }
 
 export interface PrepareMergeDeps extends MergeKindDeps {
-  /** The Clot's repository as owner/name, lowercased, or null for the home Clot. */
+  /** The Clot's repository as owner/name, lowercased, or null for a Clot with no repository. */
   repoOf(clot: string): string | null;
   /** The repositories the Clot's workers opened pull requests in. */
   workerRepos(clot: string): string[];

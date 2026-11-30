@@ -77,10 +77,10 @@ describe("identity and Clots", () => {
     await conv.post("home", "hello");
     await asks.open(kind, "graphite", { what: "x" }, { summary: "s", dedupe: "x", max: 3 });
     conv.setState("graphite", "working");
-    const list = (await (await call("/clots")).json()) as { name: string; state: string; unread: number; waiting: number; home: boolean }[];
+    const list = (await (await call("/clots")).json()) as { name: string; state: string; unread: number; waiting: number }[];
     expect(list).toEqual([
-      { name: "home", state: "idle", unread: 1, waiting: 0, home: true, repository: null, preview: "hello", resumesAt: null },
-      { name: "graphite", state: "working", unread: 0, waiting: 1, home: false, repository: "octo/widgets", preview: null, resumesAt: null },
+      { name: "home", state: "idle", unread: 1, waiting: 0, repository: null, preview: "hello", resumesAt: null },
+      { name: "graphite", state: "working", unread: 0, waiting: 1, repository: "octo/widgets", preview: null, resumesAt: null },
     ]);
   });
 

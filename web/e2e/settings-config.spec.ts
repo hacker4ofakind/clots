@@ -20,7 +20,6 @@ const field = (page: Page, name: string) => page.getByRole("textbox", { name });
 test("General shows the daemon's defaults for the new settings, and each one saves and reads back", async ({ page }) => {
   await page.goto("/settings/general");
   for (const name of ["Clots", "Incoming events", "Spending"]) await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Home Clot" })).toBeChecked();
   await expect(field(page, "Wait for quiet")).toHaveValue("60");
   await expect(field(page, "Longest wait")).toHaveValue("120");
   await expect(page.getByRole("switch", { name: "Look through claude.ai connectors" })).toBeChecked();
@@ -58,16 +57,6 @@ test("switching the sweep and the spending warning off hides their numbers, and 
   // Turned on again, the warning starts from the daemon's default.
   await page.getByRole("switch", { name: "Warn about weekly spending" }).click();
   await expect(field(page, "Weekly limit")).toHaveValue("50");
-});
-
-test("the Home Clot switch is honest about needing a restart", async ({ page }) => {
-  await page.goto("/settings/general");
-  await expect(page.getByText("Takes effect after a restart")).toBeVisible();
-  await page.getByRole("switch", { name: "Home Clot" }).click();
-  await save(page).click();
-  await expect(page.getByText("Saved. The Home Clot takes effect after a restart.")).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole("switch", { name: "Home Clot" })).not.toBeChecked();
 });
 
 test("a longest wait shorter than the quiet wait is refused in words beside its field, and nothing is saved", async ({ page }) => {
@@ -194,12 +183,25 @@ test("Edit shows a Clot's description and test command, saves them, and an empty
   await expect(page.getByLabel("What this project is")).toHaveValue("The payments service");
 });
 
-test("a new Clot's first step has no description or test command, and the home Clot's Edit has none either", async ({ page }) => {
+test("a new Clot's first step has the repository with its note and no test command, a description only without a repository; the Edit of a Clot with none has its description and the repository field to give it one, and no test command", async ({ page }) => {
   await page.goto("/new");
   await expect(page.getByLabel("GitHub repository")).toBeVisible();
+  await expect(page.getByText("Generally recommended for project-based Clots.")).toBeVisible();
   await expect(page.getByLabel("What this project is")).toHaveCount(0);
+  await expect(page.getByLabel("Test command")).toHaveCount(0);
+  await expect(page.getByLabel("What this Clot is for")).toBeVisible();
+  await page.getByLabel("GitHub repository").fill("octo/widgets");
+  await expect(page.getByLabel("What this Clot is for")).toHaveCount(0);
   await page.goto("/new?edit=home");
-  await expect(page.getByLabel("What this project is")).toHaveCount(0);
+  // The repository can be added to a Clot that has none: the field is there, empty, with what leaving it empty means.
+  await expect(page.getByLabel("GitHub repository")).toBeVisible();
+  await expect(page.getByLabel("GitHub repository")).toHaveValue("");
+  await expect(page.getByLabel("What this Clot is for")).toBeVisible();
+  await expect(page.getByLabel("Test command")).toHaveCount(0);
+  await page.getByLabel("GitHub repository").fill("octo/anything");
+  await expect(page.getByRole("note")).toHaveCount(0);
+  await expect(page.getByLabel("What this Clot is for")).toBeVisible();
+  await expect(page.getByLabel("Test command")).toHaveCount(0);
 });
 
 test("an inbox's more options: other addresses, the told address, and the mail servers of a provider that is not Gmail", async ({ page }) => {

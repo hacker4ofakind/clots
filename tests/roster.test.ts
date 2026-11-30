@@ -20,6 +20,12 @@ describe("rosterBlock", () => {
     expect(block).toContain("has no Clot");
   });
 
+  it("says which Clot is the first, the one that gets what nothing else places", () => {
+    const block = rosterBlock("graphite", [{ ...HOME, first: true }, GRAPHITE]);
+    expect(block).toContain("- home (the first Clot: it gets the events nothing else places): anything that belongs to no project");
+    expect(block).not.toContain("- graphite (this is you) (the first Clot");
+  });
+
   it("says nothing for a Clot that is alone", () => {
     expect(rosterBlock("graphite", [GRAPHITE])).toBe("");
   });

@@ -28,10 +28,10 @@ export interface ComposioDeps {
   skipped?: string[];
   /** The tunnel's address, without a trailing slash. Without it no webhook subscription is made. */
   publicUrl: string;
-  /** Posts in the channel of the Clot the account is bound to (the home Clot's, for a shared account). Never throws. */
+  /** Posts in the channel of the Clot the account is bound to (the first Clot's, for a shared account). Never throws. */
   tell(account: ComposioAccount, text: string): Promise<void>;
-  /** Posts in the home Clot's channel. Never throws. */
-  tellHome(text: string): Promise<void>;
+  /** Posts in the first Clot's channel. Never throws. */
+  tellFirst(text: string): Promise<void>;
   now(): number;
   schedule(ms: number, fn: () => void): () => void;
   supervisor: Supervisor;
@@ -213,8 +213,8 @@ export class Composio implements ToolkitHost {
     if (this.sharedJobs || this.d.accounts.length === 0) return;
     this.sharedJobs = true;
     const { supervisor } = this.d;
-    supervisor.start({ name: "Composio's webhook", everyMs: DAY_MS, tell: (t) => this.d.tellHome(t), run: () => this.reconcileWebhook() });
-    this.d.schedule(FIRST_CHECK_MS, () => supervisor.start({ name: "Composio's daily check", everyMs: DAY_MS, tell: (t) => this.d.tellHome(t), run: () => this.checkDaily() }));
+    supervisor.start({ name: "Composio's webhook", everyMs: DAY_MS, tell: (t) => this.d.tellFirst(t), run: () => this.reconcileWebhook() });
+    this.d.schedule(FIRST_CHECK_MS, () => supervisor.start({ name: "Composio's daily check", everyMs: DAY_MS, tell: (t) => this.d.tellFirst(t), run: () => this.checkDaily() }));
   }
 
   private startAccount(a: ComposioAccount): void {
@@ -816,13 +816,13 @@ export class Composio implements ToolkitHost {
     await this.d.tell(a, text);
   }
 
-  /** Says once a month, in the home Clot's channel, that Composio's free monthly limit is reached. */
+  /** Says once a month, in the first Clot's channel, that Composio's free monthly limit is reached. */
   private async noteCap(): Promise<void> {
     const now = new Date(this.d.now());
     const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
     if (this.d.store.getState(CAP_MONTH_KEY) === month) return;
     this.d.store.setState(CAP_MONTH_KEY, month);
     const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
-    await this.d.tellHome(`Composio's free monthly limit is reached: tools and events from Composio pause until ${next}.`);
+    await this.d.tellFirst(`Composio's free monthly limit is reached: tools and events from Composio pause until ${next}.`);
   }
 }

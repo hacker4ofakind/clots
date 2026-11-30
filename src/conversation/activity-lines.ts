@@ -84,7 +84,6 @@ const DAEMON_LINES: Record<string, (input: Record<string, unknown>) => ActivityL
   config_get: (i) => ({ icon: "GearSix", text: `Reading the setting ${clip(str(i.key) || "file")}` }),
   config_set: (i) => ({ icon: "GearSix", text: `Asking to change ${clip(str(i.key))}` }),
   daemon_restart: () => ({ icon: "ArrowsClockwise", text: "Asking to restart" }),
-  hand_to_home: () => ({ icon: "House", text: "Passing a request to Home" }),
   calendar_list: () => ({ icon: "CalendarBlank", text: "Reading your calendar" }),
   calendar_write: () => ({ icon: "CalendarBlank", text: "Changing your calendar" }),
   calendar_remove: () => ({ icon: "CalendarBlank", text: "Removing a calendar event" }),

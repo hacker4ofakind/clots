@@ -298,7 +298,7 @@ describe("worker steps in the container", () => {
     expect(workerExec.defaultBranch("clot-g")).toEqual(["exec", "clot-g", "git", "-C", "/workspace/repo", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
   });
 
-  it("gives a home Clot worker a plain directory", () => {
+  it("gives a worker of a Clot with no repository a plain directory", () => {
     expect(worktreePath("w1", true)).toBe("/workspace/workers/w1");
     expect(worktreePath("w1", false)).toBe("/workspace/worktrees/w1");
     expect(workerExec.addDirectory("clot-home", "/workspace/workers/w1")).toEqual(["exec", "clot-home", "mkdir", "-p", "/workspace/workers/w1"]);

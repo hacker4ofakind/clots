@@ -1170,3 +1170,96 @@ describe("Clot and its workers", () => {
     expect(limits).toEqual([resetsAt]);
   });
 });
+
+describe("moving onto a repository", () => {
+  const started = async () => {
+    runner.script = [{}];
+    await clot.onMessage(msg("do the thing"));
+    runner.calls.length = 0;
+  };
+
+  it("writes the recap on the old session, starts a new one from it, and holds the Clot's turns until the move ends", async () => {
+    await started();
+    runner.script = [{ say: ["RECAP: errands done."] }, {}];
+    expect(await clot.beginMove()).toEqual({ ok: true });
+    expect(runner.calls).toHaveLength(1);
+    expect(runner.calls[0]).toMatchObject({ resume: "sess-1", role: "main" });
+    expect(runner.calls[0]!.prompt).toContain("moved onto a GitHub repository");
+    expect(conv.postsFor("graphite")).toContain("Moving to a repository. Writing a recap for the new session...");
+    expect(store.activeSession("graphite")).toMatchObject({ id: "sess-2", started: false, seed: "RECAP: errands done.", seedReason: "move" });
+    expect(conv.postsFor("graphite").at(-1)).toContain("started because I was moved onto a repository");
+
+    // A message that arrives meanwhile waits: no turn starts on either session until the move is over.
+    await clot.onMessage(msg("are you there?"));
+    expect(runner.calls).toHaveLength(1);
+    expect(store.pendingRows("graphite")).toHaveLength(1);
+    clot.endMove();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(2));
+    expect(runner.calls[1]).toMatchObject({ newSessionId: "sess-2" });
+    expect(runner.calls[1]!.prompt).toContain("RECAP: errands done.");
+    expect(runner.calls[1]!.prompt).toContain("because you were moved onto a GitHub repository");
+  });
+
+  it("refuses while a turn is running, and leaves that turn alone", async () => {
+    runner.script = [{ hold: true }];
+    const turn = clot.onMessage(msg("do the thing"));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    const refused = await clot.beginMove();
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("working right now") });
+    runner.release!();
+    await turn;
+    expect(store.activeSession("graphite")!.id).toBe("sess-1");
+    expect(runner.calls).toHaveLength(1);
+  });
+
+  it("needs no recap from a session that has not run, keeps a recap it already carries, and still holds the turns", async () => {
+    store.createSession({ id: "sess-seeded", clot: "graphite", seed: "RECAP: from before", seedReason: "user" });
+    expect(await clot.beginMove()).toEqual({ ok: true });
+    expect(runner.calls).toEqual([]);
+    expect(store.activeSession("graphite")).toMatchObject({ id: "sess-seeded", seed: "RECAP: from before", seedReason: "user" });
+    await clot.onMessage(msg("hello"));
+    expect(runner.calls).toEqual([]);
+    clot.endMove();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(runner.calls[0]!.prompt).toContain("RECAP: from before");
+  });
+
+  it("changes nothing and gives the Clot back when the recap cannot be written", async () => {
+    await started();
+    runner.script = [{ ok: false, say: [] }, {}];
+    const result = await clot.beginMove();
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("could not write the recap") });
+    expect(store.activeSession("graphite")!).toMatchObject({ id: "sess-1", seed: null });
+    expect(conv.postsFor("graphite").at(-1)).toBe("The recap could not be written, so nothing was moved.");
+    // Turns run again as before.
+    await clot.onMessage(msg("carry on"));
+    expect(runner.calls.at(-1)).toMatchObject({ resume: "sess-1", prompt: "carry on" });
+  });
+
+  it("changes nothing when the recap hits the usage limit, and the Clot is paused as for any turn", async () => {
+    await started();
+    const resetsAt = Math.floor(now.getTime() / 1000) + 3600;
+    runner.script = [{ ok: false, say: [], limit: { resetsAt } }];
+    expect(await clot.beginMove()).toMatchObject({ ok: false, error: expect.stringContaining("usage limit") });
+    expect(store.activeSession("graphite")!.id).toBe("sess-1");
+    expect(store.getClot("graphite")!.pausedUntil).toBe(resetsAt);
+    // While it is paused nothing is tried: the answer is the pause itself.
+    expect(await clot.beginMove()).toMatchObject({ ok: false, error: expect.stringContaining("paused at the usage limit") });
+    expect(runner.calls).toHaveLength(1);
+  });
+
+  it("says so when the limit is reached while the recap is checked: the new session exists, and a second try needs no recap", async () => {
+    const resetsAt = Math.floor(now.getTime() / 1000) + 3600;
+    extra = { reground: async () => ({ failed: true, limit: resetsAt }) };
+    clot = build();
+    await clot.init();
+    await started();
+    runner.script = [{ say: ["RECAP: errands done."] }];
+    expect(await clot.beginMove()).toMatchObject({ ok: false, error: expect.stringContaining("usage limit after writing the recap") });
+    expect(store.activeSession("graphite")).toMatchObject({ id: "sess-2", seed: "RECAP: errands done." });
+    store.setPausedUntil("graphite", null);
+    extra = {};
+    expect(await clot.beginMove()).toEqual({ ok: true });
+    expect(runner.calls).toHaveLength(1);
+  });
+});

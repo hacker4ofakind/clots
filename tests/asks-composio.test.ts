@@ -26,7 +26,7 @@ let kicked: string[];
 let now = NOW;
 
 function build(accounts: ComposioAccount[]) {
-  composio = new Composio({ api, store, accounts, publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+  composio = new Composio({ api, store, accounts, publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
   const holder: { actions?: ComposioActions } = {};
   kind = composioKind({ composio, actions: new Proxy({} as ComposioActions, { get: (_t, key) => (holder.actions as any)[key].bind(holder.actions) }) });
   asks = new Asks({ store, conv, now: () => now, kick: (clot) => void kicked.push(clot), after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind] });

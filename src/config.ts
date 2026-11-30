@@ -4,11 +4,14 @@ import { repoSlug } from "./events/github.js";
 import { parseSpan, type GateConfig, type Windows } from "./gates.js";
 import { WEEKDAYS } from "./time.js";
 
-/** The name of the Clot for what belongs to no project. */
-export const HOME_CLOT = "home";
+/** Names a Clot cannot have: the one the rulebook uses for the file every Clot shares, and the two the spend log books to. */
+const RESERVED_NAMES = ["global", "daemon", "sweep"];
 
-/** Names a project Clot cannot have: the home Clot's, the one the rulebook uses for the file every Clot shares, and the two the spend log books to. */
-const RESERVED_NAMES = [HOME_CLOT, "global", "daemon", "sweep"];
+/** What a Clot looks after, in a line for the others: its own description, else the repository it works on, else that it has none. */
+export const aboutOf = (c: { about?: string; repoUrl?: string }): string => c.about ?? (c.repoUrl === undefined ? "anything that belongs to no project" : `the project in the repository ${repoSlug(c.repoUrl)}`);
+
+/** What an older file's `home: true` becomes: a Clot of that name and description, with no repository. */
+const LEGACY_HOME = { name: "home", about: "anything that belongs to no project" };
 
 const weekdays = (window: string): Record<string, string> => Object.fromEntries(["mon", "tue", "wed", "thu", "fri"].map((day) => [day, window]));
 
@@ -149,9 +152,9 @@ const FileSchema = z.object({
         name: z
           .string()
           .regex(CLOT_NAME, CLOT_NAME_RULE)
-          .refine((name) => !RESERVED_NAMES.includes(slugOf(name)), "home and global are reserved names"),
-        // Events are routed by repository, so the URL must be one a repository can be read from.
-        repoUrl: z.string().refine((url) => repoSlug(url) !== undefined, "repoUrl must look like https://github.com/owner/name.git"),
+          .refine((name) => !RESERVED_NAMES.includes(slugOf(name)), "global, daemon and sweep are reserved names"),
+        // Events are routed by repository, so the URL must be one a repository can be read from. A Clot with none works outside any project.
+        repoUrl: z.string().refine((url) => repoSlug(url) !== undefined, "repoUrl must look like https://github.com/owner/name.git").optional(),
         testCommand: z.string().min(1).optional(),
         // One line for the routing call: what this project is, so an event that names no repository can be placed.
         about: z.string().min(1).max(300).optional(),
@@ -161,8 +164,6 @@ const FileSchema = z.object({
     )
     .min(1)
     .refine((clots) => new Set(clots.map((c) => slugOf(c.name))).size === clots.length, "two Clots have the same name, apart from capitals and spaces"),
-  // A Clot with no repository of its own, for events no project Clot is bound to.
-  home: z.boolean().default(false),
   // The share of the context window at which a session rolls over to a fresh one.
   rolloverPercent: z.number().min(1).max(100).default(65),
   // How many rule proposals a Clot may have waiting for the user at once.
@@ -258,13 +259,11 @@ export interface Config {
   /** How long automated events are held to be gathered: after the last one, and at most after the first. */
   hold: { quietMs: number; capMs: number };
   /** testCommand, when set, is the one command a locked turn may run besides the read-only list. */
-  clots: { name: string; repoUrl: string; testCommand?: string; about?: string; icon?: { phosphor: string; color: string } | { upload: string } }[];
+  clots: { name: string; repoUrl?: string; testCommand?: string; about?: string; icon?: { phosphor: string; color: string } | { upload: string } }[];
   claudeToken: string;
   githubToken: string;
   webhookSecret: string;
   rolloverPercent: number;
-  /** Whether the home Clot runs. */
-  home: boolean;
   /** How many rule proposals a Clot may have waiting for the user at once. */
   maxProposals: number;
   /** How many worker turns run at once across the daemon. */
@@ -415,13 +414,30 @@ export function renamedKeysIn(json: unknown): [string, string][] {
   return "choiceTimeoutMinutes" in json && !("askTimeoutMinutes" in json) ? [["choiceTimeoutMinutes", "askTimeoutMinutes"]] : [];
 }
 
-/** `choiceTimeoutMinutes` is the old name of `askTimeoutMinutes`; the new one wins when both are there. */
+/**
+ * `home: true` was the home Clot: it becomes the first Clot of the file, named `home`, with no repository (its container, volumes and
+ * chat keep that name), and the key goes. The config store keeps the file in this form from the moment it reads it, so that a save writes
+ * it so and a Clot deleted later is not brought back by the old key.
+ */
+export function migrateHome(json: unknown): unknown {
+  if (typeof json !== "object" || json === null || !("home" in json)) return json;
+  const file = { ...(json as Record<string, unknown>) };
+  const clots = Array.isArray(file.clots) ? (file.clots as unknown[]) : [];
+  const has = clots.some((c) => typeof (c as { name?: unknown } | null)?.name === "string" && slugOf((c as { name: string }).name) === LEGACY_HOME.name);
+  if (file.home === true && !has) file.clots = [{ ...LEGACY_HOME }, ...clots];
+  delete file.home;
+  return file;
+}
+
+/** `choiceTimeoutMinutes` is the old name of `askTimeoutMinutes`; the new one wins when both are there. The old `home` key is migrated too (see `migrateHome`). */
 export function migrateLegacy(json: unknown): unknown {
   if (typeof json !== "object" || json === null) return json;
-  const file = { ...(json as Record<string, unknown>) };
+  const file = migrateHome(json) as Record<string, unknown>;
   if ("choiceTimeoutMinutes" in file) {
-    if (!("askTimeoutMinutes" in file)) file.askTimeoutMinutes = file.choiceTimeoutMinutes;
-    delete file.choiceTimeoutMinutes;
+    const next = { ...file };
+    if (!("askTimeoutMinutes" in next)) next.askTimeoutMinutes = next.choiceTimeoutMinutes;
+    delete next.choiceTimeoutMinutes;
+    return next;
   }
   return file;
 }
@@ -433,7 +449,7 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
   }
   const file = FileSchema.parse(migrateLegacy(json));
 
-  const clotNames = new Set([...file.clots.map((c) => c.name), ...(file.home ? [HOME_CLOT] : [])]);
+  const clotNames = new Set(file.clots.map((c) => c.name));
   const base = (source: string, a: { account: string; clot?: string; shared?: true }): AccountBase => {
     if ((a.clot === undefined) === (a.shared === undefined)) throw new Error(`${source} account ${a.account}: give either clot or shared: true`);
     if (a.clot !== undefined && !clotNames.has(a.clot)) throw new Error(`${source} account ${a.account}: there is no Clot named ${a.clot}`);
@@ -521,7 +537,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     githubToken: secret(env, "CLOT_GITHUB_TOKEN"),
     webhookSecret: secret(env, "GITHUB_WEBHOOK_SECRET"),
     rolloverPercent: file.rolloverPercent,
-    home: file.home,
     maxProposals: file.maxProposals,
     askTimeoutMinutes: file.askTimeoutMinutes,
     maxWorkers: file.maxWorkers,

@@ -1,6 +1,5 @@
 import { readableIssue } from "@clots/ui-api-schemas";
 import { z } from "zod";
-import { HOME_CLOT } from "../../config.js";
 import type { Windows } from "../../gates.js";
 import { WEEKDAYS } from "../../time.js";
 import type { ConfigStore } from "../../config-store.js";
@@ -15,8 +14,6 @@ const generalSchema = z.object({
   maxProposals: z.number().int().min(1).max(50),
   askTimeoutMinutes: z.number().int().min(1).max(1440),
   publicUrl: z.union([z.literal(""), z.url()]),
-  /** Whether the Home Clot runs. Read at startup: a change waits for a restart. */
-  home: z.boolean(),
   hold: z
     .object({ quietSeconds: seconds("The quiet wait"), capSeconds: seconds("The longest wait") })
     .refine((h) => h.capSeconds >= h.quietSeconds, { message: "The longest wait cannot be shorter than the quiet wait.", path: ["capSeconds"] }),
@@ -82,7 +79,6 @@ const publicOf = (store: ConfigStore): General & { error?: string; needsRestart:
     maxProposals: c.maxProposals,
     askTimeoutMinutes: c.askTimeoutMinutes,
     publicUrl: c.publicUrl,
-    home: c.home,
     hold: { quietSeconds: c.hold.quietMs / 1000, capSeconds: c.hold.capMs / 1000 },
     sweep: { enabled: c.sweep.enabled, everyMinutes: c.sweep.everyMinutes },
     spend: { weeklyWarnUsd: c.spend.weeklyWarnUsd ?? null },
@@ -155,17 +151,17 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     const sorted = [...clots].sort((a, b) => (order.indexOf(a.name) === -1 ? 999 : order.indexOf(a.name)) - (order.indexOf(b.name) === -1 ? 999 : order.indexOf(b.name)));
     const result = await d.config.save({ clots: sorted });
     if (!result.ok) throw new ApiError(400, "The new order could not be saved. Try again.");
-    d.reorder([...(d.config.current.home ? [HOME_CLOT] : []), ...sorted.map((c) => c.name)]);
+    d.reorder(sorted.map((c) => c.name));
     return { ok: true };
   });
 
-  // Deleting a Clot: the name is typed in, the home Clot is refused, an account scoped to it must go first.
+  // Deleting a Clot: the name is typed in, the last Clot is refused, an account scoped to it must go first.
   api.route("DELETE", "/clots/:clot", async (req) => {
     const name = req.params.clot!;
-    if (name === HOME_CLOT) throw new ApiError(409, "The home Clot cannot be deleted.");
     if (req.query.get("confirm") !== name) throw new ApiError(400, "Type the Clot's name to delete it.");
     const config = d.config.current;
     if (!config.clots.some((c) => c.name === name)) throw new ApiError(404, "That Clot could not be found.");
+    if (config.clots.length === 1) throw new ApiError(409, "This is the only Clot. Make another one before deleting it.");
     if (d.building?.(name)) throw new ApiError(409, `${name} is being set up right now. Wait for that to finish.`);
     // From the file itself: an entry the loader left out as unusable still names the Clot, and would break once the Clot is gone.
     const sources = (d.config.json().sources ?? {}) as { email?: { account?: string; clot?: string }[]; composio?: { toolkit?: string; account?: string; clot?: string }[] };

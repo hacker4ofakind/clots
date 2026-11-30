@@ -29,7 +29,7 @@ import { registerPrefsRoutes } from "../../src/ui-api/routes/prefs.js";
 import { registerWorkerRoutes } from "../../src/ui-api/routes/workers.js";
 import { registerPushRoutes } from "../../src/ui-api/routes/push.js";
 import { registerClotAdminRoutes } from "../../src/ui-api/routes/clots-admin.js";
-import { ClotCreator, onboardingMessage, type HeldTools } from "../../src/onboarding/create.js";
+import { ClotCreator, noRepoReadyText, onboardingMessage, type HeldTools } from "../../src/onboarding/create.js";
 import { IconStore } from "../../src/onboarding/icons.js";
 import { registerSettingsRoutes } from "../../src/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
@@ -81,7 +81,7 @@ class FakeRunner implements AgentRunner {
   }
 }
 
-const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: NAMES.filter((n) => n !== "home").map((name) => ({ name, repoUrl: `https://github.com/octo/${name}.git` })), sources: { email: [emailAccount], composio: [] } } as unknown as Config;
+const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: NAMES.map((name) => (name === "home" ? { name } : { name, repoUrl: `https://github.com/octo/${name}.git` })), sources: { email: [emailAccount], composio: [] } } as unknown as Config;
 for (const name of NAMES) {
   const clot = new Clot({ name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms) });
   clots.set(name, clot);
@@ -120,7 +120,7 @@ registerFileRoutes(api, { files: store.files, names: () => NAMES });
 // A configuration of its own in a temporary folder, so the settings pages work and never touch a real one.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-fake-"));
 fs.writeFileSync(path.join(dir, ".env"), ["CLAUDE_CODE_OAUTH_TOKEN=c", "CLOT_GITHUB_TOKEN=g", "GITHUB_WEBHOOK_SECRET=w", ""].join("\n"));
-fs.writeFileSync(path.join(dir, "clots.config.json"), JSON.stringify({ timeZone: "UTC", image: "clots-clot:dev", ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, home: true, clots: config.clots }, null, 2));
+fs.writeFileSync(path.join(dir, "clots.config.json"), JSON.stringify({ timeZone: "UTC", image: "clots-clot:dev", ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: config.clots }, null, 2));
 const CONFIG_FILE = path.join(dir, "clots.config.json");
 const ORIGINAL_CONFIG = fs.readFileSync(CONFIG_FILE, "utf8");
 // The daemon's own announcement of a change (a save or a hand edit picked up), as the UI hears it; the keys the daemon applies live take no restart.
@@ -162,15 +162,18 @@ const dropClot = (name: string) => {
   (config.clots as { name: string }[]).splice(0, config.clots.length, ...(config.clots as { name: string }[]).filter((c) => c.name !== name));
 };
 /** The steps of a build, failing the first time for a "broken" repository. */
-async function buildSteps(def: { name: string; repoUrl: string }, step: (s: "cloning" | "building" | "starting") => void): Promise<void> {
-  step("cloning");
-  await wait(buildMs);
-  if (/broken/.test(def.repoUrl) && !failedOnce.has(def.name)) {
+async function buildSteps(def: { name: string; repoUrl?: string }, step: (s: "cloning" | "building" | "starting") => void, duringBuilding?: () => Promise<void>): Promise<void> {
+  if (def.repoUrl !== undefined) {
+    step("cloning");
+    await wait(buildMs);
+  }
+  if (def.repoUrl !== undefined && /broken/.test(def.repoUrl) && !failedOnce.has(def.name)) {
     failedOnce.add(def.name);
     throw new Error("fatal: Remote branch main not found in upstream origin\nThe build stopped before the container started.");
   }
   step("building");
   await wait(buildMs);
+  await duringBuilding?.();
   step("starting");
   await wait(buildMs);
 }
@@ -212,12 +215,30 @@ const creator = new ClotCreator({
       await clot.init();
     }
   },
-  reclone: async (def, step) => {
-    await buildSteps(def, step);
-    const entry = (config.clots as { name: string; repoUrl: string }[]).find((c) => c.name === def.name);
+  // A move, and the first repository of a Clot that had none (`def.adopt`: its files, memory and a recap come along, which the fake has none of).
+  // The entry is saved as the daemon saves it, once the Clot is on its new workspace, so a second Edit sees the repository.
+  reclone: async (def, step, commit) => {
+    const rolled = def.adopt ? clots.get(def.name) : undefined;
+    try {
+      // The session's recap is written on the old workspace, after the clone and before the swap (the "building" step); here the real Clot does it on the fake runner.
+      await buildSteps(def, step, async () => {
+        if (rolled === undefined) return;
+        const began = await rolled.beginMove();
+        if (!began.ok) throw new Error(began.error);
+      });
+      await commit();
+    } catch (error) {
+      rolled?.endMove();
+      throw error;
+    }
+    const entry = (config.clots as { name: string; repoUrl?: string }[]).find((c) => c.name === def.name);
     if (entry) entry.repoUrl = def.repoUrl;
   },
   onReady: async (name, repo) => {
+    if (repo === undefined) {
+      await conv.post(name, noRepoReadyText(name), { kind: "note" });
+      return;
+    }
     const { text, data } = onboardingMessage({ name, repo, webhookUrl: "https://box.example.ts.net/webhooks/github" });
     await conv.post(name, text, { kind: "onboarding", data });
   },

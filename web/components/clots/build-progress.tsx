@@ -9,12 +9,16 @@ import type { Build } from "./new-clot-state";
 
 const ORDER = ["cloning", "building", "starting", "done"] as const;
 const LABEL = { cloning: "Cloning the repository", building: "Building the container", starting: "Starting" } as const;
+/** A Clot with no repository that is given its first one: its files are copied beside the clone, and its session is replaced by one that starts from a recap. */
+const ADOPT_LABEL = { cloning: "Cloning the repository and copying its files", building: "Writing a recap for the new session", starting: "Starting on the new workspace" } as const;
 
 /**
  * Where the daemon is in making a Clot, or in moving it to another repository (which clones into a fresh workspace first): each step
- * done, under way or waiting. A failure shows what the daemon said, with Retry.
+ * done, under way or waiting. `clones` is false for a create with no repository, which has no cloning step to show; a move always clones. `adopting`
+ * is a move of a Clot that had no repository, which copies its files and rolls its session over as well. A failure shows what the daemon said, with Retry.
  */
-export function BuildProgress({ name, build, moving, onRetry, onStartOver }: { name: string; build: Build | undefined; moving: boolean; onRetry: () => void; onStartOver: () => void }) {
+export function BuildProgress({ name, build, moving, adopting = false, clones, onRetry, onStartOver }: { name: string; build: Build | undefined; moving: boolean; adopting?: boolean; clones: boolean; onRetry: () => void; onStartOver: () => void }) {
+  const label = adopting ? ADOPT_LABEL : LABEL;
   if (build?.step === "failed") {
     return (
       <div className="flex flex-col gap-4" role="alert">
@@ -36,18 +40,24 @@ export function BuildProgress({ name, build, moving, onRetry, onStartOver }: { n
   return (
     <div className="flex flex-col gap-4" aria-live="polite">
       <ul className="flex flex-col gap-2.5">
-        {(["cloning", "building", "starting"] as const).map((s) => {
+        {(clones ? (["cloning", "building", "starting"] as const) : (["building", "starting"] as const)).map((s) => {
           const index = ORDER.indexOf(s);
           const state = index < at ? "done" : index === at ? "now" : "next";
           return (
             <li key={s} className="flex items-center gap-2.5 text-body" data-build-step={s} data-state={state}>
               {state === "done" ? <CheckCircleIcon size={20} weight="fill" className="text-highlight-ink" aria-label="Done" /> : state === "now" ? <Spinner className="size-5" aria-label="Under way" /> : <CircleIcon size={20} className="text-muted-foreground" aria-label="Waiting" />}
-              <span className={state === "next" ? "text-muted-foreground" : state === "done" ? "text-muted-foreground" : "font-medium"}>{LABEL[s]}</span>
+              <span className={state === "next" ? "text-muted-foreground" : state === "done" ? "text-muted-foreground" : "font-medium"}>{label[s]}</span>
             </li>
           );
         })}
       </ul>
-      {moving ? <p className="max-w-130 text-label font-normal text-muted-foreground">{name} is cloned from the new repository into a fresh workspace. The old workspace is kept, and {name} stays on it if this fails.</p> : null}
+      {moving ? (
+        <p className="max-w-130 text-label font-normal text-muted-foreground">
+          {adopting
+            ? `${name} is moved onto a fresh workspace with the repository cloned in it, and its files from the old workspace are copied beside the clone. It gets a new session that starts from a recap of the old one. The old workspace is kept, and ${name} stays on it if this fails.`
+            : `${name} is cloned from the new repository into a fresh workspace. The old workspace is kept, and ${name} stays on it if this fails.`}
+        </p>
+      ) : null}
     </div>
   );
 }

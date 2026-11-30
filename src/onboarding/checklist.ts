@@ -29,7 +29,7 @@ export function markPush(marks: Marks, repo: string, sender: string, clotLogin: 
 
 export interface ChecklistDeps {
   marks: Marks;
-  /** The Clot's repository as owner/name, or null (the home Clot has none). */
+  /** The Clot's repository as owner/name, or null (a Clot may have none). */
   repo: string | null;
   /** The Composio tools bound to the Clot, each with whether its connection is active. */
   tools: { id: string; active: boolean }[];
@@ -40,19 +40,21 @@ export interface ChecklistDeps {
 /**
  * The checklist, each step by a real check: GitHub's ping for the repository, every tool's connection active, a branch pushed by the
  * Clot's account (GitHub's push event from its login, or a pull request one of its workers opened). A Clot with no tool to connect has
- * that step done: there is nothing to check.
+ * that step done: there is nothing to check. A Clot with no repository has no webhook to set up and no branch to push: only the tools step.
  */
 export function checklist(d: ChecklistDeps): ChecklistItem[] {
   const pinged = d.repo !== null && d.marks.getState(keyFor("webhook", d.repo)) !== undefined;
   const pushed = d.hasPullRequest || (d.repo !== null && d.marks.getState(keyFor("push", d.repo)) !== undefined);
   const waiting = d.tools.filter((t) => !t.active);
+  const tools: ChecklistItem = {
+    id: "tools",
+    done: waiting.length === 0,
+    detail: d.tools.length === 0 ? "No tool to connect. Add one in Settings, Integrations when it needs one." : waiting.length === 0 ? `${d.tools.length} connected.` : `Waiting for ${waiting.map((t) => t.id).join(", ")} to connect.`,
+  };
+  if (d.repo === null) return [tools];
   return [
-    { id: "webhook", done: pinged, detail: pinged ? "GitHub has reached Clots." : `Waiting to hear from GitHub about ${d.repo ?? "the repository"}.` },
-    {
-      id: "tools",
-      done: waiting.length === 0,
-      detail: d.tools.length === 0 ? "No tool to connect. Add one in Settings, Integrations when it needs one." : waiting.length === 0 ? `${d.tools.length} connected.` : `Waiting for ${waiting.map((t) => t.id).join(", ")} to connect.`,
-    },
+    { id: "webhook", done: pinged, detail: pinged ? "GitHub has reached Clots." : `Waiting to hear from GitHub about ${d.repo}.` },
+    tools,
     { id: "push-branch", done: pushed, detail: pushed ? "The Clot has pushed a branch." : "Done once the Clot has pushed a branch." },
   ];
 }

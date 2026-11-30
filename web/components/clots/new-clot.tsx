@@ -17,6 +17,7 @@ import { readableError, readableReason } from "@/lib/readable-error";
 import { useAppState } from "./app-state";
 import { BuildProgress } from "./build-progress";
 import { ClotIcon } from "./clot-icon";
+import { GiveRepositoryDialog } from "./give-repository-dialog";
 import { IconPicker } from "./icon-picker";
 import { IconTile } from "./icon-tile";
 import { DEFAULT_ICON, STEPS, iconFromParam, iconToParam, recalledHeld, rememberHeld, sameName, type Build, type HeldTool, type Step } from "./new-clot-state";
@@ -46,7 +47,7 @@ function fieldErrors(e: unknown): { errors: Errors & { toolJobs?: string }; text
 }
 
 /**
- * Creating a Clot: an icon, a name and a repository; its tools; then Create. The same steps edit an existing Clot (the name fixed,
+ * Creating a Clot: an icon, a name and, optionally, a repository; its tools; then Create. The same steps edit an existing Clot (the name fixed,
  * Save instead of Create). The step, name, repository, icon and tools live in the address, so a reload keeps them, and a reload
  * during a build shows where it is. The steps slide, the current one leaving to the left; progress arrives as the daemon builds it.
  */
@@ -83,9 +84,10 @@ export function NewClot() {
     if (iconFromParam(params.get("icon")) === undefined && existing.icon) setIcon(existing.icon);
     if (!params.has("repo") && existing.repository) setRepo(existing.repository);
   }, [edit, existing, params]);
-  const hasEntry = edit !== undefined && original.repository !== null;
+  const hasEntry = edit !== undefined;
+  const hasRepo = original.repository !== null;
   useEffect(() => {
-    if (!hasEntry) return;
+    if (edit === undefined) return;
     let live = true;
     void api<{ about: string; testCommand: string }>(`/clots/${enc(edit)}/settings`)
       .then((s) => live && setText((t) => ({ about: t.about === t.original.about ? s.about : t.about, testCommand: t.testCommand === t.original.testCommand ? s.testCommand : t.testCommand, original: s })))
@@ -93,8 +95,16 @@ export function NewClot() {
     return () => {
       live = false;
     };
-  }, [hasEntry, edit]);
-  const repoChanged = edit !== undefined && original.repository !== null && repo.trim().toLowerCase() !== original.repository.toLowerCase();
+  }, [edit]);
+  // A Clot made with no repository can be given one, once and for good: Edit then moves it onto a project workspace like any other move.
+  const adopting = edit !== undefined && original.repository === null && repo.trim() !== "";
+  // A repository is never taken away: with the field emptied on a Clot that has one, there is nothing to go on with.
+  const emptied = edit !== undefined && original.repository !== null && repo.trim() === "";
+  const [confirming, setConfirming] = useState(false);
+  const repoChanged = adopting || (edit !== undefined && original.repository !== null && repo.trim().toLowerCase() !== original.repository.toLowerCase());
+  // The edit started on a Clot with none: kept while it is saved, when the Clot's own entry has a repository already.
+  const [startedBare, setStartedBare] = useState(false);
+  if (!startedBare && edit !== undefined && existing !== undefined && existing.repository === null) setStartedBare(true);
 
   // The tools held for this Clot come back with a reload: the address has the jobs, the tab's storage the rest.
   useEffect(() => {
@@ -138,7 +148,7 @@ export function NewClot() {
   );
 
   // A step needs what the earlier ones gave: a visit to the tools without a name starts at the beginning.
-  const needsStart = step !== "details" && (name === "" || (edit === undefined && repo === ""));
+  const needsStart = step !== "details" && name === "";
   useEffect(() => {
     if (needsStart) router.replace(edit === undefined ? "/new" : `/new?edit=${enc(edit)}`);
   }, [needsStart, router, edit]);
@@ -184,7 +194,12 @@ export function NewClot() {
   const next = async () => {
     setErrors({});
     setInvite(undefined);
-    if (edit !== undefined) return go("tools");
+    if (edit !== undefined) {
+      if (emptied) return;
+      // A first repository is permanent and replaces the Clot's session: the user is asked before going on.
+      if (adopting) return setConfirming(true);
+      return go("tools");
+    }
     setChecking(true);
     try {
       const res = await api<{ ok: boolean; errors: Errors; invite?: Invite }>("/clots/validate", { method: "POST", body: { name, repo } });
@@ -205,8 +220,8 @@ export function NewClot() {
     setSaving(true);
     setToolsProblem(undefined);
     try {
-      await api("/clots", { method: "POST", body: { name, repo, icon, ...(held.length === 0 ? {} : { toolJobs: held.map((h) => h.jobId) }) } });
-      setBuild({ step: "cloning" });
+      await api("/clots", { method: "POST", body: { name, repo, icon, ...(repo === "" && text.about.trim() !== "" ? { about: text.about.trim() } : {}), ...(held.length === 0 ? {} : { toolJobs: held.map((h) => h.jobId) }) } });
+      setBuild({ step: repo === "" ? "building" : "cloning" });
       go("create");
     } catch (e) {
       const { errors: errs, text } = fieldErrors(e);
@@ -245,7 +260,7 @@ export function NewClot() {
   };
 
   const retry = async () => {
-    setBuild({ step: "cloning" });
+    setBuild({ step: repo === "" && edit === undefined ? "building" : "cloning" });
     await api(`/clots/${enc(name)}/retry`, { method: "POST", body: {} }).catch((e) => setBuild({ step: "failed", log: readableError(e, "Retry could not be started. Try again.") }));
   };
 
@@ -340,42 +355,55 @@ export function NewClot() {
                     </p>
                   ) : null}
                 </div>
-                {edit !== undefined && original.repository === null ? null : (
-                  <div className="flex max-w-130 flex-col gap-2">
-                    <FieldLabel htmlFor="clot-repo">GitHub repository</FieldLabel>
-                    <InputGroup aria-invalid={errors.repo !== undefined}>
-                      <InputGroupAddon>
-                        <GithubLogoIcon />
-                      </InputGroupAddon>
-                      <InputGroupInput
-                        id="clot-repo"
-                        value={repo}
-                        placeholder="owner/name"
-                        onChange={(e) => {
-                          setRepo(e.target.value.trim());
-                          setErrors((x) => ({ ...x, repo: undefined }));
-                          setInvite(undefined);
-                        }}
-                        autoComplete="off"
-                        aria-invalid={errors.repo !== undefined}
-                        aria-describedby={errors.repo ? "clot-repo-error" : undefined}
-                      />
-                    </InputGroup>
-                    {errors.repo ? (
-                      <p id="clot-repo-error" role="alert" className="text-caption text-primary-ink">
-                        {errors.repo}
-                      </p>
-                    ) : null}
-                    {repoChanged ? <p className="text-caption text-muted-foreground">Saving clones this repository into a fresh workspace and moves {name} onto it. The old workspace is kept.</p> : null}
-                  </div>
-                )}
-                {hasEntry ? (
+                <div className="flex max-w-130 flex-col gap-2">
+                  <FieldLabel htmlFor="clot-repo">GitHub repository</FieldLabel>
+                  <InputGroup aria-invalid={errors.repo !== undefined}>
+                    <InputGroupAddon>
+                      <GithubLogoIcon />
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      id="clot-repo"
+                      value={repo}
+                      placeholder="owner/name"
+                      onChange={(e) => {
+                        setRepo(e.target.value.trim());
+                        setErrors((x) => ({ ...x, repo: undefined }));
+                        setInvite(undefined);
+                      }}
+                      autoComplete="off"
+                      aria-invalid={errors.repo !== undefined}
+                      aria-describedby={[errors.repo ? "clot-repo-error" : "", edit === undefined || !hasRepo ? "clot-repo-help" : "", emptied ? "clot-repo-removal" : ""].filter(Boolean).join(" ") || undefined}
+                    />
+                  </InputGroup>
+                  {edit === undefined ? (
+                    <p id="clot-repo-help" className="text-caption text-muted-foreground">
+                      Generally recommended for project-based Clots. Without one, {name === "" ? "the Clot" : name} works outside any project. A repository can be added later from Edit, but only one way: it cannot be taken away again.
+                    </p>
+                  ) : !hasRepo ? (
+                    <p id="clot-repo-help" className="text-caption text-muted-foreground">
+                      {name} has none. Leave this empty to keep it that way, or give it a project to work on.
+                    </p>
+                  ) : null}
+                  {errors.repo ? (
+                    <p id="clot-repo-error" role="alert" className="text-caption text-primary-ink">
+                      {errors.repo}
+                    </p>
+                  ) : null}
+                  {emptied ? (
+                    <p id="clot-repo-removal" className="text-caption text-muted-foreground">
+                      A repository can&apos;t be removed.
+                    </p>
+                  ) : repoChanged && !adopting ? (
+                    <p className="text-caption text-muted-foreground">Saving clones this repository into a fresh workspace and moves {name} onto it. The old workspace is kept.</p>
+                  ) : null}
+                </div>
+                {hasEntry || repo === "" ? (
                   <>
                     <div className="flex max-w-130 flex-col gap-2">
-                      <FieldLabel htmlFor="clot-about">What this project is</FieldLabel>
+                      <FieldLabel htmlFor="clot-about">{hasRepo ? "What this project is" : "What this Clot is for"}</FieldLabel>
                       <Input id="clot-about" value={text.about} maxLength={300} onChange={(e) => (setText({ ...text, about: e.target.value }), setErrors((x) => ({ ...x, about: undefined })))} autoComplete="off" aria-invalid={errors.about !== undefined} aria-describedby="clot-about-help" />
                       <p id="clot-about-help" className="text-caption text-muted-foreground">
-                        One line. It helps place an event that names no repository.
+                        One line. It tells the other Clots what {name === "" ? "this one" : name} looks after, and helps place an event that names no repository.
                       </p>
                       {errors.about ? (
                         <p role="alert" className="text-caption text-primary-ink">
@@ -383,22 +411,24 @@ export function NewClot() {
                         </p>
                       ) : null}
                     </div>
-                    <div className="flex max-w-130 flex-col gap-2">
-                      <FieldLabel htmlFor="clot-test">Test command</FieldLabel>
-                      <Input id="clot-test" value={text.testCommand} maxLength={500} placeholder="npm test" onChange={(e) => (setText({ ...text, testCommand: e.target.value }), setErrors((x) => ({ ...x, testCommand: undefined })))} autoComplete="off" spellCheck={false} aria-invalid={errors.testCommand !== undefined} aria-describedby="clot-test-help" className="font-mono text-code md:text-code" />
-                      <p id="clot-test-help" className="text-caption text-muted-foreground">
-                        The one command {name} may run, besides read-only ones, while it works on its own. Leave it empty for none.
-                      </p>
-                      {errors.testCommand ? (
-                        <p role="alert" className="text-caption text-primary-ink">
-                          {errors.testCommand}
+                    {hasEntry && hasRepo ? (
+                      <div className="flex max-w-130 flex-col gap-2">
+                        <FieldLabel htmlFor="clot-test">Test command</FieldLabel>
+                        <Input id="clot-test" value={text.testCommand} maxLength={500} placeholder="npm test" onChange={(e) => (setText({ ...text, testCommand: e.target.value }), setErrors((x) => ({ ...x, testCommand: undefined })))} autoComplete="off" spellCheck={false} aria-invalid={errors.testCommand !== undefined} aria-describedby="clot-test-help" className="font-mono text-code md:text-code" />
+                        <p id="clot-test-help" className="text-caption text-muted-foreground">
+                          The one command {name} may run, besides read-only ones, while it works on its own. Leave it empty for none.
                         </p>
-                      ) : null}
-                    </div>
+                        {errors.testCommand ? (
+                          <p role="alert" className="text-caption text-primary-ink">
+                            {errors.testCommand}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </>
                 ) : null}
                 <div className="mt-auto flex justify-end">
-                  <Button type="submit" disabled={checking || connection === "down" || name === "" || (repo === "" && !(edit !== undefined && original.repository === null))}>
+                  <Button type="submit" disabled={checking || connection === "down" || name === "" || emptied}>
                     {checking ? <Spinner /> : null}
                     {invite ? "Check again" : "Next"}
                     <ArrowRightIcon />
@@ -419,11 +449,20 @@ export function NewClot() {
                 </div>
               </div>
             ) : (
-              <BuildProgress name={name} build={build} moving={moving} onRetry={() => void retry()} onStartOver={() => (moving ? router.push("/settings/clots") : reset({ release: false }))} />
+              <BuildProgress name={name} build={build} moving={moving} adopting={startedBare} clones={moving || repo !== ""} onRetry={() => void retry()} onStartOver={() => (moving ? router.push("/settings/clots") : reset({ release: false }))} />
             )}
           </motion.div>
         </AnimatePresence>
       </div>
+      <GiveRepositoryDialog
+        name={name}
+        open={confirming}
+        onOpenChange={setConfirming}
+        onContinue={() => {
+          setConfirming(false);
+          go("tools");
+        }}
+      />
     </div>
   );
 }

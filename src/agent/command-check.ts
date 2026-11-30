@@ -232,7 +232,7 @@ export function lockDecision(toolName: string, input: Record<string, unknown>, t
     return verdict.ok ? OK : no(`Refused: ${verdict.reason}. While locked, only read-only commands run; nothing can be changed or sent.`);
   }
   if (LOCKED_TOOLS.has(toolName) || toolName.startsWith(DAEMON_TOOL_PREFIX)) return OK;
-  // The session keeps its own memory, and the home Clot the global memories, while locked.
+  // The session keeps its own memory, and so the global memories, while locked.
   if (toolName === "Edit" || toolName === "Write") return isMemoryFile(input.file_path) || isClapboardFile(input.file_path) ? OK : no("Refused: while locked, only files in your memory folder and in ~/clapboards/ (a <name>.clap or a picture in assets/) can be written.");
   return no(`Refused: ${toolName} is not available while locked. Nothing can be changed or sent until the lock is off.`);
 }

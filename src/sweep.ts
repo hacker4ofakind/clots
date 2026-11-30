@@ -122,14 +122,14 @@ export interface SweeperDeps {
   everyMinutes: number;
   /** Runs a one-off session in the account's container. Absent when no container has a claude.ai login. */
   run?: (req: OneOffRequest) => Promise<OneOffResult>;
-  /** The Clots and what they are for, with the home Clot as "anything that belongs to no project". */
+  /** The Clots and what they are for, a Clot with no repository defaulting to "anything that belongs to no project". */
   clots: () => { name: string; about: string }[];
   skip: () => string[];
   /** Whether a gate holds, or a Clot or the workers are paused for the usage limit: the sweep waits. */
   held: () => boolean;
   /** Takes a new finding through the pipeline. */
   deliver: (event: ClotEvent) => Promise<void>;
-  /** Tells the user: in the home Clot's channel, or in every Clot's. */
+  /** Tells the user: in the first Clot's channel, or in every Clot's. */
   tell: (text: string) => Promise<void>;
   book: (a: BookArgs) => Promise<void>;
   /** The sweep hit the usage limit. resetsAt is in Unix seconds. */

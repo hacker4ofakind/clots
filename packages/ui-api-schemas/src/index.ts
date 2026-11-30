@@ -57,9 +57,7 @@ export const clotSummarySchema = z.object({
   reason: z.string().optional(),
   unread: z.number().int(),
   waiting: z.number().int(),
-  /** The home Clot has no repository. */
-  home: z.boolean(),
-  /** The repository as owner/name; null for the home Clot. */
+  /** The repository as owner/name; null for a Clot made without one. */
   repository: z.string().nullable(),
   /** The start of the Clot's newest reply, for the phone's Clots list; null before it has said anything. */
   preview: z.string().nullable(),

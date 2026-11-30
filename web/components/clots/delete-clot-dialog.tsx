@@ -29,7 +29,7 @@ export function DeleteClotDialog({ target, onClose }: { target: string | undefin
     setError(undefined);
     try {
       await api(`/clots/${encodeURIComponent(target)}?confirm=${encodeURIComponent(typed)}`, { method: "DELETE" });
-      toast(`Deleted ${target}. Its repository clone and its chat are kept.`);
+      toast(`Deleted ${target}. Its workspace and its chat are kept.`);
       onClose();
       setTyped("");
       await refresh();
@@ -45,7 +45,7 @@ export function DeleteClotDialog({ target, onClose }: { target: string | undefin
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Delete {target}?</DialogTitle>
-          <DialogDescription>Its container stops and it is taken out of the configuration. Its repository clone and its chat history stay, and a Clot with the same name later gets them back.</DialogDescription>
+          <DialogDescription>Its container stops and it is taken out of the configuration. Its workspace (the repository clone, when it has one) and its chat history stay, and a Clot with the same name later gets them back.</DialogDescription>
         </DialogHeader>
         <label htmlFor="confirm-name" className="text-label text-foreground-soft">
           Type <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-foreground">{target}</code> to confirm

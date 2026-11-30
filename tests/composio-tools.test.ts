@@ -98,8 +98,8 @@ beforeEach(() => {
   opened = [];
   said = [];
   api = new FakeComposioApi();
-  const meter = new Meter({ store, now: () => NOW, tellHome: async () => {} });
-  composio = new Composio({ api, store, accounts: [slack, posthog], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: (t) => rulebook.composioRecipe(t) });
+  const meter = new Meter({ store, now: () => NOW, tellFirst: async () => {} });
+  composio = new Composio({ api, store, accounts: [slack, posthog], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: (t) => rulebook.composioRecipe(t) });
   actions = new ComposioActions({ composio, store, reviewer: { review: async () => ({ verdict: "ask", reason: "" }) }, ask: async () => "", say: async () => {}, now: () => NOW });
   authoring = new ComposioAuthoring({
     composio,

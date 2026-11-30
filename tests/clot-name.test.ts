@@ -18,7 +18,7 @@ it("takes letters, digits, hyphens and single spaces, starting with a letter or 
   for (const bad of ["", "-x", " x", "x ", "two  words", "naïve", "a".repeat(32)]) expect(CLOT_NAME.test(bad)).toBe(false);
 });
 
-it("calls the home Clot Home and any other by its name", () => {
+it("calls the Clot named home Home and any other by its name", () => {
   expect(labelOf("home")).toBe("Home");
   expect(labelOf("Truecast")).toBe("Truecast");
 });

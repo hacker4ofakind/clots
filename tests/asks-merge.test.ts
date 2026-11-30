@@ -97,7 +97,7 @@ describe("merge_pull_request", () => {
     expect(merges()).toEqual([]);
   });
 
-  it("keeps a project Clot to its own repository, and the home Clot to its workers' ones", async () => {
+  it("keeps a project Clot to its own repository, and a Clot with no repository to its workers' ones", async () => {
     expect(await ask({ number: 7, repo: "someone/else" })).toContain("only in your own repository, octo/widgets");
     expect(await ask({ number: 7 }, "home")).toContain("give the repository");
     expect(await ask({ number: 7, repo: "someone/else" }, "home")).toContain("none of your workers");

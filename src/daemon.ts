@@ -3,19 +3,19 @@ import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, hasOwnLogin, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
 import { slugOf } from "./clot-name.js";
-import { DockerMemoryFolders } from "./agent/memory-folder.js";
-import { CLOT_SYSTEM_PROMPT, composioNote, HOME_SYSTEM_PROMPT } from "./agent/prompts.js";
+import { DockerMemoryFolders, memoryDir } from "./agent/memory-folder.js";
+import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
 import { applyChangeLive, check, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
 import { configKind, restartKind } from "./asks/config.js";
 import { announceSkipped } from "./skipped-notice.js";
-import { calendarPollingCalls, type Config, HOME_CLOT, isCalendar, type EmailAccount, legacyKeysIn, renamedKeysIn, type AccountBase, type NotionAccount } from "./config.js";
+import { aboutOf, calendarPollingCalls, type Config, isCalendar, type EmailAccount, legacyKeysIn, renamedKeysIn, type AccountBase, type NotionAccount } from "./config.js";
 import { ConfigStore } from "./config-store.js";
 import { registerSettingsRoutes } from "./ui-api/routes/settings.js";
 import { registerIntegrationRoutes } from "./ui-api/routes/integrations.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
-import { ClotCreator, onboardingMessage } from "./onboarding/create.js";
+import { ClotCreator, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
 import { IconStore } from "./onboarding/icons.js";
 import { createChecker } from "./claritee/check.js";
 import { ImgProxy } from "./clapboards/img-proxy.js";
@@ -203,17 +203,15 @@ await new Promise<void>((resolve) => {
 });
 console.log(`[events] listening for webhooks on http://127.0.0.1:${config.intakePort}${config.publicUrl === "" ? "" : `, public at ${config.publicUrl}`}`);
 
-/**
- * Every Clot the daemon runs: one per project, and the home Clot when the configuration asks for it.
- * The home Clot comes first: its startup check of the global memories runs before any project Clot's turn.
- */
-const definitions: { name: string; repoUrl?: string; testCommand?: string }[] = [...(config.home ? [{ name: HOME_CLOT }] : []), ...config.clots];
+/** Every Clot the daemon runs, in the order of the configuration: one per entry, with or without a repository. */
+const definitions: { name: string; repoUrl?: string; testCommand?: string }[] = [...config.clots];
 const names = definitions.map((c) => c.name);
+/** The first Clot: where an event no rule, routing call or account places goes, and whose channel hears what belongs to the daemon and not to one Clot. */
+const firstClot = (): string | undefined => names[0];
+/** The first Clot as a list of one, for what is told to it alone. */
+const firstOnly = (): string[] => names.slice(0, 1);
 /** Every Clot with a line on what it looks after: what the sweep and each Clot's own session are told of them. */
-const roster = (): { name: string; about: string }[] => [
-  ...(config.home ? [{ name: HOME_CLOT, about: "anything that belongs to no project" }] : []),
-  ...config.clots.map((c) => ({ name: c.name, about: c.about ?? `the project in the repository ${repoSlug(c.repoUrl)}` })),
-];
+const roster = (): { name: string; about: string; first?: true }[] => config.clots.map((c) => ({ name: c.name, about: aboutOf(c), ...(c.name === firstClot() ? { first: true as const } : {}) }));
 
 // Push: the keys are made at first start and kept in .env.
 if (!readEnvFile(ENV_FILE).VAPID_PUBLIC_KEY || !readEnvFile(ENV_FILE).VAPID_PRIVATE_KEY) {
@@ -254,14 +252,14 @@ const repoOf = new Map(definitions.map((c) => [c.name, c.repoUrl === undefined ?
 
 /** The Clots whose container has a login of its own (made with `claude /login`), which is what brings plan limits and connectors. */
 const ownLogins = new Set<string>();
-/** The account's container: the home Clot's when it has its own login, else the first Clot's that has one. */
-const accountClot = (): string | undefined => (ownLogins.has(HOME_CLOT) ? HOME_CLOT : names.find((name) => ownLogins.has(name)));
+/** The account's container: the first Clot's that has its own login. */
+const accountClot = (): string | undefined => names.find((name) => ownLogins.has(name));
 
 // Readings of the account's usage. Kept across restarts, and decided from before any Clot drains its queue.
 const meter = new UsageMeter({
   store,
   now: () => Date.now(),
-  read: async () => runners.get(accountClot() ?? (config.home ? HOME_CLOT : names[0]!))?.readUsage(),
+  read: async () => runners.get(accountClot() ?? names[0]!)?.readUsage(),
 });
 /** What the scarce and lead-in gates say now. The usage-limit pause is each Clot's own, and is not part of it. */
 const gate = () => gateAt(Date.now(), config.gates, config.timeZone, meter.snapshot());
@@ -443,7 +441,7 @@ const sendMail = mailer({ store, transport: smtpTransport, saveSent, log: (text,
 const ruleAsk = ruleKind({ writer, store });
 const emailAsk = emailKind({ store, accounts: () => config.sources.email, send: sendMail });
 let memory: GlobalMemory;
-const memoryAsk = memoryKind({ resolve: (payload, answer) => memory.resolve(payload, answer), restore: (payload) => memory.restore(payload), inForce: (payload) => memory.inForce(payload) });
+const memoryAsk = memoryKind({ resolve: (clot, payload, answer) => memory.resolve(clot, payload, answer), restore: (clot, payload) => memory.restore(clot, payload), inForce: (payload) => memory.inForce(payload) });
 const mergeAsk = mergeKind({ token: config.githubToken });
 const choiceAsk = choiceKind();
 /** A checked browser action put to the user: Allow makes the daemon do it, and every way it ends resumes the worker that waits on it. */
@@ -480,7 +478,7 @@ const teach: Teach = new Teach({
   log: (line) => console.log(line),
 });
 const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)) });
-// Changing the configuration and restarting: asked of the user, and carried out by the home Clot's tools only.
+// Changing the configuration and restarting: asked of the user, and carried out by any Clot's tools.
 const CONFIG_FILE = "clots.config.json";
 const configAsk = configKind({ apply: (key, value) => applyChangeLive(configStore, liveEnv.all(), key, value) });
 /** Whether any Clot has a turn running, or any worker is running. */
@@ -512,11 +510,11 @@ const tellAccount =
 
 // Composio: the accounts, the one component that talks to it, and what the Clots may do through it. The
 // Composio key is read here and goes nowhere else: no container, no session, no log line.
-/** The home Clot's channel, or the first Clot's when there is no home Clot. */
-const tellHome = (text: string): Promise<void> => say(config.home ? HOME_CLOT : names[0]!, text);
-/** An account's own Clot's channel, or the home Clot's for a shared account. */
-const tellComposio = (account: { clot?: string }) => (text: string): Promise<void> => (account.clot === undefined ? tellHome(text) : say(account.clot, text));
-const composioMeter = new Meter({ store, now: () => Date.now(), tellHome });
+/** The first Clot's channel. */
+const tellFirst = (text: string): Promise<void> => say(names[0]!, text);
+/** An account's own Clot's channel, or the first Clot's for a shared account. */
+const tellComposio = (account: { clot?: string }) => (text: string): Promise<void> => (account.clot === undefined ? tellFirst(text) : say(account.clot, text));
+const composioMeter = new Meter({ store, now: () => Date.now(), tellFirst });
 // Made whenever the Composio key exists, so the web app can list toolkits and connect the first one without a restart.
 const composioApi = config.composioApiKey === undefined ? undefined : sdkComposioApi(config.composioApiKey);
 const composio =
@@ -529,7 +527,7 @@ const composio =
         skipped: skippedAccounts.map((s) => s.entry),
         publicUrl: config.publicUrl,
         tell: (account, text) => tellComposio(account)(text),
-        tellHome,
+        tellFirst,
         now: () => Date.now(),
         schedule: after,
         supervisor,
@@ -594,9 +592,9 @@ onPullRequest = async (a) => {
   await withdrawMerges(asks, a);
 };
 
-/** The home Clot's tools for the configuration and for restarting, and the other Clots' way to pass such a request on. */
+/** Every Clot's tools for the configuration and for restarting. */
 function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
-  const readFile = () => JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as Record<string, unknown>;
+  const readFile = () => configStore.json();
   const show = (value: unknown, max = 3000) => {
     const text = JSON.stringify(value, null, 2) ?? "not set";
     return text.length > max ? `${text.slice(0, max)}\n[cut]` : text;
@@ -622,12 +620,6 @@ function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
       if (process.env.INVOCATION_ID === undefined) return "Not asked: this daemon is not running as a systemd service, so nothing would start it again after it stopped. Tell the user to restart it themselves.";
       return asks.open(restartAsk, clot, { reason }, { summary: "restart the daemon", dedupe: "restart", max: 1 });
     },
-    async toHome(from, request) {
-      const home = clots.get(HOME_CLOT);
-      if (home === undefined) return "Not passed on: there is no home Clot.";
-      const link = await home.queueRequest(from, request);
-      return `Passed to the home Clot, which will carry it out and answer in ${link}. Tell the user to follow it there.`;
-    },
   };
 }
 
@@ -648,20 +640,19 @@ const toolDeps: ToolDeps = {
   senders: { github_comment: githubCommentSender(config.githubToken) },
   say,
   handOver: (from, eventId, to, byRequest) => handOver({ store, clots, say }, from, eventId, to, byRequest),
-  ...(config.home ? { daemonConfig: daemonConfigTools() } : {}),
+  daemonConfig: daemonConfigTools(),
   workers,
 };
 
 memory = new GlobalMemory({
   store,
-  // A Clot's memory folder is named after the directory its turns start in: the home Clot has no clone.
-  folders: new DockerMemoryFolders((name) => (name === HOME_CLOT ? "/workspace" : "/workspace/repo")),
-  home: HOME_CLOT,
+  // A Clot's memory folder is named after the directory its turns start in: a Clot with no repository has no clone.
+  folders: new DockerMemoryFolders((name) => (repoOf.get(name) === null ? "/workspace" : "/workspace/repo")),
   clots: names,
   say,
   isBusy: (name) => clots.get(name)?.isBusy() ?? false,
   asks: {
-    open: (payload) => asks.open(memoryAsk, HOME_CLOT, payload, { summary: `Global memory \`${payload.file}\` from an outsider's turn`, dedupe: `${payload.file}:${payload.text}`, max: config.maxProposals }),
+    open: (clot, payload) => asks.open(memoryAsk, clot, payload, { summary: `Global memory \`${payload.file}\` from an outsider's turn`, dedupe: `${payload.file}:${payload.text}`, max: config.maxProposals }),
     withdraw: (id, reason) => asks.withdraw(id, reason),
   },
 });
@@ -755,7 +746,7 @@ const creator: ClotCreator = new ClotCreator({
       names.push(def.name);
       repoOf.set(def.name, repoSlug(def.repoUrl) ?? null);
     }
-    step("cloning");
+    step(def.repoUrl === undefined ? "building" : "cloning");
     try {
       await startClot(def);
     } catch (error) {
@@ -780,37 +771,63 @@ const creator: ClotCreator = new ClotCreator({
     const definition = definitions.find((c) => c.name === def.name);
     if (definition === undefined) throw new Error(`${def.name} is not running`);
     step("cloning");
-    await recloneWorkspace({
-      clot: def.name,
-      image: config.image,
-      repoUrl: def.repoUrl,
-      githubToken: config.githubToken,
-      // After the container is swapped. The old container waits until this has worked; a failure puts it back, so the runtime state goes back too.
-      after: async () => {
-        step("starting");
-        const prior = { clot: clots.get(def.name), runner: runners.get(def.name), repo: repoOf.get(def.name), slugs: [...repoToClot].filter(([, clot]) => clot === def.name).map(([slug]) => slug) };
-        for (const slug of prior.slugs) repoToClot.delete(slug);
-        repoOf.set(def.name, repoSlug(def.repoUrl) ?? null);
-        try {
-          // The definition (the object the configuration holds too) keeps its old repository until the new one is saved.
-          await startClot({ ...definition, repoUrl: def.repoUrl });
-          await commit();
-        } catch (error) {
-          for (const [slug, clot] of repoToClot) if (clot === def.name) repoToClot.delete(slug);
-          for (const slug of prior.slugs) repoToClot.set(slug, def.name);
-          if (prior.repo === undefined) repoOf.delete(def.name);
-          else repoOf.set(def.name, prior.repo);
-          if (prior.clot === undefined) clots.delete(def.name);
-          else clots.set(def.name, prior.clot);
-          if (prior.runner === undefined) runners.delete(def.name);
-          else runners.set(def.name, prior.runner);
-          throw error;
-        }
-        definition.repoUrl = def.repoUrl;
-      },
-    });
+    // The Clot's session on its old workspace, rolled over onto a recap before the swap and holding its drain until the move has ended.
+    let rolled: Clot | undefined;
+    try {
+      await recloneWorkspace({
+        clot: def.name,
+        image: config.image,
+        repoUrl: def.repoUrl,
+        githubToken: config.githubToken,
+        // A Clot with no repository was working in /workspace: its memory folder, named for that, is copied to the one its turns will use in the clone.
+        ...(def.adopt ? { adopt: { memoryFrom: memoryDir("/workspace"), memoryTo: memoryDir("/workspace/repo") } } : {}),
+        // The files are copied and the clone has worked. A resumed session keeps its system prompt and working directory, so the Clot gets a new one
+        // from a recap, written on the old runner while the old workspace is still the Clot's. A recap that fails ends the move here.
+        beforeSwap: async () => {
+          if (!def.adopt) return;
+          step("building");
+          const clot = clots.get(def.name);
+          if (clot === undefined) throw new Error(`${def.name} is not running`);
+          const began = await clot.beginMove();
+          if (!began.ok) throw new Error(began.error);
+          rolled = clot;
+        },
+        // After the container is swapped. The old container waits until this has worked; a failure puts it back, so the runtime state goes back too.
+        after: async () => {
+          step("starting");
+          const prior = { clot: clots.get(def.name), runner: runners.get(def.name), repo: repoOf.get(def.name), slugs: [...repoToClot].filter(([, clot]) => clot === def.name).map(([slug]) => slug) };
+          for (const slug of prior.slugs) repoToClot.delete(slug);
+          repoOf.set(def.name, repoSlug(def.repoUrl) ?? null);
+          try {
+            // The definition (the object the configuration holds too) keeps its old repository until the new one is saved.
+            await startClot({ ...definition, repoUrl: def.repoUrl });
+            await commit();
+          } catch (error) {
+            for (const [slug, clot] of repoToClot) if (clot === def.name) repoToClot.delete(slug);
+            for (const slug of prior.slugs) repoToClot.set(slug, def.name);
+            if (prior.repo === undefined) repoOf.delete(def.name);
+            else repoOf.set(def.name, prior.repo);
+            if (prior.clot === undefined) clots.delete(def.name);
+            else clots.set(def.name, prior.clot);
+            if (prior.runner === undefined) runners.delete(def.name);
+            else runners.set(def.name, prior.runner);
+            throw error;
+          }
+          definition.repoUrl = def.repoUrl;
+        },
+      });
+    } catch (error) {
+      // The Clot carries on as it was, in its new session: its messages that waited run now.
+      rolled?.endMove();
+      throw error;
+    }
   },
   onReady: async (name, repo) => {
+    // A Clot with no repository has no webhook to set up and no branch to push: it only says it is ready.
+    if (repo === undefined) {
+      await conv.post(name, noRepoReadyText(name), { kind: "note" });
+      return;
+    }
     const { text, data } = onboardingMessage({ name, repo, webhookUrl: `${config.publicUrl}/webhooks/github` });
     await conv.post(name, text, { kind: "onboarding", data });
   },
@@ -848,7 +865,7 @@ configStore.onChange(["clots"], async (next, prev) => {
     repoOf.set(c.name, repoSlug(c.repoUrl) ?? null);
     void startClot(c).catch((error) => console.error(`[${c.name}] could not be started:`, error));
   }
-  for (const name of [...names]) if (name !== HOME_CLOT && !next.clots.some((c) => c.name === name) && !creator.building.has(name)) await removeClotLive(name);
+  for (const name of [...names]) if (!next.clots.some((c) => c.name === name) && !creator.building.has(name)) await removeClotLive(name);
 });
 // What a change reaches at once; the rest of the keys are read at startup and the store reports them as waiting for a restart. Registered here,
 // before the parts built later exist: a part that does not exist yet is built from the configuration as it is then, so nothing is missed.
@@ -909,8 +926,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     clot: c.name,
     env: sessionEnv({ claudeToken: config.claudeToken, githubToken: config.githubToken, ownLogin }),
     testCommand: c.testCommand,
-    // The home Clot has no clone to start in, and a system prompt that names no project.
-    ...(c.repoUrl === undefined ? { cwd: "/workspace", systemPrompt: HOME_SYSTEM_PROMPT + composioNote(config.sources.composio) } : config.sources.composio.length > 0 ? { systemPrompt: CLOT_SYSTEM_PROMPT + composioNote(config.sources.composio) } : {}),
+    // A Clot with no repository has no clone to start in, and a system prompt that names no project.
+    ...(c.repoUrl === undefined ? { cwd: "/workspace", systemPrompt: NO_REPO_SYSTEM_PROMPT + composioNote(config.sources.composio) } : config.sources.composio.length > 0 ? { systemPrompt: CLOT_SYSTEM_PROMPT + composioNote(config.sources.composio) } : {}),
     onRateLimit: (state) => meter.observe(state),
     afterTool: (toolName, toolInput) => clapboards.afterTool(c.name, toolName, toolInput),
     clapboardPathOk: (path) => clapboards.pathOk(c.name, path),
@@ -934,9 +951,9 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     now: () => new Date(),
     newId: randomUUID,
     schedule: (ms, fn) => void setTimeout(fn, ms),
-    // After the home Clot's turns, and once at startup, its global memories are looked at.
+    // After each Clot's turns, and once at its start, its global memories are looked at.
     onTurnEnd: async (name: string, turn: { outsider: boolean }) => {
-      if (name === HOME_CLOT) await memory.afterHomeTurn(turn);
+      await memory.afterTurn(name, turn);
     },
     beforeTurn: async (name) => {
       await drafts.check(name);
@@ -985,7 +1002,7 @@ asks.startTimers();
 setInterval(() => void asks.sweep(false).catch((error) => console.error("[asks] the hourly sweep failed:", error)), 60 * 60_000);
 
 // Once per distinct problem, kept across restarts; an entry that is fixed or removed is forgotten.
-void announceSkipped(store, configStore.skipped, tellHome).catch(() => undefined);
+void announceSkipped(store, configStore.skipped, tellFirst).catch(() => undefined);
 
 if (clotLogin === "") console.warn("[events] could not read the Clots' GitHub login; events the Clots cause themselves will not be recognised");
 else console.log(`[events] the Clots act on GitHub as ${clotLogin}`);
@@ -1110,17 +1127,17 @@ configStore.onChange(
         const account = accounts.find((a) => `${a.toolkit}:${a.account}` === id);
         if (account === undefined) continue;
         const text = `A new Composio account was connected: ${id} (${account.audience}). composio_find and composio_run reach it; a read always works, a write follows the audience's rules.`;
-        for (const clot of account.clot === undefined ? (config.home ? [HOME_CLOT] : names) : [account.clot]) store.addNote(clot, text);
+        for (const clot of account.clot === undefined ? firstOnly() : [account.clot]) store.addNote(clot, text);
       }
     },
   }),
 );
 
 // The daemon's MCP servers. A server that needs a login gets a link in chat, at most once an hour. They follow `mcpServers` as it changes.
-/** Who hears about a server: each Clot with a recipe on it in its own file; otherwise the home Clot, or every Clot when there is none. */
+/** Who hears about a server: each Clot with a recipe on it in its own file; otherwise the first Clot. */
 const tellServer = async (server: string, text: string) => {
   const owners = [...new Set(rulebook.watches().filter((entry) => watchTarget(entry.recipe) === server && entry.recipe.account === undefined && entry.file !== "global").map((entry) => entry.file))];
-  for (const name of owners.length > 0 ? owners : config.home ? [HOME_CLOT] : names) await say(name, text);
+  for (const name of owners.length > 0 ? owners : firstOnly()) await say(name, text);
 };
 const lastLink = new Map<string, number>();
 const oauthLogins = new Map<string, StoredOAuth>();
@@ -1157,7 +1174,7 @@ function noteNewServers(): void {
   const servers = Object.keys(config.mcpServers);
   const known = new Set(JSON.parse(store.getState("mcp-known-servers") ?? "[]") as string[]);
   for (const name of servers.filter((server) => !known.has(server))) {
-    for (const clot of config.home ? [HOME_CLOT] : names) store.addNote(clot, `A new MCP server is set up for the daemon: ${name}. Look at its tools with mcp_list; if one of its read-only tools would show something worth hearing about, propose a watch recipe with rulebook_watch.`);
+    for (const clot of firstOnly()) store.addNote(clot, `A new MCP server is set up for the daemon: ${name}. Look at its tools with mcp_list; if one of its read-only tools would show something worth hearing about, propose a watch recipe with rulebook_watch.`);
   }
   store.setState("mcp-known-servers", JSON.stringify(servers));
 }
@@ -1192,7 +1209,7 @@ const syncWatches = () => {
       const key = `${name}|${JSON.stringify(recipe)}`;
       if (!missingWatchAccount.has(key)) {
         missingWatchAccount.add(key);
-        void (file === "global" ? tellHome : (text: string) => say(file, text))(`The watch \`${name}\` uses the account ${recipe.account}, which is not connected, so it is not running.`);
+        void (file === "global" ? tellFirst : (text: string) => say(file, text))(`The watch \`${name}\` uses the account ${recipe.account}, which is not connected, so it is not running.`);
       }
       continue;
     }
@@ -1235,9 +1252,9 @@ const eventRouter = new EventRouter({
   }),
   rules: () => rulebook.routing(),
   call: new SdkRoutingCall({ onCost: bookCall("routing") }),
-  clots: () => config.clots.map((c) => ({ name: c.name, about: c.about ?? `the project in the repository ${repoSlug(c.repoUrl)}` })),
+  clots: () => config.clots.map((c) => ({ name: c.name, about: aboutOf(c) })),
   guidance: () => rulebook.guidance("global"),
-  home: config.home ? HOME_CLOT : undefined,
+  first: firstClot,
 });
 
 const pipeline = new Pipeline({
@@ -1276,7 +1293,7 @@ const sweeper = new Sweeper({
   held: () => gate().holds !== null || workers.isPaused() || names.some((name) => (store.getClot(name)?.pausedUntil ?? 0) * 1000 > Date.now()),
   deliver: (event) => pipeline.handle(event),
   tell: async (text) => {
-    for (const name of config.home ? [HOME_CLOT] : names) await say(name, text);
+    for (const name of firstOnly()) await say(name, text);
   },
   book: (a) => spend.book(a),
   onLimit: (resetsAt) => {

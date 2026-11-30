@@ -122,7 +122,7 @@ describe("Notion through Composio", () => {
 
   beforeEach(async () => {
     api = new FakeComposioApi();
-    composio = new Composio({ api, store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+    composio = new Composio({ api, store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
     api.answers.set(NOTION.whoAmI, { ok: true, data: { data: { id: "bot-1" } } });
     await composio.reconcile();
   });
@@ -203,7 +203,7 @@ describe("Notion through Composio", () => {
   });
 
   it("sends nothing until the integration's bot is known", async () => {
-    const fresh = new Composio({ api: new FakeComposioApi(), store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+    const fresh = new Composio({ api: new FakeComposioApi(), store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
     expect(notionCommentSender(fresh).reach(normalizeNotion(account, pageCreated, NOW)!.event)).toContain("not known yet");
   });
 

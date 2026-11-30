@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readableIssue, readableText } from "@clots/ui-api-schemas";
 import { ZodError } from "zod";
-import { loadConfigLeaving, migrateLegacy, type Config, type SkippedAccount } from "./config.js";
+import { loadConfigLeaving, migrateHome, migrateLegacy, type Config, type SkippedAccount } from "./config.js";
 import { readEnvFile, removeEnvKey, setEnvKey } from "./env-file.js";
 import type { LiveEnv } from "./live-env.js";
 
@@ -60,7 +60,7 @@ export class ConfigStore {
     const text = fs.readFileSync(d.file, "utf8");
     this.lastWritten = hash(text);
     this.envSnapshot = readEnvFile(d.envFile);
-    this.raw = JSON.parse(text) as Json;
+    this.raw = migrateHome(JSON.parse(text)) as Json;
     const loaded = loadConfigLeaving(this.raw, d.env.all());
     this.config = loaded.config;
     this.skipped = loaded.skipped;
@@ -134,7 +134,7 @@ export class ConfigStore {
     this.d.env.reload();
     this.envSnapshot = readEnvFile(this.d.envFile);
     try {
-      const raw = JSON.parse(text) as Json;
+      const raw = migrateHome(JSON.parse(text)) as Json;
       const loaded = loadConfigLeaving(raw, this.d.env.all());
       this.error = undefined;
       this.lastWritten = hash(text);

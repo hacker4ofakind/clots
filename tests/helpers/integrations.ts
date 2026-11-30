@@ -18,7 +18,7 @@ export function makeConfigStore(o: { publicUrl?: boolean; extra?: Record<string,
   fs.writeFileSync(envFile, `CLAUDE_CODE_OAUTH_TOKEN=c\nCLOT_GITHUB_TOKEN=ghp_secret123\nGITHUB_WEBHOOK_SECRET=w\nCOMPOSIO_API_KEY=${COMPOSIO_KEY}\n${o.env ?? ""}`);
   fs.writeFileSync(
     file,
-    JSON.stringify({ timeZone: "UTC", image: "i", ui: { owner: "me" }, home: true, ...(o.publicUrl === false ? {} : { publicUrl: "https://box.example.ts.net" }), clots: [{ name: "graphite", repoUrl: "https://github.com/o/r.git" }], ...o.extra }),
+    JSON.stringify({ timeZone: "UTC", image: "i", ui: { owner: "me" }, ...(o.publicUrl === false ? {} : { publicUrl: "https://box.example.ts.net" }), clots: [{ name: "graphite", repoUrl: "https://github.com/o/r.git" }], ...o.extra }),
   );
   return { config: new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}) }), dir, envFile, file };
 }

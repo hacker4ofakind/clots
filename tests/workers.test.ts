@@ -459,7 +459,7 @@ describe("Workers", () => {
     expect(toMain).toEqual([]);
   });
 
-  it("gives a home Clot worker a plain directory and its own prompt", async () => {
+  it("gives a worker of a Clot with no repository a plain directory and its own prompt", async () => {
     await workers.start("home", { ...fix, title: "Add editorconfig" });
     expect(runner.turns[0].req).toMatchObject({ cwd: "/workspace/workers/00000001-0000-0000-0000-000000000000", guard: { branch: "clot/add-editorconfig-1a2b", base: null, repo: null } });
     expect(runner.turns[0].req.systemPrompt).toContain("The current directory is empty.");

@@ -34,7 +34,7 @@ function RailLink({ href, label, active, children, className }: { href: string; 
 }
 
 /** A Clot in the rail: a link with its icon, a right-click menu that moves, edits or deletes it, and a grip to drag it. */
-function ClotItem({ clot, active, onMove, onDelete, canUp, canDown }: { clot: ClotSummary; active: boolean; onMove: (direction: -1 | 1) => void; onDelete: () => void; canUp: boolean; canDown: boolean }) {
+function ClotItem({ clot, active, onMove, onDelete, canUp, canDown, canDelete }: { clot: ClotSummary; active: boolean; onMove: (direction: -1 | 1) => void; onDelete: () => void; canUp: boolean; canDown: boolean; canDelete: boolean }) {
   // The context menu opens with the Menu key or Shift+F10; Alt with an arrow key moves the Clot without opening it.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -46,7 +46,7 @@ function ClotItem({ clot, active, onMove, onDelete, canUp, canDown }: { clot: Cl
       <ContextMenuTrigger asChild>
         <div onKeyDown={onKeyDown} data-rail-clot={clot.name}>
           <RailLink href={`/c/${encodeURIComponent(clot.name)}`} label={clotLabel(clot)} active={active}>
-            <ClotIcon icon={clot.icon} home={clot.home} active={active} />
+            <ClotIcon icon={clot.icon} noRepo={clot.repository === null} active={active} />
           </RailLink>
         </div>
       </ContextMenuTrigger>
@@ -63,7 +63,7 @@ function ClotItem({ clot, active, onMove, onDelete, canUp, canDown }: { clot: Cl
             <PencilSimpleIcon /> Edit Clot
           </Link>
         </ContextMenuItem>
-        <ContextMenuItem disabled={clot.home} variant="destructive" onSelect={onDelete}>
+        <ContextMenuItem disabled={!canDelete} variant="destructive" onSelect={onDelete}>
           <TrashIcon /> Delete Clot
         </ContextMenuItem>
       </ContextMenuContent>
@@ -121,7 +121,7 @@ export function Rail() {
         <Reorder.Group axis="y" values={order} onReorder={setOrder} className="flex flex-col items-center gap-1">
           {ordered.map((clot) => (
             <Reorder.Item key={clot.name} value={clot.name} onDragEnd={() => void save(order)} className="cursor-grab active:cursor-grabbing" whileDrag={{ scale: 1.05 }}>
-              <ClotItem clot={clot} active={active === clot.name} onMove={(d) => move(clot.name, d)} onDelete={() => setDeleting(clot.name)} canUp={order.indexOf(clot.name) > 0} canDown={order.indexOf(clot.name) < order.length - 1} />
+              <ClotItem clot={clot} active={active === clot.name} onMove={(d) => move(clot.name, d)} onDelete={() => setDeleting(clot.name)} canUp={order.indexOf(clot.name) > 0} canDown={order.indexOf(clot.name) < order.length - 1} canDelete={clots.length > 1} />
             </Reorder.Item>
           ))}
         </Reorder.Group>

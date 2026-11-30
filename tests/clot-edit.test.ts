@@ -17,7 +17,7 @@ let dir: string;
 let config: ConfigStore;
 let access: Record<string, number>;
 let steps: { clot: string; step: string; log?: string }[];
-let moved: { name: string; repoUrl: string }[];
+let moved: { name: string; repoUrl: string; adopt: boolean }[];
 let moveFails: string | undefined;
 let busy: string | undefined;
 let release: (() => void) | undefined;
@@ -35,7 +35,7 @@ beforeEach(async () => {
   const file = path.join(dir, "clots.config.json");
   const envFile = path.join(dir, ".env");
   fs.writeFileSync(envFile, "CLAUDE_CODE_OAUTH_TOKEN=c\nCLOT_GITHUB_TOKEN=ghp_secret123\nGITHUB_WEBHOOK_SECRET=w\n");
-  fs.writeFileSync(file, JSON.stringify({ timeZone: "UTC", image: "i", ui: { owner: "me" }, home: true, clots: [{ name: "graphite", repoUrl: "https://github.com/o/old.git", about: "the project in the repository o/old" }, { name: "shop", repoUrl: "https://github.com/o/shop.git" }] }));
+  fs.writeFileSync(file, JSON.stringify({ timeZone: "UTC", image: "i", ui: { owner: "me" }, clots: [{ name: "graphite", repoUrl: "https://github.com/o/old.git", about: "the project in the repository o/old" }, { name: "shop", repoUrl: "https://github.com/o/shop.git" }, { name: "life", about: "Family and errands" }] }));
   config = new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}) });
   steps = [];
   moved = [];
@@ -82,7 +82,7 @@ describe("Edit: a Clot's icon and repository", () => {
     release();
     await waitFor(() => steps.some((s) => s.step === "done"));
     expect(steps.map((s) => s.step)).toEqual(["cloning", "cloning", "starting", "done"]);
-    expect(moved).toEqual([{ name: "graphite", repoUrl: "https://github.com/o/new.git" }]);
+    expect(moved).toEqual([{ name: "graphite", repoUrl: "https://github.com/o/new.git", adopt: false }]);
     expect(config.current.clots[0]).toMatchObject({ name: "graphite", repoUrl: "https://github.com/o/new.git", about: "the project in the repository o/new", icon: { phosphor: "Sliders", color: "teal" } });
     expect(creator.building.has("graphite")).toBe(false);
   });
@@ -142,6 +142,70 @@ describe("Edit: a Clot's icon and repository", () => {
     expect(moved).toEqual([]);
     // The same repository again is no move.
     expect((await call("/clots/shop", { method: "PUT", body: JSON.stringify({ repo: "O/Shop" }) })).status).toBe(200);
+    expect(moved).toEqual([]);
+  });
+});
+
+describe("Edit: the first repository of a Clot that has none", () => {
+  const put = (name: string, body: unknown) => call(`/clots/${name}`, { method: "PUT", body: JSON.stringify(body) });
+  const life = () => config.current.clots.find((c) => c.name === "life")!;
+
+  it("moves it onto a project workspace as an adoption, keeping its description, and changes the entry only once the move worked", async () => {
+    release = () => undefined;
+    const res = await put("life", { repo: "o/new" });
+    expect(res.status).toBe(202);
+    expect(creator.isBuilding("life")).toBe(true);
+    expect(life()).not.toHaveProperty("repoUrl");
+    release();
+    await waitFor(() => steps.some((s) => s.step === "done"));
+    expect(steps.map((s) => s.step)).toEqual(["cloning", "cloning", "starting", "done"]);
+    expect(moved).toEqual([{ name: "life", repoUrl: "https://github.com/o/new.git", adopt: true }]);
+    expect(life()).toEqual({ name: "life", repoUrl: "https://github.com/o/new.git", about: "Family and errands" });
+    // It is a project Clot now: the same repository again is no move, and another one is an ordinary move.
+    expect((await put("life", { repo: "O/New" })).status).toBe(200);
+    expect(moved).toHaveLength(1);
+  });
+
+  it("checks the repository as a new Clot's is, and refuses while the Clot is working, has workers, or is moving already, changing nothing", async () => {
+    expect((await put("life", { repo: "nope" })).status).toBe(400);
+    expect((await put("life", { repo: "o/private" })).status).toBe(400);
+    busy = "life has workers on branches in its current workspace. Try again when they are done.";
+    const refused = await put("life", { repo: "o/new" });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(await refused.json())).toContain("has workers on branches");
+    busy = undefined;
+    release = () => undefined;
+    expect((await put("life", { repo: "o/new" })).status).toBe(202);
+    expect((await put("life", { repo: "o/new" })).status).toBe(409);
+    release();
+    await waitFor(() => moved.length === 1);
+    expect(moved).toHaveLength(1);
+  });
+
+  it("leaves the Clot without a repository when the move fails (the recap, the copy, the clone), and a retry makes the same move", async () => {
+    moveFails = "life could not write the recap for its new session, so nothing was moved. Try again.";
+    await put("life", { repo: "o/new" });
+    await waitFor(() => steps.some((s) => s.step === "failed"));
+    expect(steps.at(-1)!.log).toContain("could not write the recap");
+    expect(life()).not.toHaveProperty("repoUrl");
+    expect(moved).toEqual([]);
+    moveFails = undefined;
+    steps = [];
+    expect((await call("/clots/life/retry", { method: "POST" })).status).toBe(202);
+    await waitFor(() => steps.some((s) => s.step === "done"));
+    expect(moved).toEqual([{ name: "life", repoUrl: "https://github.com/o/new.git", adopt: true }]);
+    expect(life()).toMatchObject({ repoUrl: "https://github.com/o/new.git", about: "Family and errands" });
+  });
+
+  it("undoes the move when the new entry cannot be saved, and an empty repository field changes nothing but the description", async () => {
+    const save = vi.spyOn(config, "save").mockResolvedValue({ ok: false, errors: { clots: "refused" } });
+    await put("life", { repo: "o/new" });
+    await waitFor(() => steps.some((s) => s.step === "failed"));
+    expect(steps.at(-1)!.log).toContain("its entry could not be saved: refused");
+    expect(life()).not.toHaveProperty("repoUrl");
+    save.mockRestore();
+    expect((await put("life", { repo: "", about: "Errands only" })).status).toBe(200);
+    expect(life()).toEqual({ name: "life", about: "Errands only" });
     expect(moved).toEqual([]);
   });
 });

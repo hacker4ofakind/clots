@@ -66,7 +66,7 @@ async function setUp(accounts: ComposioAccount[]) {
     accounts,
     publicUrl: "https://box.example.ts.net",
     tell: async () => {},
-    tellHome: async () => {},
+    tellFirst: async () => {},
     now: () => NOW,
     schedule: () => () => {},
     supervisor: new Supervisor({ schedule: () => () => {} }),
@@ -282,7 +282,7 @@ describe("composioHandler", () => {
   });
 
   it("counts each delivery against the month's allowance", async () => {
-    const meter = new Meter({ store, now: () => NOW, tellHome: async () => {} });
+    const meter = new Meter({ store, now: () => NOW, tellFirst: async () => {} });
     await handlerFor(SECRET, { meter })(request(RAW, sign(RAW)));
     expect(meter.usage().events.own).toBe(1);
   });

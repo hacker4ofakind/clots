@@ -53,7 +53,7 @@ export interface WorkerRow {
   model: WorkerModel;
   effort: Effort;
   branch: string | null;
-  /** The default branch the worktree was made from; null for a home Clot worker. */
+  /** The default branch the worktree was made from; null for a worker of a Clot with no repository. */
   base: string | null;
   worktree: string;
   status: WorkerStatus;
@@ -231,6 +231,8 @@ export interface MemoryChangeRow {
   file: string;
   oldText: string | null;
   newText: string | null;
+  /** The Clot whose folder the change came from; null for a change logged before Clots were told apart. */
+  clot: string | null;
 }
 
 /**
@@ -326,7 +328,9 @@ CREATE TABLE IF NOT EXISTS memory_changes (
   undone INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS memory_restores (
-  file TEXT PRIMARY KEY
+  clot TEXT NOT NULL,
+  file TEXT NOT NULL,
+  PRIMARY KEY (clot, file)
 );
 CREATE TABLE IF NOT EXISTS workers (
   id TEXT PRIMARY KEY,
@@ -489,6 +493,7 @@ export class Store {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.migrateFromChannels();
+    this.migrateMemoryRestores();
     this.db.exec(SCHEMA);
     this.composio = new ComposioStore(this.db);
     this.conversation = new ConversationStore(this.db);
@@ -498,6 +503,8 @@ export class Store {
     this.browser = new BrowserStore(this.db);
     this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
     this.files.keepIf((id) => this.clapboards.usesFile(id));
+    this.addColumn("memory_changes", "clot", "TEXT");
+    if ((this.db.pragma("table_info(memory_restores_old)") as unknown[]).length > 0) this.db.exec("INSERT OR IGNORE INTO memory_restores (clot, file) SELECT 'home', file FROM memory_restores_old; DROP TABLE memory_restores_old");
     this.addColumn("sessions", "seed_reason", "TEXT NOT NULL DEFAULT 'context'");
     this.addColumn("clots", "next_effort", "TEXT");
     this.addColumn("inbox", "kind", "TEXT NOT NULL DEFAULT 'message'");
@@ -535,6 +542,15 @@ export class Store {
 
   close(): void {
     this.db.close();
+  }
+
+  /**
+   * Global memories used to be written by the home Clot only, and its copies to put back were kept by file name alone. Any Clot
+   * writes them now, so the table keeps the Clot too: an old one is set aside, and its rows are copied in for the home Clot.
+   */
+  private migrateMemoryRestores(): void {
+    const columns = (this.db.pragma("table_info(memory_restores)") as { name: string }[]).map((c) => c.name);
+    if (columns.length > 0 && !columns.includes("clot")) this.db.exec("DROP TABLE IF EXISTS memory_restores_old; ALTER TABLE memory_restores RENAME TO memory_restores_old");
   }
 
   /**
@@ -1118,18 +1134,18 @@ export class Store {
   }
 
   /** Puts a change in force and logs it for undo, all or nothing. Null text removes the memory. */
-  applyMemoryChange(file: string, newText: string | null): void {
+  applyMemoryChange(file: string, newText: string | null, clot: string): void {
     this.db.transaction(() => {
       const oldText = this.approvedMemories().get(file) ?? null;
       this.setApprovedMemory(file, newText);
-      this.db.prepare("INSERT INTO memory_changes (file, old_text, new_text) VALUES (?, ?, ?)").run(file, oldText, newText);
+      this.db.prepare("INSERT INTO memory_changes (file, old_text, new_text, clot) VALUES (?, ?, ?, ?)").run(file, oldText, newText, clot);
     })();
   }
 
   /** The most recent change that has not been undone. */
   lastMemoryChange(): MemoryChangeRow | undefined {
     const r: any = this.db.prepare("SELECT * FROM memory_changes WHERE undone = 0 ORDER BY id DESC LIMIT 1").get();
-    return r && { id: r.id, file: r.file, oldText: r.old_text, newText: r.new_text };
+    return r && { id: r.id, file: r.file, oldText: r.old_text, newText: r.new_text, clot: r.clot ?? null };
   }
 
   /** Puts back what a change replaced and marks it undone, all or nothing. */
@@ -1140,19 +1156,20 @@ export class Store {
     })();
   }
 
-  /** Marks the home Clot's copy of a file to be put back to the approved text, or removed when there is none. */
-  addMemoryRestore(file: string): void {
-    this.db.prepare("INSERT OR IGNORE INTO memory_restores (file) VALUES (?)").run(file);
+  /** Marks a Clot's copy of a file to be put back to the approved text, or removed when there is none. */
+  addMemoryRestore(clot: string, file: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO memory_restores (clot, file) VALUES (?, ?)").run(clot, file);
   }
 
-  memoryRestores(): string[] {
-    return this.db.prepare("SELECT file FROM memory_restores ORDER BY file").pluck().all() as string[];
+  /** The files whose copy in a Clot's folder is to be put back to the approved text. */
+  memoryRestores(clot: string): string[] {
+    return this.db.prepare("SELECT file FROM memory_restores WHERE clot = ? ORDER BY file").pluck().all(clot) as string[];
   }
 
-  clearMemoryRestores(files: string[]): void {
-    const remove = this.db.prepare("DELETE FROM memory_restores WHERE file = ?");
+  clearMemoryRestores(clot: string, files: string[]): void {
+    const remove = this.db.prepare("DELETE FROM memory_restores WHERE clot = ? AND file = ?");
     this.db.transaction(() => {
-      for (const file of files) remove.run(file);
+      for (const file of files) remove.run(clot, file);
     })();
   }
 

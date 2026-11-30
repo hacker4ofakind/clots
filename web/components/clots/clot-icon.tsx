@@ -48,14 +48,14 @@ export function NamedIcon({ name, size = 16, className }: { name: string; size?:
  * A Clot's icon. A Phosphor icon is drawn in its colour, bold when its Clot is the active item; an uploaded image is
  * shown as it is, or as the daemon made its active variant (its two colours swapped, or inverted).
  */
-export function ClotIcon({ icon, home, active = false, size = 24, tile, label }: { icon: ClotIconValue | undefined; home?: boolean; active?: boolean; size?: number; tile?: number; label?: string }) {
+export function ClotIcon({ icon, noRepo, active = false, size = 24, tile, label }: { icon: ClotIconValue | undefined; noRepo?: boolean; active?: boolean; size?: number; tile?: number; label?: string }) {
   const Named = useMemo(() => (icon && "phosphor" in icon ? phosphorByName(icon.phosphor) : undefined), [icon]);
   if (icon && "upload" in icon) {
     return <Image src={`/api/d/clots/icons/${encodeURIComponent(icon.upload)}${active ? "?variant=active" : ""}`} alt={label ?? ""} width={tile ?? size + 8} height={tile ?? size + 8} unoptimized className="rounded-tile-sm object-contain" style={{ width: tile ?? size + 8, height: tile ?? size + 8, maxWidth: "none" }} />;
   }
   const weight = active ? "bold" : "regular";
-  // No icon at all (or a name that is not an icon): Home keeps its house, every other Clot the default, in the default's colour.
-  const fallback = home ? <HouseIcon size={size} weight={weight} color="currentColor" aria-hidden /> : <SlidersIcon size={size} weight={weight} color={colorVar(DEFAULT_ICON.color)} aria-hidden />;
+  // No icon at all (or a name that is not an icon): a Clot with no repository gets a house, every other Clot the default, in the default's colour.
+  const fallback = noRepo ? <HouseIcon size={size} weight={weight} color="currentColor" aria-hidden /> : <SlidersIcon size={size} weight={weight} color={colorVar(DEFAULT_ICON.color)} aria-hidden />;
   const color = icon && "phosphor" in icon ? colorVar(icon.color) : "currentColor";
   if (Named) {
     return (

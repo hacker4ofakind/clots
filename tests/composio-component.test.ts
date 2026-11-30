@@ -49,7 +49,7 @@ function make(accounts: ComposioAccount[]) {
     accounts,
     publicUrl: PUBLIC_URL,
     tell: async (a, text) => void told.push({ account: `${a.toolkit}:${a.account}`, text }),
-    tellHome: async (text) => void told.push({ account: "home", text }),
+    tellFirst: async (text) => void told.push({ account: "home", text }),
     now: () => clock,
     schedule,
     supervisor: new Supervisor({ schedule }),
@@ -603,8 +603,8 @@ describe("run", () => {
   });
 
   it("counts each call against the month's allowance, a calendar's as a managed one", async () => {
-    const meter = new Meter({ store, now: () => clock, tellHome: async () => {} });
-    composio = new Composio({ api, store, accounts: [linear, calendar], publicUrl: PUBLIC_URL, tell: async () => {}, tellHome: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), meter });
+    const meter = new Meter({ store, now: () => clock, tellFirst: async () => {} });
+    composio = new Composio({ api, store, accounts: [linear, calendar], publicUrl: PUBLIC_URL, tell: async () => {}, tellFirst: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), meter });
     await composio.run(linear, "LINEAR_GET_LINEAR_ISSUE", {});
     await composio.run(calendar, "GOOGLECALENDAR_EVENTS_LIST", {});
     expect(meter.usage().calls).toEqual({ own: 1, managed: 1 });

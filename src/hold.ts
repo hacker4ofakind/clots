@@ -20,7 +20,7 @@ interface Group {
 /**
  * Holds automated events for a short while, so that the several reports one
  * push sets off (a failed CI run, a failed deploy preview) reach the Clot
- * together. Events are grouped by Clot, place and subject: the home Clot hears from
+ * together. Events are grouped by Clot, place and subject: a Clot with no repository hears from
  * several repositories, and pull request #14 of one is not that of another.
  */
 export class Hold {

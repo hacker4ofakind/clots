@@ -9,7 +9,7 @@ import { EventBus } from "../src/ui-api/events.js";
 import { registerSettingsRoutes } from "../src/ui-api/routes/settings.js";
 import { UiApi } from "../src/ui-api/server.js";
 
-const base = { timeZone: "UTC", image: "clots-clot:dev", ui: { owner: "me@example.com" }, clots: [{ name: "graphite", repoUrl: "https://github.com/o/r.git" }, { name: "shop", repoUrl: "https://github.com/o/s.git" }], home: true };
+const base = { timeZone: "UTC", image: "clots-clot:dev", ui: { owner: "me@example.com" }, clots: [{ name: "home" }, { name: "graphite", repoUrl: "https://github.com/o/r.git" }, { name: "shop", repoUrl: "https://github.com/o/s.git" }] };
 const ENV = "CLAUDE_CODE_OAUTH_TOKEN=c\nCLOT_GITHUB_TOKEN=gh\nGITHUB_WEBHOOK_SECRET=w\n# my notes\nZED_KEY=zzzz1234\n";
 
 let dir: string;
@@ -46,6 +46,23 @@ describe("the config store", () => {
     expect(fs.existsSync(`${file}.tmp`)).toBe(false);
   });
 
+  it("reads an older file's home: true as the first Clot, and writes the file without the key at the next save, so deleting that Clot sticks", async () => {
+    store.close();
+    const old = { ...base, clots: base.clots.slice(1), home: true };
+    write(old);
+    store = new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}), onChanged: (e) => void changed.push(e) });
+    expect(store.current.clots.map((c) => c.name)).toEqual(["home", "graphite", "shop"]);
+    expect(store.json()).not.toHaveProperty("home");
+    // The file keeps the old form until something is saved.
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toHaveProperty("home", true);
+    expect(await store.save({ maxWorkers: 2 })).toMatchObject({ ok: true });
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).not.toHaveProperty("home");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).clots.map((c: { name: string }) => c.name)).toEqual(["home", "graphite", "shop"]);
+    // The first Clot goes like any other: the old key does not bring it back.
+    expect(await store.save({ clots: (store.json().clots as { name: string }[]).filter((c) => c.name !== "home") })).toMatchObject({ ok: true });
+    expect(store.current.clots.map((c) => c.name)).toEqual(["graphite", "shop"]);
+  });
+
   it("runs overlapping saves one after the other, each through its handler", async () => {
     const log: string[] = [];
     let releaseFirst!: () => void;
@@ -71,7 +88,7 @@ describe("the config store", () => {
     const [a, b] = await Promise.all([add("one"), add("two")]);
     expect(a).toMatchObject({ saved: { ok: true } });
     expect(b).toMatchObject({ saved: { ok: true } });
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).clots.map((c: { name: string }) => c.name)).toEqual(["graphite", "shop", "one", "two"]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).clots.map((c: { name: string }) => c.name)).toEqual(["home", "graphite", "shop", "one", "two"]);
   });
 
   it("undoes an update's key write when its save is refused, before the next update is planned", async () => {
@@ -197,7 +214,7 @@ describe("the settings routes", () => {
     removed = [];
     order = [];
     api = new UiApi({ secret: () => "s", bus: new EventBus("b") });
-    // What the daemon registers: these keys apply live; `home` has no handler, so it waits for a restart.
+    // What the daemon registers: these keys apply live.
     store.onChange(["maxWorkers", "rolloverPercent", "maxProposals", "askTimeoutMinutes", "timeZone", "gates", "sweep", "spend", "hold"], () => undefined);
     registerSettingsRoutes(api, { config: store, removeClot: async (n) => void removed.push(n), reorder: (o) => void order.push(o), announce: () => undefined });
     const server = await api.listen(0);
@@ -218,12 +235,12 @@ describe("the settings routes", () => {
 
   it("shows the settings the pages gained with their defaults, and saves them", async () => {
     const got = (await (await call("/settings/general")).json()) as Record<string, unknown>;
-    expect(got).toMatchObject({ home: true, hold: { quietSeconds: 60, capSeconds: 120 }, sweep: { enabled: true, everyMinutes: 180 }, spend: { weeklyWarnUsd: 50 } });
+    expect(got).toMatchObject({ hold: { quietSeconds: 60, capSeconds: 120 }, sweep: { enabled: true, everyMinutes: 180 }, spend: { weeklyWarnUsd: 50 } });
     const put = (body: unknown) => call("/settings/general", { method: "PUT", body: JSON.stringify(body) });
-    const ok = await put({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 }, home: false });
-    expect(await ok.json()).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 }, home: false, needsRestart: ["home"] });
+    const ok = await put({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 } });
+    expect(await ok.json()).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 }, needsRestart: [] });
     const file = JSON.parse(fs.readFileSync(file_(), "utf8"));
-    expect(file).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 }, home: false });
+    expect(file).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 } });
     // No warning is an explicit empty spend, and it reads back as null.
     await put({ spend: { weeklyWarnUsd: null } });
     expect(JSON.parse(fs.readFileSync(file_(), "utf8")).spend).toEqual({});
@@ -279,13 +296,19 @@ describe("the settings routes", () => {
     expect((await call("/keys/CLOTS_UI_SECRET", { method: "PUT", body: JSON.stringify({ value: "x" }) })).status).toBe(400);
   });
 
-  it("refuses to delete the home Clot, wants the name typed, and stops another Clot while keeping its volumes", async () => {
-    expect((await call("/clots/home?confirm=home", { method: "DELETE" })).status).toBe(409);
+  it("wants the name typed, deletes any Clot (the first one too) while keeping its volumes, and keeps the last one", async () => {
     expect((await call("/clots/shop", { method: "DELETE" })).status).toBe(400);
     const ok = await call("/clots/shop?confirm=shop", { method: "DELETE" });
     expect(ok.status).toBe(200);
     expect(removed).toEqual(["shop"]);
+    expect(store.current.clots.map((c) => c.name)).toEqual(["home", "graphite"]);
+    expect((await call("/clots/home?confirm=home", { method: "DELETE" })).status).toBe(200);
+    expect(removed).toEqual(["shop", "home"]);
     expect(store.current.clots.map((c) => c.name)).toEqual(["graphite"]);
+    const last = await call("/clots/graphite?confirm=graphite", { method: "DELETE" });
+    expect(last.status).toBe(409);
+    expect(((await last.json()) as { error: string }).error).toContain("only Clot");
+    expect(removed).toEqual(["shop", "home"]);
   });
 
   it("will not delete a Clot an account still names", async () => {
@@ -297,8 +320,8 @@ describe("the settings routes", () => {
   });
 
   it("saves the order the rail dragged the Clots into", async () => {
-    await call("/clots/order", { method: "POST", body: JSON.stringify({ order: ["home", "shop", "graphite"] }) });
-    expect(store.current.clots.map((c) => c.name)).toEqual(["shop", "graphite"]);
-    expect(order.at(-1)).toEqual(["home", "shop", "graphite"]);
+    await call("/clots/order", { method: "POST", body: JSON.stringify({ order: ["shop", "graphite", "home"] }) });
+    expect(store.current.clots.map((c) => c.name)).toEqual(["shop", "graphite", "home"]);
+    expect(order.at(-1)).toEqual(["shop", "graphite", "home"]);
   });
 });

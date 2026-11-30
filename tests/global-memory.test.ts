@@ -67,26 +67,31 @@ const said = () => conv.posts.map(({ clot, text }) => ({ clot, text }));
 
 function build(): void {
   const say = async (clot: string, text: string) => void (await conv.post(clot, text, { kind: "note" }));
-  const kind = memoryKind({ resolve: (payload, answer) => memory.resolve(payload, answer), restore: (payload) => memory.restore(payload), inForce: (payload) => memory.inForce(payload) });
+  const kind = memoryKind({ resolve: (clot, payload, answer) => memory.resolve(clot, payload, answer), restore: (clot, payload) => memory.restore(clot, payload), inForce: (payload) => memory.inForce(payload) });
   asks = new Asks({ store, conv, now: () => now, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind] });
   memory = new GlobalMemory({
     store,
     folders,
-    home: "home",
     clots: ["home", "graphite", "widgets"],
     say,
     isBusy: (clot) => busy.has(clot),
-    asks: { open: (payload) => asks.open(kind, "home", payload, { summary: `Global memory ${payload.file}`, dedupe: `${payload.file}:${payload.text}`, max: 3 }), withdraw: (id, reason) => asks.withdraw(id, reason) },
+    asks: { open: (clot, payload) => asks.open(kind, clot, payload, { summary: `Global memory ${payload.file}`, dedupe: `${payload.file}:${payload.text}`, max: 3 }), withdraw: (id, reason) => asks.withdraw(id, reason) },
   });
 }
 
-const questions = () => store.openAsks("home").filter((ask) => ask.kind === "memory");
+const questions = (clot = "home") => store.openAsks(clot).filter((ask) => ask.kind === "memory");
 const notes = (clot: string) => store.notes(clot).map((note) => note.text);
 
-/** The home Clot writes a memory, and its turn, one the user's message started, ends. */
-async function write(file: string, text: string): Promise<void> {
-  folders.put("home", file, text);
-  await memory.afterHomeTurn({ outsider: false });
+/** A Clot (the first one, unless said) writes a memory, and its turn, one the user's message started, ends. */
+async function write(file: string, text: string, clot = "home"): Promise<void> {
+  folders.put(clot, file, text);
+  await memory.afterTurn(clot, { outsider: false });
+}
+
+/** A Clot writes a memory in a turn an outsider's text started. */
+async function tainted(file: string, text: string, clot = "home"): Promise<void> {
+  folders.put(clot, file, text);
+  await memory.afterTurn(clot, { outsider: true });
 }
 
 beforeEach(() => {
@@ -95,8 +100,10 @@ beforeEach(() => {
   folders = new FakeFolders();
   busy = new Set();
   now = 1_000_000;
-  store.upsertClot("home");
-  store.createSession({ id: "s1", clot: "home", seed: null });
+  for (const clot of ["home", "graphite"]) {
+    store.upsertClot(clot);
+    store.createSession({ id: `s-${clot}`, clot, seed: null });
+  }
   folders.folders.set("home", { files: new Map(), index: null });
   build();
 });
@@ -116,7 +123,7 @@ describe("a new or changed global memory", () => {
     expect(folders.index("graphite")).toBe(`${BLOCK_START}\n${deployLine}\n${BLOCK_END}\n`);
     expect(folders.file("widgets", DEPLOY)).toBeUndefined();
 
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
     expect(said()).toHaveLength(1);
   });
 
@@ -129,12 +136,87 @@ describe("a new or changed global memory", () => {
   });
 });
 
-describe("a global memory written in a turn an outsider's text started", () => {
-  async function tainted(file: string, text: string): Promise<void> {
-    folders.put("home", file, text);
-    await memory.afterHomeTurn({ outsider: true });
-  }
+describe("a Clot other than the first", () => {
+  it("writes one that is in force at once: its own channel is told, the others get a note and the file at their next turn", async () => {
+    await write(PET, pet, "graphite");
 
+    expect([...store.approvedMemories()]).toEqual([[PET, pet]]);
+    expect(said()).toEqual([{ clot: "graphite", text: "Global memory added for every Clot: Pet (`global-clot-pet.md`). `/memory undo` takes it back." }]);
+    expect(notes("graphite")).toEqual([]);
+    for (const clot of ["home", "widgets"]) expect(notes(clot)).toEqual(["A global memory was added: Pet (global-clot-pet.md). It is listed in your MEMORY.md."]);
+
+    await memory.beforeTurn("home");
+    expect(folders.file("home", PET)).toBe(pet);
+    expect(folders.index("home")).toContain("[Pet](global-clot-pet.md)");
+    // Its own copy is as it wrote it, and nothing is said twice.
+    await memory.afterTurn("graphite");
+    expect(said()).toHaveLength(1);
+    expect(folders.file("graphite", PET)).toBe(pet);
+  });
+
+  it("changes and removes one that another Clot wrote, and every Clot is told", async () => {
+    await write(DEPLOY, deployV1, "home");
+    await memory.beforeTurn("graphite");
+    await write(DEPLOY, deployV2, "graphite");
+    expect(store.approvedMemories().get(DEPLOY)).toBe(deployV2);
+    expect(said().at(-1)).toEqual({ clot: "graphite", text: "Global memory changed for every Clot: Deploy days (`global-clot-deploy-days.md`). `/memory undo` takes it back." });
+    expect(notes("home").at(-1)).toBe("The global memory Deploy days (global-clot-deploy-days.md) was changed. Read it again before relying on it.");
+
+    folders.remove("graphite", DEPLOY);
+    await memory.afterTurn("graphite");
+    expect(store.approvedMemories().size).toBe(0);
+    expect(notes("home").at(-1)).toBe("The global memory Deploy days (global-clot-deploy-days.md) was removed. Stop acting on it.");
+    await memory.beforeTurn("home");
+    expect(folders.file("home", DEPLOY)).toBeUndefined();
+    expect(folders.index("home") ?? "").toBe("");
+  });
+
+  it("is not taken for putting back an old text when another Clot changed the file during its turn", async () => {
+    await write(DEPLOY, deployV1, "home");
+    await memory.beforeTurn("graphite");
+    // The first Clot's turn is running, and another Clot's turn changes the file meanwhile.
+    busy.add("home");
+    await write(DEPLOY, deployV2, "graphite");
+    busy.delete("home");
+    expect(folders.file("home", DEPLOY)).toBe(deployV1);
+    await memory.afterTurn("home");
+    expect(folders.file("home", DEPLOY)).toBe(deployV2);
+    expect(store.approvedMemories().get(DEPLOY)).toBe(deployV2);
+    expect(said().filter((line) => line.clot === "home")).toEqual([{ clot: "home", text: "Global memory added for every Clot: Deploy days (`global-clot-deploy-days.md`). `/memory undo` takes it back." }]);
+    expect(questions()).toEqual([]);
+  });
+
+  it("is asked about in its own chat when an outsider's text started its turn, and the answer reaches that Clot", async () => {
+    await tainted(PET, pet, "graphite");
+    expect(questions()).toEqual([]);
+    expect(questions("graphite")).toHaveLength(1);
+    expect(asks.snapshot(questions("graphite")[0]!)!.view).toMatchObject({ heading: "Allow graphite to give every Clot a memory?", body: pet });
+    expect(store.approvedMemories().size).toBe(0);
+    expect(notes("home")).toEqual([]);
+
+    await asks.answer(questions("graphite")[0]!.id, { action: "allow" });
+    expect([...store.approvedMemories()]).toEqual([[PET, pet]]);
+    expect(notes("graphite")).toEqual(["The user approved the global memory Pet (global-clot-pet.md). It is now in every Clot's memory."]);
+    expect(notes("home")).toEqual(["A global memory was added: Pet (global-clot-pet.md). It is listed in your MEMORY.md."]);
+
+    await tainted(DEPLOY, deployV1, "graphite");
+    await asks.answer(questions("graphite")[0]!.id, { action: "block" });
+    expect(folders.file("graphite", DEPLOY)).toBeUndefined();
+    expect(notes("graphite").at(-1)).toContain("Your copy was removed.");
+    expect(store.approvedMemories().has(DEPLOY)).toBe(false);
+  });
+
+  it("is withdrawn when another Clot's change puts the file back to the text the question was about", async () => {
+    await tainted(DEPLOY, deployV1, "graphite");
+    expect(questions("graphite")).toHaveLength(1);
+    await write(DEPLOY, deployV1, "home");
+    await memory.afterTurn("graphite", { outsider: false });
+    expect(questions("graphite")).toEqual([]);
+    expect(store.approvedMemories().get(DEPLOY)).toBe(deployV1);
+  });
+});
+
+describe("a global memory written in a turn an outsider's text started", () => {
   it("is asked about as a card with its full text, and spreads nowhere yet", async () => {
     await tainted(DEPLOY, deployV1);
 
@@ -145,7 +227,7 @@ describe("a global memory written in a turn an outsider's text started", () => {
     expect(notes("graphite")).toEqual([]);
 
     // A later turn of the user's own does not put it in force behind the question.
-    await memory.afterHomeTurn({ outsider: false });
+    await memory.afterTurn("home", { outsider: false });
     expect(questions()).toHaveLength(1);
     expect(store.approvedMemories().size).toBe(0);
   });
@@ -167,7 +249,7 @@ describe("a global memory written in a turn an outsider's text started", () => {
     expect(store.conversation.askOutcome(1)?.result).toBe("approved");
   });
 
-  it("on Block, puts the home Clot's copy back and tells it not to write it again", async () => {
+  it("on Block, puts the Clot's copy back and tells it not to write it again", async () => {
     await tainted(DEPLOY, deployV1);
     await asks.answer(questions()[0]!.id, { action: "block" });
     expect(folders.file("home", DEPLOY)).toBeUndefined();
@@ -183,18 +265,18 @@ describe("a global memory written in a turn an outsider's text started", () => {
     expect(store.conversation.askOutcome(1)?.result).toBe("declined");
   });
 
-  it("is withdrawn when the home Clot removes the file or puts it back", async () => {
+  it("is withdrawn when the Clot removes the file or puts it back", async () => {
     await tainted(DEPLOY, deployV1);
     folders.remove("home", DEPLOY);
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
     expect(questions()).toEqual([]);
     expect(store.approvedMemories().size).toBe(0);
   });
 
-  it("is asked about again with the newest text when the home Clot changes it before the answer", async () => {
+  it("is asked about again with the newest text when the Clot changes it before the answer", async () => {
     await tainted(DEPLOY, deployV1);
     folders.put("home", DEPLOY, deployV2);
-    await memory.afterHomeTurn({ outsider: false });
+    await memory.afterTurn("home", { outsider: false });
     expect(questions()).toMatchObject([{ payload: { text: deployV2 } }]);
   });
 
@@ -204,7 +286,7 @@ describe("a global memory written in a turn an outsider's text started", () => {
     expect(questions()).toHaveLength(1);
   });
 
-  it("is blocked at its deadline: the home Clot's copy is put back, as for a no", async () => {
+  it("is blocked at its deadline: the Clot's copy is put back, as for a no", async () => {
     await tainted(DEPLOY, deployV1);
     now += 10 * 60_000;
     await asks.sweep(false);
@@ -220,7 +302,7 @@ describe("a global memory written in a turn an outsider's text started", () => {
     store.moveAsk(questions()[0].id, "open", "busy");
     await asks.sweep(true);
     expect(questions()).toEqual([]);
-    await memory.afterHomeTurn({ outsider: false });
+    await memory.afterTurn("home", { outsider: false });
     expect(store.approvedMemories().size).toBe(0);
     expect(folders.file("home", DEPLOY)).toBeUndefined();
     expect(notes("home").at(-1)).toContain("It is not in force, and your copy was put back.");
@@ -230,7 +312,7 @@ describe("a global memory written in a turn an outsider's text started", () => {
   it("says a yes carried out before a stop stands", async () => {
     await tainted(DEPLOY, deployV1);
     const [ask] = questions();
-    await memory.resolve(ask.payload as never, "yes");
+    await memory.resolve("home", ask.payload as never, "yes");
     store.moveAsk(ask.id, "open", "busy");
     await asks.sweep(true);
     expect(store.approvedMemories().get(DEPLOY)).toBe(deployV1);
@@ -244,7 +326,7 @@ describe("a global memory written in a turn an outsider's text started", () => {
     };
     await tainted(DEPLOY, deployV1);
     expect(questions()).toEqual([]);
-    await memory.afterHomeTurn({ outsider: false });
+    await memory.afterTurn("home", { outsider: false });
     expect(store.approvedMemories().size).toBe(0);
     expect(folders.file("home", DEPLOY)).toBeUndefined();
   });
@@ -252,18 +334,18 @@ describe("a global memory written in a turn an outsider's text started", () => {
   it("is still a deletion applied at once", async () => {
     await write(DEPLOY, deployV1);
     folders.remove("home", DEPLOY);
-    await memory.afterHomeTurn({ outsider: true });
+    await memory.afterTurn("home", { outsider: true });
     expect(store.approvedMemories().size).toBe(0);
     expect(questions()).toEqual([]);
   });
 });
 
 describe("a deletion", () => {
-  it("is applied at once, everywhere, with notes and a line in the home channel", async () => {
+  it("is applied at once, everywhere, with notes and a line in the writing Clot's channel", async () => {
     await write(DEPLOY, deployV1);
     await memory.beforeTurn("graphite");
     folders.remove("home", DEPLOY);
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
 
     expect(store.approvedMemories().size).toBe(0);
     expect(said().at(-1)!.text).toBe("Global memory removed from every Clot: Deploy days (`global-clot-deploy-days.md`). `/memory undo` brings it back.");
@@ -277,7 +359,7 @@ describe("a deletion", () => {
   it("is not taken from a missing folder: the files in force are written back into it", async () => {
     await write(DEPLOY, deployV1);
     folders.folders.delete("home");
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
 
     expect(store.approvedMemories().get(DEPLOY)).toBe(deployV1);
     expect(folders.file("home", DEPLOY)).toBe(deployV1);
@@ -286,20 +368,40 @@ describe("a deletion", () => {
 });
 
 describe("syncing before a turn", () => {
-  it("removes a global memory a project Clot wrote itself, and restores an edited block, keeping the Clot's own lines", async () => {
+  it("puts back the copy of a memory that changed elsewhere and restores an edited block, keeping the Clot's own lines and its own memory file", async () => {
     await write(DEPLOY, deployV1);
     folders.folders.set("graphite", {
       files: new Map([
         [PET, pet],
-        [DEPLOY, "tampered"],
+        [DEPLOY, "stale"],
       ]),
       index: `- [Own](own.md) — mine\n${BLOCK_START}\n- [Tampered](x.md)\n${BLOCK_END}\n`,
     });
     await memory.beforeTurn("graphite");
 
-    expect(folders.file("graphite", PET)).toBeUndefined();
+    // Its own file is its own change, looked at after its turn; the one the first Clot changed is brought up to date.
+    expect(folders.file("graphite", PET)).toBe(pet);
     expect(folders.file("graphite", DEPLOY)).toBe(deployV1);
     expect(folders.index("graphite")).toBe(`${BLOCK_START}\n${deployLine}\n${BLOCK_END}\n- [Own](own.md) — mine\n`);
+  });
+
+  it("takes a memory folder copied from another working directory (a Clot moved onto a repository) as it takes its own: its block is renewed, its own lines stay, and the copy is no change of its own", async () => {
+    await write(DEPLOY, deployV1);
+    // What the move copied: the global file as it was, the Clot's own memory and its index with the daemon's block, written for the old folder.
+    folders.folders.set("graphite", {
+      files: new Map([[DEPLOY, deployV1]]),
+      index: `${BLOCK_START}\n${deployLine}\n${BLOCK_END}\n- [Own](own.md) — mine\n`,
+    });
+    // Another Clot changed the file after the copy was made, before the first turn on the new folder.
+    await write(DEPLOY, deployV2);
+    await memory.beforeTurn("graphite");
+    expect(folders.file("graphite", DEPLOY)).toBe(deployV2);
+    expect(folders.index("graphite")).toBe(`${BLOCK_START}\n${deployLine}\n${BLOCK_END}\n- [Own](own.md) — mine\n`);
+    // Looked at after its turn, nothing in it is a change: the copy is not taken for a Clot writing the old text back.
+    await memory.afterTurn("graphite", { outsider: false });
+    expect(store.approvedMemories().get(DEPLOY)).toBe(deployV2);
+    expect(questions("graphite")).toEqual([]);
+    expect(said().filter((s) => s.clot === "graphite")).toEqual([]);
   });
 
   it("writes nothing when the folder is already up to date", async () => {
@@ -310,14 +412,20 @@ describe("syncing before a turn", () => {
     expect(folders.writes).toHaveLength(writes);
   });
 
-  it("leaves the home Clot's own changes alone and only keeps its block", async () => {
+  it("leaves a Clot's own changes alone and only keeps its block", async () => {
     await write(DEPLOY, deployV1);
-    folders.put("home", DEPLOY, deployV2);
-    folders.put("home", PET, pet);
+    for (const clot of ["home", "graphite"]) {
+      folders.put(clot, DEPLOY, deployV2);
+      folders.put(clot, PET, pet);
+    }
     await memory.beforeTurn("home");
     expect(folders.file("home", DEPLOY)).toBe(deployV2);
     expect(folders.file("home", PET)).toBe(pet);
     expect(folders.index("home")).toBe(`${BLOCK_START}\n${deployLine}\n${BLOCK_END}\n`);
+    // Before this Clot's next turn the text in force replaces the copy that is not its own change: it never saw it.
+    await memory.beforeTurn("graphite");
+    expect(folders.file("graphite", DEPLOY)).toBe(deployV1);
+    expect(folders.file("graphite", PET)).toBe(pet);
   });
 
   it("never throws: a failed sync is tried again before the next turn", async () => {
@@ -329,16 +437,16 @@ describe("syncing before a turn", () => {
     expect(folders.file("graphite", DEPLOY)).toBe(deployV1);
 
     folders.failRead.add("home");
-    await expect(memory.afterHomeTurn()).resolves.toBeUndefined();
+    await expect(memory.afterTurn("home")).resolves.toBeUndefined();
   });
 });
 
 describe("/memory undo", () => {
-  it("steps back through additions, changes and deletions, putting the home Clot's copy back to match", async () => {
+  it("steps back through additions, changes and deletions, putting the writing Clot's copy back to match", async () => {
     await write(DEPLOY, deployV1);
     await write(DEPLOY, deployV2);
     folders.remove("home", DEPLOY);
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
 
     expect(await memory.undo()).toBe("Undid the removal of global memory Deploy days (`global-clot-deploy-days.md`).");
     expect(store.approvedMemories().get(DEPLOY)).toBe(deployV2);
@@ -354,28 +462,44 @@ describe("/memory undo", () => {
     expect(await memory.undo()).toBe("There is no global memory change left to undo.");
 
     // The copies put back are not taken for new changes.
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
     expect(store.approvedMemories().size).toBe(0);
     await memory.beforeTurn("graphite");
     expect(folders.file("graphite", DEPLOY)).toBeUndefined();
   });
 
+  it("tells the Clot that wrote the change, and every other Clot, and puts every folder back to match", async () => {
+    await write(PET, pet, "graphite");
+    await memory.beforeTurn("home");
+    expect(folders.file("home", PET)).toBe(pet);
+    expect(await memory.undo()).toBe("Undid the addition of global memory Pet (`global-clot-pet.md`).");
+    expect(folders.file("graphite", PET)).toBeUndefined();
+    expect(notes("graphite").at(-1)).toBe("The user undid the addition of global memory Pet (`global-clot-pet.md`). Your copy was put back to match. Do not write it again unless the user asks.");
+    expect(notes("home").at(-1)).toBe("The global memory Pet (global-clot-pet.md) was removed. Stop acting on it.");
+    expect(notes("widgets").at(-1)).toBe("The global memory Pet (global-clot-pet.md) was removed. Stop acting on it.");
+    await memory.beforeTurn("home");
+    expect(folders.file("home", PET)).toBeUndefined();
+    await memory.afterTurn("graphite");
+    await memory.afterTurn("home");
+    expect(store.approvedMemories().size).toBe(0);
+  });
+
   it("is refused while the file has an open question, and changes nothing", async () => {
     await write(DEPLOY, deployV1);
     folders.put("home", DEPLOY, deployV2);
-    await memory.afterHomeTurn({ outsider: true });
+    await memory.afterTurn("home", { outsider: true });
     expect(await memory.undo()).toBe("`global-clot-deploy-days.md` has a question waiting for your answer. Answer it first, then undo.");
     expect(store.approvedMemories().get(DEPLOY)).toBe(deployV1);
     expect(folders.file("home", DEPLOY)).toBe(deployV2);
   });
 
-  it("puts the home Clot's copy back only after a running turn", async () => {
+  it("puts the writing Clot's copy back only after a running turn", async () => {
     await write(DEPLOY, deployV1);
     busy.add("home");
     await memory.undo();
     expect(folders.file("home", DEPLOY)).toBe(deployV1);
     busy.delete("home");
-    await memory.afterHomeTurn();
+    await memory.afterTurn("home");
     expect(folders.file("home", DEPLOY)).toBeUndefined();
     expect(store.approvedMemories().size).toBe(0);
   });
@@ -386,7 +510,7 @@ describe("/memory", () => {
     expect(memory.list()).toBe("No global memories are in force.");
     await write(DEPLOY, deployV1);
     folders.put("home", "global-clot-x.md", "No front matter.");
-    await memory.afterHomeTurn({ outsider: true });
+    await memory.afterTurn("home", { outsider: true });
     expect(memory.list()).toBe(["Global memories in force:", "- Deploy days (`global-clot-deploy-days.md`): when the user deploys"].join("\n"));
   });
 });

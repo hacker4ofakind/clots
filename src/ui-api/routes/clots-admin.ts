@@ -5,9 +5,11 @@ import { bytesOfDataUrl, IconError, type IconStore } from "../../onboarding/icon
 import { ApiError, ApiResult, parseBody, RawResult, type UiApi } from "../server.js";
 
 const iconSchema = z.union([z.object({ phosphor: z.string().regex(/^[A-Z][A-Za-z0-9]{0,40}$/), color: z.string().min(1).max(30) }), z.object({ upload: z.string().regex(/^[a-f0-9]{16}$/) })]);
-const validateSchema = z.object({ name: z.string().max(80), repo: z.string().max(200) });
+// The repository is optional: empty or absent makes a Clot with none.
+const validateSchema = z.object({ name: z.string().max(80), repo: z.string().max(200).optional() });
 // `toolJobs`: the connection jobs of services chosen in New Clot's Tools step; their entries are written with the Clot's own.
-const createSchema = validateSchema.extend({ icon: iconSchema.optional(), toolJobs: z.array(z.string().min(1).max(64)).max(30).optional() });
+// `about`: what a Clot with no repository is for, in a line (one with a repository is described by it).
+const createSchema = validateSchema.extend({ icon: iconSchema.optional(), about: z.string().trim().max(300, "Keep it to 300 characters.").optional(), toolJobs: z.array(z.string().min(1).max(64)).max(30).optional() });
 const editSchema = z
   .object({
     icon: iconSchema.optional(),

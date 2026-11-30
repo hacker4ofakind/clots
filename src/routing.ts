@@ -18,25 +18,25 @@ export interface RouterDeps {
   /** The routing rules in force. */
   rules: () => RoutingRule[];
   call: RoutingCall;
-  /** The project Clots the call may pick, with a line on each. The home Clot is not among them: it is where an unsure call ends. */
+  /** The Clots the call may pick, with a line on each. Where an unsure call ends is the first Clot, `first`. */
   clots: () => { name: string; about: string }[];
   /** The global triage guidance. */
   guidance: () => string;
-  /** The home Clot's name, when there is one. */
-  home?: string;
+  /** The first Clot's name: where an event no one else can be named for goes. A function, as Clots come and go. */
+  first: () => string | undefined;
 }
 
 /**
  * Picks the Clot for an event: the account's own Clot, else the first routing rule that
- * matches, else a confident routing call, else the home Clot. A GitHub repository no Clot is
- * bound to goes home at once, as in 2b.
+ * matches, else a confident routing call, else the first Clot. A GitHub repository no Clot is
+ * bound to goes to the first Clot at once, as in 2b.
  */
 export class EventRouter {
   constructor(private d: RouterDeps) {}
 
   async route(event: ClotEvent): Promise<Route> {
     const binding = this.d.bindingOf(event);
-    if (binding === undefined) return this.home("no Clot is bound to this repository", "no Clot is bound to this repository");
+    if (binding === undefined) return this.toFirst("no Clot is bound to this repository", "no Clot is bound to this repository");
     if (binding !== "shared") return { clot: binding.clot, how: "bound" };
 
     const rule = this.d.rules().find((candidate) => matchesPrefilter(candidate, event));
@@ -47,11 +47,12 @@ export class EventRouter {
       const answer = await this.d.call.decide({ event, guidance: this.d.guidance(), clots: candidates }).catch(() => undefined);
       if (answer?.confident && answer.clot !== null && candidates.some((clot) => clot.name === answer.clot)) return { clot: answer.clot, how: "routing call" };
     }
-    return this.home("home: no routing rule matched and the routing call was not sure", "no routing rule matched and the routing call was not sure, and there is no home Clot");
+    return this.toFirst("first Clot: no routing rule matched and the routing call was not sure", "no routing rule matched and the routing call was not sure, and there is no Clot");
   }
 
-  private home(how: string, nowhere: string): Route {
-    return this.d.home === undefined ? { how: nowhere } : { clot: this.d.home, how };
+  private toFirst(how: string, nowhere: string): Route {
+    const first = this.d.first();
+    return first === undefined ? { how: nowhere } : { clot: first, how };
   }
 }
 

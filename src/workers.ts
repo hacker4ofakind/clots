@@ -1,4 +1,4 @@
-import { CONTINUE_TEXT, homeWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
+import { CONTINUE_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
 import type { AgentRunner, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
 import { modelLabel, WORKER_MODELS } from "./models.js";
@@ -54,7 +54,7 @@ export interface WorkersDeps {
   prsForBranch?(clot: string, branch: string, repo: string): Promise<{ number: number; url: string; state: string; isCrossRepository?: boolean }[]>;
   /** Whether the Clot is in the configuration. A queued worker of a removed Clot waits. */
   knows(clot: string): boolean;
-  /** The Clot's repository as owner/name, lowercased, or null for the home Clot. */
+  /** The Clot's repository as owner/name, lowercased, or null for a Clot with no repository. */
   repoOf(clot: string): string | null;
   limit: number;
   now: () => number;
@@ -144,9 +144,9 @@ export class Workers {
     const made = retired.length === 0 ? "" : ` (The list was full, so the finished worker${retired.length === 1 ? "" : "s"} ${retired.map((t) => `"${t}"`).join(", ")} ${retired.length === 1 ? "was" : "were"} stopped; ${retired.length === 1 ? "its" : "their"} branch stays.)`;
 
     const id = a.id ?? this.d.newId();
-    const home = this.d.repoOf(clot) === null;
+    const noRepo = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
-    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: home ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null });
+    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null });
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
@@ -426,8 +426,8 @@ export class Workers {
     let worker = w;
     try {
       if (!this.hasPlace(w)) {
-        const home = this.d.repoOf(w.clot) === null;
-        const base = home ? null : await this.d.container.defaultBranch(w.clot);
+        const noRepo = this.d.repoOf(w.clot) === null;
+        const base = noRepo ? null : await this.d.container.defaultBranch(w.clot);
         if (await cancelled(false)) return undefined;
         await this.d.container.addWorktree(w.clot, { workerId: w.id, branch: w.branch, base });
         store.setWorker(w.id, { base });
@@ -461,7 +461,7 @@ export class Workers {
       effort: worker.effort,
       model: WORKER_MODELS[worker.model],
       cwd: worker.worktree,
-      systemPrompt: repo === null ? homeWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch),
+      systemPrompt: repo === null ? noRepoWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch),
       guard: { branch: worker.branch, base: worker.base, repo },
       workerTools: {
         askMain: async ({ question }) => this.askMain(w.id, question),
@@ -564,7 +564,7 @@ export class Workers {
       const report = shownReport === rawReport ? rawReport : `${shownReport}
 
 ${WORKER_WIDGET_LINE}`;
-      // The link is a hint until GitHub confirms it: it gives a home worker the repository to ask
+      // The link is a hint until GitHub confirms it: it gives a worker of a Clot with no repository the repository to ask
       // about, so a missed webhook is still caught by the hourly check.
       const link = w.prUrl === null ? prLink(report) : undefined;
       const parsed = link === undefined ? undefined : /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(link);

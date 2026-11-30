@@ -18,7 +18,7 @@ export function sameClot(a: string, b: string): boolean {
   return slugOf(a) === slugOf(b);
 }
 
-/** What a Clot is called to the user: its name as typed, and "Home" for the home Clot (whose name is the lowercase `home`). */
+/** What a Clot is called to the user: its name as typed, and "Home" for the one named with the lowercase `home` (the first Clot of an install that began with the home Clot). */
 export function labelOf(name: string): string {
   return name === "home" ? "Home" : name;
 }

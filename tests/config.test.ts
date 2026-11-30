@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { composioEntryProblems, legacyKeysIn, loadConfig, loadConfigLeaving, renamedKeysIn } from "../src/config.js";
+import { aboutOf, composioEntryProblems, legacyKeysIn, loadConfig, loadConfigLeaving, migrateHome, renamedKeysIn } from "../src/config.js";
 
 const json = {
   timeZone: "UTC",
@@ -23,7 +23,6 @@ it("merges the config file and the environment", () => {
     githubToken: "gh",
     webhookSecret: "w",
     rolloverPercent: 65,
-    home: false,
     maxProposals: 3,
     maxWorkers: 3,
     maxBrowsers: 3,
@@ -54,8 +53,8 @@ it("reads ui.owner, and leaves it unset when the file has none", () => {
   expect(() => loadConfig({ ...json, ui: { owner: "" } }, env)).toThrow();
 });
 
-it("reads the home Clot and the limit on open proposals", () => {
-  expect(loadConfig({ ...json, home: true, maxProposals: 5 }, env)).toMatchObject({ home: true, maxProposals: 5 });
+it("reads the limit on open proposals", () => {
+  expect(loadConfig({ ...json, maxProposals: 5 }, env)).toMatchObject({ maxProposals: 5 });
   expect(loadConfig(json, env).maxProposals).toBe(3);
 });
 
@@ -63,8 +62,28 @@ it("rejects a limit on open proposals that is not a whole number of at least one
   for (const bad of [0, -1, 2.5, "many"]) expect(() => loadConfig({ ...json, maxProposals: bad }, env)).toThrow("maxProposals");
 });
 
-it("keeps the names home and global for the daemon's own use", () => {
-  for (const name of ["home", "global"]) expect(() => loadConfig({ ...json, clots: [{ name, repoUrl: "https://github.com/o/r.git" }] }, env)).toThrow();
+it("keeps the names global, daemon and sweep for the daemon's own use, and lets a Clot be named home", () => {
+  for (const name of ["global", "daemon", "sweep"]) expect(() => loadConfig({ ...json, clots: [{ name, repoUrl: "https://github.com/o/r.git" }] }, env)).toThrow();
+  expect(loadConfig({ ...json, clots: [{ name: "home" }] }, env).clots).toEqual([{ name: "home" }]);
+});
+
+it("takes a Clot without a repository, and describes it as what belongs to no project unless it says more", () => {
+  const config = loadConfig({ ...json, clots: [{ name: "home" }, { name: "life", about: "family and errands" }, ...json.clots] }, env);
+  expect(config.clots.map((c) => c.repoUrl)).toEqual([undefined, undefined, "https://github.com/o/r.git"]);
+  expect(config.clots.map(aboutOf)).toEqual(["anything that belongs to no project", "family and errands", "the project in the repository o/r"]);
+  expect(() => loadConfig({ ...json, clots: [{ name: "x", repoUrl: "not a url" }] }, env)).toThrow("repoUrl");
+});
+
+it("turns an older file's home: true into a Clot named home that comes first, with no repository", () => {
+  const old = { ...json, home: true };
+  const home = { name: "home", about: "anything that belongs to no project" };
+  expect(loadConfig(old, env).clots).toEqual([home, ...json.clots]);
+  expect(migrateHome(old)).toEqual({ ...json, clots: [home, ...json.clots] });
+  // Already a Clot of the file: the key only goes. Without the home Clot: the key goes and nothing is added.
+  const withHome = { ...json, home: true, clots: [{ name: "home" }, ...json.clots] };
+  expect(migrateHome(withHome)).toEqual({ ...json, clots: [{ name: "home" }, ...json.clots] });
+  expect(migrateHome({ ...json, home: false })).toEqual(json);
+  expect(migrateHome(json)).toBe(json);
 });
 
 it("reads the rollover percent, from 1 to 100, and names rolloverPercent when it is wrong", () => {
@@ -201,7 +220,9 @@ it("wants each account bound to one Clot that exists, or shared, and each accoun
   expect(() => loadConfig(linear({ clot: "graphite", shared: true }), composioKeys)).toThrow("either clot or shared");
   expect(() => loadConfig(linear({ clot: "nobody" }), composioKeys)).toThrow("no Clot named nobody");
   expect(() => loadConfig(linear({ clot: "home" }), composioKeys)).toThrow("no Clot named home");
+  // An older file's home: true is the Clot named home; so is a Clot of that name in the file.
   expect(loadConfig({ ...linear({ clot: "home" }), home: true }, composioKeys).sources.composio[0].clot).toBe("home");
+  expect(loadConfig({ ...linear({ clot: "home" }), clots: [{ name: "home" }] }, composioKeys).sources.composio[0].clot).toBe("home");
   const twice = { toolkit: "linear", account: "team", shared: true, apiKey: "LINEAR_KEY" };
   expect(() => loadConfig(composio(twice, twice), composioKeys)).toThrow("twice");
   expect(loadConfig(composio(twice, { ...twice, toolkit: "notion", apiKey: "NOTION_KEY" }), composioKeys).sources.composio).toHaveLength(2);
@@ -343,7 +364,7 @@ it("keeps a Clot's name as typed, and refuses two names that differ only in capi
   const clot = (name: string) => ({ name, repoUrl: `https://github.com/o/${name}.git` });
   expect(loadConfig({ ...json, clots: [clot("Truecast"), clot("Encryptify")] }, env).clots.map((c) => c.name)).toEqual(["Truecast", "Encryptify"]);
   expect(() => loadConfig({ ...json, clots: [clot("Truecast"), clot("truecast")] }, env)).toThrow("same name");
-  expect(() => loadConfig({ ...json, clots: [clot("Home")] }, env)).toThrow("reserved names");
+  expect(() => loadConfig({ ...json, clots: [clot("Global")] }, env)).toThrow("reserved names");
   expect(() => loadConfig({ ...json, clots: [clot("two  words")] }, env)).toThrow();
   expect(() => loadConfig({ ...json, clots: [clot("My Shop"), clot("my-shop")] }, env)).toThrow("same name");
   expect(() => loadConfig({ ...json, clots: [clot("Truecast")], sources: { email: [{ account: "a", clot: "Truecast", address: "a@gmail.com", password: "P", mailboxes: ["INBOX"] }] } }, { ...env, P: "x" })).not.toThrow();

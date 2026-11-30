@@ -31,7 +31,7 @@ beforeEach(() => {
   said = [];
   n = 0;
   issue = { id: "issue-uuid", title: "Old title", description: "Old", priority: 3, state: { id: "s1" }, assignee: { id: "u1" } };
-  composio = new Composio({ api, store, accounts: [linear, notion], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+  composio = new Composio({ api, store, accounts: [linear, notion], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
   actions = new ComposioActions({ composio, store, reviewer: { review: async () => ({ verdict: "ask", reason: "x" }) }, ask: async () => "ASKED", say: async (_c, text) => void said.push(text), now: () => NOW + (n += 1), log: () => {} });
   undo = new ComposioUndo({ composio, store });
   for (const [slug, tags] of [

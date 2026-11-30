@@ -11,7 +11,7 @@ beforeEach(() => {
   store = new Store(":memory:");
   told = [];
   clock = Date.UTC(2026, 10, 19);
-  meter = new Meter({ store, now: () => clock, tellHome: async (t) => void told.push(t) });
+  meter = new Meter({ store, now: () => clock, tellFirst: async (t) => void told.push(t) });
 });
 
 describe("Meter", () => {
@@ -66,7 +66,7 @@ describe("Meter", () => {
 
   it("keeps its counts across a restart", async () => {
     await meter.count("call", "linear:proton", false, 5);
-    const again = new Meter({ store, now: () => clock, tellHome: async () => {} });
+    const again = new Meter({ store, now: () => clock, tellFirst: async () => {} });
     expect(again.usage().calls.own).toBe(5);
   });
 });

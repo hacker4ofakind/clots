@@ -154,9 +154,9 @@ describe("Pipeline", () => {
   });
 
   it("drops an event that no Clot takes, with the router's reason", async () => {
-    pipeline = new Pipeline({ ...(pipeline as any).d, route: async () => ({ how: "no routing rule matched and the routing call was not sure, and there is no home Clot" }) });
+    pipeline = new Pipeline({ ...(pipeline as any).d, route: async () => ({ how: "no routing rule matched and the routing call was not sure, and there is no Clot" }) });
     await pipeline.handle(event("d-1", { source: "email", account: "gmail", kind: "email" }));
-    expect(store.getEvent("d-1")).toMatchObject({ status: "dropped", note: "no routing rule matched and the routing call was not sure, and there is no home Clot" });
+    expect(store.getEvent("d-1")).toMatchObject({ status: "dropped", note: "no routing rule matched and the routing call was not sure, and there is no Clot" });
   });
 
   it("keeps a title and an actor that enrichment gave the event", async () => {

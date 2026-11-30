@@ -35,7 +35,7 @@ export function ClotsList() {
               <li key={clot.name}>
                 <Link href={`/c/${encodeURIComponent(clot.name)}`} className="flex min-h-16 items-center gap-3.5 px-5 py-3 active:bg-muted">
                   <IconTile size="phone">
-                    <ClotIcon icon={clot.icon} home={clot.home} size={24} tile={44} />
+                    <ClotIcon icon={clot.icon} noRepo={clot.repository === null} size={24} tile={44} />
                   </IconTile>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">

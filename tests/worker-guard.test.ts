@@ -34,7 +34,7 @@ describe("guardCommand", () => {
     expect(guardCommand(line, worker)).toEqual({ ok: true });
   });
 
-  it("lets a home Clot worker push its own branch and read any repository", () => {
+  it("lets a worker of a Clot with no repository push its own branch and read any repository", () => {
     expect(guardCommand("git push -u origin clot/x-1234", home)).toEqual({ ok: true });
     expect(guardCommand("gh pr list -R someone/else", home)).toEqual({ ok: true });
   });
@@ -93,7 +93,7 @@ describe("guardCommand", () => {
     if (!verdict.ok) expect(verdict.reason.endsWith(MAIN)).toBe(true);
   });
 
-  it("refuses a home Clot worker's push of any other branch, and its pull request in a named repository", () => {
+  it("refuses a push of any other branch by a worker of a Clot with no repository, and its pull request in a named repository", () => {
     expect(guardCommand("git push origin feature", home).ok).toBe(false);
     expect(guardCommand(`gh pr create -R a/b --title x --body-file f`, home).ok).toBe(false);
   });

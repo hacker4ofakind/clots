@@ -66,6 +66,26 @@ test("a taken name, a clash that differs only in capitals, a bad name and a repo
   await expect(page.getByRole("heading", { name: "Creating Graphite" })).toBeVisible({ timeout: 15_000 });
 });
 
+test("a Clot can be made with no repository: the note under the field, no GitHub check, what it is for, and a chat that says it is ready without a checklist", async ({ page }) => {
+  const life = named("Life");
+  await page.goto("/new");
+  await page.getByLabel("Name").fill(life);
+  await expect(page.getByText("Generally recommended for project-based Clots.")).toBeVisible();
+  await expect(page.getByText("A repository can be added later from Edit, but only one way")).toBeVisible();
+  await page.getByLabel("What this Clot is for").fill("Errands and family");
+  await next(page);
+  await expect(page.getByRole("heading", { name: `Creating ${life}` })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: `Create ${life}` }).click();
+  // No repository, so nothing is cloned and no step says so.
+  await expect(page.locator('[data-build-step="building"]')).toBeVisible();
+  await expect(page.locator('[data-build-step="cloning"]')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/c/${life}$`), { timeout: 15_000 });
+  await expect(page.getByText(`${life} is ready. It has no repository`)).toBeVisible();
+  await expect(page.locator("[data-onboarding]")).toHaveCount(0);
+  const clots = await page.evaluate(async () => (await (await fetch("/api/d/clots")).json()) as { name: string; repository: string | null }[]);
+  expect(clots.find((c) => c.name === life)?.repository).toBeNull();
+});
+
 test("Tools step: shared accounts first, the old text gone; a tool added for the new Clot is held and sent with Create; the build shows cloning, building, starting; the chat opens with the checklist card", async ({ page, request }) => {
   const slate = named("Slate");
   test.setTimeout(90_000);
@@ -212,6 +232,123 @@ test("Edit opens the same steps prefilled with the name fixed; a changed reposit
   expect(clots.find((c) => c.name === rework)?.repository).toBe("octo/rework-next");
 });
 
+/** Makes a Clot with no repository through the API and waits until it has said it is ready. */
+const makeBareClot = async (page: Page, request: APIRequestContext, name: string, about: string) => {
+  await control(request, "/build-ms", { ms: 50 });
+  await page.goto("/waiting");
+  const status = await page.evaluate(async ([n, a]) => (await fetch("/api/d/clots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n, about: a }) })).status, [name, about]);
+  expect(status).toBe(202);
+  await expect
+    .poll(async () => page.evaluate(async (n) => ((await (await fetch(`/api/d/clots/${n}/messages`)).json()) as { messages: { text: string }[] }).messages.some((m) => m.text.includes("It has no repository")), name), { timeout: 15_000 })
+    .toBe(true);
+};
+
+test("Edit gives a Clot with no repository its first one: a confirmation that it is permanent, the build with its recap step, then the repository, its description kept and its checklist in the chat", async ({ page, request }) => {
+  const bare = named("Bare");
+  await makeBareClot(page, request, bare, "Errands and family");
+  await control(request, "/build-ms", { ms: 1200 });
+  await page.goto(`/new?edit=${bare}`);
+  await expect(page.getByRole("heading", { name: `Edit ${bare}` })).toBeVisible();
+  // The repository field is there, empty, and says what leaving it empty means; the description stays, and no test command yet.
+  await expect(page.getByLabel("GitHub repository")).toHaveValue("");
+  await expect(page.getByText(`${bare} has none. Leave this empty to keep it that way`)).toBeVisible();
+  await expect(page.getByLabel("What this Clot is for")).toHaveValue("Errands and family");
+  await expect(page.getByLabel("Test command")).toHaveCount(0);
+
+  // Typing a repository shows no card; Next asks first. Cancel stays on the step, Continue goes on to the tools.
+  await page.getByLabel("GitHub repository").fill("octo/errands");
+  await expect(page.getByRole("note")).toHaveCount(0);
+  await expect(page.getByLabel("What this Clot is for")).toBeVisible();
+  await expect(page.getByLabel("Test command")).toHaveCount(0);
+  await next(page);
+  const ask = page.getByRole("dialog", { name: `Give ${bare} a repository?` });
+  await expect(ask).toBeVisible();
+  await expect(ask).toContainText("It can't be removed later.");
+  await expect(ask).toContainText("starts a new session from a recap, and its files are copied over. The old workspace is kept.");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByLabel("GitHub repository")).toHaveValue("octo/errands");
+  await expect(page).not.toHaveURL(/step=tools/);
+  await next(page);
+  await page.getByRole("dialog", { name: `Give ${bare} a repository?` }).getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Tools", exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect(page.getByRole("heading", { name: `Saving ${bare}` })).toBeVisible();
+  await expect(page.locator('[data-build-step="cloning"]')).toContainText("Cloning the repository and copying its files");
+  await expect(page.locator('[data-build-step="building"]')).toContainText("Writing a recap for the new session");
+  await expect(page.getByText("its files from the old workspace are copied beside the clone")).toBeVisible();
+  await expect(page.locator('[data-build-step="cloning"]')).toHaveAttribute("data-state", "now");
+  await expect(page.locator('[data-build-step="building"]')).toHaveAttribute("data-state", "now", { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/settings\/clots$/, { timeout: 15_000 });
+
+  const clots = await page.evaluate(async () => (await (await fetch("/api/d/clots")).json()) as { name: string; repository: string | null }[]);
+  expect(clots.find((c) => c.name === bare)?.repository).toBe("octo/errands");
+  // Its description stays as the user wrote it, and its chat has the checklist of any new Clot.
+  const settings = await page.evaluate(async (n) => (await (await fetch(`/api/d/clots/${n}/settings`)).json()) as { about: string }, bare);
+  expect(settings.about).toBe("Errands and family");
+  await page.goto(`/c/${bare}`);
+  await expect(page.locator("[data-onboarding]")).toBeVisible({ timeout: 15_000 });
+
+  // The next Edit is the Edit of any project Clot: the repository is the saved one, the test command is there, and no warning.
+  await page.goto(`/new?edit=${bare}`);
+  await expect(page.getByLabel("GitHub repository")).toHaveValue("octo/errands");
+  await expect(page.getByLabel("What this project is")).toHaveValue("Errands and family");
+  await expect(page.getByLabel("Test command")).toBeVisible();
+  // It has one now: Next goes straight on, with no question.
+  await next(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Tools", exact: true })).toBeVisible({ timeout: 15_000 });
+});
+
+test("Edit of a Clot with a repository: emptying the field disables Next with a hint, and putting it back (or changing it) enables Next again", async ({ page, request }) => {
+  const kept = named("Kept");
+  await makeClot(page, request, kept, "octo/kept");
+  await page.goto(`/new?edit=${kept}`);
+  await expect(page.getByLabel("GitHub repository")).toHaveValue("octo/kept");
+  await expect(page.getByRole("button", { name: "Next" })).toBeEnabled();
+  await expect(page.getByText("A repository can't be removed.")).toHaveCount(0);
+  await page.getByLabel("GitHub repository").fill("");
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  await expect(page.getByText("A repository can't be removed.")).toBeVisible();
+  // Enter in the field goes nowhere either.
+  await page.getByLabel("GitHub repository").press("Enter");
+  await expect(page).not.toHaveURL(/step=tools/);
+  await page.getByLabel("GitHub repository").fill("octo/kept");
+  await expect(page.getByRole("button", { name: "Next" })).toBeEnabled();
+  await expect(page.getByText("A repository can't be removed.")).toHaveCount(0);
+  // A new Clot may leave the field empty, and an Edit of a Clot with none too.
+  await page.goto("/new");
+  await page.getByLabel("Name").fill(named("Empty"));
+  await expect(page.getByRole("button", { name: "Next" })).toBeEnabled();
+  await page.goto("/new?edit=home");
+  await expect(page.getByRole("button", { name: "Next" })).toBeEnabled();
+  await expect(page.getByText("A repository can't be removed.")).toHaveCount(0);
+});
+
+test("Edit of a Clot with no repository: a repository that cannot be reached shows its error and nothing moves; leaving the field empty saves the description alone", async ({ page, request }) => {
+  const bare = named("Unreached");
+  await makeBareClot(page, request, bare, "Plain notes");
+  await page.goto(`/new?edit=${bare}`);
+  await page.getByLabel("GitHub repository").fill("octo/private-notes");
+  await next(page);
+  await page.getByRole("dialog", { name: `Give ${bare} a repository?` }).getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Tools", exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { name: `Edit ${bare}` })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("alert").filter({ hasText: /./ }).first()).toBeVisible();
+  const clots = await page.evaluate(async () => (await (await fetch("/api/d/clots")).json()) as { name: string; repository: string | null }[]);
+  expect(clots.find((c) => c.name === bare)?.repository).toBeNull();
+
+  await page.goto(`/new?edit=${bare}`);
+  await page.getByLabel("What this Clot is for").fill("Plain notes, and recipes");
+  await next(page);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page).toHaveURL(/\/settings\/clots$/, { timeout: 15_000 });
+  const settings = await page.evaluate(async (n) => (await (await fetch(`/api/d/clots/${n}/settings`)).json()) as { about: string }, bare);
+  expect(settings.about).toBe("Plain notes, and recipes");
+});
+
 test("Edit with the repository unchanged saves at once and goes back to Manage Clots", async ({ page, request }) => {
   const plain = named("Plain");
   await makeClot(page, request, plain, "octo/plain");
@@ -333,6 +470,16 @@ for (const scheme of ["light", "dark"] as const) {
     await expectNoSeriousViolations(page);
     await page.goto("/new?edit=Truecast");
     await expect(page.getByLabel("GitHub repository")).toHaveValue("octo/Truecast");
+    await calm(page);
+    await expectNoSeriousViolations(page);
+    // The Edit of a Clot with no repository, and the question before its first one is given (nothing is saved).
+    await page.goto("/new?edit=home");
+    await page.getByLabel("GitHub repository").fill("octo/anything");
+    await next(page);
+    await expect(page.getByRole("dialog", { name: "Give home a repository?" })).toBeVisible();
+    await expectNoSeriousViolations(page);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByLabel("GitHub repository").fill("");
     await calm(page);
     await expectNoSeriousViolations(page);
   });

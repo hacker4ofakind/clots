@@ -43,7 +43,7 @@ beforeEach(async () => {
   reviews = [];
   logs = [];
   verdict = { verdict: "ask", reason: "it removes a teammate's work" };
-  composio = new Composio({ api, store, accounts: [team, priv, pub, calendar], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+  composio = new Composio({ api, store, accounts: [team, priv, pub, calendar], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => NOW, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
   actions = new ComposioActions({
     composio,
     store,

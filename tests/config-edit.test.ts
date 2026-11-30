@@ -11,8 +11,7 @@ const base = {
   timeZone: "UTC",
   image: "clots-clot:dev",
   ui: { owner: "me@example.com" },
-  clots: [{ name: "app", repoUrl: "https://github.com/o/r.git" }],
-  home: true,
+  clots: [{ name: "home" }, { name: "app", repoUrl: "https://github.com/o/r.git" }],
   publicUrl: "https://x.ts.net",
 };
 const posthog = { toolkit: "posthog", account: "prod", clot: "app", apiKey: "PH_NEW_KEY", connect: { subdomain: "eu" }, triggers: [{ slug: "POSTHOG_EVENT_CAPTURED", config: { project_id: 1, event_names: ["signup"] } }] };
@@ -35,8 +34,10 @@ beforeEach(() => {
 });
 
 describe("keys", () => {
-  it("refuses home, publicUrl, ui and image, and keys the file does not have", () => {
-    for (const key of ["home", "publicUrl", "ui", "image", "ui.owner"]) expect(parseKey(key)).toContain("cannot be changed");
+  it("refuses publicUrl, ui and image, and keys the file does not have", () => {
+    for (const key of ["publicUrl", "ui", "image", "ui.owner"]) expect(parseKey(key)).toContain("cannot be changed");
+    // `home` was a key of the file once: it is not one now.
+    expect(parseKey("home")).toContain("There is no key home");
     expect(parseKey("nonsense")).toContain("no key nonsense");
     expect(parseKey("a.b.c")).toContain("top-level");
     expect(parseKey("sources.composio")).toEqual(["sources", "composio"]);
@@ -101,22 +102,18 @@ describe("check and apply", () => {
 });
 
 describe("who gets the tools", () => {
-  const deps = { daemonConfig: { get: () => "", set: async () => "", restart: async () => "", toHome: async () => "" }, rulebook: {}, writer: {}, asks: {}, store: {}, senders: {}, say: async () => {}, handOver: async () => "" } as unknown as ToolDeps;
+  const deps = { daemonConfig: { get: () => "", set: async () => "", restart: async () => "" }, rulebook: {}, writer: {}, asks: {}, store: {}, senders: {}, say: async () => {}, handOver: async () => "" } as unknown as ToolDeps;
   const tools = (clot: string, kind: "chat" | "event", outsider = false) => makeTools(deps, { clot, kind, outsider });
 
-  it("gives the home Clot the three, in a turn the user's message started", () => {
-    const t = tools("home", "chat");
-    expect([t.configGet, t.configSet, t.daemonRestart].every((f) => f !== undefined)).toBe(true);
-    expect(t.handToHome).toBeUndefined();
-  });
-
-  it("gives any other Clot only the way to pass a request on", () => {
-    const t = tools("app", "chat");
-    expect(t.handToHome).toBeDefined();
-    expect([t.configGet, t.configSet, t.daemonRestart].every((f) => f === undefined)).toBe(true);
+  it("gives every Clot the three, in a turn the user's message started", () => {
+    for (const clot of ["home", "app"]) {
+      const t = tools(clot, "chat");
+      expect([t.configGet, t.configSet, t.daemonRestart].every((f) => f !== undefined)).toBe(true);
+      expect(t).not.toHaveProperty("handToHome");
+    }
   });
 
   it("gives none of them in an event turn or an outsider's turn", () => {
-    for (const t of [tools("home", "event"), tools("home", "chat", true), tools("app", "event"), tools("app", "chat", true)]) expect([t.configGet, t.configSet, t.daemonRestart, t.handToHome].every((f) => f === undefined)).toBe(true);
+    for (const t of [tools("home", "event"), tools("home", "chat", true), tools("app", "event"), tools("app", "chat", true)]) expect([t.configGet, t.configSet, t.daemonRestart].every((f) => f === undefined)).toBe(true);
   });
 });

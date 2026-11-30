@@ -67,7 +67,7 @@ function AskRow({ ask, clot }: { ask: AskSnapshot; clot: ClotSummary }) {
     >
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-caption font-semibold text-muted-foreground md:hidden">
-          <ClotIcon icon={clot.icon} home={clot.home} size={16} tile={16} />
+          <ClotIcon icon={clot.icon} noRepo={clot.repository === null} size={16} tile={16} />
           {clotLabel(clot)}
           <Timer deadline={ask.deadline} className="px-1.5 py-0 [&_svg]:hidden" />
         </div>
@@ -141,7 +141,7 @@ export function WaitingView() {
             {groups.map(({ clot, asks: list }) => (
               <section key={clot.name} aria-label={clotLabel(clot)} className="flex flex-col md:gap-0.5">
                 <h2 className="mb-1 flex items-center gap-2 text-body font-bold text-foreground-soft max-md:hidden">
-                  <ClotIcon icon={clot.icon} home={clot.home} size={16} tile={18} />
+                  <ClotIcon icon={clot.icon} noRepo={clot.repository === null} size={16} tile={18} />
                   {clotLabel(clot)}
                 </h2>
                 <ul className="flex flex-col">

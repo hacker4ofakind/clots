@@ -195,7 +195,7 @@ const slackBody = (data: unknown = payload, slug = trig) => ({ ...fixture.body, 
 let handler: ReturnType<typeof composioHandler>;
 
 function wire() {
-  composio = new Composio({ api, store, accounts: [slack], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
+  composio = new Composio({ api, store, accounts: [slack], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
   store.composio.setAccount("slack:work", { connectionId: "ca_slack", status: "active" });
   handler = composioHandler({
     composio,
@@ -224,7 +224,7 @@ beforeEach(() => {
   dropped = [];
   clock = NOW;
   inForce = recipe;
-  meter = new Meter({ store, now: () => clock, tellHome: async () => {} });
+  meter = new Meter({ store, now: () => clock, tellFirst: async () => {} });
   api.tools.set("SLACK_RETRIEVE_CONVERSATION_INFORMATION", tool("SLACK_RETRIEVE_CONVERSATION_INFORMATION", ["readOnlyHint"]));
   api.tools.set("SLACK_RETRIEVE_DETAILED_USER_INFORMATION", tool("SLACK_RETRIEVE_DETAILED_USER_INFORMATION", ["readOnlyHint"]));
   api.tools.set("SLACK_TEST_AUTH", tool("SLACK_TEST_AUTH", ["readOnlyHint"]));
@@ -317,7 +317,7 @@ describe("the self-caused drop through identity and actorId", () => {
 
   it("does not drop the user's own message for a selfIsUser account", async () => {
     const own: ComposioAccount = { ...slack, selfIsUser: true };
-    composio = new Composio({ api, store, accounts: [own], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
+    composio = new Composio({ api, store, accounts: [own], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
     handler = composioHandler({ composio, secret: () => SECRET, mappers: { generic: genericMapper }, insertEvent: (e) => (stored.push(e), true), now: () => clock, log: () => {}, recipe: () => inForce });
     store.composio.setAccount("slack:work", { identity: "U0TESTUSER1" });
     const answer = await deliver(slackBody());
@@ -448,7 +448,7 @@ describe("the read cache, in-flight sharing and the budget", () => {
 describe("ownWrites", () => {
   it("records the post's channel and ts as touched, and drops the delivery of that post as self-caused even with selfIsUser", async () => {
     const own: ComposioAccount = { ...slack, selfIsUser: true };
-    composio = new Composio({ api, store, accounts: [own], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
+    composio = new Composio({ api, store, accounts: [own], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
     store.composio.setAccount("slack:work", { connectionId: "ca_slack", status: "active" });
     const actions = new ComposioActions({ composio, store, reviewer: { review: async () => ({ verdict: "run", reason: "" }) }, ask: async () => "", say: async () => {}, now: () => clock });
     api.answers.set("SLACK_CHAT_POST_MESSAGE", { ok: true, data: { ok: true, channel: "C0TESTCHAN1", ts: "1795263981.000100" } });
@@ -464,7 +464,7 @@ describe("ownWrites", () => {
 
   it("records nothing extra for an ids template that fills empty", async () => {
     const own: ComposioAccount = { ...slack, selfIsUser: true };
-    composio = new Composio({ api, store, accounts: [own], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
+    composio = new Composio({ api, store, accounts: [own], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => clock, schedule, supervisor: new Supervisor({ schedule }), log: () => {}, meter, recipe: () => inForce });
     const actions = new ComposioActions({ composio, store, reviewer: { review: async () => ({ verdict: "run", reason: "" }) }, ask: async () => "", say: async () => {}, now: () => clock });
     api.answers.set("SLACK_CHAT_POST_MESSAGE", { ok: true, data: { ok: true, channel: "C1" } });
     await actions.executeWrite({ clot: "home", account: own, tool: (await composio.tool("SLACK_CHAT_POST_MESSAGE"))!, args: {}, reviewed: false });

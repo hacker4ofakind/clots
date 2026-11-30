@@ -2,7 +2,7 @@ import { CONFIG_KEYS, loadConfigLeaving } from "./config.js";
 import type { ConfigStore } from "./config-store.js";
 
 /** Keys a Clot may never change: who the daemon is, where it is reached, and which bot and server it runs on. */
-export const BLOCKED_KEYS = ["home", "publicUrl", "discord", "image", "ui"];
+export const BLOCKED_KEYS = ["publicUrl", "discord", "image", "ui"];
 
 
 type Json = Record<string, unknown>;

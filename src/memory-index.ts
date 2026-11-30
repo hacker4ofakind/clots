@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 
-/** The start of every global memory's file name. Only the home Clot writes such files. */
+/** The start of every global memory's file name. Any Clot may write such a file. */
 export const GLOBAL_PREFIX = "global-clot-";
 
 /** The names a global memory may have. Anything else is not one, and is left alone. */

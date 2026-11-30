@@ -24,7 +24,7 @@ const empty = (): Month => ({ calls: { own: 0, managed: 0 }, events: { own: 0, m
  * elsewhere (the dashboard); they are for warning early, not for billing.
  */
 export class Meter {
-  constructor(private d: { store: Store; now(): number; tellHome(text: string): Promise<void> }) {}
+  constructor(private d: { store: Store; now(): number; tellFirst(text: string): Promise<void> }) {}
 
   private monthKey(): string {
     const now = new Date(this.d.now());
@@ -64,7 +64,7 @@ export class Meter {
       }
     }
     this.d.store.setState(this.monthKey(), JSON.stringify(month));
-    for (const text of warnings) await this.d.tellHome(text);
+    for (const text of warnings) await this.d.tellFirst(text);
   }
 
   private biggest(month: Month): string {

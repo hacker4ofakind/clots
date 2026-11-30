@@ -232,7 +232,7 @@ describe("the calendar over Composio", () => {
 
   beforeEach(async () => {
     api = new FakeComposioApi();
-    composio = new Composio({ api, store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellHome: async () => {}, now: () => 0, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
+    composio = new Composio({ api, store: new Store(":memory:"), accounts: [account], publicUrl: "https://x.example", tell: async () => {}, tellFirst: async () => {}, now: () => 0, schedule: () => () => {}, supervisor: new Supervisor({ schedule: () => () => {} }), log: () => {} });
     items = {
       demoid: { ...ITEMS[0] },
       standup: { id: "standup", iCalUID: "standup@google.com", summary: "Standup", recurrence: ["RRULE:FREQ=DAILY"], start: zurich("2026-10-13", "09:00"), end: zurich("2026-10-13", "09:15") },

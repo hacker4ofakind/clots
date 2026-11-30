@@ -5,7 +5,7 @@ import { splitCommandLine, type Verdict } from "./command-check.js";
 export interface GuardContext {
   branch: string | null;
   base: string | null;
-  /** owner/name, or null for a home Clot worker, whose repository the daemon does not know. */
+  /** owner/name, or null for a worker of a Clot with no repository, whose repository the daemon does not know. */
   repo?: string | null;
 }
 
@@ -134,7 +134,7 @@ function checkGh(all: string[], w: GuardContext): Verdict {
   if (repos.length > 0) {
     const own = w.repo?.toLowerCase();
     if (own === undefined || own === null) {
-      if (GH_WRITING.has(sub)) return no(`a worker of the home Clot cannot run \`gh ${sub}\` in a named repository`);
+      if (GH_WRITING.has(sub)) return no(`a worker of a Clot with no repository cannot run \`gh ${sub}\` in a named repository`);
     } else if (repos.some((repo) => repo !== own)) return no(`\`gh -R\` may only name this worker's repository, ${own}`);
   }
 

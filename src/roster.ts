@@ -4,10 +4,13 @@ import type { Store } from "./store.js";
 export interface RosterEntry {
   name: string;
   about: string;
+  /** The first Clot: it gets what no rule, routing call or account places. */
+  first?: boolean;
 }
 
 /** Every Clot, the one the list is for marked as the reader itself. */
-const lines = (own: string, roster: RosterEntry[]): string[] => roster.map((c) => `- ${c.name}${c.name === own ? " (this is you)" : ""}: ${c.about}`);
+const lines = (own: string, roster: RosterEntry[]): string[] =>
+  roster.map((c) => `- ${c.name}${c.name === own ? " (this is you)" : ""}${c.first === true ? " (the first Clot: it gets the events nothing else places)" : ""}: ${c.about}`);
 
 const hasOthers = (own: string, roster: RosterEntry[]): boolean => roster.some((c) => c.name !== own);
 
@@ -19,7 +22,7 @@ export function rosterBlock(own: string, roster: RosterEntry[]): string {
   if (!hasOthers(own, roster)) return "";
   return `
 
-The Clots. You are one of several agents the user runs side by side: one for each project that has a repository, and a home Clot for what belongs to no project. These are all of them, you included, with what each looks after:
+The Clots. You are one of several agents the user runs side by side: one for each project, and others for what belongs to no project. These are all of them, you included, with what each looks after:
 ${lines(own, roster).join("\n")}
 - An event or request that belongs to one of the others goes to it, with route_correct. A project that is not listed has no Clot: never offer to hand anything to one. Say that no Clot exists for it, and deal with the matter yourself or tell the user.`;
 }

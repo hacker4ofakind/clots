@@ -62,7 +62,7 @@ export class SdkRoutingCall implements RoutingCall {
     const { output, costUsd } = await structuredQuery({ prompt: buildRoutingPrompt(input), model: ROUTING_MODEL, effort: ROUTING_EFFORT, systemPrompt: ROUTING_SYSTEM_PROMPT, schema: ROUTING_SCHEMA });
     // The routing call belongs to no Clot: it is the daemon's.
     if (costUsd !== undefined) this.o.onCost?.(costUsd, null);
-    // A failed call is "not sure": the event goes to the home Clot.
+    // A failed call is "not sure": the event goes to the first Clot.
     return output === undefined ? NOT_SURE : parseRoutingAnswer(output, input);
   }
 }

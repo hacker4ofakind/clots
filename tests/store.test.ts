@@ -318,17 +318,17 @@ describe("Store, stage 2b", () => {
 describe("Store, global memory", () => {
   it("keeps the approved set, logs each change with what it replaced, and undoes the latest first", () => {
     const store = new Store(":memory:");
-    store.applyMemoryChange("global-clot-b.md", "b1");
-    store.applyMemoryChange("global-clot-a.md", "a1");
-    store.applyMemoryChange("global-clot-a.md", "a2");
-    store.applyMemoryChange("global-clot-b.md", null);
+    store.applyMemoryChange("global-clot-b.md", "b1", "home");
+    store.applyMemoryChange("global-clot-a.md", "a1", "shop");
+    store.applyMemoryChange("global-clot-a.md", "a2", "home");
+    store.applyMemoryChange("global-clot-b.md", null, "shop");
     expect([...store.approvedMemories()]).toEqual([["global-clot-a.md", "a2"]]);
 
     const deletion = store.lastMemoryChange()!;
-    expect(deletion).toMatchObject({ file: "global-clot-b.md", oldText: "b1", newText: null });
+    expect(deletion).toMatchObject({ file: "global-clot-b.md", oldText: "b1", newText: null, clot: "shop" });
     store.undoMemoryChange(deletion);
     const change = store.lastMemoryChange()!;
-    expect(change).toMatchObject({ file: "global-clot-a.md", oldText: "a1", newText: "a2" });
+    expect(change).toMatchObject({ file: "global-clot-a.md", oldText: "a1", newText: "a2", clot: "home" });
     store.undoMemoryChange(change);
     expect([...store.approvedMemories()]).toEqual([
       ["global-clot-a.md", "a1"],
@@ -341,14 +341,31 @@ describe("Store, global memory", () => {
     expect(store.lastMemoryChange()).toBeUndefined();
   });
 
-  it("remembers which of the home Clot's copies are still to be put back", () => {
+  it("remembers, for each Clot, which of its copies are still to be put back", () => {
     const store = new Store(":memory:");
-    store.addMemoryRestore("global-clot-b.md");
-    store.addMemoryRestore("global-clot-a.md");
-    store.addMemoryRestore("global-clot-a.md");
-    expect(store.memoryRestores()).toEqual(["global-clot-a.md", "global-clot-b.md"]);
-    store.clearMemoryRestores(["global-clot-a.md"]);
-    expect(store.memoryRestores()).toEqual(["global-clot-b.md"]);
+    store.addMemoryRestore("home", "global-clot-b.md");
+    store.addMemoryRestore("home", "global-clot-a.md");
+    store.addMemoryRestore("home", "global-clot-a.md");
+    store.addMemoryRestore("shop", "global-clot-a.md");
+    expect(store.memoryRestores("home")).toEqual(["global-clot-a.md", "global-clot-b.md"]);
+    expect(store.memoryRestores("shop")).toEqual(["global-clot-a.md"]);
+    store.clearMemoryRestores("home", ["global-clot-a.md"]);
+    expect(store.memoryRestores("home")).toEqual(["global-clot-b.md"]);
+    expect(store.memoryRestores("shop")).toEqual(["global-clot-a.md"]);
+  });
+
+  it("keeps what a database from the days of one writer of global memories held: its copies to put back go to the home Clot, and its changes have no writer", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-store-"));
+    const file = path.join(dir, "old.db");
+    const old = new Database(file);
+    old.exec("CREATE TABLE memory_restores (file TEXT PRIMARY KEY); INSERT INTO memory_restores (file) VALUES ('global-clot-a.md');");
+    old.exec("CREATE TABLE memory_changes (id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT NOT NULL, old_text TEXT, new_text TEXT, undone INTEGER NOT NULL DEFAULT 0); INSERT INTO memory_changes (file, old_text, new_text) VALUES ('global-clot-a.md', NULL, 'A');");
+    old.close();
+    const store = new Store(file, { filesDir: path.join(dir, "files"), clapboardsDir: path.join(dir, "clapboards") });
+    expect(store.memoryRestores("home")).toEqual(["global-clot-a.md"]);
+    expect(store.lastMemoryChange()).toMatchObject({ file: "global-clot-a.md", newText: "A", clot: null });
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

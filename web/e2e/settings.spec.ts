@@ -37,7 +37,7 @@ test("a value the daemon refuses comes back as an error for its field, and nothi
   await expect(rollover(page)).toHaveValue("65");
 });
 
-test("Manage Clots lists every Clot with its repository, Edit and Delete, and Home cannot be deleted", async ({ page }) => {
+test("Manage Clots lists every Clot with its repository, Edit and Delete, the first one that has none included", async ({ page }) => {
   await page.goto("/settings/clots");
   await expect(page.getByRole("heading", { name: "Manage Clots" })).toBeVisible();
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: `Edit ${name}` }) });
@@ -46,7 +46,7 @@ test("Manage Clots lists every Clot with its repository, Edit and Delete, and Ho
   await expect(row("Home")).toContainText("No repository");
   await expect(page.getByRole("link", { name: "Edit Truecast" })).toHaveAttribute("href", "/new?edit=Truecast");
   await expect(page.getByRole("link", { name: "New Clot" }).last()).toHaveAttribute("href", "/new");
-  await expect(page.getByRole("button", { name: "Delete Home" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Delete Home" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Delete Truecast" })).toBeEnabled();
 });
 
@@ -146,12 +146,12 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("a Clot's right-click menu in the rail edits and deletes it like Manage Clots does, and Home cannot be deleted", async ({ page }) => {
+test("a Clot's right-click menu in the rail edits and deletes it like Manage Clots does, Home included", async ({ page }) => {
   await page.goto("/c/home");
   const menu = (name: string) => page.locator(`[data-rail-clot="${name}"]`).dispatchEvent("contextmenu");
   await menu("home");
   await expect(page.getByRole("menuitem", { name: "Edit Clot" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Delete Clot" })).toHaveAttribute("data-disabled", "");
+  await expect(page.getByRole("menuitem", { name: "Delete Clot" })).not.toHaveAttribute("data-disabled", "");
   await page.keyboard.press("Escape");
 
   await menu("Truecast");

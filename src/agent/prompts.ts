@@ -5,8 +5,8 @@ import type { SeedReason } from "../types.js";
 
 const CLOT_OPENING = "You are a Clot: an always-on agent for this project.";
 
-const HOME_OPENING =
-  "You are the home Clot: an always-on agent for what belongs to none of the user's projects. Events reach you from repositories that have no Clot of their own, from accounts bound to you, and from shared accounts that no rule and no routing call placed: mail, calendar reminders, Linear, Notion. Each event names its source and place. When one plainly belongs to a project, say so: the user can hand it over. You have no repository checked out, and you cannot clone one: look into things with gh and the web, and give anything that needs a clone to a worker, whose brief names the repository.";
+const NO_REPO_OPENING =
+  "You are a Clot with no repository: an always-on agent for what belongs to none of the user's projects, or for whatever the user keeps in this Clot. Events reach you from the accounts bound to you, and from other places when the Clots list below says so. Each event names its source and place. When one plainly belongs to another Clot, say so: the user can hand it over. You have no repository checked out, and you cannot clone one: look into things with gh and the web, and give anything that needs a clone to a worker, whose brief names the repository.";
 
 /** The four axes, in the main prompt's words. The ratings in code enforce them; this is guidance. */
 export const AXES_NOTE =
@@ -61,17 +61,11 @@ Events reach you from the sources the user connected: GitHub, Stripe, email, the
 
 const MEMORY_NOTE = `
 
-Global memories are memory files named global-clot-<topic>.md. The home Clot writes them, the user can take any back with \`/memory undo\`, and they apply to every project. The daemon copies them into your memory folder and lists them in a block it keeps at the top of your MEMORY.md.
-- Never edit, rename or remove a global-clot- file, never change that block, and never add index lines for them yourself. Anything you change there is put back before your next turn.
-- If one seems wrong or out of date, tell the user.`;
-
-const HOME_MEMORY_NOTE = `
-
-You also keep the user's global memories: memory files named global-clot-<topic>.md (lowercase letters, digits and hyphens) in your memory folder. After your turn, the daemon copies a new or changed one into every other Clot's memory and tells the user, who can take it back with \`/memory undo\`.
+Global memories are memory files named global-clot-<topic>.md (lowercase letters, digits and hyphens) in your memory folder, and they apply to every Clot. Any Clot may write one. After your turn, the daemon copies a new or changed one into every other Clot's memory and tells the user, who can take it back with \`/memory undo\`. The ones in force are listed in a block the daemon keeps at the top of your MEMORY.md.
 - Write one, in the usual memory format (front matter with name, description and type, then the text), when the user asks you to remember something for every project, or on your own when you learn something that clearly applies to all of their work: a preference, an account, a way of working. Never a fact about one project.
 - Do not add it to MEMORY.md, and do not change the block the daemon keeps at the top of MEMORY.md: the daemon lists a global memory there once it is in force.
-- One written in a turn an outsider's text started is put to the user first; say it is in force only when a note has told you the user approved it. If the user declines or undoes one, the daemon puts your copy back.
-- Deleting a global-clot- file removes it from every Clot at once.`;
+- Change or delete a global-clot- file only when the user asks you to for every Clot, or when you find it wrong: deleting one removes it from every Clot at once. If one seems wrong and the user has not asked, tell them.
+- One written in a turn an outsider's text started is put to the user first; say it is in force only when a note has told you the user approved it. If the user declines or undoes one, the daemon puts your copy back.`;
 
 /**
  * What a Clot is told about the Composio accounts it can reach: the tools, how a write is decided, and each
@@ -91,8 +85,8 @@ ${accounts.map((a) => `- ${a.toolkit}:${a.account} (${a.audience})`).join("\n")}
 
 export const CLOT_SYSTEM_PROMPT = CLOT_OPENING + SHARED_PROMPT + MEMORY_NOTE + clariteePromptSection();
 
-/** For the home Clot, which serves what belongs to no project, has no repository of its own, and keeps the global memories. */
-export const HOME_SYSTEM_PROMPT = HOME_OPENING + SHARED_PROMPT + HOME_MEMORY_NOTE + clariteePromptSection();
+/** For a Clot with no repository: it serves what belongs to no project, and starts in an empty workspace with no clone. */
+export const NO_REPO_SYSTEM_PROMPT = NO_REPO_OPENING + SHARED_PROMPT + MEMORY_NOTE + clariteePromptSection();
 
 /** Replaces Claude Code's own "Generated with Claude Code" line at the end of pull request descriptions. */
 export const PR_ATTRIBUTION = "Created with a [Clot](https://github.com/hacker4ofakind/clots).";
@@ -120,8 +114,8 @@ export function workerSystemPrompt(clot: string, branch: string): string {
 - Work in the current directory, on the current branch, ${branch}: install dependencies, change, test, commit.${workerRules(branch)}`;
 }
 
-/** For a worker of the home Clot, which starts in an empty directory. */
-export function homeWorkerSystemPrompt(clot: string, branch: string): string {
+/** For a worker of a Clot with no repository, which starts in an empty directory. */
+export function noRepoWorkerSystemPrompt(clot: string, branch: string): string {
   return `${WORKER_OPENING(clot)}
 - The current directory is empty. Clone what the brief names into it, create the branch ${branch} there, and work on it: install dependencies, change, test, commit. Push only clot/ branches.${workerRules(branch)}`;
 }
@@ -139,6 +133,7 @@ export const CONTINUE_TEXT = "(The usage limit has reset. Continue where you lef
 const RECAP_OPENING: Record<SeedReason, string> = {
   context: "This session is about to be replaced by a fresh one that will know only what you write now.",
   user: "The user has asked to close this session and start a fresh one, which will know only what you write now.",
+  move: "You are about to be moved onto a GitHub repository: your files, memory and workspace are copied over, but this session cannot go with you. A fresh one will start there and know only what you write now.",
 };
 
 /**
@@ -165,6 +160,7 @@ Be specific and complete. Do not use any tools. Reply with the recap only.`;
 const SEED_OPENING: Record<SeedReason, string> = {
   context: "You are starting a new session because the previous one reached its context limit.",
   user: "You are starting a new session because the user asked for a fresh one.",
+  move: "You are starting a new session because you were moved onto a GitHub repository. Your turns now start in its clone, /workspace/repo; the files you had in /workspace were copied to /workspace beside it.",
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {

@@ -12,9 +12,9 @@ export function verifySignature(secret: string, rawBody: Buffer, header: string 
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** "https://github.com/Owner/Repo.git" becomes "owner/repo". */
-export function repoSlug(repoUrl: string): string | undefined {
-  const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(repoUrl.trim());
+/** "https://github.com/Owner/Repo.git" becomes "owner/repo". Undefined for a Clot with no repository, or a URL that names none. */
+export function repoSlug(repoUrl: string | undefined): string | undefined {
+  const match = repoUrl === undefined ? null : /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(repoUrl.trim());
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
 
