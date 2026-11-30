@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // `next dev` otherwise writes `AGENTS.md` here whenever it detects a coding agent.
   agentRules: false,
-  // A second dev server in this folder needs a build folder of its own (`NEXT_DIST_DIR=.next-2`).
+  // The e2e run (playwright.config.ts) sets `NEXT_DIST_DIR=.next-e2e`, so its dev server does not share `.next` with the one on port 3000. No other build folders.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // `next dev` behind `tailscale serve` is reached on the tailnet host, whose dev resources (the HMR socket)
   // Next blocks by default, so the page never hydrates. Comma-separated hosts; development only.
