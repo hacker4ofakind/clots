@@ -65,7 +65,8 @@ test("Enter on /sp runs /spend in one press; a command that needs an argument is
 
 test("the Wide chat has the same space at its sides as above and below; Medium keeps its page padding", async ({ page }) => {
   await page.goto("/c/home");
-  await page.evaluate(() => (document.documentElement.dataset.width = "wide"));
+  // The saved width is applied when the page hydrates; set the widths by hand only after that, or it overwrites them.
+  await expect(page.locator("html")).toHaveAttribute("data-width", "wide");
   const gutter = () => page.locator("[data-chat-scroller] > div").evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
   await expect.poll(gutter).toBe(16);
   const bottom = await page.locator("[data-chat-scroller] > div").evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));

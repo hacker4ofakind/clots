@@ -78,5 +78,5 @@ test("a key refused by the daemon shows a sentence, never the raw error", async 
   await dialog.getByLabel("Name").fill("CLAUDE_CODE_OAUTH_TOKEN");
   await dialog.getByRole("textbox", { name: "Value" }).fill("x");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("CLAUDE_CODE_OAUTH_TOKEN is the daemon's own and cannot be changed here.");
+  await expect(dialog.getByRole("alert")).toHaveText("CLAUDE_CODE_OAUTH_TOKEN is used by Clots itself and cannot be changed here.");
 });
