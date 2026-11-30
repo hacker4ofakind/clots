@@ -120,11 +120,12 @@ export const networkName = (container: string): string => `${container}-net`;
 
 /**
  * The `docker run -d` arguments for a Clot's container, from the one place both creation paths use. The
- * browser's two ports are published on the host's loopback only; Docker picks the host ports (see `browserPorts`).
+ * browser's two ports are published on the host's loopback only; Docker picks the host ports (see `browserPorts`). `--init` reaps the
+ * browser processes a restart leaves behind (the container's own first process does not).
  */
 export function runArgs(o: { name: string; image: string; workspace: string; seccompProfile?: string }): string[] {
   return [
-    "run", "-d", "--name", o.name, "--restart", "unless-stopped",
+    "run", "-d", "--init", "--name", o.name, "--restart", "unless-stopped",
     "--network", networkName(o.name),
     "--security-opt", `seccomp=${o.seccompProfile ?? SECCOMP_PROFILE}`,
     "-p", `127.0.0.1::${CDP_PORT}`, "-p", `127.0.0.1::${VNC_PORT}`,

@@ -318,7 +318,7 @@ rulebook.watch();
 const skillStore = new SkillStore("data/skills");
 /** Each Clot's browser: started on demand, stopped when idle, at most `maxBrowsers` at once. */
 const browsers = new BrowserManager({
-  host: dockerBrowserHost(),
+  host: dockerBrowserHost({ timeZone: config.timeZone }),
   connect: connectCdp,
   store: store.browser,
   maxBrowsers: () => config.maxBrowsers,

@@ -34,12 +34,13 @@ export function containerExec(clot: string, args: string[], input?: Buffer, time
 }
 
 /** Runs `clot-browser` in a Clot's container with `docker exec`. The ports are read from Docker at each start: they change when the container is recreated. */
-export function dockerBrowserHost(): BrowserHost {
-  const exec = (clot: string, args: string[], timeout = LAUNCHER_TIMEOUT_MS) => run("docker", ["exec", containerName(clot), ...args], { timeout });
+export function dockerBrowserHost(o: { timeZone?: string } = {}): BrowserHost {
+  const exec = (clot: string, args: string[], timeout = LAUNCHER_TIMEOUT_MS, env: string[] = []) => run("docker", ["exec", ...env.flatMap((e) => ["-e", e]), containerName(clot), ...args], { timeout });
   return {
     async start(clot) {
       try {
-        const out = await exec(clot, ["clot-browser", "start"]);
+        // The browser runs in the user's own time zone: a UTC clock beside a local IP address is one of the signals bot checks weigh.
+        const out = await exec(clot, ["clot-browser", "start"], LAUNCHER_TIMEOUT_MS, o.timeZone ? [`TZ=${o.timeZone}`] : []);
         if (!/ready/.test(out.stdout)) throw new Error(out.stderr || "the browser did not report ready");
       } catch (error) {
         throw launcherError(error);

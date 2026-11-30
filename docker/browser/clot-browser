@@ -51,7 +51,7 @@ do_start() {
   do_stop
   if ! pgrep -u "$(id -u)" -x chromium >/dev/null; then rm -f "$PROFILE"/Singleton*; fi
 
-  nohup Xvnc :1 -geometry 1280x800 -depth 24 -FrameRate=20 -AcceptCutText=1 -SendCutText=0 \
+  nohup Xvnc :1 -geometry 1280x800 -depth 24 -FrameRate=30 -AcceptCutText=1 -SendCutText=0 \
     -AcceptSetDesktopSize=0 -localhost=0 -SecurityTypes=None -rfbport 5901 \
     >"$LOGDIR/xvnc.log" 2>&1 9>&- &
   for _ in $(seq 1 60); do [ -S /tmp/.X11-unix/X1 ] && vnc_up && break; sleep 0.25; done
@@ -65,7 +65,7 @@ do_start() {
     --user-data-dir="$PROFILE" --remote-debugging-port=9222 \
     --disable-dev-shm-usage --password-store=basic --disable-session-crashed-bubble \
     --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
-    --disable-renderer-backgrounding ${CLOT_CHROMIUM_FLAGS:-} about:blank \
+    --disable-renderer-backgrounding --enable-unsafe-swiftshader ${CLOT_CHROMIUM_FLAGS:-} about:blank \
     >"$LOGDIR/chromium.log" 2>&1 9>&- &
 
   for _ in $(seq 1 120); do
