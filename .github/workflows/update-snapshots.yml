@@ -5,8 +5,6 @@ name: Update Linux screenshot baselines
 # after a change that moves the catalog's pixels; it commits the new `*-linux.png` files to that branch.
 on:
   workflow_dispatch:
-  push:
-    branches: [ci-checks] # TEMPORARY, removed after the first run
 
 permissions:
   contents: write

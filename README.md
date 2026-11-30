@@ -252,7 +252,14 @@ Moving to another machine: Tailscale names a second machine that joins as `clots
 ```bash
 pnpm test
 pnpm run typecheck
+pnpm --filter web run lint
+pnpm --filter web run test
+pnpm run test:e2e
 ```
+
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit tests and the web build on every push to master and every pull request, and e2e on pull requests, nightly at 04:21 UTC and by hand, after the fast checks pass. Changes that only touch docs and tooling skip the checks. The one check to require for merging is the `CI` gate job. The e2e stack is a fake daemon with a fake GitHub and a fake Docker, so CI needs no Docker or secrets.
+
+The Claritee catalog e2e spec compares screenshots, and baselines are per platform: `*-win32.png` from a local run, `*-linux.png` from CI's runner. After a change that moves the catalog's pixels, regenerate the Windows ones locally with `pnpm --filter web exec playwright test claritee-catalog --update-snapshots` and the Linux ones with the "Update Linux screenshot baselines" workflow (Actions tab, Run workflow, pick the branch).
 
 ## Running in a Claude Code cloud environment
 
