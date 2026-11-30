@@ -506,8 +506,9 @@ If any fails, stop and bring it to the user.
   actions still ask.
 - Chromium's memory on the 8 GB Pi with three browsers. Measured on x64 Docker
   Desktop: about 550 MB of proportional memory per browser (Chromium and Xvnc), 1.4
-  GB for three; the Pi itself is measured after the deploy.
-- The first arm64 run of the browser image is the Pi deploy.
+  GB for three; on the Pi, three browsers with four tabs each took about 1.4 GB more
+  than one, with 4.7 GB still available and no out-of-memory kills. The browser
+  image runs on arm64.
 - The DevTools port is published on `127.0.0.1` without authentication (in the
   README).
 - A captcha may still fail: a software GPU (SwiftShader), a Linux user agent and a

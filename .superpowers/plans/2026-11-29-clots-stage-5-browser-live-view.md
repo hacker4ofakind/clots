@@ -389,4 +389,8 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 
 ### Task 2 memory measurement (x64 Docker Desktop, not the Pi)
 
-- Three Clots' browsers, each with the main tab and three worker tabs on real pages (Wikipedia, Hacker News, BBC): about 550 MB of proportional memory (PSS) per browser (Chromium + Xvnc), 450 MiB per container by `docker stats`; about 1.4 GB for the three. Summed RSS (about 1.85 GB per browser) double-counts shared pages and is not used. This fits an 8 GB Pi beside the daemon, web app and three workers; the Pi itself is measured at MV-20 after the deploy, which needs the user's approval.
+- Three Clots' browsers, each with the main tab and three worker tabs on real pages (Wikipedia, Hacker News, BBC): about 550 MB of proportional memory (PSS) per browser (Chromium + Xvnc), 450 MiB per container by `docker stats`; about 1.4 GB for the three. Summed RSS (about 1.85 GB per browser) double-counts shared pages and is not used. This fits an 8 GB Pi beside the daemon, web app and three workers; the Pi itself is below.
+
+### MV-20 on the Pi (8 GB Pi 5, after the stage 5 deploy)
+
+- Three Clots' browsers (home, truecast, graphite), each with the main tab and three tabs on Wikipedia, Hacker News and the BBC: system memory in use went from 1.85 GB (home's browser already running) to 3.2 GB after a minute and stayed there at 3 minutes, with 4.7 GB available. Docker's per-container figures were 972, 622 and 342 MiB. Load average peaked at 1.8 on four cores. No out-of-memory kills (`dmesg`), and `clots` and `clots-web` stayed active throughout. Stopping the two browsers started for the test brought use back to 2.25 GB. The first arm64 run of the browser image (`clot-browser start`, tabs over CDP) worked. Not measured: three workers running builds at the same time as three browsers.
