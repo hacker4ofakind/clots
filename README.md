@@ -130,6 +130,8 @@ Without `tailscale serve` in front, the web app doesn't know who you are and ref
 
 Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place.
 
+The copy button next to the time under a reply copies that reply, as the Clot wrote it. A widget in it comes out as its source.
+
 The Clot you talk to doesn't change code itself. It reads, investigates and decides, then hands code work to workers, which run in their own branch and open a pull request. You can ask for a worker directly ("fix the flaky login test").
 
 The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed.

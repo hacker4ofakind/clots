@@ -23,22 +23,25 @@ export const toItems = (page: MessagePage): Item[] => [...page.messages].reverse
 export const time = (ms: number) => new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(ms);
 
 /**
- * Which of the Clot's messages carry a timestamp. The Clot's messages within five minutes of each other form a group, and the
- * time shows once, under the last of them. Activity lines, notes and cards between them do not break a group; a message from the
- * user does. A message still arriving has no time yet.
+ * Which of the Clot's messages carry a timestamp, each with the text of its group for the Copy button. The Clot's messages within
+ * five minutes of each other form a group, and the time shows once, under the last of them. Activity lines, notes and cards between
+ * them do not break a group; a message from the user does. A message still arriving has no time yet.
  */
-export function stampedIds(items: Item[]): Set<string> {
-  const stamped = new Set<string>();
+export function stampedIds(items: Item[]): Map<string, string> {
+  const stamped = new Map<string, string>();
   let last: Item | undefined;
+  let texts: string[] = [];
   const close = () => {
-    if (last && last.status === undefined && !last.streaming) stamped.add(last.message.id);
+    if (last && last.status === undefined && !last.streaming) stamped.set(last.message.id, texts.join("\n\n"));
     last = undefined;
+    texts = [];
   };
   for (const item of items) {
     if (item.message.kind === "user") close();
     else if (item.message.kind === "clot") {
       if (last && item.message.createdAt - last.message.createdAt > GROUP_MS) close();
       last = item;
+      texts.push(item.message.text);
     }
   }
   close();

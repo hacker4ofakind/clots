@@ -65,6 +65,8 @@ CI (`.github/workflows/ci.yml`) runs typecheck (root and web), lint, unit tests 
 
 ## Conventions and gotchas
 
+- **Claude Design has two artifacts, and a UI change updates at least one of them.** "Clots Web UI" (the mockups canvas, https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw) holds the screens, so it is usually the one that changes: any new or changed feature gets its mockups there. "Clots" (the design system, https://claude.ai/artifact/C2iquQj5wikdWzjyFDaYmQ) holds colours, type, tokens and component guidelines, which rarely change. If a change touches both (a new component or icon plus a screen), update both.
+
 - **Build folders and ports are fixed.** `web/` has only `.next` (dev on 3000 and the production build) and `.next-e2e` (e2e: web 3100, fake daemon 8791/8792, set in `web/playwright.config.ts`). Never create extra build folders (`NEXT_DIST_DIR=...`) or ad hoc ports; if one is busy, stop what holds it. Delete any worktree or copy made for a before/after comparison when done.
 - **Body-less POSTs from the web app** must pass `body: {}` to `api(...)` (`web/lib/api-client.ts`), or the daemon answers 415 (it only sets `content-type: application/json` when there is a body).
 - **Verifying the web app in a browser:** use dev mode (`pnpm run web` with `CLOTS_DAEMON_URL=http://127.0.0.1:8788`, opened at `http://localhost:3000`); the production build is refused or blocked on localhost/the tailnet name there.

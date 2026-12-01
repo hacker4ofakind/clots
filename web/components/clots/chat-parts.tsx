@@ -1,7 +1,8 @@
 "use client";
 
 import { useId, useState } from "react";
-import { CaretRightIcon, InfoIcon } from "@phosphor-icons/react";
+import { CaretRightIcon, CheckIcon, CopyIcon, InfoIcon } from "@phosphor-icons/react";
+import { toast } from "sonner";
 import type { MessageView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
@@ -11,6 +12,25 @@ import type { Item } from "./chat-items";
 import { NamedIcon } from "./clot-icon";
 import { InlineCode } from "./inline-code";
 import { Markdown } from "./markdown";
+
+/** Copies a reply as the Clot wrote it, Claritee widget fences included, and shows a tick for two seconds. */
+export function CopyReply({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast("Could not copy. Select the text and copy it by hand.");
+    }
+  };
+  return (
+    <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={copied ? "Copied" : "Copy reply"} onClick={() => void copy()}>
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </Button>
+  );
+}
 
 /** A line of what the Clot did between its messages, or the summary of a turn's files and commands. */
 export function Activity({ message }: { message: MessageView }) {

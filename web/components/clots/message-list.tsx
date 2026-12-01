@@ -7,7 +7,7 @@ import { TeachCard } from "@/components/browser/teach-card";
 import { cn } from "@/lib/utils";
 import { AskCard, AskOutcome } from "./ask-card";
 import { endedOutcomes, stampedIds, time, type Ended, type Item } from "./chat-items";
-import { Activity, Note, UserBubble } from "./chat-parts";
+import { Activity, CopyReply, Note, UserBubble } from "./chat-parts";
 import { Markdown } from "./markdown";
 import { OnboardingCard } from "./onboarding-card";
 import { WorkerCard } from "./worker-card";
@@ -52,7 +52,12 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { 
             return (
               <div key={message.id} className={cn("flex flex-col gap-2.5", older(message) && "opacity-55")} data-message-kind="clot" data-streaming={item.streaming ? "true" : undefined}>
                 <Markdown text={message.text} widgets={{ clot: message.clot, messageId: message.id, blocks: message.blocks, streaming: item.streaming === true }} />
-                {stamped.has(message.id) ? <span className="text-caption font-normal text-muted-foreground">{time(message.createdAt)}</span> : null}
+                {stamped.has(message.id) ? (
+                  <div className="flex items-center gap-1">
+                    <CopyReply text={stamped.get(message.id)!} />
+                    <span className="text-caption font-normal text-muted-foreground">{time(message.createdAt)}</span>
+                  </div>
+                ) : null}
               </div>
             );
           case "activity":
