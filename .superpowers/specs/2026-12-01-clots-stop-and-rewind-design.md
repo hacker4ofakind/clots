@@ -88,9 +88,11 @@ everything after it.
    still pending in the inbox, or whose turn never got a response, has nothing to truncate: its inbox row is deleted
    and the rest of the operation goes on.
 5. **Delete chat rows**: every message of that Clot from the bubble onward (replies, activity, notes, worker cards, ask
-   cards, teach cards) and their images, and every inbox row, note and routing-tail entry the removed turns left, so the
-   next turn, and the routing call's recent-exchange tail, see only what remains. Events the removed turns looked at stay
-   in the event store, so they do not arrive again.
+   cards, teach cards) and their images. Also removed: the user messages sent after the bubble that are still pending, the pending reports of
+   the workers stopped in step 2, and the notes the rewind itself left in step 3. The routing call's recent-exchange
+   tail is rebuilt from the remaining chat. Pending events and digests stay (the Clot has not seen them), notes that
+   were already waiting stay, and events the removed turns looked at stay in the event store, so they do not arrive
+   again.
 6. **Answer** with the bubble's text and pictures. The web app puts them in the composer: the text first, the pictures
    attached, and any draft that was already there after it, separated by a blank line.
 
@@ -120,9 +122,10 @@ The Clot's main session is a resumed SDK session. The SDK supports `resumeSessio
 together with `resumeDropsTurn` (the prompt UUID of the turn being discarded, which the CLI checks, refusing the
 resume if the discarded range holds anything else).
 
-- Every user message the daemon pushes gets a UUID of the daemon's choosing (`SDKUserMessage.uuid`, derived from the
-  chat message's ID) and the daemon records, for each chat message that reached the session, the UUID of the session
-  entry just before it. That holds for a prompt that starts a turn and for one pushed into a running turn.
+- Every user message the daemon feeds the session, whether it starts a turn or is pushed into a running one, carries a
+  UUID derived from the chat message's ID (`SDKUserMessage.uuid`). To rewind, the daemon finds that entry in the
+  session's transcript and cuts at its parent. A message whose entry is not in the transcript (pushed but never read, or
+  a session that has not answered yet) has nothing to cut.
 - The runner gains `rewindSession(sessionId, beforeUuid)`. It truncates the session so that its last entry is
   `beforeUuid` and returns the session ID to continue with: the same one when the SDK truncates in place, or a forked
   one when it cannot. The daemon stores the returned ID as the active session's ID (the session row keeps its seed,
