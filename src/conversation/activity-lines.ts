@@ -48,6 +48,8 @@ export function browserActivityLine(tool: string, input: Record<string, unknown>
       return { icon: "ArrowLeft", text: "Went back" };
     case "forward":
       return { icon: "ArrowRight", text: "Went forward" };
+    case "resize":
+      return { icon: "DeviceMobile", text: typeof input.width === "number" && typeof input.height === "number" ? `Resized the browser to ${input.width}×${input.height}` : "Reset the browser size" };
     case "reload":
       return { icon: "ArrowClockwise", text: "Reloaded the page" };
     case "click":
@@ -97,6 +99,7 @@ const DAEMON_LINES: Record<string, (input: Record<string, unknown>) => ActivityL
   browser_back: (i) => browserActivityLine("back", i),
   browser_forward: (i) => browserActivityLine("forward", i),
   browser_reload: (i) => browserActivityLine("reload", i),
+  browser_resize: (i) => browserActivityLine("resize", i),
   ask_for_computer_intervention: (i) => browserActivityLine("intervene", i),
   share_skill: () => ({ icon: "Sparkle", text: "Offering a skill to every Clot" }),
   clapboard_publish: (i) => ({ icon: "Clapboard", text: `Publishing the Clapboard ${clip(str(i.slug))}` }),

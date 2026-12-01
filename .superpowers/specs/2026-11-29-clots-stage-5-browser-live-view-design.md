@@ -137,6 +137,7 @@ Sign in button"). It is what the activity rows, the ask cards and Teach show.
 | `browser_screenshot(save?, label?)` | yes | yes | an image of the tab; with `save` (workers only), also writes it to `~/checks/<worker-id>/NN-<label>.png` and returns the path |
 | `browser_scroll(direction, amount?, ref?)` | yes | yes | |
 | `browser_back()`, `browser_forward()`, `browser_reload()` | yes | yes | |
+| `browser_resize(width?, height?)` | yes | yes | sets the size the tab's page lays out at (200 to 3000 each), to check a page at a phone size; with no size, back to 1280×800. Only the tab's viewport changes: the screen, the window and the live view stay as they are (the page sits in the top left of the stream) |
 | `browser_click(ref, target, intent)` | no | yes | checked (section 6) |
 | `browser_type(ref, text, target, submit?)` | no | yes | refused on a password field; with `submit`, presses Enter, which is checked |
 | `browser_press(key, target, intent?)` | no | yes | Enter in a form is checked |

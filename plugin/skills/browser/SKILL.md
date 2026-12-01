@@ -5,7 +5,7 @@ description: Use when you need to look at or use a web page, check a UI you buil
 
 # The browser
 
-You have a Chromium of your own in your container, with a profile that keeps logins. The user can watch it in the live view and take it over. You drive it with the `browser_*` tools; the daemon checks the risky ones. Your main session can look (`browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_reload`); a worker can also click, type, press keys, select, upload, answer dialogs and use several tabs. Both can use `ask_for_computer_intervention`.
+You have a Chromium of your own in your container, with a profile that keeps logins. The user can watch it in the live view and take it over. You drive it with the `browser_*` tools; the daemon checks the risky ones. Your main session can look (`browser_open`, `browser_snapshot`, `browser_screenshot`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_reload`, `browser_resize`); a worker can also click, type, press keys, select, upload, answer dialogs and use several tabs. Both can use `ask_for_computer_intervention`.
 
 ## When to browse
 

@@ -33,6 +33,7 @@ function fakePage(loc: ReturnType<typeof fakeLocator>) {
     title: async () => "Cart",
     waitForLoadState: async () => undefined,
     goto: vi.fn(async () => undefined),
+    setViewportSize: vi.fn(async () => undefined),
     screenshot: async () => Buffer.from("png"),
     context: () => ({ newCDPSession: async () => ({ send: async () => ({ data: Buffer.from("jpg").toString("base64") }), detach: async () => undefined }) }),
     on: () => undefined,
@@ -75,14 +76,14 @@ describe("which tools each caller gets", () => {
   const set = setup().worker;
   it("gives the main session exactly the read-only set, plus the intervention request and share_skill", () => {
     expect(names(browserToolList(set, { access: "main" }))).toEqual(
-      ["ask_for_computer_intervention", "browser_back", "browser_forward", "browser_open", "browser_reload", "browser_screenshot", "browser_scroll", "browser_snapshot", "share_skill"].sort(),
+      ["ask_for_computer_intervention", "browser_back", "browser_forward", "browser_open", "browser_reload", "browser_resize", "browser_screenshot", "browser_scroll", "browser_snapshot", "share_skill"].sort(),
     );
   });
 
   it("gives a worker every browser tool but share_skill", () => {
     expect(names(browserToolList(set, { access: "worker" }))).toEqual(
       [
-        "ask_for_computer_intervention", "browser_back", "browser_click", "browser_dialog", "browser_forward", "browser_open", "browser_press", "browser_reload", "browser_screenshot",
+        "ask_for_computer_intervention", "browser_back", "browser_click", "browser_dialog", "browser_forward", "browser_open", "browser_press", "browser_reload", "browser_resize", "browser_screenshot",
         "browser_scroll", "browser_select", "browser_snapshot", "browser_tab", "browser_tabs", "browser_type", "browser_upload",
       ].sort(),
     );
@@ -242,6 +243,26 @@ describe("screenshots", () => {
     const { tools } = setup();
     const main = tools.for("graphite", { kind: "main" });
     expect(await main.screenshot({ save: true })).toMatch(/for workers/);
+  });
+});
+
+describe("browser_resize", () => {
+  it("sets the page's viewport, and goes back to the full screen with no size", async () => {
+    const { worker, manager } = setup();
+    const page = manager.pageOf() as unknown as { setViewportSize: ReturnType<typeof vi.fn> };
+    expect(await worker.resize({ width: 390, height: 844 })).toContain("390×844");
+    expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 390, height: 844 });
+    expect(await worker.resize({})).toContain("full screen");
+    expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 1280, height: 800 });
+  });
+
+  it("refuses half a size and names the change in the chat", async () => {
+    const { worker, lines, manager } = setup();
+    const page = manager.pageOf() as unknown as { setViewportSize: ReturnType<typeof vi.fn> };
+    expect(await worker.resize({ width: 390 })).toMatch(/both a width and a height/);
+    expect(page.setViewportSize).not.toHaveBeenCalled();
+    await worker.resize({ width: 390, height: 844 });
+    expect(lines.at(-1)!.text).toBe("Resized the browser to 390×844");
   });
 });
 

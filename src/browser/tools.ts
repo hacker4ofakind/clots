@@ -13,6 +13,10 @@ export const PASSWORD_REFUSAL = "logins are the user's: use ask_for_computer_int
 export const GIVE_BACK_NOTE = "the user used the browser; take a fresh snapshot before acting";
 export const ASKED_NOTE = "Asked the user. End your turn now; you will be resumed with the outcome.";
 export const DRY_RUN_NOTE = "dry run: not performed; describe this step and stop here";
+/** The Clot's screen, and the viewport a tab has until a Clot resizes it (the same size as the stream's `SCREEN`). */
+export const SCREEN = { width: 1280, height: 800 } as const;
+export const MIN_VIEWPORT = 200;
+export const MAX_VIEWPORT = 3000;
 export const ONLY_URLS = "only http, https and about:blank addresses can be opened";
 
 /** The decision of the action checks (Task 4 builds the real ones; until then every action goes). */
@@ -93,6 +97,7 @@ export interface BrowserToolSet {
   back(): Promise<BrowserOut>;
   forward(): Promise<BrowserOut>;
   reload(): Promise<BrowserOut>;
+  resize(a: { width?: number; height?: number }): Promise<BrowserOut>;
   click(a: { ref: string; target: string; intent: string }): Promise<BrowserOut>;
   type(a: { ref: string; text: string; target: string; submit?: boolean }): Promise<BrowserOut>;
   press(a: { key: string; target: string; intent?: string }): Promise<BrowserOut>;
@@ -304,6 +309,15 @@ export class BrowserTools {
         run("forward", {}, async (a) => {
           const r = await a.page.goForward({ waitUntil: "domcontentloaded", timeout: 15_000 });
           return r ? `Went forward to ${hostOf(a.page.url())}.` : "There is no later page.";
+        }),
+      resize: ({ width, height }) =>
+        run("resize", { width, height }, async (a) => {
+          if ((width === undefined) !== (height === undefined)) return "Give both a width and a height, or neither to go back to the full screen.";
+          const size = width === undefined || height === undefined ? SCREEN : { width, height };
+          // Playwright keeps the override on its own session for the page's life, so it stays until this call or a restart of the browser changes it.
+          await a.page.setViewportSize(size);
+          const reset = size === SCREEN;
+          return `The page now lays out at ${size.width}×${size.height}${reset ? " (the full screen again)" : ""}. The live view still shows the whole screen, with the page in its top left corner.`;
         }),
       reload: () =>
         run("reload", {}, async (a) => {

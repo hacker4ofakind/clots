@@ -1,6 +1,6 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { BrowserOut, BrowserToolSet } from "../browser/tools.js";
+import { MAX_VIEWPORT, MIN_VIEWPORT, type BrowserOut, type BrowserToolSet } from "../browser/tools.js";
 
 /** Runs a browser tool: text, and the screenshot as an image the Clot looks at. A tool that throws says so instead of ending the turn. */
 async function replyOut(run: () => Promise<BrowserOut>) {
@@ -38,6 +38,13 @@ export function browserToolList(tools: BrowserToolSet | undefined, o: { access: 
       always,
     ),
     tool("browser_scroll", "Scrolls the page, or the element at ref, by amount pixels (600 by default).", { direction: z.enum(["up", "down", "left", "right"]), amount: z.number().int().min(1).max(20000).optional(), ref: ref.optional() }, (a) => replyOut(() => tools.scroll(a)), always),
+    tool(
+      "browser_resize",
+      "Sets the size your tab's page lays out at, to check a page on a phone or a tablet (e.g. 390 by 844 for a phone). Call it with no size to go back to the full screen (1280 by 800). It applies to the tab you act on and stays until you change it, so reset it when you are done. Screenshots show the page at the size you set; the user's live view still shows the whole screen.",
+      { width: z.number().int().min(MIN_VIEWPORT).max(MAX_VIEWPORT).optional(), height: z.number().int().min(MIN_VIEWPORT).max(MAX_VIEWPORT).optional() },
+      (a) => replyOut(() => tools.resize(a)),
+      always,
+    ),
     tool("browser_back", "Goes back one page in your tab.", {}, () => replyOut(() => tools.back()), always),
     tool("browser_forward", "Goes forward one page in your tab.", {}, () => replyOut(() => tools.forward()), always),
     tool("browser_reload", "Reloads your tab.", {}, () => replyOut(() => tools.reload()), always),
