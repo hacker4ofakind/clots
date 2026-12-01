@@ -384,11 +384,11 @@ export const workerExec = {
   killSession: (container: string, sessionId: string) => ["exec", container, "pkill", "-f", sessionId],
   deleteSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   sessionExists: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
-  readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'f=$(ls /home/clot/.claude/projects/*/"$1".jsonl 2>/dev/null | head -n 1); if [ -z "$f" ]; then echo no-such-transcript >&2; exit 44; fi; cat "$f"', "sh", sessionId],
+  readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cat "$f"', "sh", sessionId],
   // The part cut away is kept beside the transcript (one backup, overwritten by the next cut) as evidence. With 0 lines to keep the transcript goes: the session begins again.
   truncateSession: (container: string, sessionId: string, keepLines: number) => [
     "exec", container, "sh", "-c",
-    'f=$(ls /home/clot/.claude/projects/*/"$1".jsonl) && cp "$f" "$f.rewind-backup" && if [ "$2" -gt 0 ]; then head -n "$2" "$f.rewind-backup" > "$f.rewind-tmp" && mv "$f.rewind-tmp" "$f"; else rm -f "$f"; fi',
+    'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cp "$f" "$f.rewind-backup" && if [ "$2" -gt 0 ]; then head -n "$2" "$f.rewind-backup" > "$f.rewind-tmp" && mv "$f.rewind-tmp" "$f"; else rm -f "$f"; fi',
     "sh", sessionId, String(keepLines),
   ],
   prsForBranch: (container: string, branch: string, repo: string) => ["exec", "-e", "GH_TOKEN", container, "gh", "pr", "list", "-R", repo, "--head", branch, "--state", "all", "--json", "number,url,state,isCrossRepository"],

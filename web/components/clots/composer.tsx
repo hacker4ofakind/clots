@@ -147,7 +147,7 @@ ${text}`);
     if (pictures.length === 0) return;
     const prepared = await Promise.all(pictures.map((f) => prepareImage(f).catch(() => undefined)));
     if (prepared.some((x) => x === undefined)) toast("That picture could not be read, so it was left out");
-    setImages((list) => [...list, ...prepared.filter((x): x is string => x !== undefined)].slice(0, MAX_IMAGES));
+    setImages((list) => [...list, ...prepared.filter((x): x is string => x !== undefined).slice(0, Math.max(0, MAX_IMAGES - list.length))]);
   };
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const pictures = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));

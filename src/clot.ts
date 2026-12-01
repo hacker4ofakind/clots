@@ -384,7 +384,8 @@ export class Clot {
       }
       // The point of no return is the truncation: the marker lets a restart finish what follows it.
       store.setState(marker, row.id);
-      if (session.started) cut = await this.cutSession(session.id, range);
+      // Also for a session not marked started: a first turn that was stopped may have written its prompt already.
+      if (this.d.runner.rewindSession) cut = await this.cutSession(session.id, range);
     } catch (error) {
       store.deleteState(marker);
       // Nothing was removed, but the turn is over: say so, as a stop would have.
@@ -437,7 +438,7 @@ export class Clot {
     store.removeInboxAfter(name, row.id, { userIds, stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
     if (o.noteBase !== undefined) store.clearNotesAfter(name, o.noteBase);
     store.replaceTail(name, store.conversation.lastExchange(name, 4));
-    if (o.empty) store.resetSessionStart(session.id);
+    if (o.empty && session.started) store.resetSessionStart(session.id);
     else if (o.cut) store.setInterrupted(session.id, o.keepInterrupted);
     store.deleteState(`rewinding:${name}`);
   }
@@ -456,7 +457,7 @@ export class Clot {
     }
     let cut = { cut: false, empty: false };
     const range = store.conversation.fromSeq(name, row.seq);
-    if (session.started && this.d.runner.rewindSession) {
+    if (this.d.runner.rewindSession) {
       try {
         cut = await this.cutSession(session.id, range);
       } catch (error) {

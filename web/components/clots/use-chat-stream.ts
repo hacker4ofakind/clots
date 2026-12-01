@@ -27,16 +27,19 @@ export function useChatStream(clot: string, initial: MessagePage) {
 
   /** Counts rewinds seen: a page requested before one is stale and is dropped. */
   const removals = useRef(0);
+  /** Only the newest request's page is applied: an older one may have missed what came after it. */
+  const latest = useRef(0);
 
   const refetch = useCallback(async () => {
     const stamp = removals.current;
+    const mine = (latest.current += 1);
     const during = new Set<string>();
     arrivals.current = during;
     try {
       const page = await api<MessagePage>(`/clots/${encodeURIComponent(clot)}/messages`);
       // What the page fetched is merged into what the chat has, never swapped for it: a message the stream brought while the
       // request was on its way is newer than the page and must stay. The server's copy wins for a message both have.
-      if (stamp !== removals.current) return;
+      if (stamp !== removals.current || mine !== latest.current) return;
       const fresh = toItems(page);
       setItems((current) => {
         const byId = new Map(current.map((i) => [i.message.id, i]));
@@ -46,7 +49,7 @@ export function useChatStream(clot: string, initial: MessagePage) {
         const first = fresh[0]?.message.createdAt ?? (page.hasMore ? undefined : 0);
         if (first !== undefined) {
           const kept = new Set(fresh.map((f) => f.message.id));
-          for (const [id, i] of byId) if (i.status === undefined && !i.streaming && !kept.has(id) && !during.has(id) && i.message.createdAt >= first) byId.delete(id);
+          for (const [id, i] of byId) if (i.status === undefined && (!i.streaming || fresh.length === 0) && !kept.has(id) && !during.has(id) && i.message.createdAt >= first) byId.delete(id);
         }
         for (const f of fresh) byId.set(f.message.id, { ...f, images: byId.get(f.message.id)?.images });
         return [...byId.values()].sort((a, b) => a.message.createdAt - b.message.createdAt);

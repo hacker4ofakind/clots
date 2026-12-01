@@ -348,3 +348,16 @@ Declined:
 - **Suppress only the rewind's own notes (`clearNotesAfter`).** A note written in the same few seconds by something else is rare, and the Clot loses only a status note; not worth tracking note ids.
 - **Preview acknowledgement on POST.** The dialog already lists the irreversible effects at the time it opens; a change in between is a seconds-wide race and the spec does not ask for a recheck.
 - **Widget submissions keyed to the surviving widget.** Needs a schema change (answer message id on `widget_submissions`); a widget answered by a removed message stays submitted. Left for a follow-up.
+
+Second round (review of `8f4e99f`, 9 findings).
+
+Applied:
+- **Task 1, transcript lookup.** Reading and truncating share one lookup: the script exits with an error when the projects folder is not there (45) or more than one transcript matches (46); only "no match in a readable folder" is `undefined`/no cut (44).
+- **Task 3, session not marked started.** The rewind now tries the cut whatever `started` says (a first turn that was stopped may have written its prompt before the SDK returned a result); an emptied transcript resets the session's start only when it was marked started, so an unused recap is kept.
+- **Task 5/6, `Composer.addFiles`.** Newly added pictures are limited to the room left, instead of cutting the whole list (restored pictures were lost).
+- **Task 5/6, `use-chat-stream`.** Only the newest refetch's page is applied (overlapping requests share one arrivals set); an empty authoritative page also clears streaming fragments the stream did not bring in the meantime.
+
+Declined:
+- **Delivery IDs for a Choice ask's typed feedback (`choice-answer`).** Mapping a chat bubble to the synthetic ID it was forwarded under needs a delivery record the daemon does not keep; the cut still lands at the first later prompt the transcript knows, and a feedback message is rare to be rewound with nothing after it. Left for a follow-up.
+- **One database transaction for the commit; recovery that tells a finished cut from an undelivered prompt.** Same as the first round: a larger redesign, with the crash windows recorded as accepted under Differences in execution.
+- **Older-page pagination vs. rewind.** The pagination request is not in this hook; a delayed older page after another tab's rewind is a narrow race, and the next resync repairs it.
