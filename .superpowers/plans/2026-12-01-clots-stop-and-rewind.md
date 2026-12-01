@@ -327,3 +327,24 @@ One verifier round (MV-1 to MV-15, real Clot `encryptify`): everything passed ex
 - **Spec 2.3 (stop button on a worker row), `POST /workers/:id/stop`.** The Clot was not told: it kept mentioning the stopped worker and said it had "disappeared without sending a report". The route now adds a note ("The user stopped worker <id> ("<title>") with the stop button on its card. It makes no report; its branch stays.") when the worker was running, queued or idle. A rewind adds none (the Clot forgets those turns). Test in `tests/ui-api/workers-prefs.test.ts`.
 - **Not changed.** About 40 s between sending a message and "is working" appeared once and could not be repeated. A mobile "Stop" tap that was not answered could not be told from a missed tap; the early-Stop fix above is the likely cause. Enter does not send in the mobile layout (the arrow does), taken as intended.
 - **Not re-checked by a verifier after the fixes** (checked by unit tests, typecheck, lint and the stop-rewind e2e only): the kill fallback against a real running command, stop-while-preparing against a real Clot, and the Clot's reaction to the new stopped-worker note.
+
+## Differences after review rounds
+
+One CodeRabbit Plus round (full review of `7d2114f`, 13 findings).
+
+Applied:
+- **Task 1, `truncateSession`.** The shortened transcript is written to `<id>.jsonl.rewind-tmp` and moved over the live file, so an interrupted cut cannot leave a half-written transcript.
+- **Task 1, `readSession`.** Returns `undefined` only when no transcript exists (the exec script exits 44 with `no-such-transcript`); a timeout, permission failure or full buffer now throws, so the rewind fails with nothing removed.
+- **Task 3, session revalidated.** `doRewind` looks the bubble and the active session up again after the turn has ended, so a `/close` or rollover during the wait cannot make it cut the old transcript or delete the successor's chat.
+- **Task 3, which prompt to cut at.** `Clot.cutSession` tries the range's user messages in order and cuts at the first one the transcript knows (a bubble that was an ask's feedback never reached the session); used by `doRewind` and `recoverRewind`.
+- **Task 3, inbox cleanup.** `removeInboxAfter` takes `userIds` (the chat's user messages in the removed range) and starts from the first one that has an inbox row, so a feedback bubble (chat row, no inbox row) no longer leaves later pending messages behind.
+- **Task 3, digest loop.** The digest's chunk loop checks `holdDrain` before each chunk, so a rewind does not see further turns started from a digest.
+- **Task 5/6, `use-chat-stream`.** A `message.removed` bumps a counter and a page requested before it is dropped; an empty page with no older messages now clears the window's server-known rows (a reconnect after the whole chat was rewound).
+- **Task 5/6, `Composer.restore`.** Restored pictures are no longer cut at the limit (nothing is lost before the rewind's message is gone); sending is disabled while more than `MAX_IMAGES` are attached, so the user removes some first.
+
+Declined:
+- **Validate the cut before stopping workers/withdrawing asks; reject messages arriving during a rewind.** A refusal needs a queued message with no `source_uuid` in the range, which the daemon never produces (spec 3.4); it would need a dry-run mode on the runner for a case that cannot happen from the daemon's own traffic. Messages sent during a rewind are part of "everything after" and are removed with it, as the spec's dialog says.
+- **Durable recovery / one transaction for the commit.** The marker plus a repeated cut already finishes an interrupted rewind (recorded under Differences in execution as accepted); a database failure after the cut is logged, and a restart or the next rewind attempt finishes it. A larger redesign is out of scope for this stage.
+- **Suppress only the rewind's own notes (`clearNotesAfter`).** A note written in the same few seconds by something else is rare, and the Clot loses only a status note; not worth tracking note ids.
+- **Preview acknowledgement on POST.** The dialog already lists the irreversible effects at the time it opens; a change in between is a seconds-wide race and the spec does not ask for a recheck.
+- **Widget submissions keyed to the surviving widget.** Needs a schema change (answer message id on `widget_submissions`); a widget answered by a removed message stays submitted. Left for a follow-up.

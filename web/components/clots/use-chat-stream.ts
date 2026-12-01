@@ -25,19 +25,25 @@ export function useChatStream(clot: string, initial: MessagePage) {
   /** The messages the stream brought while a refetch was on its way: newer than the page, whatever their time says. */
   const arrivals = useRef<Set<string>>(undefined);
 
+  /** Counts rewinds seen: a page requested before one is stale and is dropped. */
+  const removals = useRef(0);
+
   const refetch = useCallback(async () => {
+    const stamp = removals.current;
     const during = new Set<string>();
     arrivals.current = during;
     try {
       const page = await api<MessagePage>(`/clots/${encodeURIComponent(clot)}/messages`);
       // What the page fetched is merged into what the chat has, never swapped for it: a message the stream brought while the
       // request was on its way is newer than the page and must stay. The server's copy wins for a message both have.
+      if (stamp !== removals.current) return;
       const fresh = toItems(page);
       setItems((current) => {
         const byId = new Map(current.map((i) => [i.message.id, i]));
         // A message the server no longer has, from where the page begins on, was rewound away while this window was not listening.
         // One the stream brought meanwhile, and one not sent yet, stay.
-        const first = fresh[0]?.message.createdAt;
+        // An empty page with nothing older to load means the whole chat was rewound.
+        const first = fresh[0]?.message.createdAt ?? (page.hasMore ? undefined : 0);
         if (first !== undefined) {
           const kept = new Set(fresh.map((f) => f.message.id));
           for (const [id, i] of byId) if (i.status === undefined && !i.streaming && !kept.has(id) && !during.has(id) && i.message.createdAt >= first) byId.delete(id);
@@ -80,6 +86,7 @@ export function useChatStream(clot: string, initial: MessagePage) {
         if (event.type === "message.removed") {
           // A rewind: the message and everything after it are gone, here as in every window. A message this window never had is looked for on the server.
           const from = d.from as string;
+          removals.current += 1;
           if (!shown.current.some((i) => i.message.id === from)) void refetch();
           setItems((list) => {
             const at = list.findIndex((i) => i.message.id === from);

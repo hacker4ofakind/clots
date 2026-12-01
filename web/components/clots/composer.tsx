@@ -88,7 +88,7 @@ export function Composer({ clot, label, onSend, disabled, working, onStop, ref }
   const empty = text.trim() === "" && images.length === 0;
   const showStop = working === true && empty && onStop !== undefined;
   const off = disabled || connection === "down";
-  const canSend = (text.trim() !== "" || images.length > 0) && !off;
+  const canSend = (text.trim() !== "" || images.length > 0) && images.length <= MAX_IMAGES && !off;
   const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
   const send = (words = text) => {
@@ -105,7 +105,7 @@ export function Composer({ clot, label, onSend, disabled, working, onStop, ref }
         edit(text.trim() === "" ? restored : `${restored}
 
 ${text}`);
-        setImages((list) => [...list, ...pictures].slice(0, MAX_IMAGES));
+        setImages((list) => [...list, ...pictures]);
         requestAnimationFrame(() => {
           const el = area.current;
           if (!el) return;

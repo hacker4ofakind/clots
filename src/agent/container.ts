@@ -384,11 +384,11 @@ export const workerExec = {
   killSession: (container: string, sessionId: string) => ["exec", container, "pkill", "-f", sessionId],
   deleteSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   sessionExists: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
-  readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'cat /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
+  readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'f=$(ls /home/clot/.claude/projects/*/"$1".jsonl 2>/dev/null | head -n 1); if [ -z "$f" ]; then echo no-such-transcript >&2; exit 44; fi; cat "$f"', "sh", sessionId],
   // The part cut away is kept beside the transcript (one backup, overwritten by the next cut) as evidence. With 0 lines to keep the transcript goes: the session begins again.
   truncateSession: (container: string, sessionId: string, keepLines: number) => [
     "exec", container, "sh", "-c",
-    'f=$(ls /home/clot/.claude/projects/*/"$1".jsonl) && cp "$f" "$f.rewind-backup" && if [ "$2" -gt 0 ]; then head -n "$2" "$f.rewind-backup" > "$f"; else rm -f "$f"; fi',
+    'f=$(ls /home/clot/.claude/projects/*/"$1".jsonl) && cp "$f" "$f.rewind-backup" && if [ "$2" -gt 0 ]; then head -n "$2" "$f.rewind-backup" > "$f.rewind-tmp" && mv "$f.rewind-tmp" "$f"; else rm -f "$f"; fi',
     "sh", sessionId, String(keepLines),
   ],
   prsForBranch: (container: string, branch: string, repo: string) => ["exec", "-e", "GH_TOKEN", container, "gh", "pr", "list", "-R", repo, "--head", branch, "--state", "all", "--json", "number,url,state,isCrossRepository"],
@@ -484,7 +484,11 @@ export async function sessionExistsAsync(container: string, sessionId: string): 
 export async function readSession(container: string, sessionId: string): Promise<string | undefined> {
   return docker(workerExec.readSession(container, sessionId), undefined, 256 * 1024 * 1024).then(
     (text) => text,
-    () => undefined,
+    (error: Error) => {
+      // Only a transcript that is not there is "none": a timeout or a full buffer must not look like it.
+      if (error.message.includes("no-such-transcript")) return undefined;
+      throw error;
+    },
   );
 }
 

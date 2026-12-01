@@ -342,9 +342,20 @@ export class Clot {
     return run;
   }
 
+  /** Cuts the session at the first of the range's user messages that reached it (a bubble that answered an ask's feedback never did). */
+  private async cutSession(sessionId: string, range: MessageRow[]): Promise<{ cut: boolean; empty: boolean }> {
+    if (!this.d.runner.rewindSession) throw new Error("this runner cannot rewind a session");
+    for (const r of range) {
+      if (r.kind !== "user") continue;
+      const done = await this.d.runner.rewindSession(sessionId, promptIdOf(r.id));
+      if (done.cut) return { cut: true, empty: done.empty === true };
+    }
+    return { cut: false, empty: false };
+  }
+
   private async doRewind(messageId: string): Promise<{ text: string; images: string[] }> {
     const { store, conv, name } = this.d;
-    const { row, session } = this.bubbleOf(messageId);
+    let { row, session } = this.bubbleOf(messageId);
     const result = {
       text: row.text,
       images: store.conversation.imagesOf(row.id).map((image) => `data:${image.mediaType};base64,${image.data.toString("base64")}`),
@@ -358,6 +369,8 @@ export class Clot {
     let stoppedWorkers: string[] = [];
     try {
       stoppedLive = await this.endLiveTurn();
+      // A /close or rollover may have replaced the session while the turn wound down: look again.
+      ({ row, session } = this.bubbleOf(messageId));
       const range = store.conversation.fromSeq(name, row.seq);
       const workers = this.workersIn(range).filter((w) => w.status === "queued" || w.status === "running" || w.status === "idle");
       const stops = await Promise.allSettled(workers.map((w) => this.d.workers?.stop(name, w.id) ?? Promise.resolve("")));
@@ -371,11 +384,7 @@ export class Clot {
       }
       // The point of no return is the truncation: the marker lets a restart finish what follows it.
       store.setState(marker, row.id);
-      if (session.started) {
-        if (!this.d.runner.rewindSession) throw new Error("this runner cannot rewind a session");
-        const done = await this.d.runner.rewindSession(session.id, promptIdOf(row.id));
-        cut = { cut: done.cut, empty: done.empty === true };
-      }
+      if (session.started) cut = await this.cutSession(session.id, range);
     } catch (error) {
       store.deleteState(marker);
       // Nothing was removed, but the turn is over: say so, as a stop would have.
@@ -423,8 +432,9 @@ export class Clot {
   /** What a rewind does once the session is cut: the chat rows, the queue, the routing tail and the session's flags. All of it at once, with no wait in between. */
   private finishRewind(row: MessageRow, o: { cut: boolean; empty: boolean; keepInterrupted: boolean; stoppedWorkers: string[]; noteBase: number | undefined }, session: SessionRow): void {
     const { store, conv, name } = this.d;
+    const userIds = store.conversation.fromSeq(name, row.seq).filter((r) => r.kind === "user").map((r) => r.id);
     conv.removeFrom(name, row.id);
-    store.removeInboxAfter(name, row.id, { stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
+    store.removeInboxAfter(name, row.id, { userIds, stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
     if (o.noteBase !== undefined) store.clearNotesAfter(name, o.noteBase);
     store.replaceTail(name, store.conversation.lastExchange(name, 4));
     if (o.empty) store.resetSessionStart(session.id);
@@ -445,10 +455,10 @@ export class Clot {
       return;
     }
     let cut = { cut: false, empty: false };
+    const range = store.conversation.fromSeq(name, row.seq);
     if (session.started && this.d.runner.rewindSession) {
       try {
-        const done = await this.d.runner.rewindSession(session.id, promptIdOf(row.id));
-        cut = { cut: done.cut, empty: done.empty === true };
+        cut = await this.cutSession(session.id, range);
       } catch (error) {
         // Refused, so it was never cut: the rewind did not happen.
         console.error(`[${name}] the interrupted rewind was refused; nothing is removed:`, error);
@@ -456,7 +466,6 @@ export class Clot {
         return;
       }
     }
-    const range = store.conversation.fromSeq(name, row.seq);
     const stoppedWorkers = this.workersIn(range).filter((w) => w.status === "stopped").map((w) => w.id);
     this.finishRewind(row, { ...cut, keepInterrupted: false, stoppedWorkers, noteBase: undefined }, session);
   }
@@ -612,6 +621,7 @@ export class Clot {
         if (plan.digest) {
           // The gate has lifted: what waited is looked into together, in turns of at most ten, one after the other.
           for (const chunk of plan.digest) {
+            if (this.holdDrain) return;
             if (!(await this.process(store.makeDigest(name, chunk)))) return;
           }
           continue;

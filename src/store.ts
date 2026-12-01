@@ -941,8 +941,10 @@ export class Store {
    * user's messages after it (any status), and the pending worker reports of `stoppedWorkers`. Events and digests stay.
    * With `continuations`, the queued `resume-*` rows go too. Returns how many rows went.
    */
-  removeInboxAfter(clot: string, messageId: string, o: { stoppedWorkers: string[]; continuations: boolean }): number {
-    const rowid = this.db.prepare("SELECT rowid FROM inbox WHERE id = ? AND clot = ?").pluck().get(messageId, clot) as number | undefined;
+  removeInboxAfter(clot: string, messageId: string, o: { stoppedWorkers: string[]; continuations: boolean; userIds?: string[] }): number {
+    // A message that answered an ask's feedback has a chat row and no inbox row: the first row of the removed messages that has one marks the start.
+    const rowids = [messageId, ...(o.userIds ?? [])].map((id) => this.db.prepare("SELECT rowid FROM inbox WHERE id = ? AND clot = ?").pluck().get(id, clot) as number | undefined).filter((r): r is number => r !== undefined);
+    const rowid = rowids.length > 0 ? Math.min(...rowids) : undefined;
     let removed = 0;
     if (rowid !== undefined) removed += this.db.prepare("DELETE FROM inbox WHERE clot = ? AND kind = 'message' AND rowid >= ? AND id NOT LIKE 'resume-%'").run(clot, rowid).changes;
     for (const id of o.stoppedWorkers) removed += this.db.prepare("DELETE FROM inbox WHERE clot = ? AND kind = 'worker' AND status = 'pending' AND worker_id = ?").run(clot, id).changes;

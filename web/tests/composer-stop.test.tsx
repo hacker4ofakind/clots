@@ -89,11 +89,12 @@ describe("restoring a rewound message", () => {
     expect(readDraft("Home")).toBe("describe this\n\ndraft text");
   });
 
-  it("adds no more pictures than the limit of six", async () => {
+  it("keeps every restored picture and holds the send back until there are six or fewer", async () => {
     const ref = createRef<ComposerHandle>();
     show({}, ref);
     act(() => ref.current!.restore("x", Array.from({ length: 9 }, (_, i) => `data:image/png;base64,${i}`)));
     await flush();
-    expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(6);
+    expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(9);
+    expect(screen.queryByRole("button", { name: "Send" })?.hasAttribute("disabled") ?? true).toBe(true);
   });
 });
