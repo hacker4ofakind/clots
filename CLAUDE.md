@@ -6,7 +6,7 @@ Open Docker Desktop before any work, and check that `docker info` succeeds.
 
 ## What this is
 
-Clots are always-on agents built on Claude Code. One **daemon** (`src/`, Node + TypeScript, run with `tsx`) owns intake, the clock, the conversation with each Clot and control of the Clot containers; each Clot is a Docker container where Claude Code runs, driven from the daemon through the Agent SDK. A **web app** (`web/`, Next.js) is the only UI. `README.md` is the user-facing reference for every feature and config key; `.superpowers/specs/` and `.superpowers/plans/` hold the design (start with `2026-10-10-clots-design.md`) and the stage-by-stage plans.
+Clots are always-on agents built on Claude Code. One **daemon** (`src/`, Node + TypeScript, run with `tsx`) owns intake, the clock, the conversation with each Clot and control of the Clot containers; each Clot is a Docker container where Claude Code runs, driven from the daemon through the Agent SDK. A **web app** (`web/`, Next.js) is the only UI. `README.md` is for people who just found the repo: what Clots are, how to deploy them and how to use each feature, never how the code works (that goes here). `clots.config.example.json` shows every config key, and `CONTRIBUTING.md` holds the development setup, tests and CI; `.superpowers/specs/` and `.superpowers/plans/` hold the design (start with `2026-10-10-clots-design.md`) and the stage-by-stage plans.
 
 ## Commands
 

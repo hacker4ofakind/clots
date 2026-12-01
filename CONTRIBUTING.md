@@ -1,0 +1,46 @@
+# Contributing
+
+[CLAUDE.md](CLAUDE.md) describes the architecture, the commands and the project's conventions. The design and the stage-by-stage plans are in `.superpowers/specs/` and `.superpowers/plans/`; start with `2026-10-10-clots-design.md`.
+
+## Setup
+
+Node 22.22.3 or later, the pnpm version in `package.json`'s `packageManager`, and Docker Desktop (open it first).
+
+```bash
+pnpm install
+pnpm run preflight
+pnpm run image
+pnpm run daemon
+pnpm run web
+```
+
+## Tests
+
+```bash
+pnpm test
+pnpm run typecheck
+pnpm --filter web run typecheck
+pnpm --filter web run lint
+pnpm --filter web run test
+pnpm run test:e2e
+```
+
+The e2e tests run the web app against a fake daemon with a fake GitHub and a fake Docker, so they need no Docker or secrets. `pnpm --filter @clots/claritee test` tests the Claritee language on its own.
+
+After changing the Claritee catalog in `packages/claritee/src/catalog/`, run `pnpm run gen:components` to regenerate `plugin/skills/clapboards/components.md`.
+
+## CI
+
+`.github/workflows/ci.yml` runs typecheck, lint, unit tests and the web build on every push to master and every pull request. e2e runs on pull requests, nightly at 04:21 UTC and by hand, after the fast checks pass. Changes that only touch docs and tooling skip the checks. The `CI` gate job is the one check to require for merging.
+
+The Claritee catalog e2e spec compares screenshots, with baselines per platform: `*-win32.png` from a local run and `*-linux.png` from CI's runner. After a change that moves the catalog's pixels, regenerate the Windows ones with `pnpm --filter web exec playwright test claritee-catalog --update-snapshots`, and the Linux ones with the "Update Linux screenshot baselines" workflow (Actions tab, Run workflow, pick the branch).
+
+## The web app in development
+
+`pnpm run web` serves on port 3000. To reach a dev server through `tailscale serve` on the tailnet name, start it with `CLOTS_UI_DEV_ORIGINS=<machine>.<tailnet>.ts.net` (comma-separated for more names), or the page renders without hydrating: `next dev` only serves its scripts and hot-reload socket to hosts it knows. Set `CLOTS_DAEMON_URL=http://127.0.0.1:8788` and `CLOTS_UI_SECRET` from `.env` as well.
+
+The web app reads only its own keys from the repository's `.env` (`CLOTS_UI_SECRET`, `CLOTS_DAEMON_URL`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST`, `CLOTS_UI_DEV_ORIGINS`), never the daemon's credentials, and a variable already in the environment wins. On the server the web service gets its environment from `data/web.env`.
+
+## Checking a source against the real service
+
+`scripts/spike-*.ts` and `scripts/capture-*.ts` check assumptions against real services and are not part of the test suite: `spike-2c-email.ts`, `spike-2c-watch.ts`, `spike-2e.ts` (Composio; see its header), and `capture-2c.ts <source>` or `capture-2e.ts` to watch deliveries arrive.
