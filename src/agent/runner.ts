@@ -4,7 +4,7 @@ import type { Effort, LimitInfo, TurnActivity } from "../types.js";
 import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
-import { DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, lockHookAnswer, regroundDecision, sweepDecision, type Verdict } from "./command-check.js";
+import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, lockHookAnswer, mentionsCredentials, regroundDecision, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, settledStatus, type Connectors } from "./connectors.js";
 import { toolServer, WORKER_TOOL_PREFIX, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
 import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
@@ -217,6 +217,7 @@ type HookAnswer = { hookSpecificOutput?: { hookEventName: "PreToolUse"; permissi
  */
 export function workerHookAnswer(toolName: string, input: unknown, guard: GuardContext): HookAnswer {
   const deny = (reason: string): HookAnswer => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
+  if (mentionsCredentials(input)) return deny(CREDENTIALS_REFUSAL);
   if (toolName === "Bash") {
     const command = (input as { command?: unknown } | null)?.command;
     if (typeof command !== "string") return deny("Refused: the command could not be read.");
@@ -247,6 +248,21 @@ export interface RunnerOptions {
   clapboardPathOk?: (path: string) => Promise<boolean>;
   /** Reads and cuts transcripts for `rewindSession`; the Clot's container by default. */
   sessionIo?: SessionIo;
+  /** Called once for each turn or one-off run that ends in an authentication error: the Clot's Claude login (or token) no longer works. */
+  onAuthError?: () => void;
+}
+
+/** What Claude Code says when the login it has is missing or dead (see tests/fixtures/claude-login/auth-error-*.jsonl). */
+const AUTH_ERROR_TEXT = /^(Not logged in|Failed to authenticate)/;
+
+/** Whether a message from a session reports a missing or dead login: the assistant message flagged `authentication_failed`, or the failed result carrying its text. */
+export function isAuthError(message: SDKMessage): boolean {
+  if (message.type === "assistant") return message.error === "authentication_failed";
+  if (message.type === "result") {
+    const m = message as { is_error?: unknown; result?: unknown };
+    return m.is_error === true && typeof m.result === "string" && AUTH_ERROR_TEXT.test(m.result);
+  }
+  return false;
 }
 
 type PostToolAnswer = { hookSpecificOutput?: { hookEventName: "PostToolUse"; additionalContext: string } };
@@ -401,6 +417,20 @@ export class SdkRunner implements AgentRunner {
     this.stopKillMs = o.stopKillMs ?? 5_000;
   }
 
+  /** The secrets sessions get, changed by a sign-in or a dead login: sessions started from now on use them, and a running one keeps what it started with. */
+  setEnv(env: Record<string, string>): void {
+    this.o = { ...this.o, env };
+  }
+
+  /** Tells the owner of this runner, once per turn or run, that the login failed. A failing hook never reaches the turn. */
+  private authFailed(): void {
+    try {
+      this.o.onAuthError?.();
+    } catch (error) {
+      console.error(`[${this.o.clot}] the auth-error hook failed:`, error);
+    }
+  }
+
   /** The project's test command, changed in the configuration: the next turn's lock reads it. */
   setTestCommand(testCommand: string | undefined): void {
     this.o = { ...this.o, testCommand };
@@ -434,8 +464,13 @@ export class SdkRunner implements AgentRunner {
     const done = (async (): Promise<TurnResult> => {
       const result: TurnResult = { sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false };
       let grace: NodeJS.Timeout | undefined;
+      let authFailed = false;
       try {
         for await (const message of session) {
+          if (!authFailed && isAuthError(message)) {
+            authFailed = true;
+            this.authFailed();
+          }
           if (!begun && message.type === "system" && message.subtype === "init") {
             begun = true;
             if (stopping) interrupt();
@@ -620,7 +655,12 @@ export class SdkRunner implements AgentRunner {
         return result;
       }
       input.push(userMessage(typeof req.prompt === "string" ? req.prompt : req.prompt(connectors.servers)));
+      let authFailed = false;
       for await (const message of session) {
+        if (!authFailed && isAuthError(message)) {
+          authFailed = true;
+          this.authFailed();
+        }
         this.observe(message, result);
         if (message.type !== "result") continue;
         if (isSuccessfulResult(message) && message.subtype === "success" && message.structured_output !== undefined) {

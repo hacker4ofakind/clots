@@ -1,0 +1,10 @@
+{
+  "loggedIn": false,
+  "authMethod": "none",
+  "apiProvider": "firstParty",
+  "analyticsDisabled": false,
+  "projectsDirectory": "/home/clot/.claude/projects",
+  "configDirectory": "/home/clot/.claude",
+  "loginExpiresAt": null,
+  "consoleProfileSignInOffered": true
+}

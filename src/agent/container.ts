@@ -1,8 +1,10 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SpawnOptions, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { slugOf } from "../clot-name.js";
+import type { LoginProcess } from "./claude-login.js";
 
 const run = promisify(execFile);
 
@@ -60,6 +62,133 @@ export function hasOwnLogin(container: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Every `docker exec` that signs a Clot in or reads its login state gives up after this long. */
+const LOGIN_EXEC_TIMEOUT_MS = 20_000;
+
+/** What `claude auth status --json` says, reduced to what Clots show. Only `loggedIn: true` counts as signed in. */
+export function parseAuthStatus(stdout: string): { loggedIn: boolean; email?: string } {
+  const j = JSON.parse(stdout) as { loggedIn?: unknown; email?: unknown };
+  return { loggedIn: j.loggedIn === true, ...(typeof j.email === "string" && j.email !== "" ? { email: j.email } : {}) };
+}
+
+/** The container's own login state, read from the CLI (it exits 1 when signed out, with the JSON on stdout all the same). */
+export async function authStatus(container: string): Promise<{ loggedIn: boolean; email?: string }> {
+  try {
+    const { stdout } = await run("docker", ["exec", "-u", "clot", container, "claude", "auth", "status", "--json"], { timeout: LOGIN_EXEC_TIMEOUT_MS });
+    return parseAuthStatus(stdout);
+  } catch (error) {
+    const stdout = (error as { stdout?: unknown }).stdout;
+    if (typeof stdout === "string" && stdout.trim().startsWith("{")) return parseAuthStatus(stdout);
+    throw error;
+  }
+}
+
+/**
+ * `claude auth login --claudeai` for one attempt, signing in to the attempt's own config folder (which moves
+ * both the credentials file and the account file there). The CLI needs no tty: it prints the sign-in URL, reads
+ * the code as a line from stdin and does not echo it. Its stdout and stderr come out as one stream, and `onExit`
+ * fires once that stream has ended. Nothing secret is on the command line.
+ */
+export function spawnLogin(container: string, attemptDir: string): LoginProcess {
+  const child = spawn("docker", ["exec", "-i", "-u", "clot", "-e", "HOME=/home/clot", "-e", `CLAUDE_CONFIG_DIR=${attemptDir}`, container, "claude", "auth", "login", "--claudeai"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const out = new PassThrough();
+  let open = 2;
+  const closeOne = () => {
+    if (--open === 0) out.end();
+  };
+  child.stdout.on("data", (d) => out.write(d)).on("end", closeOne);
+  child.stderr.on("data", (d) => out.write(d)).on("end", closeOne);
+  child.stdin.on("error", () => undefined);
+  return {
+    stdout: out,
+    stdin: child.stdin,
+    kill: () => void child.kill(),
+    onExit: (cb) => {
+      let code: number | null = null;
+      let closed = false;
+      let ended = false;
+      let reported = false;
+      const report = () => {
+        if (closed && ended && !reported) {
+          reported = true;
+          cb(code);
+        }
+      };
+      child.on("error", () => {
+        closed = true;
+        out.end();
+        report();
+      });
+      child.on("close", (c) => {
+        code = c;
+        closed = true;
+        report();
+      });
+      out.once("end", () => {
+        ended = true;
+        report();
+      });
+    },
+  };
+}
+
+/** Stops any `claude auth login` in the container: killing the `docker exec` client leaves the process inside running. pkill exits 1 when there is none. */
+export async function killLoginProcesses(container: string): Promise<void> {
+  await run("docker", ["exec", container, "pkill", "-f", "claude auth login"], { timeout: LOGIN_EXEC_TIMEOUT_MS }).catch(() => undefined);
+}
+
+const ATTEMPT_DIR = /^\/home\/clot\/\.claude-login-[a-z0-9]+$/;
+
+/**
+ * Runs in the container with the attempt's folder and the home folder as arguments. Credentials count only if
+ * they parse and hold both OAuth tokens (exit 3 otherwise). The account (`oauthAccount`, where the email is) is
+ * merged into the home's own `.claude.json`, which keeps the rest of that file; then the credentials file is
+ * renamed over the live one, so a reader never sees half a file. Both folders are on the home volume.
+ */
+export const MOVE_CREDENTIALS_SCRIPT = `
+const fs = require("fs"), path = require("path");
+const dir = process.argv[1], home = process.argv[2];
+const credFile = path.join(dir, ".credentials.json");
+let cred;
+try { cred = JSON.parse(fs.readFileSync(credFile, "utf8")); } catch { process.exit(3); }
+const o = cred && cred.claudeAiOauth;
+if (!o || typeof o.accessToken !== "string" || o.accessToken === "" || typeof o.refreshToken !== "string" || o.refreshToken === "") process.exit(3);
+try {
+  const account = JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount;
+  if (account && typeof account === "object") {
+    const file = path.join(home, ".claude.json");
+    let current = {}, readable = true;
+    try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") readable = false; }
+    if (readable) {
+      current.oauthAccount = account;
+      fs.writeFileSync(file + ".tmp", JSON.stringify(current, null, 2), { mode: 0o600 });
+      fs.renameSync(file + ".tmp", file);
+    }
+  }
+} catch {}
+fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+fs.chmodSync(credFile, 0o600);
+fs.renameSync(credFile, path.join(home, ".claude", ".credentials.json"));
+`;
+
+/** Moves a finished attempt's login into place. False when the attempt left no valid credentials (or the move failed). */
+export async function moveAttemptCredentials(container: string, attemptDir: string): Promise<boolean> {
+  if (!ATTEMPT_DIR.test(attemptDir)) throw new Error("not a login attempt folder");
+  try {
+    await run("docker", ["exec", "-u", "clot", container, "node", "-e", MOVE_CREDENTIALS_SCRIPT, attemptDir, "/home/clot"], { timeout: LOGIN_EXEC_TIMEOUT_MS });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function removeAttemptFolder(container: string, attemptDir: string): Promise<void> {
+  if (!ATTEMPT_DIR.test(attemptDir)) throw new Error("not a login attempt folder");
+  await run("docker", ["exec", container, "rm", "-rf", attemptDir], { timeout: LOGIN_EXEC_TIMEOUT_MS });
 }
 
 /** `-e NAME` without a value makes docker read it from its own environment, keeping secrets off the command line. */

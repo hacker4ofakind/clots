@@ -246,6 +246,10 @@ describe("the runner's worker turns", () => {
     expect(workerHookAnswer("Bash", { command: "gh pr merge 3" }, guard).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("gh pr merge") });
     expect(workerHookAnswer("Bash", { command: "npm test" }, guard)).toEqual({});
     expect(workerHookAnswer("Edit", { file_path: "a.ts" }, guard)).toEqual({});
+    for (const [tool, input] of [["Read", { file_path: "/home/clot/.claude/.credentials.json" }], ["Grep", { pattern: "x", path: "/home/clot/.claude-login-a" }], ["Glob", { pattern: "/home/clot/.claude/.credentials.json" }]] as const) {
+      expect(workerHookAnswer(tool, input, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
+    }
+    expect(workerHookAnswer("Read", { file_path: "/home/clot/.claude/projects/-workspace/memory/MEMORY.md" }, guard)).toEqual({});
   });
 
   it("denies every MCP tool but the worker's own", () => {

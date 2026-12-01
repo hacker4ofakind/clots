@@ -1,6 +1,6 @@
 /** One step of a new Clot's setup, as the chat's checklist card shows it. */
 export interface ChecklistItem {
-  id: "webhook" | "tools" | "push-branch";
+  id: "claude" | "webhook" | "tools" | "push-branch";
   done: boolean;
   detail: string;
 }
@@ -35,14 +35,22 @@ export interface ChecklistDeps {
   tools: { id: string; active: boolean }[];
   /** Whether a worker of the Clot has a pull request open (a branch is certainly pushed). */
   hasPullRequest: boolean;
+  /** Whether the Clot runs on a Claude login of its own (`ownLogins`), and whose, when known. */
+  signedIn: boolean;
+  email?: string;
 }
 
 /**
- * The checklist, each step by a real check: GitHub's ping for the repository, every tool's connection active, a branch pushed by the
+ * The checklist, each step by a real check: the Clot's own Claude login, GitHub's ping for the repository, every tool's connection active, a branch pushed by the
  * Clot's account (GitHub's push event from its login, or a pull request one of its workers opened). A Clot with no tool to connect has
- * that step done: there is nothing to check. A Clot with no repository has no webhook to set up and no branch to push: only the tools step.
+ * that step done: there is nothing to check. A Clot with no repository has no webhook to set up and no branch to push: the sign-in and the tools steps only.
  */
 export function checklist(d: ChecklistDeps): ChecklistItem[] {
+  const claude: ChecklistItem = {
+    id: "claude",
+    done: d.signedIn,
+    detail: d.signedIn ? (d.email ? `Signed in as ${d.email}.` : "Signed in.") : "Uses the server's token until you sign in.",
+  };
   const pinged = d.repo !== null && d.marks.getState(keyFor("webhook", d.repo)) !== undefined;
   const pushed = d.hasPullRequest || (d.repo !== null && d.marks.getState(keyFor("push", d.repo)) !== undefined);
   const waiting = d.tools.filter((t) => !t.active);
@@ -51,8 +59,9 @@ export function checklist(d: ChecklistDeps): ChecklistItem[] {
     done: waiting.length === 0,
     detail: d.tools.length === 0 ? "No tool to connect. Add one in Settings, Integrations when it needs one." : waiting.length === 0 ? `${d.tools.length} connected.` : `Waiting for ${waiting.map((t) => t.id).join(", ")} to connect.`,
   };
-  if (d.repo === null) return [tools];
+  if (d.repo === null) return [claude, tools];
   return [
+    claude,
     { id: "webhook", done: pinged, detail: pinged ? "GitHub has reached Clots." : `Waiting to hear from GitHub about ${d.repo}.` },
     tools,
     { id: "push-branch", done: pushed, detail: pushed ? "The Clot has pushed a branch." : "Done once the Clot has pushed a branch." },

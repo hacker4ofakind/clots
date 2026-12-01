@@ -584,3 +584,37 @@ export const skillViewSchema = z.object({ scope: z.enum(TEACH_SCOPES), clot: z.s
 export type SkillView = z.infer<typeof skillViewSchema>;
 export const skillsResponseSchema = z.object({ skills: z.array(skillViewSchema) });
 export type SkillsResponse = z.infer<typeof skillsResponseSchema>;
+
+// Signing a Clot in to Claude from the web UI (onboarding stage 1).
+
+/** What Settings shows for a Clot's Claude login. `email` is empty when the CLI reports a login but not whose. */
+export const claudeAccountStateSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("signed-in"), email: z.string() }),
+  z.object({ state: z.literal("expired") }),
+  z.object({ state: z.literal("signed-out") }),
+]);
+export type ClaudeAccountState = z.infer<typeof claudeAccountStateSchema>;
+
+/** One sign-in attempt, as the Sign-in card shows it. The URL is only ever a claude.ai or console.anthropic.com one. */
+export const claudeLoginAttemptSchema = z.discriminatedUnion("state", [
+  z.object({ id: z.string(), state: z.literal("starting") }),
+  z.object({ id: z.string(), state: z.literal("waiting"), url: z.string() }),
+  z.object({ id: z.string(), state: z.literal("checking") }),
+  z.object({ id: z.string(), state: z.literal("done"), email: z.string().optional() }),
+  z.object({ id: z.string(), state: z.literal("failed"), error: z.string() }),
+]);
+export type ClaudeLoginAttempt = z.infer<typeof claudeLoginAttemptSchema>;
+
+export const claudeLoginStatusSchema = z.object({ account: claudeAccountStateSchema, attempt: claudeLoginAttemptSchema.nullable() });
+export type ClaudeLoginStatus = z.infer<typeof claudeLoginStatusSchema>;
+
+/** `GET /claude-login`: every Clot's login, for Settings' General. */
+export const claudeLoginListSchema = z.object({ clots: z.array(z.object({ name: z.string(), account: claudeAccountStateSchema })) });
+export type ClaudeLoginList = z.infer<typeof claudeLoginListSchema>;
+
+/** The code claude.ai shows after sign-in. It goes to the login's stdin and nowhere else: never logged, stored or put in an event. */
+export const claudeLoginCodeSchema = z.object({ attemptId: z.string().min(1), code: z.string().trim().min(1).max(2000) });
+export type ClaudeLoginCode = z.infer<typeof claudeLoginCodeSchema>;
+
+export const claudeLoginCancelSchema = z.object({ attemptId: z.string().min(1) });
+export type ClaudeLoginCancel = z.infer<typeof claudeLoginCancelSchema>;

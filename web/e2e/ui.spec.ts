@@ -144,7 +144,7 @@ test("a new Clot's first message is a short checklist that ticks itself, and its
   await control(request, "/onboard", { clot: "Encryptify" });
   await page.goto("/c/Encryptify");
   const card = page.locator("[data-onboarding]").last();
-  await expect(card).toContainText("Encryptify is ready. Three steps finish its setup.");
+  await expect(card).toContainText("Encryptify is ready. Four steps finish its setup.");
   expect(await card.innerHTML()).not.toContain("whsec_fake_secret");
   await expect(page.getByLabel("Secret").first()).toHaveValue(/^•+$/);
   await card.getByRole("button", { name: "Copy the secret" }).click();

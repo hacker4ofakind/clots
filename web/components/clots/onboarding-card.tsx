@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
+import { SignInCard } from "./sign-in-card";
 
 interface Step {
   id: string;
@@ -19,7 +20,7 @@ interface Step {
   detail: string;
 }
 
-const TITLES: Record<string, string> = { webhook: "Add the GitHub webhook", tools: "Connect the tools it needs", "push-branch": "Let it push a branch" };
+const TITLES: Record<string, string> = { claude: "Sign in to Claude", webhook: "Add the GitHub webhook", tools: "Connect the tools it needs", "push-branch": "Let it push a branch" };
 
 /** A read-only value with a Copy button. The value is fetched when Copy is pressed if `load` is given, so a secret is never on the page. */
 function CopyField({ label, value, load, masked }: { label: string; value?: string; load?: () => Promise<string>; masked?: boolean }) {
@@ -128,6 +129,11 @@ export function OnboardingCard({ message }: { message: MessageView }) {
                   </Button>
                 ) : null}
               </div>
+              {step.id === "claude" && !step.done ? (
+                <div className="ml-8">
+                  <SignInCard clot={message.clot} onSignedIn={() => void load()} />
+                </div>
+              ) : null}
               {step.id === "webhook" && !step.done && data.webhookUrl ? (
                 <div className="ml-8 flex flex-col gap-3">
                   {data.repo ? (

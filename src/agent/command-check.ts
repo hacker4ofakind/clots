@@ -185,6 +185,23 @@ export function checkCommand(line: string, testCommand?: string): Verdict {
   return OK;
 }
 
+/**
+ * The places a Clot's Claude sign-in lives: the live credentials file and the folders an attempt signs in to
+ * (`~/.claude-login-<id>`). No session's tools may name them. This is defence in depth, not a sandbox: it reads
+ * the names a command or a tool call spells out, and a shell can build a name another way. The keys are the
+ * ones that carry a command or a path, so text a session writes into a file is not looked at.
+ */
+const CREDENTIAL_FILES = /\.credentials\.json|\.claude-login-/;
+const PATH_KEYS = ["command", "file_path", "path", "pattern", "glob", "notebook_path"];
+
+export function mentionsCredentials(input: unknown): boolean {
+  if (typeof input !== "object" || input === null) return false;
+  const record = input as Record<string, unknown>;
+  return PATH_KEYS.some((key) => typeof record[key] === "string" && CREDENTIAL_FILES.test(record[key] as string));
+}
+
+export const CREDENTIALS_REFUSAL = "Refused: the Claude sign-in files are not available to a session.";
+
 /** Tools a locked turn may use without a further check: they read, search or look things up. */
 const LOCKED_TOOLS = new Set([
   ...["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Task", "Agent", "Skill", "ToolSearch"],
@@ -226,6 +243,7 @@ export function mcpToolName(server: string, tool: string): string {
 /** The daemon's answer to a tool request made during a locked turn. A connector tool the session's MCP status listed as read-only is approved too. */
 export function lockDecision(toolName: string, input: Record<string, unknown>, testCommand?: string, connectorTools?: ConnectorTools): Verdict {
   if (connectorTools?.has(toolName)) return OK;
+  if (mentionsCredentials(input)) return no(CREDENTIALS_REFUSAL);
   if (toolName === "Bash") {
     if (typeof input.command !== "string") return no("Refused: the command could not be read.");
     const verdict = checkCommand(input.command, testCommand);

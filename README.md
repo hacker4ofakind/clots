@@ -80,14 +80,7 @@ sudo tailscale set --hostname=clots
 
 4. Run `sudo ./deploy/setup-pi.sh` again. Once both files exist, it starts the services.
 
-5. Sign each Clot's container in to Claude, then restart, so the Clots use your plan's limits rather than the token:
-
-   ```bash
-   docker exec -it clot-<name> claude /login
-   sudo systemctl restart clots
-   ```
-
-6. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet and say hello to your Clot.
+5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet and sign each Clot in to Claude, from its setup checklist or from Settings, General. A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
 
 ### Connect GitHub
 
@@ -237,6 +230,8 @@ Type `/` in a chat to see them all.
 ## Settings
 
 Most settings can be changed in the web app (Settings: General, Manage Clots, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates, `ui` and `publicUrl`) take effect at the next restart; the app tells you when.
+
+General also has a Claude section with one row per Clot: who it is signed in as, or "Not signed in (uses the server's token)", with a button to sign in (or in again, when a sign-in has stopped working: the Clot falls back to the `.env` token and says so in its chat).
 
 `clots.config.example.json` shows every key.
 
