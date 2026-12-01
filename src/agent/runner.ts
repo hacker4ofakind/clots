@@ -423,6 +423,10 @@ export class SdkRunner implements AgentRunner {
     });
 
     let stopTimer: NodeJS.Timeout | undefined;
+    // An interrupt sent before the session has begun (before its init message) finds no turn to end and is lost: it waits for the init.
+    let begun = false;
+    let stopping = false;
+    const interrupt = () => void session.interrupt().catch(() => undefined);
     const tracker = new TurnTracker();
     const collector = new ActivityCollector(cwd);
     // Streamed text is keyed by the model's message and the order of its text blocks, which the finished message repeats.
@@ -432,6 +436,10 @@ export class SdkRunner implements AgentRunner {
       let grace: NodeJS.Timeout | undefined;
       try {
         for await (const message of session) {
+          if (!begun && message.type === "system" && message.subtype === "init") {
+            begun = true;
+            if (stopping) interrupt();
+          }
           if (grace && isTurnActivity(message.type)) {
             clearTimeout(grace);
             grace = undefined;
@@ -492,7 +500,8 @@ export class SdkRunner implements AgentRunner {
       },
       stop: () => {
         finish();
-        void session.interrupt().catch(() => undefined);
+        stopping = true;
+        if (begun) interrupt();
         // A tool that is running (a long command) can hold the interrupt back: the process is killed when the turn has not ended in time.
         const sessionId = req.resume ?? req.newSessionId;
         if (sessionId === undefined || stopTimer !== undefined) return;

@@ -21,7 +21,7 @@ import type { Router } from "./router.js";
 import type { InboxRow, SessionRow, Store, WorkerRow } from "./store.js";
 import type { StandingMatch } from "./standing.js";
 import type { DaemonTools, TurnContext, TurnKind } from "./tools.js";
-import type { SeedReason } from "./types.js";
+import type { RouterDecision, SeedReason } from "./types.js";
 import type { Irreversible } from "@clots/ui-api-schemas";
 import type { MessageRow } from "./conversation/store.js";
 
@@ -153,6 +153,10 @@ export class Clot {
   private draining = false;
   /** Set by `stopTurn` when the user stopped the running turn: the turn's end is then a stop, not a failure. */
   private stopRequested = false;
+  /** Set while the router decides a turn: it wakes that wait when `stopTurn` asks for a stop, so a stop does not wait for the decision. */
+  private wakeOnStop: (() => void) | undefined;
+  /** Set when a turn was stopped before its session started: nothing reached the session, so the stop leaves no "cut off" mark. */
+  private turnNotStarted = false;
   private posts: Promise<void> = Promise.resolve();
   /** The ID each streamed piece of text was sent under, by the runner's key, until its final text arrives. */
   private streams = new Map<string, string>();
@@ -273,7 +277,10 @@ export class Clot {
   async stopTurn(): Promise<void> {
     const live = this.live;
     if (!live) {
-      if (this.liveRow !== undefined) this.stopRequested = true;
+      if (this.liveRow !== undefined) {
+        this.stopRequested = true;
+        this.wakeOnStop?.();
+      }
       return;
     }
     if (this.liveKind === "keep-warm") return;
@@ -283,9 +290,27 @@ export class Clot {
 
   /** Starts a turn of the main session. A stop asked for while the turn was being prepared ends it at once. */
   private begin(req: TurnRequest): TurnHandle {
-    const turn = this.d.runner.startTurn(req);
-    if (this.stopRequested) turn.stop();
-    return turn;
+    if (this.stopRequested) {
+      // Stopped while it was being prepared: the session is not started at all, so the message never reaches it and nothing has to be interrupted.
+      this.turnNotStarted = true;
+      return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
+    }
+    return this.d.runner.startTurn(req);
+  }
+
+  /** The router's decision for a turn that is being prepared. A stop asked for meanwhile does not wait for it: the turn is not going to start, so any effort will do. */
+  private async decide(input: Parameters<Router["decide"]>[0]): Promise<RouterDecision> {
+    if (this.stopRequested) return { effort: "medium" };
+    const call = this.d.router.decide(input);
+    void call.catch(() => undefined);
+    const stopped = new Promise<RouterDecision>((resolve) => {
+      this.wakeOnStop = () => resolve({ effort: "medium" });
+    });
+    try {
+      return await Promise.race([call, stopped]);
+    } finally {
+      this.wakeOnStop = undefined;
+    }
   }
 
   /** The user's message `messageId` as a rewind needs it. Throws RewindError for a message that is not there, is not the user's, or belongs to a closed session. */
@@ -701,6 +726,7 @@ export class Clot {
     }
 
     this.stopRequested = false;
+    this.turnNotStarted = false;
     this.liveRow = row;
     conv.setState(name, "working");
     // Between turns, so the daemon never writes in the memory folder while the Clot may be writing there too.
@@ -714,7 +740,9 @@ export class Clot {
       this.liveContext = undefined;
     }
     const stopped = this.stopRequested;
+    const notStarted = this.turnNotStarted;
     this.stopRequested = false;
+    this.turnNotStarted = false;
     await this.posts;
     // Whatever widget is still unsettled settles now, so none stays a skeleton when its turn ended some other way.
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
@@ -738,7 +766,7 @@ export class Clot {
 
     if (stopped) {
       // The user ended this turn: not a failure, nothing is retried, and the next prompt says the turn was cut off.
-      store.setInterrupted(session.id, true);
+      store.setInterrupted(session.id, notStarted ? session.interrupted : true);
       conv.setState(name, "idle");
       // Text that was still being streamed when the turn ended stays in the chat, as far as it got.
       for (const [id, text] of this.streamed) if (text.trim() !== "") await conv.post(name, text, { id }).catch(() => undefined);
@@ -851,7 +879,7 @@ export class Clot {
    */
   private async runEventTurn(row: InboxRow, session: SessionRow): Promise<TurnResult> {
     const { store, name } = this.d;
-    const decision = await this.d.router.decide({ clot: name, text: row.text, tail: store.tail(name, 4) });
+    const decision = await this.decide({ clot: name, text: row.text, tail: store.tail(name, 4) });
     // The event this turn is for. A turn that picks up a cut-off investigation is for the same one.
     const event = row.eventId === null ? undefined : store.getEvent(row.eventId);
     const standing = event === undefined ? [] : (this.d.standingFor?.(name, event) ?? []);
@@ -885,7 +913,7 @@ export class Clot {
     const { store, name } = this.d;
     const events = store.digestEvents(row.eventId ?? "");
     const entries: DigestEntry[] = events.map((event) => ({ event, message: event.triageMessage, standing: (this.d.standingFor?.(name, event) ?? []).map((match) => ({ name: match.rule.name, text: match.filled })) }));
-    const decision = await this.d.router.decide({ clot: name, text: events.map((event) => event.title).join("\n").slice(0, 2000), tail: store.tail(name, 4) });
+    const decision = await this.decide({ clot: name, text: events.map((event) => event.title).join("\n").slice(0, 2000), tail: store.tail(name, 4) });
     store.setInboxStatus(row.id, "running");
     this.liveKind = "event";
     this.live = this.begin({
@@ -999,7 +1027,7 @@ export class Clot {
   private async runTurn(row: InboxRow, session: SessionRow, command: Command): Promise<TurnResult> {
     const { store, name } = this.d;
     const text = command.kind === "effort" ? command.rest : row.text;
-    const decision = await this.d.router.decide({ clot: name, text, tail: store.tail(name, 4) });
+    const decision = await this.decide({ clot: name, text, tail: store.tail(name, 4) });
     // The user's own choice of effort wins over the router's: given with this message, or set for it beforehand.
     // A one-off effort is spent on this message either way.
     const oneOff = store.takeNextEffort(name);

@@ -79,14 +79,41 @@ describe("restoring a rewound message", () => {
     expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(1);
   });
 
-  it("keeps a draft that was already there after the restored text, with a blank line between", async () => {
+  it("replaces text that was already typed, in the box and in storage", async () => {
     const ref = createRef<ComposerHandle>();
     show({}, ref);
     fireEvent.change(textbox(), { target: { value: "draft text" } });
     act(() => ref.current!.restore("describe this", []));
     await flush();
-    expect(textbox().value).toBe("describe this\n\ndraft text");
-    expect(readDraft("Home")).toBe("describe this\n\ndraft text");
+    expect(textbox().value).toBe("describe this");
+    expect(textbox().selectionStart).toBe("describe this".length);
+    expect(readDraft("Home")).toBe("describe this");
+  });
+
+  it("replaces the attached pictures with the message's pictures", async () => {
+    const ref = createRef<ComposerHandle>();
+    show({}, ref);
+    const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "a.png", { type: "image/png" }), new File(["x"], "b.png", { type: "image/png" })] } });
+    await flush();
+    expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(2);
+    act(() => ref.current!.restore("again", ["data:image/png;base64,RESTORED"]));
+    await flush();
+    expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(1);
+    expect(document.querySelector("img[src*='RESTORED'], [src*='RESTORED']")).not.toBeNull();
+  });
+
+  it("clears the attached pictures when the message had none", async () => {
+    const ref = createRef<ComposerHandle>();
+    show({}, ref);
+    const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    await flush();
+    expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(1);
+    act(() => ref.current!.restore("just text", []));
+    await flush();
+    expect(screen.queryByRole("button", { name: "Remove image" })).toBeNull();
+    expect(textbox().value).toBe("just text");
   });
 
   it("keeps every restored picture and holds the send back until there are six or fewer", async () => {

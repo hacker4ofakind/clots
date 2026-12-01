@@ -25,8 +25,8 @@ export interface Draft {
 /** What the chat view can ask of the composer from outside. */
 export interface ComposerHandle {
   /**
-   * Puts a message back to be edited and sent again (a rewind): its text first, with the draft that was already there after it
-   * and a blank line between, and its pictures added to the ones attached (up to the limit). The caret goes to the end of the restored text.
+   * Puts a message back to be edited and sent again (a rewind). It replaces the box: the text becomes exactly the message's text and the
+   * attached pictures exactly its pictures (never cut at the limit); what was typed or attached before is discarded. The caret goes to the end of the restored text.
    */
   restore(text: string, images: string[]): void;
 }
@@ -101,11 +101,9 @@ export function Composer({ clot, label, onSend, disabled, working, onStop, ref }
     ref,
     () => ({
       restore(restored, pictures) {
-        // Through the same path as typing, so the draft survives leaving the chat.
-        edit(text.trim() === "" ? restored : `${restored}
-
-${text}`);
-        setImages((list) => [...list, ...pictures]);
+        // Replaces the box: whatever was typed or attached is discarded. Through the same path as typing, so the draft survives leaving the chat.
+        edit(restored);
+        setImages(pictures);
         requestAnimationFrame(() => {
           const el = area.current;
           if (!el) return;
@@ -115,7 +113,7 @@ ${text}`);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `edit` only closes over `clot`, which is listed.
-    [text, clot],
+    [clot],
   );
   const choose = (name: string) => {
     edit(`/${name} `);
