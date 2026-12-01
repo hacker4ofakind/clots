@@ -41,9 +41,19 @@ for an unknown one); with no turn live it does nothing.
   (`RunnerOptions.stopKillMs`, 5 seconds) that kills the turn's Claude Code process in the container if the turn has
   not ended by then; a turn that ends in time clears it. Without it a stop, and a rewind waiting on the turn, would
   last as long as the command.
-- The Stop button shows as soon as the Clot is `working`, but a turn is still being prepared for a moment (the
-  memory sync, routing) before its session starts. A stop asked for in that time is remembered and takes effect as the
-  turn starts (`Clot.begin`, used by every main-session turn start), so the usual "Stopped." path follows.
+- The Stop button shows as soon as the Clot is `working`, but a turn takes about eight seconds to prepare before any
+  text can come: the memory sync (about 3 s), the routing call (about 4 s) and the start of the session (about 2 s from
+  the process spawn to its `init` message). Stop works through all of it:
+  - A stop asked for while the router decides does not wait for the routing call (`Clot.decide` races it against the
+    stop, for chat, event and digest turns). The memory sync before it is still waited for.
+  - A stop asked for before a session exists is remembered, and `Clot.begin` (used by every main-session turn start)
+    then starts no session at all: the message never reaches the session, and the usual "Stopped." path follows. The
+    session is not flagged interrupted then (nothing was cut off; an earlier mark stays).
+  - An interrupt sent to the SDK before the session's `init` message is a no-op, so `TurnHandle.stop()` holds the
+    interrupt until `init` has been seen and sends it then; the kill fallback is armed at `stop()` as before. An
+    interrupt sent after `init` ends a turn that is still thinking in tens of milliseconds, so reasoning is no obstacle.
+  - After the interrupt the runner still reads the context usage (about 2 s), so "Stopped." shows two to three seconds
+    after the press even for a running session.
 - A stopped turn is not a failed one. The drain loop is told the turn was stopped by the user, so it posts the note
   "Stopped." in the chat (kind `note`) instead of "Something went wrong", sets the Clot's state to `idle`, and does
   not retry the row. The row that was running is marked done. An event or digest that was being looked at is not
@@ -112,8 +122,9 @@ hold before each chunk, so a rewind never sees further turns started from a dige
    tail is rebuilt from the remaining chat. Pending events and digests stay (the Clot has not seen them), notes that
    were already waiting stay, and events the removed turns looked at stay in the event store, so they do not arrive
    again.
-6. **Answer** with the bubble's text and pictures. The web app puts them in the composer: the text first, the pictures
-   attached, and any draft that was already there after it, separated by a blank line.
+6. **Answer** with the bubble's text and pictures. The web app replaces the composer with them: the text becomes
+   exactly the bubble's text and the attached pictures exactly the bubble's pictures; whatever was typed or attached
+   is discarded.
 
 The daemon broadcasts the removal on the Clot's chat stream, so every open window drops the same rows, and the
 composer restore happens only in the window that asked.
@@ -179,10 +190,10 @@ given to it (`addNote`) from before the bubble stay.
 
 - `Composer` takes the Clot's working state and an `onStop`; it shows Stop under the rule in section 2.1 and exposes a
   restore (text, pictures) the chat view calls after a rewind, through an imperative handle (`ComposerHandle`). The
-  restore goes through the same draft path as typing, so it survives leaving the chat. Restored pictures are appended
-  to those already attached and never cut at the limit of six (nothing is lost before the message is gone); sending is
-  disabled while more than six are attached, so the user removes some first, and pictures added later are limited to
-  the room left.
+  restore replaces the box (text and pictures) and goes through the same draft path as typing, so it survives leaving
+  the chat; the caret goes to the end of the restored text. Restored pictures are not cut at the limit of six (nothing
+  is lost before the message is gone); sending is disabled while more than six are attached, so the user removes some
+  first, and pictures added later are limited to the room left.
 - `use-chat-stream` drops the removed message and everything after it on `message.removed` (a message the window does
   not hold triggers a refetch). Only the newest refetch's page is applied (overlapping requests share one set of
   arrivals); local messages the server no longer returns from the page's first message on are dropped, except those the
