@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type net from "node:net";
+import { isSentence } from "@clots/ui-api-schemas";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigStore } from "../src/config-store.js";
 import { LiveEnv } from "../src/live-env.js";
@@ -315,8 +316,21 @@ describe("the settings routes", () => {
     await store.save({ sources: { email: [{ account: "tady", clot: "shop", address: "me@tady.ch", password: "ZED_KEY", imap: { host: "i", port: 993 }, smtp: { host: "s", port: 465 }, mailboxes: ["INBOX"] }] } });
     const res = await call("/clots/shop?confirm=shop", { method: "DELETE" });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toContain("the inbox tady");
+    const error = ((await res.json()) as { error: string }).error;
+    expect(error).toContain("the inbox tady");
+    expect(isSentence(error)).toBe(true); // the web app shows only a sentence; a lower-case Clot name must not hide this one
     expect(removed).toEqual([]);
+  });
+
+  it("keeps the refusal short enough to be shown when a Clot has many accounts", async () => {
+    const accounts = ["alpha", "bravo", "charlie", "delta", "echo"].map((account) => ({ account, clot: "shop", address: `${account}@tady.ch`, password: "ZED_KEY", imap: { host: "i", port: 993 }, smtp: { host: "s", port: 465 }, mailboxes: ["INBOX"] }));
+    await store.save({ sources: { email: accounts } });
+    const res = await call("/clots/shop?confirm=shop", { method: "DELETE" });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error: string; details: { users: string[] } };
+    expect(body.details.users).toHaveLength(5);
+    expect(body.error).toContain("2 more");
+    expect(isSentence(body.error)).toBe(true);
   });
 
   it("saves the order the rail dragged the Clots into", async () => {

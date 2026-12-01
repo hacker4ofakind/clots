@@ -162,11 +162,16 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     const config = d.config.current;
     if (!config.clots.some((c) => c.name === name)) throw new ApiError(404, "That Clot could not be found.");
     if (config.clots.length === 1) throw new ApiError(409, "This is the only Clot. Make another one before deleting it.");
-    if (d.building?.(name)) throw new ApiError(409, `${name} is being set up right now. Wait for that to finish.`);
+    // These sentences start with "The Clot", not the name: a name can be lower case, and the web app only shows a sentence that opens with a capital.
+    if (d.building?.(name)) throw new ApiError(409, `The Clot ${name} is being set up right now. Wait for that to finish.`);
     // From the file itself: an entry the loader left out as unusable still names the Clot, and would break once the Clot is gone.
     const sources = (d.config.json().sources ?? {}) as { email?: { account?: string; clot?: string }[]; composio?: { toolkit?: string; account?: string; clot?: string }[] };
     const users = [...(sources.email ?? []).filter((a) => a.clot === name).map((a) => `the inbox ${a.account}`), ...(sources.composio ?? []).filter((a) => a.clot === name).map((a) => `the tool ${a.toolkit}:${a.account}`)];
-    if (users.length > 0) throw new ApiError(409, `${name} still has ${users.join(", ")}. Remove ${users.length === 1 ? "it" : "them"} first.`, { users });
+    if (users.length > 0) {
+      // Kept short enough (the web app shows only sentences up to 240 characters); the full list is in `users`.
+      const shown = users.length > 3 ? [...users.slice(0, 3), `${users.length - 3} more`] : users;
+      throw new ApiError(409, `The Clot ${name} still has ${shown.join(", ")}. Remove ${users.length === 1 ? "it" : "them"} first.`, { users });
+    }
     const result = await d.config.save({ clots: config.clots.filter((c) => c.name !== name) });
     if (!result.ok) throw new ApiError(400, "The Clot could not be removed. Try again.");
     await d.removeClot(name);

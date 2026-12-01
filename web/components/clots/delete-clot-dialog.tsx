@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
 import { useAppState } from "./app-state";
@@ -61,6 +62,7 @@ export function DeleteClotDialog({ target, onClose }: { target: string | undefin
             Cancel
           </Button>
           <Button data-primary variant="destructive" disabled={typed !== target || busy} onClick={() => void remove()}>
+            {busy ? <Spinner /> : null}
             Delete {target}
           </Button>
         </DialogFooter>
