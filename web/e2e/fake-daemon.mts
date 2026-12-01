@@ -22,7 +22,7 @@ import { registerFileRoutes } from "../../src/ui-api/routes/files.js";
 import { snapshotFile } from "../../src/files/snapshot.js";
 import { ConversationService } from "../../src/conversation/conversation.js";
 import { Store } from "../../src/store.js";
-import type { AgentRunner, TurnHandle, TurnRequest } from "../../src/agent/runner.js";
+import type { AgentRunner, RewindResult, TurnHandle, TurnRequest } from "../../src/agent/runner.js";
 import { EventBus } from "../../src/ui-api/events.js";
 import { registerClotRoutes } from "../../src/ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "../../src/ui-api/routes/prefs.js";
@@ -64,26 +64,53 @@ let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
 const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" })], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
 
-/** A session that answers by streaming the words of "You said: <message>" a few at a time. */
+/**
+ * A session that answers by streaming the words of "You said: <message>" a few at a time. A message that says "slowly" keeps
+ * streaming until the turn is stopped. Stopping ends the turn without success, as the real runner's does; the session's rewind has
+ * nothing to cut.
+ */
 class FakeRunner implements AgentRunner {
   startTurn(req: TurnRequest): TurnHandle {
     const text = `You said: ${req.prompt.split("\n").pop()}`;
+    let stopped = false;
     const done = (async () => {
       const key = `msg_${randomUUID()}:0`;
       for (const part of text.match(/.{1,6}/g) ?? [text]) {
+        if (stopped) break;
         req.onTextDelta?.(key, part);
         await new Promise((r) => setTimeout(r, 40));
       }
+      while (!stopped && /slowly/i.test(req.prompt)) {
+        req.onTextDelta?.(key, ".");
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      const sessionId = req.newSessionId ?? req.resume ?? "";
+      if (stopped) return { sessionId, contextPercent: 5, ok: false, responded: true };
       req.onText(text, key);
-      return { sessionId: req.newSessionId ?? req.resume ?? "", contextPercent: 5, ok: true, responded: true };
+      return { sessionId, contextPercent: 5, ok: true, responded: true };
     })();
-    return { push: () => false, stop: () => undefined, done };
+    return { push: () => false, stop: () => void (stopped = true), done };
+  }
+
+  async rewindSession(sessionId: string): Promise<RewindResult> {
+    return { sessionId, cut: true };
   }
 }
 
+/** Stops a worker the way the daemon's does: marked at once, its branch and pull request left alone. */
+const workersDep = {
+  stop: async (_clot: string, id: string): Promise<string> => {
+    const w = store.getWorker(id);
+    if (!w) return `No worker ${id}.`;
+    if (w.status === "stopped" || w.status === "closed") return `Worker ${id} is already ${w.status}.`;
+    store.setWorker(id, { status: "stopped" });
+    return `Stopped worker ${id}. Its branch${w.prUrl ? " and pull request stay" : " stays"}.`;
+  },
+};
+
 const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: NAMES.map((name) => (name === "home" ? { name } : { name, repoUrl: `https://github.com/octo/${name}.git` })), sources: { email: [emailAccount], composio: [] } } as unknown as Config;
 for (const name of NAMES) {
-  const clot = new Clot({ name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms) });
+  const clot = new Clot({ name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks });
   clots.set(name, clot);
   await clot.init();
 }
@@ -98,7 +125,7 @@ api.route = (method, route, handler, o) =>
     return heldOverlay(method, route, req, await handler(req));
   }, o);
 registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => Date.now() });
-registerWorkerRoutes(api, { store });
+registerWorkerRoutes(api, { store, workers: workersDep });
 
 // Clapboards: the real service and routes over an in-memory stand-in for the Clots' containers. A test writes a file into a Clot's
 // "container" with /clap-write (or /file-put for a file to hand over), then publishes it or simulates a save, as the Clot's tools would.
@@ -210,7 +237,7 @@ const creator = new ClotCreator({
       throw error;
     }
     if (!clots.has(def.name)) {
-      const clot = new Clot({ name: def.name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms) });
+      const clot = new Clot({ name: def.name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks });
       clots.set(def.name, clot);
       await clot.init();
     }
@@ -313,6 +340,14 @@ const control = http.createServer(async (req, res) => {
     else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", { question: "Which test runner?", options: ["Vitest", "Jest"], pick: 1 }, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");
+  // A worker the Clot started, with its card in the chat: { clot, id, title, status?, pr? }. The card is the worker's own turn, so a rewind from before it stops the worker.
+  else if (url === "/worker") {
+    const clot = data.clot ?? "home";
+    const turnId = `turn-${data.id}`;
+    store.createWorker({ id: data.id, clot, title: data.title ?? `Worker ${data.id}`, brief: "Make the change.", model: "sonnet", effort: "high", branch: `clot/${data.id}`, base: "main", worktree: `/workspace/worktrees/${data.id}`, urgent: false, turnId });
+    store.setWorker(data.id, { status: data.status ?? "running", ...(data.pr ? { prUrl: data.pr, prNumber: 7 } : {}) });
+    out = { id: await conv.postWorkers(clot, turnId) };
+  }
   // A browser activity row, and a new phone frame of a tab (the event the daemon emits after an action).
   else if (url === "/browser-activity") conv.activityLine(data.clot ?? "home", { icon: data.icon ?? "Globe", text: data.text ?? "Opened example.com" });
   else if (url === "/browser-set") {

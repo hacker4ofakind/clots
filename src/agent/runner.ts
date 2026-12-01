@@ -7,7 +7,8 @@ import { isClapboardFile } from "../clapboards/hook.js";
 import { DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, lockHookAnswer, regroundDecision, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, settledStatus, type Connectors } from "./connectors.js";
 import { toolServer, WORKER_TOOL_PREFIX, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
-import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, sessionExists } from "./container.js";
+import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
+import { planCut } from "./rewind.js";
 import { CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "./prompts.js";
 import { InputQueue } from "./input-queue.js";
 import { isSuccessfulResult, isTurnActivity, TurnTracker } from "./turn-tracker.js";
@@ -38,6 +39,8 @@ interface TurnBase {
   onStep?: (step: string) => void;
   /** Images that go with the prompt, as base64. */
   images?: ImageInput[];
+  /** The UUID the first prompt is sent under (`promptIdOf` of its chat message), which the transcript keeps. */
+  promptId?: string;
 }
 
 /** An image the user attached. */
@@ -95,16 +98,38 @@ export interface TurnResult {
 export interface TurnHandle {
   /**
    * Feeds a message into the running turn. Returns false when the turn no longer accepts input; the message was then not delivered.
-   * An effort, when given, applies from the model's next step.
+   * An effort, when given, applies from the model's next step. `promptId` is the UUID the message is sent under (`promptIdOf` of its chat message).
    */
-  push(text: string, effort?: Effort, images?: ImageInput[]): boolean;
+  push(text: string, effort?: Effort, images?: ImageInput[], promptId?: string): boolean;
   /** Ends the turn: closes its input and interrupts the session. `done` still resolves. */
   stop(): void;
   done: Promise<TurnResult>;
 }
 
+/** What `rewindSession` did to a session. */
+export interface RewindResult {
+  /** The session ID to go on with: the same one, the transcript being cut in place. */
+  sessionId: string;
+  /** False when the prompt is not in the transcript, so nothing was cut. */
+  cut: boolean;
+  /** True when the prompt opened the session, so the transcript is gone and the session begins again under its ID. */
+  empty?: boolean;
+}
+
 export interface AgentRunner {
   startTurn(req: TurnRequest): TurnHandle;
+  /**
+   * Cuts the session's transcript to what it held before the message sent under `promptId`, with no model call.
+   * Throws RewindRefusedError, changing nothing, when the part to discard holds what the daemon did not send.
+   * Absent on a runner that cannot do it.
+   */
+  rewindSession?(sessionId: string, promptId: string): Promise<RewindResult>;
+}
+
+/** How the runner reads and cuts a session's transcript in the Clot's container. */
+export interface SessionIo {
+  read(container: string, sessionId: string): Promise<string | undefined>;
+  truncate(container: string, sessionId: string, keepLines: number): Promise<void>;
 }
 
 /**
@@ -143,11 +168,12 @@ const MAX_STEP = 120;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
-function userMessage(text: string, images: ImageInput[] = []): SDKUserMessage {
+function userMessage(text: string, images: ImageInput[] = [], promptId?: string): SDKUserMessage {
   const valid = images.filter((image): image is ImageInput & { mediaType: ImageType } => (IMAGE_TYPES as readonly string[]).includes(image.mediaType));
-  if (valid.length === 0) return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null };
+  const uuid = promptId === undefined ? {} : { uuid: promptId as SDKUserMessage["uuid"] };
+  if (valid.length === 0) return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...uuid };
   const content = [...valid.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mediaType, data: image.data } })), { type: "text" as const, text }];
-  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...uuid };
 }
 
 /** A word that can only be a program's name: no URL, path, assignment or value. */
@@ -217,6 +243,8 @@ export interface RunnerOptions {
   afterTool?: (toolName: string, toolInput: unknown) => Promise<string | undefined>;
   /** Whether a locked session may write this `~/clapboards/` path (it is not, or does not lead through, a link out of the folder). */
   clapboardPathOk?: (path: string) => Promise<boolean>;
+  /** Reads and cuts transcripts for `rewindSession`; the Clot's container by default. */
+  sessionIo?: SessionIo;
 }
 
 type PostToolAnswer = { hookSpecificOutput?: { hookEventName: "PostToolUse"; additionalContext: string } };
@@ -375,7 +403,7 @@ export class SdkRunner implements AgentRunner {
   }
 
   startTurn(req: TurnRequest): TurnHandle {
-    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images)]);
+    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId)]);
     const finish = () => input.close();
 
     // A first turn cut off by a daemon restart leaves its transcript behind, and
@@ -451,8 +479,8 @@ export class SdkRunner implements AgentRunner {
     })();
 
     return {
-      push: (text, effort, images) => {
-        if (!input.push(userMessage(text, images))) return false;
+      push: (text, effort, images, promptId) => {
+        if (!input.push(userMessage(text, images, promptId))) return false;
         tracker.onPush();
         if (effort) void session.applyFlagSettings({ effortLevel: effort }).catch(() => undefined);
         return true;
@@ -463,6 +491,17 @@ export class SdkRunner implements AgentRunner {
       },
       done,
     };
+  }
+
+  async rewindSession(sessionId: string, promptId: string): Promise<RewindResult> {
+    const container = containerName(this.o.clot);
+    const io: SessionIo = this.o.sessionIo ?? { read: readSession, truncate: truncateSession };
+    const transcript = await io.read(container, sessionId);
+    if (transcript === undefined) return { sessionId, cut: false };
+    const plan = planCut(transcript, promptId);
+    if (!plan.cut) return { sessionId, cut: false };
+    await io.truncate(container, sessionId, plan.keepLines);
+    return { sessionId, cut: true, ...(plan.keepLines === 0 ? { empty: true } : {}) };
   }
 
   /** What every session's messages tell the runner: rate-limit events (to the meter, and the limit when rejected) and the cost so far. */

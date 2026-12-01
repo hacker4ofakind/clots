@@ -1,6 +1,6 @@
-import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage, type TeachCard } from "@clots/ui-api-schemas";
+import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage, type RewindPlan, type RewindResponse, type TeachCard } from "@clots/ui-api-schemas";
 import type { Asks } from "../../asks.js";
-import type { Clot } from "../../clot.js";
+import { RewindError, type Clot } from "../../clot.js";
 import type { Config } from "../../config.js";
 import type { ConversationService } from "../../conversation/conversation.js";
 import type { ImageRow } from "../../conversation/store.js";
@@ -191,6 +191,33 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
     }
     return { ok: true };
   });
+
+  /** Ends the Clot's running turn. With no turn live (or the Clot not running) nothing happens. */
+  api.route("POST", "/clots/:clot/stop", async (req) => {
+    known(req.params.clot!);
+    await d.clots().get(req.params.clot!)?.stopTurn();
+    return { ok: true };
+  });
+
+  /** The Clot a rewind is for. A rewind's own refusals keep their status; anything else means nothing was removed. */
+  const rewinding = async <T>(req: { params: Record<string, string | undefined> }, run: (clot: Clot, messageId: string) => Promise<T>): Promise<T> => {
+    known(req.params.clot!);
+    const clot = d.clots().get(req.params.clot!);
+    if (!clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
+    try {
+      return await run(clot, req.params.id!);
+    } catch (error) {
+      if (error instanceof RewindError) throw new ApiError(error.status, error.message);
+      console.error(`[${req.params.clot}] rewinding failed:`, error);
+      throw new ApiError(500, "Could not rewind. Nothing was removed.");
+    }
+  };
+
+  /** What a rewind to this message would leave done, for the dialog that asks first. */
+  api.route("GET", "/clots/:clot/messages/:id/rewind", (req): Promise<RewindPlan> => rewinding(req, (clot, id) => clot.rewindPlan(id)));
+
+  /** Removes the message and everything after it, and answers with its text and pictures. */
+  api.route("POST", "/clots/:clot/messages/:id/rewind", (req): Promise<RewindResponse> => rewinding(req, (clot, id) => clot.rewind(id)));
 
   api.route("POST", "/clots/:clot/read", (req) => {
     known(req.params.clot!);

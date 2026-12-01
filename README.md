@@ -138,6 +138,14 @@ The first Clot in the list (drag one to the top of the rail to change it) gets w
 
 A Clot without a repository can be given one later from Settings, Manage Clots, Edit. Its files and memory come along.
 
+### Stop and rewind
+
+**Stop** ends what the Clot is doing right now. While it works and the message box is empty, a Stop button takes the place of the send arrow. Press it and the Clot stops where it is: what it had already written stays in the chat, a "Stopped." note marks the spot, and the Clot knows its last turn was cut off. Whatever was waiting for it, such as a message you sent meanwhile or a worker's report, is handled next, as usual. Stop does not stop workers: they go on, and report when they are done. To stop one, use the stop button on its row in the workers card; it asks first, because the worker's working copy is removed and anything it had not committed is lost (its branch and pull request stay). Typing something brings the arrow back, since a message sent while the Clot works is delivered into its turn.
+
+**Rewind** takes the conversation back to one of your messages. Hover a message of yours (it's always visible on a phone) and press the arrow under it. The message and everything after it disappear, from the chat and from the Clot's own memory of the session, so a typo or a wrong turn costs nothing. Your message, pictures included, comes back in the message box to edit and send again; anything already typed there stays below it. Rewinding also stops the Clot if it is working, and stops the workers the removed turns started. Workers from earlier turns keep running.
+
+Rewind removes what the Clot said and did in the conversation. It cannot take back what the Clot did in the world: an email that was sent, a pull request that was opened or merged, a change in a browser or a connected service. When something like that happened after the message, Clots lists it and asks you to confirm first. Messages from a session you closed with `/close` can't be rewound.
+
 ### Asks and Waiting for you
 
 Anything a Clot needs your yes for shows up as a card in its chat and as a row in Waiting for you (the bell, or the second tab on a phone):

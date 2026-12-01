@@ -123,3 +123,38 @@ describe("the conversation", () => {
     expect(store.conversation.askOutcome(7)).toMatchObject({ outcome: "old", result: null });
   });
 });
+
+describe("removing a message and what follows", () => {
+  it("deletes the rows from a message on, with their pictures, tells the UI once, and leaves earlier rows and other Clots alone", async () => {
+    store.upsertClot("other");
+    store.createSession({ id: "s2", clot: "other", seed: null });
+    const a = conv.addUser("graphite", { id: "u1", text: "one", at: 1 }).message.id;
+    await conv.post("graphite", "reply");
+    const b = conv.addUser("graphite", { id: "u2", text: "two", at: 2, images: [{ mediaType: "image/png", data: Buffer.from([1, 2, 3]) }] }).message.id;
+    await conv.post("graphite", "second reply");
+    conv.addUser("other", { id: "o1", text: "theirs", at: 3 });
+    events.length = 0;
+
+    const removed = conv.removeFrom("graphite", b);
+
+    expect(removed.map((r) => r.text)).toEqual(["two", "second reply"]);
+    expect(store.conversation.get(b)).toBeUndefined();
+    expect(store.conversation.get(a)).toBeDefined();
+    expect(store.conversation.imagesOf(b)).toEqual([]);
+    expect(store.conversation.get("o1")).toBeDefined();
+    expect(events.map((e) => [e.type, e.data])).toEqual([["message.removed", { clot: "graphite", from: "u2" }]]);
+    expect(store.conversation.lastExchange("graphite", 4)).toEqual([
+      { role: "user", text: "one" },
+      { role: "clot", text: "reply" },
+    ]);
+  });
+
+  it("does nothing for a message that is not in that Clot's chat", () => {
+    store.upsertClot("other");
+    conv.addUser("other", { id: "o1", text: "theirs", at: 3 });
+    events.length = 0;
+    expect(conv.removeFrom("graphite", "o1")).toEqual([]);
+    expect(store.conversation.get("o1")).toBeDefined();
+    expect(events).toEqual([]);
+  });
+});

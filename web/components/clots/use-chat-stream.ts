@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MessagePage, MessageView, TeachCard, WidgetBlock, WorkersResponse } from "@clots/ui-api-schemas";
 import { api } from "@/lib/api-client";
 import { useAppState } from "./app-state";
@@ -14,10 +14,20 @@ export function useChatStream(clot: string, initial: MessagePage) {
   const { subscribe, onResync } = useAppState();
   const [items, setItems] = useState<Item[]>(() => toItems(initial));
   const [hasMore, setHasMore] = useState(initial.hasMore);
+  /** The items as last drawn, for the stream's handler to look at without being re-made for each change. */
+  const shown = useRef(items);
+  useEffect(() => {
+    shown.current = items;
+  });
   /** How asks ended, from the stream: a card folds to this line the moment it arrives. */
   const [outcomes, setOutcomes] = useState<Record<number, Ended>>({});
 
+  /** The messages the stream brought while a refetch was on its way: newer than the page, whatever their time says. */
+  const arrivals = useRef<Set<string>>(undefined);
+
   const refetch = useCallback(async () => {
+    const during = new Set<string>();
+    arrivals.current = during;
     try {
       const page = await api<MessagePage>(`/clots/${encodeURIComponent(clot)}/messages`);
       // What the page fetched is merged into what the chat has, never swapped for it: a message the stream brought while the
@@ -25,12 +35,21 @@ export function useChatStream(clot: string, initial: MessagePage) {
       const fresh = toItems(page);
       setItems((current) => {
         const byId = new Map(current.map((i) => [i.message.id, i]));
+        // A message the server no longer has, from where the page begins on, was rewound away while this window was not listening.
+        // One the stream brought meanwhile, and one not sent yet, stay.
+        const first = fresh[0]?.message.createdAt;
+        if (first !== undefined) {
+          const kept = new Set(fresh.map((f) => f.message.id));
+          for (const [id, i] of byId) if (i.status === undefined && !i.streaming && !kept.has(id) && !during.has(id) && i.message.createdAt >= first) byId.delete(id);
+        }
         for (const f of fresh) byId.set(f.message.id, { ...f, images: byId.get(f.message.id)?.images });
         return [...byId.values()].sort((a, b) => a.message.createdAt - b.message.createdAt);
       });
       setHasMore((h) => h || page.hasMore);
     } catch {
       // The banner says the daemon is away; the next resync fetches again.
+    } finally {
+      if (arrivals.current === during) arrivals.current = undefined;
     }
   }, [clot]);
   useEffect(() => onResync(() => void refetch()), [onResync, refetch]);
@@ -58,8 +77,19 @@ export function useChatStream(clot: string, initial: MessagePage) {
         if (d?.clot !== clot) return;
         // An ask's card is its message: if the page connected a moment before it, the message may have been missed; look again.
         if (event.type === "ask.opened") void refetch();
+        if (event.type === "message.removed") {
+          // A rewind: the message and everything after it are gone, here as in every window. A message this window never had is looked for on the server.
+          const from = d.from as string;
+          if (!shown.current.some((i) => i.message.id === from)) void refetch();
+          setItems((list) => {
+            const at = list.findIndex((i) => i.message.id === from);
+            return at >= 0 ? list.slice(0, at) : list;
+          });
+          return;
+        }
         if (event.type === "message.created" || event.type === "message.done") {
           const message = d.message as MessageView;
+          arrivals.current?.add(message.id);
           setItems((list) => {
             const at = list.findIndex((i) => i.message.id === message.id);
             if (at >= 0) return list.map((i, j) => (j === at ? { ...i, message, status: undefined, streaming: false } : i));
@@ -82,12 +112,14 @@ export function useChatStream(clot: string, initial: MessagePage) {
             }),
           );
         } else if (event.type === "message.delta") {
+          arrivals.current?.add(d.id);
           setItems((list) => {
             const at = list.findIndex((i) => i.message.id === d.id);
             if (at >= 0) return list.map((i, j) => (j === at ? { ...i, message: { ...i.message, text: i.message.text + d.delta }, streaming: true } : i));
             return [...list, { streaming: true, message: { id: d.id, clot, sessionId: null, kind: "clot", text: d.delta, ref: null, data: null, createdAt: Date.now(), images: 0 } }];
           });
         } else if (event.type === "activity") {
+          arrivals.current?.add(d.message.id);
           setItems((list) => (list.some((i) => i.message.id === d.message.id) ? list : [...list, { message: d.message }]));
         }
       }),

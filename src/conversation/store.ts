@@ -161,6 +161,37 @@ export class ConversationStore {
     return rows.map(toMessage);
   }
 
+  /** Every message of a Clot from one sequence number on, oldest first. */
+  fromSeq(clot: string, seq: number): MessageRow[] {
+    return this.db.prepare(`${SELECT} WHERE clot = ? AND seq >= ? ORDER BY seq`).all(clot, seq).map(toMessage);
+  }
+
+  /**
+   * Deletes a Clot's messages from a sequence number on, with their pictures and widgets, all or nothing.
+   * Returns the rows that were removed, oldest first. The history of closed asks is not touched.
+   */
+  deleteFrom(clot: string, seq: number): MessageRow[] {
+    return this.db.transaction(() => {
+      const rows = this.fromSeq(clot, seq);
+      const ids = rows.map((r) => r.id);
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500);
+        const marks = chunk.map(() => "?").join(",");
+        this.db.prepare(`DELETE FROM message_images WHERE message_id IN (${marks})`).run(...chunk);
+        this.db.prepare(`DELETE FROM widget_blocks WHERE message_id IN (${marks})`).run(...chunk);
+        this.db.prepare(`DELETE FROM widget_submissions WHERE message_id IN (${marks})`).run(...chunk);
+        this.db.prepare(`DELETE FROM messages WHERE id IN (${marks})`).run(...chunk);
+      }
+      return rows;
+    })();
+  }
+
+  /** The last `n` messages of the two sides of the conversation (the user's and the Clot's), oldest first. */
+  lastExchange(clot: string, n: number): { role: "user" | "clot"; text: string }[] {
+    const rows: any[] = this.db.prepare("SELECT kind, text FROM messages WHERE clot = ? AND kind IN ('user', 'clot') ORDER BY seq DESC LIMIT ?").all(clot, n);
+    return rows.reverse().map((r) => ({ role: r.kind, text: r.text }));
+  }
+
   /** The text of a message, replaced: a streamed reply's final text, or a widget rewritten after the checker's errors. */
   setText(id: string, text: string): void {
     this.db.prepare("UPDATE messages SET text = ? WHERE id = ?").run(text, id);

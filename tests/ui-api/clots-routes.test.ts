@@ -1,5 +1,5 @@
 import type net from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Asks, type AskKind } from "../../src/asks.js";
 import type { Clot, UserMessage } from "../../src/clot.js";
 import type { Config } from "../../src/config.js";
@@ -206,5 +206,81 @@ describe("asks", () => {
     const again = await call(`/asks/${id}/answer`, { method: "POST", body });
     expect(again.status).toBe(200);
     expect(answers).toEqual(["block"]);
+  });
+});
+
+describe("stopping a turn", () => {
+  it("asks the Clot to stop its turn and answers ok", async () => {
+    let stops = 0;
+    const clots = new Map<string, Clot>([["graphite", { stopTurn: async () => void (stops += 1) } as unknown as Clot]]);
+    const other = new UiApi({ secret: () => SECRET, bus: new EventBus("b2") });
+    registerClotRoutes(other, { store, conv, asks, config: () => config, clots: () => clots, names: () => ["home", "graphite"], now: () => now });
+    const server = await other.listen(0);
+    const port = (server.address() as net.AddressInfo).port;
+    const post = (path: string) => fetch(`http://127.0.0.1:${port}/api/v1${path}`, { method: "POST", body: "{}", headers: { "x-clots-ui-secret": SECRET, "content-type": "application/json" } });
+    try {
+      const response = await post("/clots/graphite/stop");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      expect(stops).toBe(1);
+      // A Clot that is known but not running has nothing to stop.
+      expect((await post("/clots/home/stop")).status).toBe(200);
+      expect(stops).toBe(1);
+      expect((await post("/clots/nobody/stop")).status).toBe(404);
+    } finally {
+      await other.close();
+    }
+  });
+});
+
+describe("rewinding", () => {
+  const stub = (rewindPlan: () => Promise<unknown>, rewind: () => Promise<unknown>) => {
+    const clots = new Map<string, Clot>([["graphite", { rewindPlan, rewind } as unknown as Clot]]);
+    const other = new UiApi({ secret: () => SECRET, bus: new EventBus("b3") });
+    registerClotRoutes(other, { store, conv, asks, config: () => config, clots: () => clots, names: () => ["home", "graphite"], now: () => now });
+    return other;
+  };
+  const request = async (api2: UiApi, method: string, path: string) => {
+    const server = await api2.listen(0);
+    const port = (server.address() as net.AddressInfo).port;
+    return fetch(`http://127.0.0.1:${port}/api/v1${path}`, { method, ...(method === "POST" ? { body: "{}" } : {}), headers: { "x-clots-ui-secret": SECRET, "content-type": "application/json" } });
+  };
+
+  it("answers the dry run with the list, and the rewind with the text and pictures", async () => {
+    const api2 = stub(async () => ({ irreversible: [{ kind: "ask", text: "Email sent" }] }), async () => ({ text: "hello", images: [] }));
+    try {
+      const plan = await request(api2, "GET", "/clots/graphite/messages/m1/rewind");
+      expect(plan.status).toBe(200);
+      expect(await plan.json()).toEqual({ irreversible: [{ kind: "ask", text: "Email sent" }] });
+      const done = await request(api2, "POST", "/clots/graphite/messages/m1/rewind");
+      expect(await done.json()).toEqual({ text: "hello", images: [] });
+    } finally {
+      await api2.close();
+    }
+  });
+
+  it("keeps a refusal's status, says nothing was removed for any other failure, and 404s an unknown Clot", async () => {
+    const { RewindError } = await import("../../src/clot.js");
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const api2 = stub(
+      async () => {
+        throw new RewindError(409, "That message belongs to a session that was closed.");
+      },
+      async () => {
+        throw new Error("boom");
+      },
+    );
+    try {
+      const refused = await request(api2, "GET", "/clots/graphite/messages/m1/rewind");
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { error: string }).error).toContain("closed");
+      const failed = await request(api2, "POST", "/clots/graphite/messages/m1/rewind");
+      expect(failed.status).toBe(500);
+      expect(((await failed.json()) as { error: string }).error).toBe("Could not rewind. Nothing was removed.");
+      expect((await request(api2, "POST", "/clots/nobody/messages/m1/rewind")).status).toBe(404);
+    } finally {
+      await api2.close();
+      log.mockRestore();
+    }
   });
 });

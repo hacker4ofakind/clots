@@ -661,7 +661,7 @@ memory = new GlobalMemory({
 const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
 registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id) });
-registerWorkerRoutes(ui, { store });
+registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
 registerTeachRoutes(ui, { teach, skills: skillStore, names: () => names });
@@ -940,6 +940,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     router,
     runner,
     workerLines: (name) => workers.lines(name),
+    workers: { stop: (clot, id) => workers.stop(clot, id) },
+    asks: { withdraw: (id, reason) => asks.withdraw(id, reason) },
     onLimit: (resetsAt) => workers.onLimit(resetsAt),
     keepWarmLog: (name, text) => console.log(`[${name}] keep-warm: ${text}`),
     timeZone: config.timeZone,

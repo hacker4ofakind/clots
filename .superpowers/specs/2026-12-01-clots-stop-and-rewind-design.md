@@ -118,23 +118,33 @@ Title "Rewind to here?", body "This removes everything after this message. It do
 
 ### 3.4 Truncating the session
 
-The Clot's main session is a resumed SDK session. The SDK supports `resumeSessionAt` (resume only up to a given entry)
-together with `resumeDropsTurn` (the prompt UUID of the turn being discarded, which the CLI checks, refusing the
-resume if the discarded range holds anything else).
+The Clot's main session is a resumed SDK session whose transcript (one JSON entry per line) Claude Code keeps in the
+Clot's container. A live check against a real container (a Haiku session with a tool call and a message pushed mid-turn)
+settled how a rewind cuts it:
 
-- Every user message the daemon feeds the session, whether it starts a turn or is pushed into a running one, carries a
-  UUID derived from the chat message's ID (`SDKUserMessage.uuid`). To rewind, the daemon finds that entry in the
-  session's transcript and cuts at its parent. A message whose entry is not in the transcript (pushed but never read, or
-  a session that has not answered yet) has nothing to cut.
-- The runner gains `rewindSession(sessionId, beforeUuid)`. It truncates the session so that its last entry is
-  `beforeUuid` and returns the session ID to continue with: the same one when the SDK truncates in place, or a forked
-  one when it cannot. The daemon stores the returned ID as the active session's ID (the session row keeps its seed,
-  roster state and counters). The rest of the daemon does not care which happened.
-- A refusal by the `resumeDropsTurn` check (the discarded range holds an entry the daemon had not seen) is treated as
-  a failed truncation: nothing is removed, and the user sees the toast above. It is not retried.
-- The first task of the plan is a spike against a real container, to confirm in-place versus fork behaviour, that a
-  mid-turn push can be cut before, and that a rewound session resumes with the workers' reports and notes consistent.
-  This section is updated in place with what it finds.
+- **The anchor.** Every user message the daemon feeds the session, whether it starts a turn or is pushed into a
+  running one, carries a UUID derived from the chat message's ID (`SDKUserMessage.uuid`; `promptIdOf`). Claude Code
+  keeps it: a message that starts a turn is a `user` entry with exactly that `uuid`; one pushed into a running turn is
+  stored as an `attachment` entry of type `queued_command` whose `source_uuid` is that UUID (its own `uuid` is new).
+  The entry's `parentUuid` is the last entry the session had before it: an assistant reply or an attachment for a
+  turn start, a `tool_result` for a push that arrived after a tool call. A message whose entry is not in the
+  transcript (pushed but never read, or a session that has not answered yet) has nothing to cut. A prompt that opened
+  the session has no parent.
+- **The cut is made on the transcript file**, with no model call: the runner's `rewindSession(sessionId, promptId)`
+  reads the transcript in the container, finds the anchor's parent, and keeps the file's lines up to and including
+  it (the removed part is kept beside it as `<id>.jsonl.rewind-backup`, one backup, overwritten by the next cut). The
+  session ID does not change. When the prompt opened the session the transcript is removed and the session begins
+  again under the same ID (`empty`). A resumed session sees only what was kept: it forgets the removed messages
+  and what was done under them, and a cut after a `tool_result` resumes cleanly, so a bubble pushed into a running turn
+  can be rewound by itself.
+- **Why not `resumeSessionAt`.** The SDK's `resume` with `resumeSessionAt` does truncate in place (and with
+  `forkSession` into a new ID), but it only takes effect with a prompt, so applying it costs a model call; a resume with
+  no prompt writes nothing and the cut is lost. Its `resumeDropsTurn` guard refuses a range that holds a queued message
+  absorbed mid-turn, even one the daemon sent, and refuses a push as the dropped turn's start; the guard was no use for
+  a turn with pushes.
+- **The guard the daemon keeps instead.** The cut is refused, and nothing changed, when the part to discard holds a
+  queued message that is not the daemon's (a `queued_command` with no `source_uuid`): something the session absorbed
+  that the daemon never saw. The user sees the toast of section 3.2. It is not retried.
 
 The Clot's next turn needs no special prompt: its session simply does not contain what was removed. Notes not yet
 given to it (`addNote`) from before the bubble stay.

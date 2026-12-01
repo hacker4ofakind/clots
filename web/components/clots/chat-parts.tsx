@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { CaretRightIcon, CheckIcon, CopyIcon, InfoIcon } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon, CaretRightIcon, CheckIcon, CopyIcon, InfoIcon } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import type { MessageView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
@@ -138,12 +138,15 @@ function Recap({ body }: { body: string }) {
   );
 }
 
-/** The user's own message: a muted bubble on the right, with its pictures, and Retry when it did not go. */
-export function UserBubble({ item, onRetry, dimmed }: { item: Item; onRetry: () => void; dimmed: boolean }) {
+/**
+ * The user's own message: a muted bubble on the right, with its pictures, and Retry when it did not go. With `onRewind` there is a quiet
+ * "Rewind to here" button under it: shown on hover and on keyboard focus with a pointer, always on a touch screen.
+ */
+export function UserBubble({ item, onRetry, dimmed, onRewind, rewinding }: { item: Item; onRetry: () => void; dimmed: boolean; onRewind?: () => void; rewinding?: boolean }) {
   const { message } = item;
   const sources = item.images ?? Array.from({ length: message.images }, (_, i) => `/api/d/clots/${encodeURIComponent(message.clot)}/messages/${message.id}/images/${i}`);
   return (
-    <div className={cn("flex w-full flex-col items-end gap-1", dimmed && "opacity-55")} data-message-kind="user">
+    <div className={cn("group/bubble flex w-full flex-col items-end gap-1", dimmed && "opacity-55")} data-message-kind="user">
       <div className={cn("max-w-[75%] rounded-card bg-muted px-3.5 py-2.5 text-chat", item.status === "sending" && "opacity-70")}>
         {sources.length > 0 ? (
           <div className="mb-2 flex flex-wrap gap-2">
@@ -154,6 +157,19 @@ export function UserBubble({ item, onRetry, dimmed }: { item: Item; onRetry: () 
         ) : null}
         {message.text ? <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p> : null}
       </div>
+      {onRewind ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Rewind to here"
+          disabled={rewinding}
+          onClick={onRewind}
+          className="text-muted-foreground opacity-0 transition-opacity group-hover/bubble:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+        >
+          <ArrowCounterClockwiseIcon />
+        </Button>
+      ) : null}
       {item.status === "failed" ? (
         <p className="flex items-center gap-2 text-caption text-primary-ink" role="alert">
           Not sent.

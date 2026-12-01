@@ -16,7 +16,7 @@ import { WorkerCard } from "./worker-card";
  * Every message of a chat, one renderer per kind. What an earlier session said stays, dimmed: the Clot no longer sees it. An ask that
  * has ended is one quiet line saying how, and the daemon's own note of the same words is left out so it is not read twice.
  */
-export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { items: Item[]; openAsks: AskSnapshot[]; outcomes: Record<number, Ended>; focusAsk: number | undefined; onRetry: (id: string) => void }) {
+export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRewind, rewinding }: { items: Item[]; openAsks: AskSnapshot[]; outcomes: Record<number, Ended>; focusAsk: number | undefined; onRetry: (id: string) => void; onRewind?: (id: string) => void; rewinding?: boolean }) {
   const stamped = useMemo(() => stampedIds(items), [items]);
   const ended = useMemo(() => endedOutcomes(items, outcomes), [items, outcomes]);
   const endings = useMemo(() => new Set([...ended.values()].map((e) => e.text)), [ended]);
@@ -47,7 +47,8 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry }: { 
         }
         switch (message.kind) {
           case "user":
-            return <UserBubble key={message.id} item={item} dimmed={older(message)} onRetry={() => onRetry(message.id)} />;
+            // A message of an earlier session has nothing to be rewound into, and one not sent yet is not in the session.
+            return <UserBubble key={message.id} item={item} dimmed={older(message)} onRetry={() => onRetry(message.id)} onRewind={onRewind && !older(message) && item.status === undefined ? () => onRewind(message.id) : undefined} rewinding={rewinding} />;
           case "clot":
             return (
               <div key={message.id} className={cn("flex flex-col gap-2.5", older(message) && "opacity-55")} data-message-kind="clot" data-streaming={item.streaming ? "true" : undefined}>

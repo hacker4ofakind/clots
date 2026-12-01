@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowDownIcon, BrowserIcon, CaretLeftIcon, InfoIcon } from "@phosphor-icons/react";
+import { toast } from "sonner";
 import type { ClotInfo, MessagePage } from "@clots/ui-api-schemas";
 import { BROWSER_PANE_ID, useOpenBrowser } from "@/components/browser/live-view";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,8 @@ import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
 import { ClapboardIcon } from "./clapboard-icon";
 import { ClapboardList } from "./clapboard-list";
-import { Composer } from "./composer";
+import { ConfirmDialog } from "./confirm-dialog";
+import { Composer, type ComposerHandle } from "./composer";
 import { InfoPane } from "./info-pane";
 import { MessageList } from "./message-list";
 import { useSidePane } from "./side-pane";
@@ -24,6 +26,7 @@ import { useChatScroll } from "./use-chat-scroll";
 import { useChatSend } from "./use-chat-send";
 import { useChatStream } from "./use-chat-stream";
 import { useClapboards } from "./use-clapboards";
+import { useRewind } from "./use-rewind";
 
 /** One Clot's chat: the messages, the activity between them, ask cards and worker cards, and the composer. */
 export function ChatView({ clot, initial, info }: { clot: string; initial: MessagePage; info: ClotInfo }) {
@@ -37,6 +40,10 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   const { items, setItems, hasMore, setHasMore, outcomes } = useChatStream(clot, initial);
   const { scroller, content, onScroll, newBelow, loadingOlder, followEnd, jumpToEnd } = useChatScroll({ clot, items, setItems, hasMore, setHasMore, focusAsk });
   const { send, retry } = useChatSend(clot, setItems, followEnd);
+  // A rewound message goes back into the box to be edited and sent again.
+  const composer = useRef<ComposerHandle>(null);
+  const restore = useCallback((text: string, images: string[]) => composer.current?.restore(text, images), []);
+  const rewind = useRewind(clot, restore);
 
   // The chat that is open is the one whose replies are read at once.
   useEffect(() => {
@@ -57,6 +64,7 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   const browserOpen = pane?.id === BROWSER_PANE_ID && pane.clot === clot;
 
   const state = clots.find((c) => c.name === clot);
+  const stop = useCallback(() => void api(`/clots/${encodeURIComponent(clot)}/stop`, { method: "POST", body: {} }).catch(() => toast("Could not stop. Try again.")), [clot]);
   const lastIsStreaming = items.at(-1)?.streaming === true;
 
   return (
@@ -86,7 +94,7 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages" role="region" className="h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" data-chat-scroller>
           <div ref={content} className="content-width chat-gutter flex min-h-full flex-col gap-4 px-4 pt-2 pb-4">
-            <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} />
+            <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} onRewind={(id) => void rewind.rewind(id)} rewinding={rewind.busy} />
             {state?.state === "working" && !lastIsStreaming ? (
               <p className="flex items-center gap-2 text-caption text-muted-foreground" role="status">
                 <span className="size-1.5 animate-pulse rounded-full bg-highlight" aria-hidden />
@@ -106,9 +114,28 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
       </div>
       <div className="shrink-0 pt-1">
         <div className="content-width">
-          <Composer clot={clot} label={label} onSend={send} disabled={connection === "down"} />
+          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} working={state?.state === "working"} onStop={stop} />
         </div>
       </div>
+      <ConfirmDialog
+        open={rewind.confirming !== undefined}
+        onOpenChange={(open) => !open && rewind.cancel()}
+        title="Rewind to here?"
+        description={
+          <>
+            This removes everything after this message. It does not undo:
+            <span role="list" className="mt-2 flex flex-col gap-1">
+              {rewind.confirming?.map((item, i) => (
+                <span key={i} role="listitem" className="block">
+                  {item.text}
+                </span>
+              ))}
+            </span>
+          </>
+        }
+        confirmLabel="Rewind"
+        onConfirm={rewind.confirm}
+      />
     </div>
   );
 }

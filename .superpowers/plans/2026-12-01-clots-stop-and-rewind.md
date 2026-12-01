@@ -71,7 +71,7 @@
 
 **Done when:** `pnpm exec vitest run tests/runner-rewind.test.ts` passes and the spec records the spike's findings.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: Stop (daemon)
 **Files:** `src/clot.ts`, `src/ui-api/routes/clots.ts`, `src/daemon.ts` (only if the route needs a dependency), `packages/ui-api-schemas/src/index.ts`, `tests/clot-stop.test.ts`, a route test.
@@ -92,7 +92,7 @@
 
 **Done when:** `pnpm exec vitest run tests/clot-stop.test.ts tests/ui-api` passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Rewind (daemon)
 **Files:** `src/clot.ts`, `src/store.ts`, `src/conversation/store.ts`, `src/conversation/conversation.ts`, `src/ui-api/routes/clots.ts`, `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `tests/clot-rewind.test.ts`, route tests.
@@ -120,7 +120,7 @@
 
 **Done when:** `pnpm exec vitest run tests/clot-rewind.test.ts tests/ui-api tests/conversation-store.test.ts`, `pnpm test` and `pnpm run typecheck` pass.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: Worker stop (daemon) and schema
 **Files:** `src/ui-api/routes/workers.ts`, `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `tests/ui-api/` worker route test.
@@ -138,7 +138,7 @@
 
 **Done when:** `pnpm exec vitest run tests/ui-api` passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Web: Stop button and worker stop
 **Files:** `web/components/clots/composer.tsx`, `chat-view.tsx`, `worker-card.tsx`, `web/tests/` composer and worker card tests; the `stopped` wording in `workersSummary`.
@@ -157,7 +157,7 @@
 
 **Done when:** `pnpm --filter web exec vitest run` and `pnpm --filter web run typecheck` and `pnpm --filter web run lint` pass.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: Web: rewind
 **Files:** `web/components/clots/chat-parts.tsx`, `message-list.tsx`, `chat-view.tsx`, `composer.tsx`, `use-chat-stream.ts`, new `use-rewind.ts`, web tests.
@@ -181,7 +181,7 @@
 
 **Done when:** `pnpm --filter web exec vitest run`, `pnpm --filter web run typecheck` and `pnpm --filter web run lint` pass.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: e2e, docs and design artifacts
 **Files:** `web/e2e/fake-daemon.mts`, a new `web/e2e/stop-rewind.spec.ts`, `README.md`, the two Claude Design artifacts.
@@ -197,7 +197,7 @@
 
 **Done when:** `pnpm run test:e2e -- stop-rewind` passes; the README section exists; both artifacts show the new screens.
 
-- [ ] Task 7 complete
+- [x] Task 7 complete
 
 ## Manual Verification Checklist
 
@@ -292,4 +292,28 @@ In a second terminal: `$env:CLOTS_DAEMON_URL="http://127.0.0.1:8788"; pnpm run w
 - Stopping Teach recordings or browser takeover (their own controls stay).
 
 ## Implementation Notes
-_Filled in by the executor: deviations and why, changed names/interfaces, surprises, notes for the next stage's planner._
+_Filled in by the executor; the full list of deviations is under "Differences in execution" below._
+
+- The session is cut by truncating its transcript file in the container (`src/agent/rewind.ts`: `promptIdOf`, `planCut`, `RewindRefusedError`; `container.ts`: `readSession`, `truncateSession`; `SdkRunner.rewindSession`), not by `resumeSessionAt`/`resumeDropsTurn`. Spec 3.4 records the spike's findings.
+- A pushed mid-turn message is stored by Claude Code as a `queued_command` attachment whose `source_uuid` is the UUID the daemon sent, so it can be rewound on its own (no fallback to the turn's first bubble was needed).
+- `Clot` gained `stopTurn`, `rewindPlan`, `rewind`, `RewindError`, optional `workers` and `asks` dependencies, a `holdDrain` flag and a `rewinding:<clot>` state marker; `Conversation` gained `removeFrom`; the stream gained `message.removed`.
+- Web: `Composer` takes `working`, `onStop` and a `ref` (`ComposerHandle.restore`); `UserBubble` takes `onRewind`; `use-rewind.ts` holds the flow; the app's proxy allow-list (`web/app/api/d/[...path]/route.ts`) gained `workers`.
+- `pnpm run test:e2e -- <name>` runs every spec with this pnpm (the `--` is passed on); use `pnpm run test:e2e <name>`. CLAUDE.md is corrected.
+- `tests/claritee-pool.test.ts` timed out once under load during a full `pnpm test` run and passed alone and on the next run (unrelated).
+
+## Differences in execution
+
+- **Task 1, spec 3.4 / Key Decisions (truncation mechanism).** The plan had `rewindSession` resume with `resumeSessionAt` (+ `resumeDropsTurn`, or `forkSession`). The spike (real container, Haiku session with a tool call and a mid-turn push) showed: the supplied user-message UUID is kept (turn-start prompt: a `user` entry with that `uuid`; mid-turn push: an `attachment` of type `queued_command` with `source_uuid` = that UUID); `resume` + `resumeSessionAt` truncates in place (same session ID; `forkSession` gives a new ID) and a cut after a `tool_result` resumes cleanly; but it only takes effect together with a prompt (a prompt-less resume writes nothing, so the cut is lost) and so would cost a model call; and `resumeDropsTurn` (which must name the turn-start entry's `uuid`) refuses a range that holds a queued push (even the daemon's own) and refuses a push as the turn start. So `rewindSession(sessionId, promptId)` reads the transcript and keeps the file's lines up to the parent of the anchor (`head -n`, the removed part kept as `<id>.jsonl.rewind-backup`); resuming from the cut file was checked for a turn-start cut and a mid-turn cut. The daemon's own guard: `RewindRefusedError` (nothing changed) when the discarded part holds a `queued_command` with no `source_uuid`. Consequences: the result is `{ sessionId, cut, empty? }` and `sessionId` is always the same (no `store.replaceSessionId`); `AgentRunner.rewindSession` is optional on the interface (the test fakes of other suites do not have it); the CLI's `Resume rejected by --resume-drops-turn:` mapping does not apply (there is no CLI call), the typed error is `RewindRefusedError`.
+- **Task 1, empty session.** A prompt that opened its session has no parent: `rewindSession` deletes the transcript (`empty: true`) and the daemon resets the session (`store.resetSessionStart`: not started, with the recap it began with). To restore the recap `sessions` gained a `first_seed` column (set by `markSessionStarted`). Not in the spec.
+- **Task 1 spike leftovers.** The spike's throwaway sessions (about twenty, `-workspace` project folder, under `/home/clot/.claude/projects/-workspace/` in `clot-encryptify`) were left there: the cleanup command was refused by the permission check. They are harmless test transcripts.
+- **Task 2, Stop keeps streamed text.** A stopped turn may leave text that was streamed with no final text; the stopped branch of `process()` posts it (under the ID its deltas used) so it stays in the chat, as spec 2.2 says. Added `Clot.streamed`.
+- **Task 2, routes.** `POST /clots/:clot/stop` answers `{ ok: true }` for a known Clot that is not running (nothing to stop) and 404 for an unknown one. The web app's failure toast text ("Could not stop. Try again.", "Could not stop the worker. Try again.") is mine; the spec gives none.
+- **Task 3, interrupted flag.** After a cut: the flag is cleared (and the queued `resume-*` rows removed) unless the stopped turn began before the message (`turn.receivedAt < bubble.createdAt`, i.e. the message was pushed into it), in which case it stays set so the Clot is told the turn was cut off. The spec only says a rewind that removes the interrupted turn clears it.
+- **Task 3, irreversible list.** Pull requests listed are those of every worker of the removed turns that has one (not only the ones the rewind stops): their pull requests stay in either case. Ask lines read `<summary>: <outcome>` (or `<summary> (being carried out now)`). "Executed" for an ask history row is `result === "approved"` (rows from before results were kept: an outcome not starting with withdrawn/declined/blocked/failed).
+- **Task 3, restart window.** The `rewinding:<clot>` marker is set before the truncation and recovery re-runs `rewindSession` (a second cut finds the prompt gone, so it is a no-op). A crash in the instants between the cut and the deletion of an `empty` rewind would leave the session marked started with no transcript; accepted, not handled.
+- **Task 3, `ClotDeps`.** `workers?` and `asks?` (optional) were added to `ClotDeps` instead of passing `Workers`/`Asks` to the route; `daemon.ts` wires `workers.stop` and `asks.withdraw`. `Conversation.removeFrom` returns the removed rows; a rewind with the Clot not running answers 503 from the route.
+- **Task 4.** `registerWorkerRoutes(api, { store, workers? })`: `workers` is optional (503 without it) so the existing callers need no change. The app's proxy had to allow `workers` (`AREAS`), which the plan did not list.
+- **Task 5/6, web.** `Composer.restore` is an imperative handle (`ref` prop, `ComposerHandle`), the restored pictures are appended to the ones already attached. The refetch in `use-chat-stream` drops local messages the server no longer returns from the page's first message on, except those the stream brought while the request was in flight (tracked by id, not by time) and ones not sent yet; a `message.removed` for a message the window does not hold triggers a refetch.
+- **Task 7, e2e.** The fake daemon needed a "slowly" turn (streams until stopped), `rewindSession`, a `workers` stub and a `/worker` control; the real routes and `Clot` are used otherwise. `pnpm run test:e2e stop-rewind` (no `--`), see Implementation Notes.
+- **Task 7, Claude Design.** "Clots Web UI": new artboards `StopRewind`, `RewindDialog`, `WorkerStop` (desktop page) and `MStopRewind` (mobile page); `Workers` now shows the stop buttons and a stopped worker. "Clots": the Composer README/preview (outline Stop), WorkerCard README/preview (stop button, stopped row), a new `UserBubble` component (rewind button), and two icons (`stop.svg`, `arrow-counter-clockwise.svg`) copied from the canvas's assets; the Icons README names them. No dark-theme artboards were added.
+- **Documentation sync.** README ("Stop and rewind" under Using Clots), CLAUDE.md (architecture paragraph; e2e filter example corrected), both Claude Design artifacts. No config key, memory file or example config is affected. The spec's header still says "design, not yet built" (left for the consolidation).
