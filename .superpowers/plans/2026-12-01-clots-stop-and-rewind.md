@@ -5,7 +5,7 @@
 **Goal:** A Stop button that ends the Clot's running turn, a stop button per running worker, and a rewind button on each user bubble that removes that message and everything after it (chat and session), stops the workers those turns started, and puts the message back in the composer.
 **Specs:** `.superpowers/specs/2026-12-01-clots-stop-and-rewind-design.md` (parent designs: `2026-11-23-clots-stage-4a-web-ui-design.md`, `2026-10-10-clots-design.md`).
 **Architecture:** The daemon gets `Clot.stopTurn()` and `Clot.rewind()` (serialised against the drain loop), two UI routes plus a dry-run, a `message.removed` stream event, and `SdkRunner.rewindSession()` that truncates the Clot's SDK session. The web app adds a Stop state to the composer, a rewind button and confirm dialog on user bubbles, and a stop button on worker rows.
-**Tech Stack:** Node + TypeScript daemon (vitest), `@anthropic-ai/claude-agent-sdk` (`resumeSessionAt`, `resumeDropsTurn`), better-sqlite3, zod schemas in `packages/ui-api-schemas`, Next.js web app (vitest, Playwright e2e against `web/e2e/fake-daemon.mts`).
+**Tech Stack:** Node + TypeScript daemon (vitest), `@anthropic-ai/claude-agent-sdk` (user messages carry a UUID; the session transcript is cut in the container), better-sqlite3, zod schemas in `packages/ui-api-schemas`, Next.js web app (vitest, Playwright e2e against `web/e2e/fake-daemon.mts`).
 
 ## Global Constraints
 - Stop ends the main session's turn only. Workers keep running unless a rewind removes the turn that started them.
@@ -21,32 +21,35 @@
 - Finish every bullet; if one cannot be built, stop at that point, say why, and update spec and plan in place. Specs and plans read as the design as built (no "changed from" notes).
 
 ## File Map
-- `src/agent/runner.ts` (modify): a deterministic UUID on every user message the runner sends (`promptId`), `TurnHandle.push` takes one, new `rewindSession`.
-- `src/agent/container.ts` or the module that holds `sessionExists`/`deleteSession` (modify): a helper that reads a session's transcript in the container.
-- `src/clot.ts` (modify): `stopTurn`, `rewindPlan`, `rewind`, a drain hold, the stopped branch of `process`.
-- `src/store.ts` (modify): inbox row deletion, tail rebuild, session id replacement, notes after a given seq.
+- `src/agent/rewind.ts` (create): `promptIdOf`, `planCut` (finds a prompt's entry and its parent in a transcript), `RewindRefusedError`.
+- `src/agent/runner.ts` (modify): a deterministic UUID on every user message the runner sends (`promptId`), `TurnHandle.push` takes one, `rewindSession`, and the kill timer of `stop()` (`RunnerOptions.stopKillMs`).
+- `src/agent/container.ts` (modify): `readSession` and `truncateSession` (atomic cut with a backup) beside `sessionExists`/`deleteSession`.
+- `src/clot.ts` (modify): `stopTurn`, `begin` (starts every main-session turn and honours an early stop), `rewindPlan`, `rewind`, a drain hold, the stopped branch of `process`, `streamed`.
+- `src/store.ts` (modify): inbox row deletion, tail rebuild, `resetSessionStart` and the `sessions.first_seed` column (set by `markSessionStarted`), notes after a given seq.
 - `src/conversation/store.ts` (modify): list/delete rows from a seq, ask-history after a seq.
 - `src/conversation/conversation.ts` (modify): `removeFrom` emitting `message.removed`.
-- `src/ui-api/routes/clots.ts`, `src/ui-api/routes/workers.ts` (modify): the routes. `src/daemon.ts` (modify): pass `Workers`, `asks` and the Clot map to them.
+- `src/ui-api/routes/clots.ts`, `src/ui-api/routes/workers.ts` (modify): the routes (`registerWorkerRoutes(api, { store, workers? })`). `src/daemon.ts` (modify): wires `workers.stop` and `asks.withdraw` into `ClotDeps` (`workers?`, `asks?`) and `Workers` into the worker routes. `web/app/api/d/[...path]/route.ts` (modify): the proxy allow-list gains `workers`.
 - `packages/ui-api-schemas/src/index.ts` (modify): `message.removed` event, `stopped` status, rewind schemas.
 - `web/components/clots/composer.tsx`, `chat-view.tsx`, `chat-parts.tsx`, `message-list.tsx`, `use-chat-stream.ts`, `worker-card.tsx` (modify); a new `use-rewind.ts` for the rewind flow.
 - `web/e2e/fake-daemon.mts` (modify): the new routes and event.
-- Tests: `tests/clot-stop.test.ts`, `tests/clot-rewind.test.ts`, `tests/runner-rewind.test.ts` (new), `tests/ui-api/` route tests, `web/tests/` unit tests, a `web/e2e/` spec.
-- `README.md` (modify), both Claude Design artifacts (update).
+- Tests: `tests/clot-stop.test.ts`, `tests/clot-rewind.test.ts`, `tests/runner-rewind.test.ts`, `tests/runner-stop.test.ts` (new), `tests/ui-api/` route tests, `web/tests/` unit tests, a `web/e2e/` spec.
+- `README.md` ("Stop and rewind" under Using Clots), `CLAUDE.md` (architecture paragraph, e2e filter example), both Claude Design artifacts (update).
 
 ## Key Decisions & Gotchas
-- **The prompt UUID is the anchor.** Every user message the daemon feeds the session (first prompt of a turn, and mid-turn pushes) is sent with `SDKUserMessage.uuid` = a UUID derived deterministically from the chat message id (hash of the id into UUID shape, so it needs no storage). At rewind time the daemon finds that entry in the session transcript and takes its `parentUuid` as the truncation point (spec 3.4); no new columns. The spike (Task 1) confirms it; if the CLI does not keep the supplied UUID in the transcript, fall back to recording, per message, the UUID of the last session entry seen before the push, and update spec 3.4 in place.
-- **Spike first (Task 1), against a real container,** answering: does the CLI keep a supplied user-message UUID; does `resume` + `resumeSessionAt` + `resumeDropsTurn` truncate in place or does it need `forkSession`; does cutting before a mid-turn push (a parent that may be an assistant `tool_use` or a `tool_result`) resume cleanly. If a mid-turn cut is not safe, the decided fallback is: a bubble pushed into a running turn rewinds to the first bubble of that turn, and the dialog and the restored composer text cover all bubbles of that turn (joined by blank lines). Update spec 3.1 and 3.4 in place if this happens.
-- **`rewindSession(sessionId, promptId)` hides fork versus in-place.** It returns the session id to continue with; `Clot.rewind` stores it via a new `store.replaceSessionId(old, new)` only when it differs (the row keeps seed, roster state and counters). A prompt UUID that is not in the transcript (pushed but never consumed, or the session never responded) is not an error: nothing to cut. A CLI refusal (`Resume rejected by --resume-drops-turn:` prefix) is an error: nothing is removed.
-- **Stop plumbing.** `Clot.live.stop()` makes `done` resolve with `ok: false`; `process()` then posts the failure note. Add a `stopRequested` flag set by `stopTurn()` and read in `process()` right after the turn: when set, post "Stopped." instead, set state `idle`, keep `store.setInterrupted(session.id, true)` (the failure branch does not set it for a plain failure, so set it explicitly), and `return true` so the drain loop goes on with pending rows. `finishRunning` already marks the running rows done, including mid-turn pushed ones. Ignore keep-warm turns (`liveKind === "keep-warm"`). Do not confuse this with the SDK `Stop` hook (`onStop`, the widget check).
-- **Rewind must hold the drain.** After the live turn is stopped, `drain()` would immediately start the next pending row. Add a `holdDrain` flag: `drain()` returns early while set; `rewind` sets it, stops the turn, awaits the end of the running `process()` (wait until `draining` is false), does its work, clears the flag and calls `drain()`. `onMessage` during a rewind enqueues as usual and does not push into the dead turn. Everything `process()` posts after the stop (activity summary, "Stopped.") lands after the bubble, so the row deletion below removes it.
+- **The prompt UUID is the anchor.** Every user message the daemon feeds the session (first prompt of a turn, and mid-turn pushes) is sent with `SDKUserMessage.uuid` = a UUID derived deterministically from the chat message id (hash of the id into UUID shape, so it needs no storage). At rewind time the daemon finds that entry in the session transcript and takes its `parentUuid` as the truncation point (spec 3.4); no new columns. Claude Code keeps the UUID: a turn-start prompt is a `user` entry with that `uuid`; a mid-turn push is an `attachment` of type `queued_command` whose `source_uuid` is it.
+- **The cut is made on the transcript file, not with the SDK's `resumeSessionAt`** (it takes effect only with a prompt, so it costs a model call, and its `resumeDropsTurn` guard refuses ranges holding the daemon's own pushes). Spec 3.4 records the spike's findings, which Task 1 reproduces on a real container: the UUID is kept, a cut after a `tool_result` resumes cleanly (so a pushed bubble can be rewound alone, with no fallback to the turn's first bubble), and a resumed session sees only what was kept.
+- **`rewindSession(sessionId, promptId)`** returns `{ sessionId, cut, empty? }`; the session id never changes. `cut` is false when the prompt is not in the transcript (pushed but never consumed, or the session never responded): nothing to cut, not an error. It is optional on the `AgentRunner` interface (other suites' fakes lack it). A discarded range holding a `queued_command` without `source_uuid` raises `RewindRefusedError`: nothing is removed. Reading the transcript throws on anything but "no transcript" or "no match in a readable folder" (exit codes: 44 none, 45 projects folder missing, 46 several matches). `empty: true` (the prompt opened the session) deletes the transcript and the daemon calls `store.resetSessionStart` (only if the session was marked started; the recap comes back from `sessions.first_seed`).
+- **Which prompt to cut at.** `Clot.cutSession` tries the removed range's user messages in order and cuts at the first one the transcript knows (a bubble that was an ask's feedback never reached the session); `doRewind` and `recoverRewind` both use it, and it tries the cut whatever `started` says.
+- **Stop plumbing.** `Clot.live.stop()` makes `done` resolve with `ok: false`; `process()` then posts the failure note. Add a `stopRequested` flag set by `stopTurn()` and read in `process()` right after the turn: when set, post "Stopped." instead, set state `idle`, keep `store.setInterrupted(session.id, true)` (the failure branch does not set it for a plain failure, so set it explicitly), and `return true` so the drain loop goes on with pending rows. `finishRunning` already marks the running rows done, including mid-turn pushed ones. Ignore keep-warm turns (`liveKind === "keep-warm"`). Do not confuse this with the SDK `Stop` hook (`onStop`, the widget check). Text streamed without its final text is posted under the id its deltas used (`Clot.streamed`). A stop asked for while a row is being processed but no turn is live yet is remembered (`stopRequested`) and `Clot.begin`, which starts all four main-session turn kinds, stops the turn as it starts. `TurnHandle.stop()` also arms a kill of the turn's Claude Code process in the container after `RunnerOptions.stopKillMs` (5 s) unless the turn has ended: a running tool otherwise holds the interrupt back and delays `Workers.stop` and a rewind.
+- **Worker stop tells the Clot.** `POST /workers/:id/stop` adds a note for a running, queued or idle worker so the Clot does not wait for its report; a rewind adds none.
+- **Rewind must hold the drain.** After the live turn is stopped, `drain()` would immediately start the next pending row. Add a `holdDrain` flag: `drain()` returns early while set; `rewind` sets it, stops the turn, awaits the end of the running `process()` (wait until `draining` is false), does its work, clears the flag and calls `drain()`. `onMessage` during a rewind enqueues as usual and does not push into the dead turn. The digest chunk loop checks `holdDrain` before each chunk. After the turn has ended the bubble and the active session are looked up again (a `/close` or rollover meanwhile must not cut the old transcript or delete the successor's chat). After a cut the interrupted flag and queued `resume-*` rows are cleared unless the stopped turn began before the bubble (a push into it), when the flag stays. Everything `process()` posts after the stop (activity summary, "Stopped.") lands after the bubble, so the row deletion below removes it.
 - **Which workers a rewind stops.** Deleted chat rows of kind `workers` carry `ref` = turn id; the workers to stop are `store.workersOfTurn(ref)` of each deleted `workers` row that are `queued`, `running` or `idle`. Workers started without a turn id are not reachable this way and are left alone. Stop them with `Workers.stop(clot, id)` in parallel (`Promise.allSettled`); a worker already stopped or closed is skipped. A pending inbox row of kind `worker` whose `worker_id` was stopped is deleted (the worker makes no report).
 - **Asks.** For each open ask whose `ask` chat row is in the removed range, call `asks.withdraw(id, "rewound")` before the rows are deleted (it posts a note into the chat range and adds Clot notes; the rows go with the range; the notes added during the rewind, found by recording the highest `notes.seq` before the withdrawals, are deleted so the Clot is not told about asks it no longer remembers). An ask in state `busy` (being carried out) is never withdrawn; it is listed as irreversible.
-- **Inbox, tail, notes.** Delete pending rows of kind `message` received at or after the bubble (the user's later messages), the bubble's own row, and pending `worker` rows of stopped workers. Pending `event`/`digest` rows stay: they are information the Clot has not seen yet. The routing tail has no timestamps, so clear it and refill it from the last four remaining `user`/`clot` chat messages in the same shape `appendTail` is called with. Notes pending from before the bubble stay (true statements the Clot has not read). Events and their store rows are never deleted.
-- **Irreversible list (dry run).** `GET .../rewind` returns `{ irreversible: { kind: "ask" | "pull-request"; text: string }[] }`, built from `ask_history` rows closed after the bubble with an executed outcome (kind and summary; reuse the outcome words the ask kinds already record, and treat anything other than withdrawn, declined, blocked and failed as executed), asks that are `busy` now, and pull requests (`prUrl`) of the workers a rewind would stop. The POST recomputes nothing for the user: the web app confirms on the GET's answer, then POSTs.
-- **Point of no return** is the truncation. Order: stop turn, hold, workers, asks, truncate, delete rows and inbox/tail, answer. Anything that fails before truncation aborts with nothing removed (workers already stopped stay stopped; say so in the log). After truncation, errors are logged and the rewind still answers with the text. Record the rewind target in `state` (`rewinding:<clot>` = bubble id) before truncating and clear it at the end; `Clot.init()` finishes a leftover one (delete rows after the bubble) before draining.
-- **`message.removed` event** carries `{ clot, from: <message id> }`: every row at or after that message is dropped by the client. Resync (`resync` event) already refetches and merges, but the merge never deletes, so the stream handler must truncate `items` itself. A window that missed the event drops stale rows on its next full load; also make `refetch` in `use-chat-stream` drop items the server no longer has among the ids of its own range (page-limited: only for items newer than the oldest id the page returned).
-- **Composer restore** goes through `edit()`/`writeDraft` (the draft path), so it survives navigating away; the existing draft is kept after the restored text with a blank line between. Pictures come back as data URLs (the daemon returns stored images base64-encoded as `data:` URLs, so `Draft.images` takes them unchanged; respect `MAX_IMAGES`).
+- **Inbox, tail, notes.** Delete pending rows of kind `message` received at or after the bubble (the user's later messages; `removeInboxAfter` takes the chat's user message ids of the range and starts from the first with an inbox row), the bubble's own row, and pending `worker` rows of stopped workers. Pending `event`/`digest` rows stay: they are information the Clot has not seen yet. The routing tail has no timestamps, so clear it and refill it from the last four remaining `user`/`clot` chat messages in the same shape `appendTail` is called with. Notes pending from before the bubble stay (true statements the Clot has not read). Events and their store rows are never deleted.
+- **Irreversible list (dry run).** `GET .../rewind` returns `{ irreversible: { kind: "ask" | "pull-request"; text: string }[] }`, built from `ask_history` rows closed after the bubble that were executed (`result === "approved"`; for older rows an outcome not starting with withdrawn, declined, blocked or failed), lines `<summary>: <outcome>`; asks that are `busy` now (`<summary> (being carried out now)`); and pull requests (`prUrl`) of every worker of the removed turns that has one. The POST recomputes nothing for the user: the web app confirms on the GET's answer, then POSTs.
+- **Point of no return** is the truncation. Order: stop turn, hold, workers, asks, truncate, delete rows and inbox/tail, answer. Anything that fails before truncation aborts with nothing removed (workers already stopped stay stopped; say so in the log). After truncation, errors are logged and the rewind still answers with the text. Record the rewind target in `state` (`rewinding:<clot>` = bubble id) before truncating and clear it at the end; `Clot.init()` finishes a leftover one (repeats the cut, which is a no-op once the prompt is gone, then deletes rows after the bubble) before draining. The crash windows the spec lists under known limits are accepted, not handled.
+- **`message.removed` event** carries `{ clot, from: <message id> }`: every row at or after that message is dropped by the client. Resync (`resync` event) already refetches and merges, but the merge never deletes, so the stream handler must truncate `items` itself. A `message.removed` for a message the window does not hold triggers a refetch. `refetch` in `use-chat-stream` applies only the newest request's page and drops local items the server no longer returns from the page's first message on (except those the stream brought meanwhile, tracked by id, and ones not sent yet); an empty page with no older messages clears the server-known rows and stray streaming fragments.
+- **Composer restore** is an imperative handle (`ComposerHandle.restore`) that goes through `edit()`/`writeDraft` (the draft path), so it survives navigating away; the existing draft is kept after the restored text with a blank line between. Pictures come back as data URLs (so `Draft.images` takes them unchanged) and are appended to the attached ones, never cut at `MAX_IMAGES` (sending is disabled above it; `addFiles` limits new pictures to the room left).
 - **Worker card.** `workerView` folds `stopped` into `pr-open` when a PR exists, else `stopped`. The stop button shows for `queued`/`running` rows only; the card's footer summary counts stopped separately ("N stopped").
 - **Rewind from a stale window:** bubble from a closed session answers 409; unknown id 404. Bubble ownership is checked against the Clot in the URL.
 - **Don't** add Escape-to-stop, undo of a rewind, or a rewind of non-user messages.
@@ -54,29 +57,30 @@
 ## Tasks
 
 ### Task 1: Spike and runner support
-**Files:** `src/agent/runner.ts`, the container helper module, `tests/runner-rewind.test.ts`, a throwaway script in the scratchpad (not committed), `.superpowers/specs/2026-12-01-clots-stop-and-rewind-design.md` (section 3.4 and 3.1 updated in place with the findings).
+**Files:** `src/agent/rewind.ts` (create), `src/agent/runner.ts`, `src/agent/container.ts`, `tests/runner-rewind.test.ts`, `tests/runner-stop.test.ts`, a throwaway spike script in the scratchpad (not committed), `.superpowers/specs/2026-12-01-clots-stop-and-rewind-design.md` (section 3.4 records the findings).
 **Interfaces:**
-- Produces: `TurnRequest.promptId?: string`; `TurnHandle.push(text, effort?, images?, promptId?)`; `promptIdOf(messageId: string): string` (deterministic UUID); `AgentRunner.rewindSession(sessionId: string, promptId: string): Promise<{ sessionId: string; cut: boolean }>` (`cut` false when the prompt is not in the transcript).
+- Produces: `TurnRequest.promptId?: string`; `TurnHandle.push(text, effort?, images?, promptId?)`; `promptIdOf(messageId: string): string` (deterministic UUID); `AgentRunner.rewindSession?(sessionId: string, promptId: string): Promise<{ sessionId: string; cut: boolean; empty?: boolean }>` (`cut` false when the prompt is not in the transcript; `empty` when it opened the session); `RewindRefusedError`; `RunnerOptions.stopKillMs` (default 5000).
 
 **Build:**
-- Run the spike on a real Clot container (Docker up, `docker info` succeeds): send two turns, then a third with a push mid-turn that involves a tool call; resume with `resumeSessionAt` set to the parent of a chosen prompt, with and without `resumeDropsTurn`, and with `forkSession`. Record in the spec what happened, per the Key Decisions questions.
+- Run the spike on a real Clot container (Docker up, `docker info` succeeds): send two turns, then a third with a push mid-turn that involves a tool call; check whether the supplied UUID is kept in the transcript, what `resumeSessionAt` (with and without `resumeDropsTurn`, and `forkSession`) does, and whether a cut before a push resumes cleanly. Record the findings in spec 3.4.
 - Send `promptIdOf(id)` as `uuid` on the first prompt and on pushes; `startTurn` takes `req.promptId`, `push` the fourth argument.
-- Implement `rewindSession` on the confirmed mechanism, reading the transcript the way `sessionExists`/`deleteSession` already reach the container.
-- Map the CLI's refusal (message prefix `Resume rejected by --resume-drops-turn:`) to a typed error the daemon treats as "nothing removed".
+- `rewindSession` reads the transcript in the container (`readSession`, with the exit codes of the Key Decisions), plans the cut (`planCut`), and truncates through a temp file moved over the live one, keeping a backup (`truncateSession`).
+- `TurnHandle.stop()` closes the input, interrupts the session and arms the kill of the turn's process after `stopKillMs`; a turn that ends in time clears the timer.
 
 **Tests (behaviours):**
 - `promptIdOf` is stable for one id, differs between ids and is a valid UUID.
-- With a fake container transcript, a prompt present gives its parent as the cut point and `cut: true`; an absent prompt gives `cut: false` and no resume.
-- A refusal from the CLI surfaces as the typed error, with nothing changed.
+- With a fake container transcript, a prompt present gives its parent as the cut point and `cut: true`; an absent prompt gives `cut: false`; the opening prompt gives `empty: true`; a range holding a `queued_command` without `source_uuid` raises `RewindRefusedError` and changes nothing.
+- Reading fails (and nothing is removed) on a missing projects folder, several matching transcripts, a timeout or a permission failure; only "no transcript" and "no match in a readable folder" give "nothing to cut".
+- A stopped turn whose process does not end is killed after the grace time; one that ends in time is not.
 
-**Done when:** `pnpm exec vitest run tests/runner-rewind.test.ts` passes and the spec records the spike's findings.
+**Done when:** `pnpm exec vitest run tests/runner-rewind.test.ts tests/runner-stop.test.ts` passes and the spec records the spike's findings.
 
 - [x] Task 1 complete
 
 ### Task 2: Stop (daemon)
 **Files:** `src/clot.ts`, `src/ui-api/routes/clots.ts`, `src/daemon.ts` (only if the route needs a dependency), `packages/ui-api-schemas/src/index.ts`, `tests/clot-stop.test.ts`, a route test.
 **Interfaces:**
-- Produces: `Clot.stopTurn(): Promise<void>` (no-op when no chat, event, digest, worker or choice turn is live); `POST /clots/:clot/stop` → `{ ok: true }` (404 for an unknown Clot).
+- Produces: `Clot.stopTurn(): Promise<void>` (no-op when no chat, event, digest, worker or choice turn is live; remembers a stop asked for while a turn is being prepared); `Clot.begin` (starts every main-session turn); `POST /clots/:clot/stop` → `{ ok: true }` (also for a Clot that is not running; 404 for an unknown Clot).
 
 **Build:**
 - Implement per the Stop plumbing decision. After a stopped turn: note "Stopped.", state `idle`, session flagged interrupted, rows done, pending rows go on.
@@ -88,6 +92,8 @@
 - A second message queued behind runs after the stop; a message pushed mid-turn before the stop is done, not retried.
 - Stop with no live turn changes nothing; Stop during a keep-warm turn changes nothing.
 - After a stop, the next turn's prompt contains the interrupted note.
+- A stop asked for while the turn is still being prepared ends the turn as it starts, with the same "Stopped." path.
+- Text streamed without its final text is posted and stays after a stop.
 - Route: 404 for an unknown Clot; 200 with `{ ok: true }` otherwise.
 
 **Done when:** `pnpm exec vitest run tests/clot-stop.test.ts tests/ui-api` passes.
@@ -97,14 +103,14 @@
 ### Task 3: Rewind (daemon)
 **Files:** `src/clot.ts`, `src/store.ts`, `src/conversation/store.ts`, `src/conversation/conversation.ts`, `src/ui-api/routes/clots.ts`, `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `tests/clot-rewind.test.ts`, route tests.
 **Interfaces:**
-- Consumes: `AgentRunner.rewindSession`, `promptIdOf` (Task 1); `Clot.stopTurn` internals (Task 2); `Workers.stop`, `Asks.withdraw`.
+- Consumes: `AgentRunner.rewindSession`, `promptIdOf` (Task 1); `Clot.stopTurn` internals (Task 2); `Workers.stop`, `Asks.withdraw`, wired into the optional `ClotDeps.workers` and `ClotDeps.asks` by `daemon.ts`; `store.resetSessionStart`.
 - Produces: `Clot.rewindPlan(messageId): Promise<{ irreversible: { kind: "ask" | "pull-request"; text: string }[] }>`; `Clot.rewind(messageId): Promise<{ text: string; images: string[] }>` (images as `data:` URLs); `ConversationStore.deleteFrom(clot, seq): MessageRow[]`; `Conversation.removeFrom(clot, messageId)` emitting `message.removed` `{ clot, from }`; schemas `rewindPlanSchema`, `rewindResponseSchema`; `"message.removed"` in `UI_EVENT_TYPES`; routes `GET` and `POST /clots/:clot/messages/:id/rewind`.
 
 **Build:**
 - Implement the ordered operation and every decision in Key Decisions (hold, workers, asks, truncate, inbox/tail/notes, restart marker, irreversible list).
-- Validation: unknown id or other Clot's message → 404; message not `user` kind → 404; bubble from a session other than the active one (`sessionId` differs) → 409 "That message belongs to a session that was closed."; a bubble still pending in the inbox, or in a session that has not started, skips truncation.
+- Validation: unknown id or other Clot's message → 404; message not `user` kind → 404; bubble from a session other than the active one (`sessionId` differs) → 409 "That message belongs to a session that was closed."; a bubble still pending in the inbox, or whose prompt the transcript does not hold, skips truncation; a Clot that is not running answers 503.
 - `Clot.init()` finishes an interrupted rewind from the `rewinding:<clot>` marker.
-- A pause for the usage limit: a rewind that removes the interrupted turn also removes the queued `resume-*` continuation row and clears `interrupted`.
+- A pause for the usage limit: after a cut the `resume-*` continuation rows are removed and `interrupted` cleared, unless the stopped turn began before the bubble.
 
 **Tests (behaviours):**
 - Rewind to a middle bubble deletes exactly that bubble and every later row (including `workers`, `ask`, `activity`, `note`) and images; earlier rows stay; `message.removed` is emitted once with `from` = the bubble.
@@ -115,6 +121,8 @@
 - The returned text and images are the bubble's; an images-only bubble returns empty text and its images.
 - A refusal or an error before truncation removes nothing and returns an error; an error after truncation still deletes the rows and answers.
 - A restart with the `rewinding` marker set finishes the deletion.
+- A `/close` or rollover while the rewind waits for the turn makes the rewind refuse instead of cutting the old transcript; a bubble that was ask feedback (never in the transcript) cuts at the next prompt the transcript knows; a prompt that opened the session resets it to its recap.
+- A digest does not start another chunk while a rewind holds the drain.
 - Dry run lists executed asks after the bubble, busy asks and the PRs of workers it would stop, and nothing else; the list is empty for a plain exchange.
 - 404 for unknown, other-Clot and non-user messages; 409 for a closed-session bubble; a second concurrent rewind of the same bubble ends with 404.
 
@@ -129,12 +137,14 @@
 - Produces: `POST /workers/:id/stop` → `{ ok: true, message: string }`; `WORKER_STATUSES` gains `"stopped"`; `workerView` maps a stopped worker without a PR to `stopped`, with a PR to `pr-open`.
 
 **Build:**
-- The route finds the worker, takes its Clot from the row (404 if unknown) and calls `Workers.stop`; a worker already stopped or closed answers 200 with the existing "already" message.
+- The route finds the worker, takes its Clot from the row (404 if unknown) and calls `Workers.stop` (the `workers` dependency is optional: 503 without it); a worker already stopped or closed answers 200 with the existing "already" message. For a worker that was running, queued or idle it also adds the note that tells the Clot (spec 2.3).
+- The web app's proxy allow-list gains `workers`.
 - `workersUpdated` is announced so cards redraw (find how stop already triggers `workers.updated`; if it does not, emit it from the route's dependency).
 
 **Tests (behaviours):**
 - Stopping a running worker marks it stopped, removes its worktree (existing behaviour) and emits `workers.updated`.
 - `workerView` for stopped with and without a PR; unknown worker → 404; stopping twice → 200 both times.
+- Stopping a running worker leaves the note for the Clot; stopping an already stopped one adds none.
 
 **Done when:** `pnpm exec vitest run tests/ui-api` passes.
 
@@ -163,20 +173,21 @@
 **Files:** `web/components/clots/chat-parts.tsx`, `message-list.tsx`, `chat-view.tsx`, `composer.tsx`, `use-chat-stream.ts`, new `use-rewind.ts`, web tests.
 **Interfaces:**
 - Consumes: `GET`/`POST /clots/:clot/messages/:id/rewind`, `message.removed` event.
-- Produces: `UserBubble` prop `onRewind?: () => void` (button shown only when given); `Composer` ref/prop `restore(text: string, images: string[])` (a `restoring` prop with a counter key, or an imperative handle, whichever fits the existing patterns).
+- Produces: `UserBubble` prop `onRewind?: () => void` (button shown only when given); `Composer` `ref` of type `ComposerHandle` with `restore(text: string, images: string[])`.
 
 **Build:**
 - `use-rewind`: on click, GET the plan; if `irreversible` is empty, POST at once; else open `ConfirmDialog` with the list, and POST on "Rewind". On success call `composer.restore(text, images)`; on any failure `toast("Could not rewind. Nothing was removed.")` and leave the chat as is. Disable the button while a rewind is in flight.
 - `MessageList` offers `onRewind` only for user bubbles that are not dimmed and have no `status`.
-- `use-chat-stream`: on `message.removed` for this Clot, drop the item with id `from` and every item after it (list order is by `createdAt`/arrival; use the position of `from` in `items`); on `refetch`, drop local items the server no longer returns within the range the page covers.
-- `Composer.restore`: text via the draft path with the existing draft after it and a blank line between; pictures appended up to `MAX_IMAGES`; focus the textarea and place the caret at the end of the restored text.
+- `use-chat-stream`: on `message.removed` for this Clot, drop the item with id `from` and every item after it (use the position of `from` in `items`); `refetch` behaves as in Key Decisions.
+- `Composer.restore`: text via the draft path with the existing draft after it and a blank line between; pictures appended and not cut (sending disabled above `MAX_IMAGES`, `addFiles` limited to the room left); focus the textarea and place the caret at the end of the restored text.
 - Button: `ArrowCounterClockwiseIcon`, ghost `icon-xs`, `aria-label="Rewind to here"`, hover/focus reveal on pointer devices and always visible on touch (`(pointer: coarse)`), the same quiet colour as `CopyReply`.
 
 **Tests (behaviours):**
 - Rewind with an empty plan POSTs straight away and restores text and pictures; with a non-empty plan the dialog lists each line and only the "Rewind" button posts; "Cancel" posts nothing.
 - A failed GET or POST shows the toast and keeps every message.
 - `message.removed` removes the bubble and everything after it and keeps earlier items; a second window (a second hook instance) gets the same result.
-- Restore keeps an existing draft after the restored text; restored images respect the limit of six.
+- Restore keeps an existing draft after the restored text; restored pictures are kept, sending is disabled above six and new pictures fill only the room left.
+- Only the newest refetch's page is applied; an empty page with no older messages clears the server-known rows.
 - No rewind button on dimmed, sending or failed bubbles.
 
 **Done when:** `pnpm --filter web exec vitest run`, `pnpm --filter web run typecheck` and `pnpm --filter web run lint` pass.
@@ -185,17 +196,17 @@
 
 ### Task 7: e2e, docs and design artifacts
 **Files:** `web/e2e/fake-daemon.mts`, a new `web/e2e/stop-rewind.spec.ts`, `README.md`, the two Claude Design artifacts.
-**Interfaces:** the fake daemon implements the four routes and `message.removed` the way the real daemon answers (same status codes and shapes, imported schemas from `@clots/ui-api-schemas`).
+**Interfaces:** the fake daemon implements the four routes and `message.removed` the way the real daemon answers (same status codes and shapes, imported schemas from `@clots/ui-api-schemas`), uses the real routes and `Clot`, and adds a "slowly" turn (streams until stopped), `rewindSession`, a `workers` stub and a `/worker` control.
 
 **Build:**
 - e2e: stop during a turn (the Stop button appears, click, the note "Stopped." appears, the arrow returns); rewind of an earlier bubble without the dialog (text back in the composer, later rows gone); rewind with the dialog (list shown, cancel keeps everything, confirm removes); stop one worker (confirm dialog, row shows stopped).
 - README: a "Stop and rewind" section in the chat part of the usage guide, in the README's voice for newcomers (no code internals): what Stop does and does not stop, what rewind removes, what it cannot undo.
-- Claude Design (CLAUDE.md rule): update **"Clots Web UI"** (https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw) with the Stop state of the composer, the rewind button on a bubble (hover and touch), the confirm dialog with its list, and the worker row stop button with its confirm; update **"Clots"** (https://claude.ai/artifact/C2iquQj5wikdWzjyFDaYmQ) only for new icon usage (stop square, counter-clockwise arrow) and the outline Stop button. Read each artifact first (`action: "read"`) and build on the live version.
-- Documentation sync per working-standards: check README, `CLAUDE.md` (no new gotcha expected; add one only if the build teaches one), memory, example config (none expected), and name what changed in the final report.
+- Claude Design (CLAUDE.md rule): **"Clots Web UI"** (https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw) has the artboards `StopRewind`, `RewindDialog`, `WorkerStop` (desktop) and `MStopRewind` (mobile), and its `Workers` artboard shows the stop buttons and a stopped worker; **"Clots"** (https://claude.ai/artifact/C2iquQj5wikdWzjyFDaYmQ) has the Composer README/preview (outline Stop), the WorkerCard README/preview (stop button, stopped row), a new `UserBubble` component (rewind button) and the icons `stop.svg` and `arrow-counter-clockwise.svg` (named in the Icons README). Dark-theme artboards were not added.
+- Documentation sync per working-standards: README ("Stop and rewind" under Using Clots), `CLAUDE.md` (architecture paragraph "Stop and rewind"; the e2e filter example has no `--`), memory and example config (none affected).
 
 **Tests (behaviours):** the e2e specs above.
 
-**Done when:** `pnpm run test:e2e -- stop-rewind` passes; the README section exists; both artifacts show the new screens.
+**Done when:** `pnpm run test:e2e stop-rewind` passes (no `--`: this pnpm passes it on and every spec would run); the README section exists; both artifacts show the new screens.
 
 - [x] Task 7 complete
 
@@ -281,9 +292,9 @@ In a second terminal: `$env:CLOTS_DAEMON_URL="http://127.0.0.1:8788"; pnpm run w
 - **How the executor runs it:** `resize_window` in the built-in browser. A check on a real phone is `[user-only]` (needs the user's device).
 
 #### MV-15: Regression: sending, retrying, mid-turn messages
-- **Steps:** 1. Send a normal message. 2. While the Clot works, type a second message and press Enter. 3. With the daemon stopped, send a message, then start it and press Retry.
-- **Expected:** all three behave as before this change: the mid-turn message is delivered into the running turn; the failed one shows "Not sent." and sends on Retry.
-- **How the executor runs it:** built-in browser.
+- **Steps:** 1. Send a normal message. 2. While the Clot works, type a second message and press Enter. 3. Make a send fail without the unreachable banner (the web app's send route answering an error, as the e2e fake daemon can), then press Retry.
+- **Expected:** the first two behave as before this change: the mid-turn message is delivered into the running turn. In step 3 the message shows "Not sent." and sends on Retry. (Stopping the daemon does not reach this path: Send is disabled once the "Can't reach the Clots daemon" banner shows.)
+- **How the executor runs it:** step 3 is covered by the web unit tests; steps 1 and 2 in the built-in browser.
 
 ## Out of Scope
 - Undoing a rewind; undoing what removed turns did outside the Clot (emails, PRs, browser actions).
@@ -292,72 +303,12 @@ In a second terminal: `$env:CLOTS_DAEMON_URL="http://127.0.0.1:8788"; pnpm run w
 - Stopping Teach recordings or browser takeover (their own controls stay).
 
 ## Implementation Notes
-_Filled in by the executor; the full list of deviations is under "Differences in execution" below._
-
-- The session is cut by truncating its transcript file in the container (`src/agent/rewind.ts`: `promptIdOf`, `planCut`, `RewindRefusedError`; `container.ts`: `readSession`, `truncateSession`; `SdkRunner.rewindSession`), not by `resumeSessionAt`/`resumeDropsTurn`. Spec 3.4 records the spike's findings.
-- A pushed mid-turn message is stored by Claude Code as a `queued_command` attachment whose `source_uuid` is the UUID the daemon sent, so it can be rewound on its own (no fallback to the turn's first bubble was needed).
-- `Clot` gained `stopTurn`, `rewindPlan`, `rewind`, `RewindError`, optional `workers` and `asks` dependencies, a `holdDrain` flag and a `rewinding:<clot>` state marker; `Conversation` gained `removeFrom`; the stream gained `message.removed`.
-- Web: `Composer` takes `working`, `onStop` and a `ref` (`ComposerHandle.restore`); `UserBubble` takes `onRewind`; `use-rewind.ts` holds the flow; the app's proxy allow-list (`web/app/api/d/[...path]/route.ts`) gained `workers`.
-- `pnpm run test:e2e -- <name>` runs every spec with this pnpm (the `--` is passed on); use `pnpm run test:e2e <name>`. CLAUDE.md is corrected.
-- `tests/claritee-pool.test.ts` timed out once under load during a full `pnpm test` run and passed alone and on the next run (unrelated).
-
-## Differences in execution
-
-- **Task 1, spec 3.4 / Key Decisions (truncation mechanism).** The plan had `rewindSession` resume with `resumeSessionAt` (+ `resumeDropsTurn`, or `forkSession`). The spike (real container, Haiku session with a tool call and a mid-turn push) showed: the supplied user-message UUID is kept (turn-start prompt: a `user` entry with that `uuid`; mid-turn push: an `attachment` of type `queued_command` with `source_uuid` = that UUID); `resume` + `resumeSessionAt` truncates in place (same session ID; `forkSession` gives a new ID) and a cut after a `tool_result` resumes cleanly; but it only takes effect together with a prompt (a prompt-less resume writes nothing, so the cut is lost) and so would cost a model call; and `resumeDropsTurn` (which must name the turn-start entry's `uuid`) refuses a range that holds a queued push (even the daemon's own) and refuses a push as the turn start. So `rewindSession(sessionId, promptId)` reads the transcript and keeps the file's lines up to the parent of the anchor (`head -n`, the removed part kept as `<id>.jsonl.rewind-backup`); resuming from the cut file was checked for a turn-start cut and a mid-turn cut. The daemon's own guard: `RewindRefusedError` (nothing changed) when the discarded part holds a `queued_command` with no `source_uuid`. Consequences: the result is `{ sessionId, cut, empty? }` and `sessionId` is always the same (no `store.replaceSessionId`); `AgentRunner.rewindSession` is optional on the interface (the test fakes of other suites do not have it); the CLI's `Resume rejected by --resume-drops-turn:` mapping does not apply (there is no CLI call), the typed error is `RewindRefusedError`.
-- **Task 1, empty session.** A prompt that opened its session has no parent: `rewindSession` deletes the transcript (`empty: true`) and the daemon resets the session (`store.resetSessionStart`: not started, with the recap it began with). To restore the recap `sessions` gained a `first_seed` column (set by `markSessionStarted`). Not in the spec.
-- **Task 1 spike leftovers.** The spike's throwaway sessions (about twenty, `-workspace` project folder, under `/home/clot/.claude/projects/-workspace/` in `clot-encryptify`) were left there: the cleanup command was refused by the permission check. They are harmless test transcripts.
-- **Task 2, Stop keeps streamed text.** A stopped turn may leave text that was streamed with no final text; the stopped branch of `process()` posts it (under the ID its deltas used) so it stays in the chat, as spec 2.2 says. Added `Clot.streamed`.
-- **Task 2, routes.** `POST /clots/:clot/stop` answers `{ ok: true }` for a known Clot that is not running (nothing to stop) and 404 for an unknown one. The web app's failure toast text ("Could not stop. Try again.", "Could not stop the worker. Try again.") is mine; the spec gives none.
-- **Task 3, interrupted flag.** After a cut: the flag is cleared (and the queued `resume-*` rows removed) unless the stopped turn began before the message (`turn.receivedAt < bubble.createdAt`, i.e. the message was pushed into it), in which case it stays set so the Clot is told the turn was cut off. The spec only says a rewind that removes the interrupted turn clears it.
-- **Task 3, irreversible list.** Pull requests listed are those of every worker of the removed turns that has one (not only the ones the rewind stops): their pull requests stay in either case. Ask lines read `<summary>: <outcome>` (or `<summary> (being carried out now)`). "Executed" for an ask history row is `result === "approved"` (rows from before results were kept: an outcome not starting with withdrawn/declined/blocked/failed).
-- **Task 3, restart window.** The `rewinding:<clot>` marker is set before the truncation and recovery re-runs `rewindSession` (a second cut finds the prompt gone, so it is a no-op). A crash in the instants between the cut and the deletion of an `empty` rewind would leave the session marked started with no transcript; accepted, not handled.
-- **Task 3, `ClotDeps`.** `workers?` and `asks?` (optional) were added to `ClotDeps` instead of passing `Workers`/`Asks` to the route; `daemon.ts` wires `workers.stop` and `asks.withdraw`. `Conversation.removeFrom` returns the removed rows; a rewind with the Clot not running answers 503 from the route.
-- **Task 4.** `registerWorkerRoutes(api, { store, workers? })`: `workers` is optional (503 without it) so the existing callers need no change. The app's proxy had to allow `workers` (`AREAS`), which the plan did not list.
-- **Task 5/6, web.** `Composer.restore` is an imperative handle (`ref` prop, `ComposerHandle`), the restored pictures are appended to the ones already attached. The refetch in `use-chat-stream` drops local messages the server no longer returns from the page's first message on, except those the stream brought while the request was in flight (tracked by id, not by time) and ones not sent yet; a `message.removed` for a message the window does not hold triggers a refetch.
-- **Task 7, e2e.** The fake daemon needed a "slowly" turn (streams until stopped), `rewindSession`, a `workers` stub and a `/worker` control; the real routes and `Clot` are used otherwise. `pnpm run test:e2e stop-rewind` (no `--`), see Implementation Notes.
-- **Task 7, Claude Design.** "Clots Web UI": new artboards `StopRewind`, `RewindDialog`, `WorkerStop` (desktop page) and `MStopRewind` (mobile page); `Workers` now shows the stop buttons and a stopped worker. "Clots": the Composer README/preview (outline Stop), WorkerCard README/preview (stop button, stopped row), a new `UserBubble` component (rewind button), and two icons (`stop.svg`, `arrow-counter-clockwise.svg`) copied from the canvas's assets; the Icons README names them. No dark-theme artboards were added.
-- **Documentation sync.** README ("Stop and rewind" under Using Clots), CLAUDE.md (architecture paragraph; e2e filter example corrected), both Claude Design artifacts. No config key, memory file or example config is affected. The spec's header still says "design, not yet built" (left for the consolidation).
-
-## Differences after verification
-
-One verifier round (MV-1 to MV-15, real Clot `encryptify`): everything passed except the two defects below, plus one gap the verifier saw. MV-15 step 3 ("Not sent." with Retry) could not be reproduced: once the "Can't reach the Clots daemon. Retrying…" banner shows, Send is disabled, so the failed-send path was not reached (not changed by this stage); MV-14's real-phone part was not run.
-
-- **Spec 2.2 / 3.2 (Stop and rewind end the turn), `TurnHandle.stop()`.** It closed the input and interrupted the session, and nothing more. A running tool (a worker's `sleep 150`) held the interrupt back, so `Workers.stop` (`endLive` awaits the turn) and with it a rewind that stops workers did not finish until the command did (about 90 s for a stop, about 2 minutes for a rewind), and the card showed "stopped" while the bubble stayed. Now `stop()` also arms a timer (`RunnerOptions.stopKillMs`, default 5 s) that kills the turn's Claude Code process in the container (`killSession` on the id it started or resumed) if the turn has not ended by then; a turn that ends in time clears it. `tests/runner-stop.test.ts`.
-- **Spec 2.2 (Stop with a turn being prepared), `Clot.stopTurn`.** The Stop button appears as soon as the Clot is `working`, but `process()` still runs `beforeTurn` and the routing before the session starts; `stopTurn` found no live turn and did nothing, so the turn streamed in full. Now a stop asked for while a row is being processed (`liveRow` set, no live turn) is remembered (`stopRequested`), and the new `Clot.begin` (used by the four main-session turn starts) stops the turn as it starts, so the usual "Stopped." path follows. Test in `tests/clot-stop.test.ts`.
-- **Spec 2.3 (stop button on a worker row), `POST /workers/:id/stop`.** The Clot was not told: it kept mentioning the stopped worker and said it had "disappeared without sending a report". The route now adds a note ("The user stopped worker <id> ("<title>") with the stop button on its card. It makes no report; its branch stays.") when the worker was running, queued or idle. A rewind adds none (the Clot forgets those turns). Test in `tests/ui-api/workers-prefs.test.ts`.
-- **Not changed.** About 40 s between sending a message and "is working" appeared once and could not be repeated. A mobile "Stop" tap that was not answered could not be told from a missed tap; the early-Stop fix above is the likely cause. Enter does not send in the mobile layout (the arrow does), taken as intended.
-- **Not re-checked by a verifier after the fixes** (checked by unit tests, typecheck, lint and the stop-rewind e2e only): the kill fallback against a real running command, stop-while-preparing against a real Clot, and the Clot's reaction to the new stopped-worker note.
-
-## Differences after review rounds
-
-One CodeRabbit Plus round (full review of `7d2114f`, 13 findings).
-
-Applied:
-- **Task 1, `truncateSession`.** The shortened transcript is written to `<id>.jsonl.rewind-tmp` and moved over the live file, so an interrupted cut cannot leave a half-written transcript.
-- **Task 1, `readSession`.** Returns `undefined` only when no transcript exists (the exec script exits 44 with `no-such-transcript`); a timeout, permission failure or full buffer now throws, so the rewind fails with nothing removed.
-- **Task 3, session revalidated.** `doRewind` looks the bubble and the active session up again after the turn has ended, so a `/close` or rollover during the wait cannot make it cut the old transcript or delete the successor's chat.
-- **Task 3, which prompt to cut at.** `Clot.cutSession` tries the range's user messages in order and cuts at the first one the transcript knows (a bubble that was an ask's feedback never reached the session); used by `doRewind` and `recoverRewind`.
-- **Task 3, inbox cleanup.** `removeInboxAfter` takes `userIds` (the chat's user messages in the removed range) and starts from the first one that has an inbox row, so a feedback bubble (chat row, no inbox row) no longer leaves later pending messages behind.
-- **Task 3, digest loop.** The digest's chunk loop checks `holdDrain` before each chunk, so a rewind does not see further turns started from a digest.
-- **Task 5/6, `use-chat-stream`.** A `message.removed` bumps a counter and a page requested before it is dropped; an empty page with no older messages now clears the window's server-known rows (a reconnect after the whole chat was rewound).
-- **Task 5/6, `Composer.restore`.** Restored pictures are no longer cut at the limit (nothing is lost before the rewind's message is gone); sending is disabled while more than `MAX_IMAGES` are attached, so the user removes some first.
-
-Declined:
-- **Validate the cut before stopping workers/withdrawing asks; reject messages arriving during a rewind.** A refusal needs a queued message with no `source_uuid` in the range, which the daemon never produces (spec 3.4); it would need a dry-run mode on the runner for a case that cannot happen from the daemon's own traffic. Messages sent during a rewind are part of "everything after" and are removed with it, as the spec's dialog says.
-- **Durable recovery / one transaction for the commit.** The marker plus a repeated cut already finishes an interrupted rewind (recorded under Differences in execution as accepted); a database failure after the cut is logged, and a restart or the next rewind attempt finishes it. A larger redesign is out of scope for this stage.
-- **Suppress only the rewind's own notes (`clearNotesAfter`).** A note written in the same few seconds by something else is rare, and the Clot loses only a status note; not worth tracking note ids.
-- **Preview acknowledgement on POST.** The dialog already lists the irreversible effects at the time it opens; a change in between is a seconds-wide race and the spec does not ask for a recheck.
-- **Widget submissions keyed to the surviving widget.** Needs a schema change (answer message id on `widget_submissions`); a widget answered by a removed message stays submitted. Left for a follow-up.
-
-Second round (review of `8f4e99f`, 9 findings).
-
-Applied:
-- **Task 1, transcript lookup.** Reading and truncating share one lookup: the script exits with an error when the projects folder is not there (45) or more than one transcript matches (46); only "no match in a readable folder" is `undefined`/no cut (44).
-- **Task 3, session not marked started.** The rewind now tries the cut whatever `started` says (a first turn that was stopped may have written its prompt before the SDK returned a result); an emptied transcript resets the session's start only when it was marked started, so an unused recap is kept.
-- **Task 5/6, `Composer.addFiles`.** Newly added pictures are limited to the room left, instead of cutting the whole list (restored pictures were lost).
-- **Task 5/6, `use-chat-stream`.** Only the newest refetch's page is applied (overlapping requests share one arrivals set); an empty authoritative page also clears streaming fragments the stream did not bring in the meantime.
-
-Declined:
-- **Delivery IDs for a Choice ask's typed feedback (`choice-answer`).** Mapping a chat bubble to the synthetic ID it was forwarded under needs a delivery record the daemon does not keep; the cut still lands at the first later prompt the transcript knows, and a feedback message is rare to be rewound with nothing after it. Left for a follow-up.
-- **One database transaction for the commit; recovery that tells a finished cut from an undelivered prompt.** Same as the first round: a larger redesign, with the crash windows recorded as accepted under Differences in execution.
-- **Older-page pagination vs. rewind.** The pagination request is not in this hook; a delayed older page after another tab's rewind is a narrow race, and the next resync repairs it.
+- The session is cut by truncating its transcript file in the container (`src/agent/rewind.ts`: `promptIdOf`, `planCut`, `RewindRefusedError`; `container.ts`: `readSession`, `truncateSession`; `SdkRunner.rewindSession`). Spec 3.4 records why the SDK's `resumeSessionAt` is not used.
+- A pushed mid-turn message is stored by Claude Code as a `queued_command` attachment whose `source_uuid` is the UUID the daemon sent, so it can be rewound on its own.
+- `Clot` has `stopTurn`, `begin`, `rewindPlan`, `rewind`, `RewindError`, optional `workers` and `asks` dependencies, a `holdDrain` flag and a `rewinding:<clot>` state marker; `Conversation` has `removeFrom`; the stream has `message.removed`.
+- Web: `Composer` takes `working`, `onStop` and a `ref` (`ComposerHandle.restore`); `UserBubble` takes `onRewind`; `use-rewind.ts` holds the flow.
+- The failure toasts of the stop buttons ("Could not stop. Try again.", "Could not stop the worker. Try again.") are not in the spec.
+- The spike's throwaway sessions (about twenty, under `/home/clot/.claude/projects/-workspace/` in `clot-encryptify`) are harmless test transcripts left in that container.
+- Verified live on `encryptify` in one clean-context round (MV-1 to MV-15, except the real-phone part of MV-14 and step 3 of MV-15, which stopping the daemon cannot reach). The kill fallback against a real running command, stop while a turn is prepared, and the Clot's reaction to the stopped-worker note were checked by tests only.
+- `tests/claritee-pool.test.ts` can time out under load in a full `pnpm test` run; it passes alone (unrelated).
+- Left for a follow-up: widget submissions of removed messages, delivery ids for a choice ask's typed feedback, a single database transaction for the commit (spec 5.1).
