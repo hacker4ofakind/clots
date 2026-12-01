@@ -1,6 +1,7 @@
 import type { Dialog, Locator, Page } from "playwright-core";
 import type { ActivityLine } from "../conversation/activity-lines.js";
 import { browserActivityLine } from "../conversation/activity-lines.js";
+import { emulate } from "./emulation.js";
 import { FRAME_MIN_INTERVAL_MS } from "./limits.js";
 import type { BrowserManager, Caller } from "./manager.js";
 import { type ElementInfo, STALE_REF, inspectElement, inspectField, inspectForm, isStaleError, pathKey, refLocator, resolveAgain, takeSnapshot, untrusted } from "./snapshot.js";
@@ -13,10 +14,6 @@ export const PASSWORD_REFUSAL = "logins are the user's: use ask_for_computer_int
 export const GIVE_BACK_NOTE = "the user used the browser; take a fresh snapshot before acting";
 export const ASKED_NOTE = "Asked the user. End your turn now; you will be resumed with the outcome.";
 export const DRY_RUN_NOTE = "dry run: not performed; describe this step and stop here";
-/** The Clot's screen, and the viewport a tab has until a Clot resizes it (the same size as the stream's `SCREEN`). */
-export const SCREEN = { width: 1280, height: 800 } as const;
-export const MIN_VIEWPORT = 200;
-export const MAX_VIEWPORT = 3000;
 export const ONLY_URLS = "only http, https and about:blank addresses can be opened";
 
 /** The decision of the action checks (Task 4 builds the real ones; until then every action goes). */
@@ -97,7 +94,7 @@ export interface BrowserToolSet {
   back(): Promise<BrowserOut>;
   forward(): Promise<BrowserOut>;
   reload(): Promise<BrowserOut>;
-  resize(a: { width?: number; height?: number }): Promise<BrowserOut>;
+  resize(a: { width?: number; height?: number; mobile?: boolean }): Promise<BrowserOut>;
   click(a: { ref: string; target: string; intent: string }): Promise<BrowserOut>;
   type(a: { ref: string; text: string; target: string; submit?: boolean }): Promise<BrowserOut>;
   press(a: { key: string; target: string; intent?: string }): Promise<BrowserOut>;
@@ -310,14 +307,18 @@ export class BrowserTools {
           const r = await a.page.goForward({ waitUntil: "domcontentloaded", timeout: 15_000 });
           return r ? `Went forward to ${hostOf(a.page.url())}.` : "There is no later page.";
         }),
-      resize: ({ width, height }) =>
-        run("resize", { width, height }, async (a) => {
+      resize: ({ width, height, mobile }) =>
+        run("resize", { width, height, mobile }, async (a) => {
           if ((width === undefined) !== (height === undefined)) return "Give both a width and a height, or neither to go back to the full screen.";
-          const size = width === undefined || height === undefined ? SCREEN : { width, height };
-          // Playwright keeps the override on its own session for the page's life, so it stays until this call or a restart of the browser changes it.
-          await a.page.setViewportSize(size);
-          const reset = size === SCREEN;
-          return `The page now lays out at ${size.width}×${size.height}${reset ? " (the full screen again)" : ""}. The live view still shows the whole screen, with the page in its top left corner.`;
+          if (width === undefined || height === undefined) {
+            await emulate(a.page, undefined);
+            return "The page is back at the full screen (1280×800), as a desktop browser.";
+          }
+          const phone = mobile === true;
+          await emulate(a.page, { width, height, mobile: phone });
+          return phone
+            ? `The page now lays out at ${width}×${height} as a phone: touch only, with no hover (hover: none, pointer: coarse), a phone user agent and a mobile viewport (a page with no viewport meta lays out at 980 wide, as on a phone). @media (hover: hover) rules do not apply, but the mouse still moves, so a plain :hover rule can show after a click, as on a real phone after a tap. The live view still shows the whole screen, with the page in its top left corner.`
+            : `The page now lays out at ${width}×${height}, still as a desktop browser (mouse, hover, desktop user agent). Pass mobile: true for a phone. The live view still shows the whole screen, with the page in its top left corner.`;
         }),
       reload: () =>
         run("reload", {}, async (a) => {

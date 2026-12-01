@@ -33,7 +33,6 @@ function fakePage(loc: ReturnType<typeof fakeLocator>) {
     title: async () => "Cart",
     waitForLoadState: async () => undefined,
     goto: vi.fn(async () => undefined),
-    setViewportSize: vi.fn(async () => undefined),
     screenshot: async () => Buffer.from("png"),
     context: () => ({ newCDPSession: async () => ({ send: async () => ({ data: Buffer.from("jpg").toString("base64") }), detach: async () => undefined }) }),
     on: () => undefined,
@@ -247,22 +246,46 @@ describe("screenshots", () => {
 });
 
 describe("browser_resize", () => {
-  it("sets the page's viewport, and goes back to the full screen with no size", async () => {
-    const { worker, manager } = setup();
-    const page = manager.pageOf() as unknown as { setViewportSize: ReturnType<typeof vi.fn> };
-    expect(await worker.resize({ width: 390, height: 844 })).toContain("390×844");
-    expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 390, height: 844 });
+  const cdp = () => {
+    const sent: { method: string; params: Record<string, unknown> }[] = [];
+    const session = { send: async (method: string, params: Record<string, unknown>) => void sent.push({ method, params }), detach: vi.fn(async () => undefined) };
+    return { sent, session };
+  };
+  const withCdp = () => {
+    const s = setup();
+    const page = s.manager.pageOf() as unknown as Record<string, unknown>;
+    const c = cdp();
+    page.evaluate = async () => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+    page.once = () => undefined;
+    page.context = () => ({ newCDPSession: async () => c.session });
+    return { ...s, ...c };
+  };
+
+  it("makes a phone: mobile viewport, touch, no mouse hover, a phone user agent; resetting detaches the session", async () => {
+    const { worker, sent, session } = withCdp();
+    expect(await worker.resize({ width: 390, height: 844, mobile: true })).toMatch(/390×844 as a phone.*no hover/);
+    const by = (m: string) => sent.find((c) => c.method === m)!.params;
+    expect(by("Emulation.setDeviceMetricsOverride")).toMatchObject({ width: 390, height: 844, mobile: true, deviceScaleFactor: 2 });
+    expect(by("Emulation.setTouchEmulationEnabled")).toMatchObject({ enabled: true });
+    expect(String(by("Emulation.setUserAgentOverride").userAgent)).toBe("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
     expect(await worker.resize({})).toContain("full screen");
-    expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 1280, height: 800 });
+    expect(sent.some((c) => c.method === "Emulation.clearDeviceMetricsOverride")).toBe(true);
+    expect(session.detach).toHaveBeenCalled();
+  });
+
+  it("a narrow desktop stays a desktop unless mobile is set", async () => {
+    const { worker, sent } = withCdp();
+    expect(await worker.resize({ width: 800, height: 600 })).toContain("still as a desktop");
+    expect(sent.find((c) => c.method === "Emulation.setTouchEmulationEnabled")!.params).toMatchObject({ enabled: false });
+    expect(sent.find((c) => c.method === "Emulation.setDeviceMetricsOverride")!.params).toMatchObject({ mobile: false, deviceScaleFactor: 1 });
   });
 
   it("refuses half a size and names the change in the chat", async () => {
-    const { worker, lines, manager } = setup();
-    const page = manager.pageOf() as unknown as { setViewportSize: ReturnType<typeof vi.fn> };
+    const { worker, lines, sent } = withCdp();
     expect(await worker.resize({ width: 390 })).toMatch(/both a width and a height/);
-    expect(page.setViewportSize).not.toHaveBeenCalled();
-    await worker.resize({ width: 390, height: 844 });
-    expect(lines.at(-1)!.text).toBe("Resized the browser to 390×844");
+    expect(sent).toEqual([]);
+    await worker.resize({ width: 390, height: 844, mobile: true });
+    expect(lines.at(-1)!.text).toBe("Resized the browser to 390×844 as a phone");
   });
 });
 

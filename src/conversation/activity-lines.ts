@@ -49,7 +49,7 @@ export function browserActivityLine(tool: string, input: Record<string, unknown>
     case "forward":
       return { icon: "ArrowRight", text: "Went forward" };
     case "resize":
-      return { icon: "DeviceMobile", text: typeof input.width === "number" && typeof input.height === "number" ? `Resized the browser to ${input.width}×${input.height}` : "Reset the browser size" };
+      return { icon: "DeviceMobile", text: typeof input.width === "number" && typeof input.height === "number" ? `Resized the browser to ${input.width}×${input.height}${input.mobile === true ? " as a phone" : ""}` : "Reset the browser size" };
     case "reload":
       return { icon: "ArrowClockwise", text: "Reloaded the page" };
     case "click":
