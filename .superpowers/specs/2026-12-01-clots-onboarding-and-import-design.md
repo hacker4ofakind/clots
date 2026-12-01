@@ -10,7 +10,7 @@ Starting with Clots means a terminal step for each Clot (`docker exec … claude
 Claude Code: the skills, plugins, rules and memories someone uses every day stay on their computer. This spec has three stages, built
 in order, each with its own plan:
 
-1. **Claude sign-in from the web UI.** One sign-in in the browser covers every Clot.
+1. **Claude sign-in from the web UI.** Each Clot signs in from the browser: open Claude, paste the code. No terminal.
 2. **The importer.** Skills, plugins, rules and project memories come over from the user's `~/.claude`. Plugins with a git
    marketplace keep updating. Settings' Skills page becomes **Skills and plugins**.
 3. **The scripted onboarding chat.** On a fresh install the first Clot talks the user through setup with pre-written messages
@@ -33,42 +33,57 @@ your first Clot walks you through the rest".
 
 ### 3.1 The login, driven by the daemon
 
-`src/agent/claude-login.ts` signs a container in. The plan's first task checks what the CLI offers: a non-interactive login (a flag
-or subcommand that prints a URL and reads a code) is used if it exists. Otherwise the daemon runs the interactive `/login` in the
-container under a pty (`docker exec -it`, with the pty on the daemon's side) and parses what it prints. Either way:
+`src/agent/claude-login.ts` signs one Clot's container in with the CLI's `claude auth login --claudeai`, run under a pty that
+`script` provides inside the container:
 
-- The daemon captures the sign-in URL and sends it to the UI. It never opens the URL itself.
+- The daemon captures the sign-in URL and sends it to the UI. It never opens the URL itself. The URL reaches the UI only if it
+  starts with `https://claude.ai/` or `https://console.anthropic.com/`.
 - The user opens the URL, signs in to claude.ai and gets a code. The UI posts the code to the daemon, which writes it to the
   login's stdin.
-- Success is checked by `hasOwnLogin(container)`, not by parsing text. On success the Clot joins `ownLogins` without a daemon
-  restart, and new sessions get the login's environment from `sessionEnv`.
-- A login that has printed no URL within 30 seconds, or no success within 10 minutes of the URL, is ended and reported as
-  "Sign-in didn't finish. Try again." Only one login runs at a time. A second request gets the running login's URL.
-- The code is never logged or stored. The parsed URL is checked to start with `https://claude.ai/` or `https://console.anthropic.com/`
-  before it reaches the UI.
+- Each attempt signs in to a fresh config folder in the container. It succeeds only when the CLI exits cleanly and leaves a valid
+  credentials file there, which then replaces `/home/clot/.claude/.credentials.json`. A failed or abandoned attempt never
+  touches a working login.
+- On success the Clot joins `ownLogins` and its next sessions use the login (`sessionEnv`), without a daemon restart.
+- A login with no URL within 30 seconds, or no success within 10 minutes of the URL, is ended: "Sign-in didn't finish. Try
+  again." A code the CLI rejects ends it with "That code didn't work. Start over and try again." One login runs per Clot at a
+  time, and a second request for the same Clot gets the running one.
+- The code is never logged or stored, and the CLI's echo of it is dropped.
+- The credentials file is refused to every session's tools (the main session's lock and the worker guard).
 
-### 3.2 One login for every Clot
+### 3.2 One login per Clot
 
-After a successful login, the daemon copies `/home/clot/.claude/.credentials.json` into every other Clot's home volume
-(`<container>-home`, owned by the `clot` user, mode 600), and into each new Clot's home volume when `ClotCreator` creates one. The
-login's Clot is the source. A Clot that already has its own login is overwritten too, so all Clots share one account.
+Each Clot signs in on its own, as separate computers do with one account. Credentials are never copied between containers: Claude
+Code rotates refresh tokens, so copies of one login fail when any of them refreshes. Signing in is a choice per Clot, which also
+decides which Clots get the account's claude.ai connectors. A Clot that is not signed in uses `CLAUDE_CODE_OAUTH_TOKEN` from `.env`.
 
-The plan's spike tests refresh-token rotation first: sign in once, copy the credentials into two containers, and run turns in both
-across a token refresh. If a refresh in one container invalidates the others, sharing is dropped. Each Clot then shows the same
-Sign-in card in its own chat or Settings row, and the onboarding signs in the first Clot plus each Clot it creates. The spike's result
-is recorded in this section.
+**A login that stops working** (a turn ends in an authentication error) moves that Clot back to the `.env` token at once, marks it
+"Sign-in expired", and posts once in its chat: "My Claude sign-in stopped working. Sign in again in Settings › General." The state
+shown in Settings is re-read from the container (`claude auth status`) when it is more than 10 minutes old.
+
+The connector sweep and the usage reading run in the first Clot that has its own login, looked up at each run, so a sign-in takes
+effect without a restart.
 
 ### 3.3 The Sign-in card
 
-The Sign-in card is an app-native chat card, not Claritee, because it carries a code. It shows "Sign in with Claude". Pressing it
-starts the login and shows "Open Claude" (a link to the URL, new tab) and a "Paste the code" field with "Finish". While the login
-runs it shows a spinner. When it ends it shows "Signed in as <account email>", or the error with "Try again". The card is also used
-in Settings (3.4).
+The Sign-in card is an app-native card, not Claritee, because it carries a code. It is for one Clot. It shows "Sign in with Claude",
+with "Signed in as {email}" above it when that Clot is already signed in. Pressing it starts the login and shows:
+- "Open Claude" (the URL, in a new tab);
+- a "Paste the code" field with "Finish";
+- "Start over".
+
+Its states are "Starting sign-in…", "Checking the code…", "Signed in as {email}", or the error with "Sign in with Claude" again.
+It is used in Settings (3.4), in each Clot's setup checklist (3.5) and in the onboarding chat (5.4).
 
 ### 3.4 Settings
 
-General gets a **Claude** row showing the sign-in state ("Signed in as …" or "Not signed in; the Clots use the token from .env")
-with "Sign in" or "Sign in again". That button opens the Sign-in card in a dialog.
+General gets a **Claude** section with one row per Clot. Each row shows "Signed in as {email}", "Sign-in expired" or "Not signed in
+(uses the server's token)", with "Sign in" or "Sign in again". The button opens that Clot's Sign-in card in a dialog titled "Sign in
+{Clot} to Claude". Closing the dialog during a sign-in asks "Stop signing in?".
+
+### 3.5 The setup checklist
+
+Every Clot's onboarding checklist gets a first step, **Sign in to Claude**. It is done when the Clot has its own login, and it shows
+the Sign-in card. A Clot without a repository now has two steps: Sign in to Claude and tools.
 
 ## 4. Stage 2: the importer
 
@@ -86,8 +101,11 @@ The scanner (`web/lib/import/scan.ts`) reads only these, lazily, through the dir
 - `skills/*/` (each skill folder, all files), `agents/*.md`, `commands/**/*.md`
 - `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`; for each installed plugin, its install path's
   `.claude-plugin/plugin.json`, `.mcp.json` and `hooks/hooks.json`; for each `directory` marketplace, its `.git/config`
-- `projects/*/`: the folder names, `memory/*.md`, and for the folder's newest `*.jsonl` its first 64 KB, enough for the first
-  line that has a `cwd`. No other transcript content is read.
+- `projects/*/`: the folder names and `memory/*.md`, and only for a folder with a non-empty `memory/`, its newest `*.jsonl`'s first
+  64 KB, enough for the first line that has a `cwd`. No other transcript content is read.
+
+Nothing outside this list is opened, so `.credentials.json`, `settings.json` and the transcripts never leave the browser. The
+directory handle is not kept after the scan (not stored in IndexedDB), so the next import asks again.
 
 Installed plugins whose recorded paths are Windows or macOS paths are matched by their position under `plugins/` (the part after
 `plugins/cache/…` or `plugins/marketplaces/…`), not by the absolute path, which the picker cannot open.
@@ -101,7 +119,7 @@ The scan produces a manifest. Each item is one of:
 
 | Kind | From | Goes to |
 |---|---|---|
-| Plugin (updating) | an installed plugin whose marketplace source is `github` or `git`, or `directory` with a git remote in `.git/config` (pro-skills) | cloned on the server from the marketplace; updates (4.5) |
+| Plugin (updating) | an installed plugin whose marketplace source is `github` or `git`, or `directory` with a git remote in `.git/config` (pro-skills) | installed in the containers by the plugin CLI (4.3); updates (4.5) |
 | Plugin (snapshot) | an installed plugin with no git source | its files uploaded; does not update, and its row says so |
 | Service | an installed plugin that declares MCP servers (`mcpServers` in `plugin.json`, or `.mcp.json`) | the services step (5.4 step 7) or the Settings dialog's configurer (4.6); never imported as a plugin |
 | Skill | `skills/<name>/` | the daemon-made plugin of its scope (4.3) |
@@ -123,41 +141,59 @@ name does not equal `memoryFolderName(cwd)` is listed by its folder name. The fo
 
 ### 4.3 Plugins in the containers
 
-The daemon keeps plugins under `data/plugins/`:
+**Installing.** Git plugins are installed by Claude Code's own plugin CLI in the Clot's container (`claude plugin marketplace add`,
+`claude plugin install`, and their update commands). The CLI resolves each plugin's own source (`github`, `url`, `git-subdir` and
+the rest), versions and dependencies. The CLI keeps its files in the Clot's home volume. The Stage 2 plan's first task checks that
+the CLI does all of this non-interactively in a container, and that a plugin installed in every container stays the same plugin
+everywhere. That is the condition for using it. If it fails, the daemon fetches plugins itself on the host, resolving each plugin's
+own source the same way, and that is written here as the design.
 
-- `marketplaces/<marketplace>/`: a `git clone` of each git marketplace, at the commit the update check last took.
-- `uploaded/<plugin>/`: snapshot plugins as uploaded.
-- `made/<scope>/`: the daemon-made plugin per scope (`all`, or a Clot's slug), named `imported` (or `imported-<clot>`), holding the
-  loose skills, agents and commands of that scope in a plugin layout.
-- `plugins.json` records each imported plugin: name, marketplace, source (`git` with URL, or `snapshot`), scope (`all` or a Clot),
-  the commit or upload time, and the last update check.
+**Global and per-Clot plugins.** The daemon keeps the wanted set in SQLite (`imported_plugins`: name, marketplace and its source,
+scope `all` or a Clot, kind `git` or `snapshot`, the installed version, the last check, and any held update). It brings each
+container to that set at every start and after each import, removal or update: it installs what is missing, removes what is not
+wanted, and moves to the recorded version. A global plugin is therefore in every Clot's container, including one created later, at
+the same version. Snapshot plugins and the daemon-made plugins (the loose skills, agents and commands of a scope, named `imported`
+or `imported-<clot>`) are kept under `data/plugins/` and need no CLI.
 
-What a container gets is a **hook-free copy**: the plugin's folder without `hooks/`, and with `hooks` and `mcpServers` removed from
-its `plugin.json`. A hook runs commands outside the tool lock, so it would get around the main session's read-only lock. The copy is
-put root-owned at `/opt/clots/plugins/<name>/` the way the daemon's own plugin is installed (`pluginInstallSteps`), at each container
-start and after an import, removal or update. The runner's `plugins` list for main sessions becomes the daemon's plugin plus every
-`all` plugin plus the Clot's own. Workers get the same imported plugins, but not the daemon's plugin.
+**What a session loads is an allow-list copy.** It holds the plugin's `skills/`, `agents/` and `commands/` folders and a rewritten
+`plugin.json` with name, version and description only. Hooks, MCP servers, monitors, LSP servers, `bin/` and anything else stay
+out. A hook runs commands outside the tool lock, so it would get around the main session's read-only lock. Skills and agents can
+declare hooks in their frontmatter too, so the copy drops a `hooks` key from every `SKILL.md` and agent file it writes. Each
+container also gets `/etc/claude-code/managed-settings.json` with `allowManagedHooksOnly: true`, so no hook from a file can run.
+The Stage 2 plan checks first that the daemon's own hooks, which are SDK callbacks, still run with that setting. The copy skips symbolic
+links and anything that resolves outside the plugin's folder. It is built in a `.new` folder and moved into place, root-owned, at
+`/opt/clots/plugins/<name>/`. The runner's `plugins` list for main sessions is the daemon's plugin plus every `all` plugin plus the
+Clot's own. Workers get the same imported plugins, but not the daemon's plugin. A plugin whose copy would be empty (security-guidance
+is hooks only) is listed in the checklist as "Nothing to import: it only has hooks" and cannot be checked.
 
-Two plugins may not have the same name. An import that would clash is refused for that row ("A plugin named … is already
-imported").
+Two plugins may not have the same name. The same plugin listed twice in `installed_plugins.json` (user scope and a project's local
+scope) is one row, defaulting to "All Clots". A real clash between two different plugins of one name is refused for the second row
+("A plugin named … is already imported").
 
 ### 4.4 Importing on the daemon
 
-The web app posts the checked items to `POST /import` (schema in `packages/ui-api-schemas`): plugin references (marketplace source,
-plugin name, scope), uploaded files for snapshot plugins and loose items (base64, at most 50 MB per request; several requests if
-more), rules and project memories as text. The daemon checks every path again: relative, no `..`, no absolute path, a name pattern
-for plugins and skills.
+The web app posts the checked items to `POST /import` (schema in `packages/ui-api-schemas`, which also holds the scanner's limits
+and name patterns): plugin references (marketplace source, plugin name, scope), uploaded files for snapshot plugins and loose items
+(base64, at most 20 MB encoded per request, under the web proxy's 26 MB body limit; several requests if more), rules and project
+memories as text. The daemon checks every path again: relative, no `..`, no absolute path, a name pattern for plugins and skills.
 
-- **Git plugins** are cloned with `git clone --depth 1` into `marketplaces/`, over HTTPS only. The plugin's folder is found through the
-  marketplace's `.claude-plugin/marketplace.json`. A clone that fails (private repository, no network) makes that row fail with
-  the reason, and offers "Upload it instead" (a snapshot from the picked files).
+- **Git plugins** are installed as 4.3 says. A marketplace source is accepted only as `github` (`owner/name`) or an `https://` git
+  URL without user info, so a token in a URL never reaches a container or the database. An install that fails (private
+  repository, no network) makes that row fail with the reason, and offers "Upload it instead" (a snapshot from the picked files).
 - **Rules** become global memories `global-clot-<topic>.md`, `<topic>` being the file name in kebab case (`CLAUDE.md` becomes
   `claude-md`). They go through the global memory path as a change by the user, so they are applied at once and posted in the
   importing Clot's chat with `/memory undo`.
 - **Project memories** are kept in `data/import/memory/<clot>/` until the Clot's container exists and has started, then copied into
-  `/home/clot/.claude/projects/-workspace-repo/memory/` (for a Clot without a repository, `-workspace`). A file of the same name
-  there is replaced. The copied `MEMORY.md` keeps its lines, and the daemon's block is renewed at the next global memory sync. The
-  held copy is removed once written.
+  `/home/clot/.claude/projects/-workspace-repo/memory/` (for a Clot without a repository, `-workspace`). A memory file that
+  already exists there is kept, and the imported one is written beside it with an `-imported` suffix. `MEMORY.md` is merged:
+  the Clot's own lines stay, and the imported index lines are added after them (pointing at the suffixed names where renamed),
+  skipping lines already present. The daemon's block is renewed at the next global memory sync. The held copy is removed once
+  written.
+- **Two rules that map to the same memory name** (`rules/a/style.md` and `rules/b/style.md`) take their folder into the name
+  (`a-style`, `b-style`).
+- **Secrets in a plugin's MCP configuration** (an `env` value or a header in `.mcp.json`) are never shown in the browser, sent to the
+  configurer or written to `clots.config.json`. The scanner replaces each one with a placeholder and sends the value once, by the
+  key route, to a new `.env` key, and the configuration names that key.
 - **Services** are not imported here. They go to the configurer (5.4 step 7, 4.6).
 
 Each import posts a summary in the importing Clot's chat: what was imported, to which Clots, and what failed. Imported plugins and
@@ -166,10 +202,18 @@ skills take effect at each Clot's next session start. A resumed session keeps th
 
 ### 4.5 Updates
 
-Git plugins are checked at daemon start and every 24 hours: `git fetch --depth 1` and a compare with the recorded commit. A newer
-commit is checked out, its hook-free copy rebuilt and put into the containers, and `plugins.json` updated. A failed check is logged,
-retried at the next check, and shown on the plugin's row ("Couldn't check for updates: …"). An update never interrupts a turn. It is
-used from the next session start.
+Git plugins are checked every 24 hours, and once shortly after daemon start without holding up the start, through the plugin CLI
+in one container. Checks run one at a time, with no prompt allowed (`GIT_TERMINAL_PROMPT=0`) and a time limit. When a newer version
+exists:
+
+- **An update that adds hooks or MCP servers** (compared with the installed version) is held. It is put to the user as an ask:
+  "{plugin} {new version} adds hooks or MCP servers. Update anyway? Its hooks stay off either way." It is applied on a yes and stays
+  held otherwise.
+- **Any other update** goes to every container in the plugin's scope and its allow-list copy is rebuilt. The first Clot's chat gets
+  a short note: "Updated {plugin} from {old} to {new}."
+
+A failed check is logged, retried at the next check, and shown on the plugin's row ("Couldn't check for updates: …"). An update never
+interrupts a turn. It is used from the next session start.
 
 ### 4.6 Settings: Skills and plugins
 
@@ -211,11 +255,14 @@ the key card (a password field that posts to the daemon's existing `.env` key ro
 
 The copy below is what the messages say.
 
-1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign me in to Claude so I can work on your plan."
-   followed by the Sign-in card. A failed sign-in keeps the card. Skipping it is not offered here, but "Skip setup" stays available.
-2. **Time zone.** "Your server says it's in {zone}. I'll use that for schedules and quiet hours." with `Options`: "That's right" /
-   "Change". "Change" shows a `Select` of time zones. The answer is written to `timeZone` through the config store. `{zone}` is
-   the server's zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`), or the config's when that was set by hand.
+1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account." followed by
+   the first Clot's Sign-in card and, under it, "Use the server's token for now". That option says: "Signing in is recommended.
+   Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits.
+   You can sign in later in Settings › General." A failed sign-in keeps the card.
+2. **Time zone.** "You're in {zone}, going by your browser. I'll use that for schedules and quiet hours." with `Options`: "That's
+   right" / "Change". "Change" shows a `Select` of time zones. `{zone}` is the browser's
+   (`Intl.DateTimeFormat().resolvedOptions().timeZone`), sent with the page's first request in the onboarding chat. The daemon
+   checks the answer is a known IANA zone and writes it to `timeZone` through the config store.
 3. **What for.** "What will you use Clots for? Pick one or both." with `Options` (multiple): "Organize my personal life" /
    "Automate tech projects". Nothing picked keeps "Next" disabled.
 4. **The reply.**
@@ -232,14 +279,21 @@ The copy below is what the messages say.
      uninvited account gets the invitation instructions and "Check again".
    - The Clot is created by `ClotCreator.create` with no tools. Its build runs in the background, with the existing progress events,
      while the flow goes on. A failed build is posted with "Try again" and does not block the next steps. The import holds that Clot's
-     memories until it starts (4.4).
+     memories until it starts (4.4). The script records the created Clot's name, so a restart after this point never asks again.
+   - Once its container runs, the project Clot's own Sign-in card is posted here: "Sign {project Clot} in to Claude too. Each Clot
+     signs in on its own." with the same "Use the server's token for now" option. It does not hold up the next steps.
+   - The key card writes `CLOT_GITHUB_TOKEN` through a daemon route for the onboarding's own keys (`CLOT_GITHUB_TOKEN`,
+     `COMPOSIO_API_KEY`), which the general key route refuses. The daemon reads the new value at once (`config.githubToken` and each
+     runner's `GH_TOKEN`), so the project Clot clones with it. The daemon starts without `CLOT_GITHUB_TOKEN` for this.
 6. **Import.** "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your
    Claude configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. After
    the scan, a `Table` of `Checkbox` rows, all checked by default except snapshot plugins, grouped by kind. Each row has its name, a
    one-line description from its manifest or `SKILL.md`, and notes (doesn't update, hooks left out). With a project Clot, each
    plugin, skill, agent and command row has a `Select`: "All Clots" (default) or the project Clot. Plugins installed for one
    project default to that project's Clot. Rule rows say "Global memory" with no choice. The project memory row shows the matched
-   folder with a `Select` of the others and "None". "Import" posts to `POST /import`. "Skip" goes on.
+   folder with a `Select` of the others and "None". Each group has "All" and "None", and the button counts what is checked
+   ("Import 14"). "Import" posts to `POST /import`. "Skip" goes on. On a phone, or in a browser without the folder picker, the
+   picker card says so and offers "Skip": the import is in Settings › Skills and plugins later.
 7. **Services.** Only when the scan found Services. "These plugins connect to services. I'll set them up through Composio where it
    has the service, and as an MCP server otherwise." with one row per service: the service name, "Composio: {toolkit}" or "MCP
    server: {url or command}", and a `Checkbox`. "Set them up" sends the checked ones to the configurer, which already sets up Composio
@@ -253,20 +307,32 @@ The copy below is what the messages say.
    - Projects: "Here you go: {project Clot} is ready to become a software factory. You can delete me in Manage Clots."
    - Both: "You're done. You have me for your personal life, and {project Clot} for your project. Ask either of us to do anything."
 
-### 5.5 After onboarding
+### 5.5 Answers, restarts and other messages
 
-A project Clot made in step 5 gets the existing onboarding checklist in its own chat (webhook, tools, push branch). Onboarding never
+- Every answer is checked by the daemon: names by the New Clot rules, the time zone as an IANA zone, repositories as New Clot checks
+  them. An answer to a step that is no longer the current one is refused, and the card shows it is done.
+- A card posted again after a restart replaces the earlier one (the earlier one is shown as answered or withdrawn), so only one is
+  live.
+- While onboarding runs, the daemon's notices and events routed to the first Clot wait in its queue and run after onboarding ends.
+- The Clot's session never saw the scripted messages. The first turn after onboarding gets a short summary in its prompt: what the
+  user picked, the time zone, the project Clot's name, what was imported, and which services were set up.
+
+### 5.6 After onboarding
+
+A project Clot made in step 5 gets the existing onboarding checklist in its own chat (sign in, webhook, tools, push branch). Onboarding never
 runs again on that install. Settings covers everything it did: Claude in General, Skills and plugins, Integrations, Manage Clots and
 the inbox.
 
 ## 6. Testing
 
-- **Unit (daemon):** the login's URL capture, code write and timeouts against a fake pty; the credentials copy; `memoryFolderName`
-  and project matching; manifest classification (git remote found in `.git/config`, MCP servers, hooks); the hook-free copy; path
-  checks in `POST /import`; rules to global memories; held project memories written at the Clot's start; update checks against a
-  local git repository; the script's transitions for each branch, a restart mid-step, skip, and the delete refusal.
+- **Unit (daemon):** the login's URL capture, code write, rejected code and timeouts against a fake pty; a failed re-sign-in
+  keeping the old login; the dead-login fallback; `memoryFolderName` and project matching; manifest classification (git remote
+  found in `.git/config`, MCP servers, hooks, duplicates); the allow-list copy (links and escapes skipped); path and URL checks in
+  `POST /import`; rules to global memories; held project memories merged at the Clot's start; reconciling a container to the
+  wanted plugin set; held and applied updates; the script's transitions for each branch, a restart mid-step, skip, and the delete
+  refusal.
 - **Unit (web):** the scanner against an in-memory directory handle (bounded transcript read, size limits, links skipped).
 - **e2e (fake daemon):** the whole chat for each branch, with `showDirectoryPicker` stubbed by an in-memory folder; Skills and
-  plugins and its import dialog; the Claude row in General.
-- **Live:** the refresh-token spike (3.2); one fresh local install run end to end in Chrome, importing this machine's `~/.claude`
-  (pro-skills cloned from GitHub) and signing in.
+  plugins and its import dialog; the Claude rows in General; the checklist's sign-in step.
+- **Live:** the plugin CLI check (4.3); one fresh local install run end to end in Chrome, importing this machine's `~/.claude`
+  (pro-skills from GitHub) and signing in the first Clot and the project Clot.

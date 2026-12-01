@@ -2,237 +2,367 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: pro-skills:executing-plans. This plan gives structure and decisions, not code. You write the implementation (TDD per task). Track tasks with the checkboxes. After all tasks, run the **Manual Verification Checklist** (or hand it to the user if they asked to do it), then fill in **Implementation Notes**.
 
-**Goal:** One sign-in in the browser signs every Clot's container in to Claude, with no terminal step and no daemon restart.
+**Goal:** Each Clot signs in to Claude from the browser (open Claude, paste the code), with no terminal step and no daemon restart. A dead login falls back to the `.env` token.
 **Specs:** `.superpowers/specs/2026-12-01-clots-onboarding-and-import-design.md`, sections 1, 2 and 3 (this stage). Sections 4 and 5 are Stages 2 and 3, planned after this one is merged.
-**Architecture:** A daemon module runs `claude auth login` inside a Clot's container under a pty provided by `script`, captures the sign-in URL, and writes the user's code to its stdin. Success is judged by `hasOwnLogin`. The credentials file is then copied into every other container and into each container that starts without one, and each Clot's `SdkRunner` switches its session environment from the `.env` token to the login without a restart. The web app gets a reusable Sign-in card, shown in a dialog from a new Claude row in Settings › General. Stage 3 reuses the same card in the onboarding chat.
-**Tech Stack:** Node + TypeScript daemon (`tsx`), Docker CLI, Claude Code CLI 2.1.x in the Clot image (`node:24-trixie-slim`), zod schemas in `packages/ui-api-schemas`, Next.js web app, vitest, Playwright.
+**Architecture:** `ClaudeLogin` runs `claude auth login` inside one Clot's container under a pty from `script`, signing in to a fresh config folder per attempt. It captures the URL and writes the user's code to stdin. On a clean exit with valid credentials it moves the file into place. `claude-account.ts` then updates `ownLogins` and that Clot's `SdkRunner` env, and watches turns for auth failures so it can fall back to the token. The web app gets a per-Clot Sign-in card, used in Settings › General (one row per Clot) and in each Clot's setup checklist. Stage 3 reuses the card in the onboarding chat.
+**Tech Stack:** Node + TypeScript daemon (`tsx`), Docker CLI, Claude Code CLI 2.1.x in the Clot image (`node:24-trixie-slim`), zod in `packages/ui-api-schemas`, Next.js, vitest, Playwright.
 
 ## Global Constraints
 
-- The code is never logged, stored, or put in an event. The URL is logged only as "sign-in URL captured".
-- The URL reaches the UI only if it starts with `https://claude.ai/` or `https://console.anthropic.com/`. Anything else ends the login as failed.
-- No URL within 30 s of the start, or no success within 10 min of the URL: the login is killed and its state becomes `failed` with "Sign-in didn't finish. Try again."
-- One login at a time, install-wide. A second start while one runs returns the running one's state (same URL).
-- Credentials file: `/home/clot/.claude/.credentials.json`, owned by `clot`, mode 600, written atomically (temp file in the same directory, then `mv`).
+- One login per Clot. Credentials are never copied between containers.
+- The code is never logged, stored, or put in an event. After `submitCode` the output buffer is dropped (the pty echoes the code). The URL is logged only as "sign-in URL captured".
+- The URL reaches the UI only if it starts with `https://claude.ai/` or `https://console.anthropic.com/`. Anything else ends the attempt as failed.
+- Timeouts: no URL within 30 s, or no success within 10 min of the URL, ends the attempt: "Sign-in didn't finish. Try again." `checking` lasts at most 60 s. Every other `docker exec` here has a 20 s timeout.
+- A rejected code: "That code didn't work. Start over and try again."
+- One attempt per Clot at a time. A second start for the same Clot returns the running one.
+- Credentials file: `/home/clot/.claude/.credentials.json`, owner `clot`, mode 600, replaced atomically (`mv` from the attempt folder, which is on the same volume).
 - Body-less POSTs from the web app pass `body: {}` to `api(...)`.
-- No new native dependency (no `node-pty`): the pty comes from `script` inside the container (`bsdutils`, already in trixie-slim).
-- User-facing strings, verbatim: card button "Sign in with Claude"; then "Open Claude" (link, new tab), field label "Paste the code", button "Finish"; success "Signed in as {email}"; General row title "Claude", states "Signed in as {email}" / "Not signed in; the Clots use the token from .env", buttons "Sign in" / "Sign in again".
+- No new native dependency: the pty comes from `script` (`bsdutils`, already in trixie-slim).
+- User-facing strings, verbatim:
+  - Card: "Sign in with Claude", "Open Claude", "Paste the code", "Finish", "Start over", "Starting sign-in…", "Checking the code…", "Signed in as {email}".
+  - Request errors: "Couldn't reach Clots. Check your connection." with "Try again".
+  - Dialog: title "Sign in {Clot} to Claude". Closing it during an attempt asks "Stop signing in?".
+  - General section "Claude", one row per Clot: "Signed in as {email}" / "Sign-in expired" / "Not signed in (uses the server's token)", with buttons "Sign in" / "Sign in again".
+  - Checklist step title: "Sign in to Claude".
+  - Dead-login chat post: "My Claude sign-in stopped working. Sign in again in Settings › General."
 
 ## File Map
 
-- `src/agent/claude-login.ts` (create): `ClaudeLogin`, which owns the one running login (spawn, URL capture, code write, timeouts, state) and `copyCredentials`.
-- `src/agent/container.ts` (modify): `readCredentials` / `writeCredentials` helpers (docker exec, atomic write), `authStatus` (`claude auth status --json`).
-- `src/agent/runner.ts` (modify): `SdkRunner.setEnv(env)` so the next sessions use a new environment.
-- `src/daemon.ts` (modify): build `ClaudeLogin`; on success, copy credentials, update `ownLogins` and every runner's env; in `startClot`, copy credentials into a container that has none when a signed-in Clot exists.
-- `src/ui-api/routes/claude-login.ts` (create), `src/ui-api/server.ts` (modify: register): the three routes.
-- `packages/ui-api-schemas/src/index.ts` (modify): `ClaudeLoginState`, `claudeLoginCodeSchema`.
-- `web/components/clots/sign-in-card.tsx` (create): the card, self-contained (fetch, poll, states).
-- `web/components/clots/settings/general.tsx` (modify): the Claude section with its dialog.
-- `web/e2e/fake-daemon.mts` (modify), `web/e2e/sign-in.spec.ts` (create).
-- `tests/claude-login.test.ts` (create), `tests/container.test.ts` / runner tests (modify where helpers are tested today).
-- `README.md` (modify: "Deploy on a server" step 5 and the `CLOT_GITHUB_TOKEN` line), `CLAUDE.md` (modify: "Planned work" drops the login note), `docs/claude-login-from-web-ui.md` (delete).
+- `src/agent/claude-login.ts` (create): `ClaudeLogin` (one attempt per Clot: spawn, URL capture, code write, bounds, state), `extractLoginUrl`.
+- `src/agent/claude-account.ts` (create): `ClaudeAccounts`, which holds the per-Clot account state, `onSignedIn`, the dead-login fallback and the cached `authStatus`, with injected deps.
+- `src/agent/container.ts` (modify): `authStatus(container)`, `killLoginProcesses(container)`, `moveAttemptCredentials(container, attempt)`, `removeAttemptFolder(container, attempt)`. Each `docker exec` gets a 20 s timeout.
+- `src/agent/runner.ts` (modify): `SdkRunner.setEnv(env)`, and an `onAuthError` callback fired when a turn or one-off ends in an auth error.
+- `src/agent/command-check.ts`, `src/agent/worker-guard.ts` (modify): refuse the credentials paths.
+- `src/onboarding/checklist.ts` (modify): the `claude` step.
+- `src/daemon.ts` (modify): wiring only (construct, register routes, sweep per-run account lookup, checklist dep).
+- `src/ui-api/routes/claude-login.ts` (create): the routes, registered from `daemon.ts` beside the other `register*Routes` calls.
+- `packages/ui-api-schemas/src/index.ts` (modify): `ClaudeAccountState`, `ClaudeLoginAttempt`, `ClaudeLoginStatus`, `claudeLoginCodeSchema`.
+- `web/app/api/d/[...path]/route.ts` (modify): `"claude-login"` in `AREAS`.
+- `web/components/clots/sign-in-card.tsx` (create), `web/components/clots/settings/claude-rows.tsx` (create), `web/components/clots/settings/general.tsx` (modify: place the section), `web/components/clots/onboarding-card.tsx` (modify: the new step).
+- `web/e2e/fake-claude-login.mts` (create), `web/e2e/fake-daemon.mts` (modify: mount it), `web/e2e/sign-in.spec.ts` (create).
+- `tests/claude-login.test.ts`, `tests/claude-account.test.ts` (create). Existing checklist, command-check, worker-guard and runner tests (modify). `tests/fixtures/claude-login/*.txt` (Task 1 captures).
+- `scripts/spike-claude-login.ts` (create): a re-runnable live check of the CLI's output against the fixtures.
+- `README.md`, `CLAUDE.md` (modify); `docs/claude-login-from-web-ui.md` (delete).
 
 ## Key Decisions & Gotchas
 
-- **`claude auth login` exists** (probe, CLI 2.1.316: `claude auth login [--claudeai|--console|--email|--sso]`, `claude auth status --json`). It is a subcommand, not the TUI `/login`, so its output is plain lines and not a screen. Task 1 confirms what it prints in the container and whether it needs a tty. Run it as `docker exec -i -u clot -e HOME=/home/clot <container> script -qfec "claude auth login --claudeai" /dev/null`. `script -e` returns the child's exit code, and `-f` flushes output so the URL arrives as it is printed. If Task 1 shows it works without a tty, drop `script` and keep the rest.
-- **The URL may be wrapped or carry ANSI codes.** Strip ANSI escape sequences and join lines before matching `https://\S+`. Some CLIs wrap long URLs at the terminal width, so set `COLUMNS=10000` in the exec's environment. Write the code followed by `\r` (a pty expects Enter as CR).
-- **Success is `hasOwnLogin(container)` turning true, not the exit code alone.** Check it on process exit. Exit 0 without the file means failed. `hasOwnLogin` is sync (`execFileSync`); call it only on exit, not in a polling loop.
-- **Which container signs in:** `accountClot()` if any, else `names[0]` (the first Clot). The route takes no Clot name. Stage 3 always signs in the first Clot.
-- **Runner env is fixed at construction today** (`new SdkRunner({ env: sessionEnv(...) })` in `startClot`). Add `setEnv` that replaces `o.env` for sessions started afterwards. A running turn keeps its environment. The usage reading and the sweep pick the login up because they read `ownLogins` / `accountClot()` live: add each Clot to `ownLogins` as its copy lands.
-- **Resumed sessions:** a resumed session spawns a new process with the runner's current env, so the switch applies at the Clot's next turn. No `/close` is needed: the environment is not part of the saved session.
-- **Copying credentials:** `readCredentials(source)` is `docker exec <src> cat <file>` (the output is a string held in memory, never written to the host disk). `writeCredentials(target, json)` pipes it to `docker exec -i -u clot <target> sh -c 'umask 077 && mkdir -p ~/.claude && cat > ~/.claude/.credentials.json.tmp && mv ~/.claude/.credentials.json.tmp ~/.claude/.credentials.json'`. On login success, copy to every other running container, overwriting. A failed copy is logged per Clot and does not fail the login. That Clot keeps the `.env` token until its next start, where the start-time copy (next bullet) tries again.
-- **Start-time copy:** in `startClot`, before `hasOwnLogin`, if this container has no login and `accountClot()` has one, copy it in. This one rule covers new Clots from `ClotCreator`, moved Clots (`reclone` recreates the container, but the home volume, and so the file, survives), and failed copies. Order matters: on the first daemon start, `startClot` runs in list order, so a later Clot gets the first Clot's login copied in.
-- **Refresh-token spike (Task 1) gates Task 3.** If a refresh in one container invalidates the copies, the spec's fallback applies: no copying. `POST /claude-login` then takes `{ clot }`, the card takes a `clot` prop, and General lists one row per Clot. Record the result in spec 3.2 (as the design, no "changed from" note) and in Implementation Notes, then build that variant. Tasks 2 and 4–5 are unchanged apart from the per-Clot parameter.
-- **Account email:** `authStatus(container)` parses `claude auth status --json`. Read the field name for the email in Task 1 and fall back to "your Claude account" if it is absent. Cache it in `ClaudeLogin` after success and at daemon start (from `accountClot()`), so `GET` does not exec on every poll.
-- **Polling, not the event stream:** the card polls `GET /claude-login` every 1.5 s while the state is `starting` or `waiting`. The SSE stream carries chat events, and a sign-in is rare and short.
-- **The `.env` token stays.** The host's own model calls (routing, triage, configurer) use `CLAUDE_CODE_OAUTH_TOKEN`. `sessionEnv` keeps dropping it for signed-in containers, so the login is never overridden.
+- **The command.** Run `docker exec -i -u clot -e HOME=/home/clot -e CLAUDE_CONFIG_DIR=/home/clot/.claude-login-<attempt> <container> script -qfec "stty cols 10000; claude auth login --claudeai" /dev/null`.
+  - `script -e` returns the child's exit code, and `-f` flushes output so the URL arrives as printed.
+  - `stty cols` sizes the pty so the URL never wraps. `COLUMNS` doesn't size a pty.
+  - Task 1 confirms that `CLAUDE_CONFIG_DIR` moves both `.credentials.json` and the account file (`.claude.json`) into the attempt folder. If it doesn't, use a temp `HOME` instead.
+  - If Task 1 shows the CLI needs no tty, drop `script` but keep the `stty`-free form.
+- **Success is exit 0 plus a valid file in the attempt folder.** The file must be non-empty, parse as JSON, and hold an OAuth access token and refresh token (Task 1 records the shape). Only then does `moveAttemptCredentials` `mv` it over the live file (and the account file, if it lives there), and `onSignedIn` runs. On every exit path the attempt folder is removed. This is what keeps a wrong code on "Sign in again" from passing on the old file, and keeps an abandoned retry from clearing a working login.
+- **URL capture.**
+  - Keep one buffer per attempt, capped at 64 KB, with ANSI escapes and `\r` stripped.
+  - Re-run `extractLoginUrl` over the whole buffer on each chunk. It accepts a match only once whitespace follows it, so a half-arrived URL is never taken.
+  - Task 1's real captures are the test fixtures, and `scripts/spike-claude-login.ts` re-checks them against the live CLI after a CLI bump. The image installs an unpinned CLI.
+- **A rejected code.** Task 1 records what the CLI does: exit non-zero, or prompt again. A known re-prompt or error line seen after the code means `failed` with "That code didn't work. Start over and try again." Any other ending uses the generic text. The failure message comes from that fixed list, never from raw CLI output, which may hold the echoed code.
+- **Killing.** `kill()` ends the `docker exec` and runs `killLoginProcesses(container)` (`pkill -f "claude auth login"`), because killing the client leaves the process running inside, as `killSession` already knows. `start()` runs the same pkill first, which clears what a crashed daemon left.
+- **State: account and attempt kept apart.**
+  - `account` is what General shows. `attempt` is what the card shows.
+  - A failed retry never changes `account`.
+  - The card opened for a signed-in Clot starts at "Sign in with Claude" with "Signed in as …" above it.
+- **Runner env.** `SdkRunner` keeps `o.env` from construction (`startClot` sets `sessionEnv(...)`). `setEnv` replaces it for sessions started afterwards. Each turn spawns a new process (`runner.ts` resumes by spawning), so the switch applies at the Clot's next turn, with no `/close`. `runOneOff` and `readUsage` read `this.o.env` too, so they follow.
+- **Dead-login fallback.** `onAuthError` fires when a main turn or one-off fails with an auth error. Task 1 records the exact error text for an expired or revoked login: a 401, `invalid_grant`, or "OAuth token has expired". `ClaudeAccounts` then:
+  - removes the Clot from `ownLogins`;
+  - calls `setEnv(sessionEnv({ ownLogin: false }))`;
+  - sets `account = "expired"`;
+  - posts the dead-login message once in that Clot's chat, through the same post path daemon notices use.
+
+  It does not retry the failed turn. The next turn uses the token. `GET` re-runs `authStatus` when the cached value is older than 10 minutes, and a recovered login (`loggedIn` true) clears `expired`.
+- **`hasOwnLogin` still decides the state at start.** On top of it, `startClot` reads `authStatus` in the background (not awaited) to fill the email. A file that exists but whose status says logged out marks the Clot `expired` and puts it on the token.
+- **The sweep.** `src/daemon.ts:1285` captures `sweepAccount = accountClot()` once, and `Sweeper` (`src/sweep.ts:162`) never runs without `run`. Pass a `run` that resolves `accountClot()` on each call and returns the sweeper's skip result when there is none. Check `onLimit` and any other startup capture of the account the same way. The usage meter already reads it live (`daemon.ts:262`).
+- **Credentials are off-limits to sessions.** `lockDecision` (`src/agent/command-check.ts`) and `worker-guard.ts` refuse these paths:
+  - `.credentials.json` anywhere under `/home/clot/.claude` (and `~/.claude`), and `/home/clot/.claude-login-*`;
+  - for `Read`, `Grep`, `Glob`, and Bash commands naming them (`cat`, `head`, `tail`, `less`, `base64`, `cp`, `xxd`, `od`, `strings`).
+
+  This is defence in depth, not a sandbox. Say so in a comment.
+- **Web proxy.** Add `"claude-login"` to `AREAS` in `web/app/api/d/[...path]/route.ts`, or every call 404s.
+- **Buttons inside General's `<form>`.** `web/components/ui/button.tsx` sets no default `type`, so every new button in General gets `type="button"`. The card has no `<form>`: Enter in the code field calls Finish. React bubbles `submit` through portals, so a form in the dialog would also save General.
+- **Polling, not the event stream.** The card polls `GET /claude-login/<clot>` every 1.5 s in `starting`, `waiting` and `checking`. It resumes polling on `visibilitychange` (the pattern in `onboarding-card.tsx:77-90`). Late poll results for an older attempt are ignored (each attempt has an id).
+- **The checklist step.** `checklist()` gets `signedIn: boolean` and returns `{ id: "claude", done: signedIn, detail }` first.
+  - The detail reads "Signed in as {email}." or "Uses the server's token until you sign in."
+  - `ChecklistItem.id` gains `"claude"`.
+  - `daemon.ts:847` passes `ownLogins.has(name)`.
+  - The card renders the Sign-in card in the step while it is not done.
+- **The `.env` token stays.** The host's own model calls use it, and it is every Clot's fallback.
 
 ## Tasks
 
-### Task 1: Probe and spike
-**Files:** none committed except `scripts/spike-claude-login.ts` (a live assumption check like the other `scripts/spike-*.ts`) and the result written into this plan's Implementation Notes and spec 3.2.
+### Task 1: Probe the CLI
+**Files:** `scripts/spike-claude-login.ts`, `tests/fixtures/claude-login/*.txt`. Record the results in Implementation Notes.
 **Build:**
-- In a running Clot container, run `claude auth login --claudeai` with and without `script`. Record the exact output lines (URL line, the prompt for the code, the success and failure text), whether it needs a tty, and the exit codes for success, wrong code and Ctrl-C.
-- Record `claude auth status --json` output signed in and signed out.
-- Spike (needs the user to sign in once, `[user-only]` for that step): sign one container in, copy the credentials into a second, run a turn in each, force a refresh (wait past the access token's `expiresAt` in the file, or edit `expiresAt` to the past in both copies), run turns in both again in either order. Pass = both keep working after either refreshes.
-**Done when:** Implementation Notes hold the output samples and the spike verdict, and the spec 3.2 is updated if the verdict is a fail.
+- In a running Clot container, run the command from Key Decisions. Capture raw output, including ANSI codes, for each of these:
+  - the URL prompt;
+  - the success text;
+  - a wrong code;
+  - Ctrl-C;
+  - "already logged in", if the CLI says that when run against a folder that already holds a login.
+
+  Also record the exit codes, whether a tty is needed, and whether `CLAUDE_CONFIG_DIR` moves both credentials and account files.
+- Record `claude auth status --json` signed in and signed out (the email field's name, `loggedIn`).
+- Record the error text a turn gets when the credentials are invalid. To produce it, write `{}` over the file in a throwaway container and run `claude -p hi`.
+- One real sign-in is needed (`[user-only]` for the claude.ai step).
+**Done when:** the fixtures exist, Implementation Notes list the exact strings, and Key Decisions' assumptions are confirmed or the plan is corrected in place.
 - [ ] Task 1 complete
 
-### Task 2: `ClaudeLogin` in the daemon
+### Task 2: `ClaudeLogin`
 **Files:** `src/agent/claude-login.ts`, `src/agent/container.ts`, `tests/claude-login.test.ts`
 **Interfaces:**
 - Produces:
   ```ts
-  type LoginState =
-    | { state: "signed-out" }
-    | { state: "starting" }
-    | { state: "waiting"; url: string }        // URL captured, code not yet accepted
-    | { state: "checking" }                    // code written, waiting for the process to exit
-    | { state: "signed-in"; email: string }
-    | { state: "failed"; error: string };
+  type LoginAttempt =
+    | { id: string; state: "starting" }
+    | { id: string; state: "waiting"; url: string }
+    | { id: string; state: "checking" }
+    | { id: string; state: "done"; email?: string }
+    | { id: string; state: "failed"; error: string };
   class ClaudeLogin {
-    constructor(o: { spawn: (container: string) => LoginProcess; hasLogin: (container: string) => boolean;
-                     email: (container: string) => Promise<string | undefined>; onSignedIn: (container: string) => Promise<void>;
-                     now?: () => number; timeouts?: { urlMs: number; finishMs: number } });
-    state(): LoginState;
-    start(container: string): LoginState;          // idempotent while one runs
-    submitCode(code: string): LoginState;          // error state if not "waiting"
-    markSignedIn(email: string): void;             // daemon start, when accountClot() exists
+    constructor(o: { spawn: (container: string, attemptDir: string) => LoginProcess; exec: LoginExec;
+                     onSignedIn: (clot: string) => Promise<string | undefined>; // returns the email
+                     now?: () => number; timeouts?: { urlMs: number; finishMs: number; checkingMs: number } });
+    attempt(clot: string): LoginAttempt | null;
+    start(clot: string, container: string): LoginAttempt;   // returns the running attempt if there is one
+    submitCode(clot: string, attemptId: string, code: string): LoginAttempt;
+    cancel(clot: string, attemptId: string): void;           // Start over / Stop signing in
   }
   interface LoginProcess { stdout: NodeJS.ReadableStream; stdin: NodeJS.WritableStream; kill(): void; onExit(cb: (code: number | null) => void): void }
-  readCredentials(container: string): Promise<string>;
-  writeCredentials(container: string, json: string): Promise<void>;
-  authStatus(container: string): Promise<{ email?: string }>;
+  interface LoginExec { killLoginProcesses(c: string): Promise<void>; moveAttemptCredentials(c: string, dir: string): Promise<boolean>; removeAttemptFolder(c: string, dir: string): Promise<void> }
+  extractLoginUrl(buffer: string): string | undefined;
   ```
+  `moveAttemptCredentials` returns false when the file is missing or invalid.
 **Build:**
-- The spawn function is injected, so tests drive a fake process. The real one uses the command from Key Decisions.
-- URL extraction is a pure exported function (`extractLoginUrl(buffer): string | undefined`): ANSI strip, line join, allowed prefixes only.
-- On exit: `hasLogin` true → `onSignedIn(container)` → `email` → `signed-in`. Otherwise `failed` with the CLI's last non-empty line when it is short (≤ 200 chars) and not the code, else the generic message.
-- After `failed` or `signed-in`, `start` begins a new login.
+- The spawn and exec helpers are injected, so the tests drive a fake process that replays the fixtures.
+- `submitCode` for a stale `attemptId`, or while not `waiting`, returns the current attempt unchanged and writes nothing, so a double Finish is harmless. It writes `code + "\r"`.
+- A `done` or `failed` attempt stays readable until the next `start`.
 **Tests (behaviours):**
-- Given output with ANSI codes and a URL wrapped over two lines, then `waiting` with the joined URL.
-- Given a URL on another host, then `failed` and the process is killed.
-- Given no URL within `urlMs`, then `failed` with "Sign-in didn't finish. Try again." and the process killed. The same for `finishMs` after the URL.
-- `submitCode("abc")` writes `abc\r` to stdin and moves to `checking`. In any state but `waiting` it returns `failed`-shaped feedback without writing.
-- Exit 0 with `hasLogin` false gives `failed`. Exit with `hasLogin` true calls `onSignedIn` once, then `signed-in` with the email, or "your Claude account" when `email` is undefined.
-- A second `start` while `waiting` spawns nothing and returns the same URL.
-- The code never appears in any logged string (spy on `console`).
+- Each fixture yields the right URL, including one with ANSI codes and one arriving split across chunks.
+- A URL on another host leads to `failed`, the kill, and the pkill.
+- No URL within `urlMs` gives the generic failure plus kill and pkill. The same for `finishMs`, and for `checkingMs` after the code.
+- The wrong-code fixture after `submitCode` gives "That code didn't work. Start over and try again."
+- Exit 0 with `moveAttemptCredentials` false gives `failed`. Exit 0 with true calls `onSignedIn` once and gives `done` with the email.
+- The attempt folder is removed on success, failure, timeout and cancel.
+- A second `start` while `waiting` spawns nothing and returns the same id and URL.
+- A double `submitCode` writes once.
+- The code never appears in any `console` call, nor in any `failed.error`.
 **Done when:** `pnpm exec vitest run tests/claude-login.test.ts` passes and `pnpm run typecheck` is clean.
 - [ ] Task 2 complete
 
-### Task 3: Sharing the login and switching the sessions
-**Files:** `src/daemon.ts`, `src/agent/runner.ts`, runner and daemon-helper tests
+### Task 3: Accounts, runner switch, fallback, sweep, guards
+**Files:** `src/agent/claude-account.ts`, `src/agent/runner.ts`, `src/agent/command-check.ts`, `src/agent/worker-guard.ts`, `src/daemon.ts`, `tests/claude-account.test.ts`, existing runner, command-check and worker-guard tests
 **Interfaces:**
-- Consumes: `ClaudeLogin`, `readCredentials`, `writeCredentials`, `authStatus`, `hasOwnLogin`, `sessionEnv`.
-- Produces: `SdkRunner.setEnv(env: Record<string, string>): void`. An exported pure helper `copyTargets(names, source, running): string[]` (every running Clot but the source), so the fan-out is testable.
+- Consumes: `ClaudeLogin`, `authStatus`, `sessionEnv`, `hasOwnLogin`.
+- Produces:
+  ```ts
+  type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
+  class ClaudeAccounts {
+    constructor(o: { ownLogins: Set<string>; runnerOf: (clot: string) => { setEnv(env: Record<string, string>): void } | undefined;
+                     envFor: (ownLogin: boolean) => Record<string, string>; authStatus: (clot: string) => Promise<{ loggedIn: boolean; email?: string }>;
+                     post: (clot: string, text: string) => void; now?: () => number });
+    account(clot: string): Promise<ClaudeAccountState>;   // re-reads authStatus when older than 10 min
+    onSignedIn(clot: string): Promise<string | undefined>;
+    onAuthError(clot: string): void;
+    noteStarted(clot: string, ownLogin: boolean): void;     // startClot; fills the email in the background
+  }
+  SdkRunner.setEnv(env: Record<string, string>): void;
+  RunnerOptions.onAuthError?: () => void;
+  ```
 **Build:**
-- `onSignedIn(container)`: read the credentials once, write them to each target (in parallel, each failure logged as `[<clot>] could not copy the Claude login: …`), and for the source and every target that succeeded, add the Clot to `ownLogins` and call `runner.setEnv(sessionEnv({ …, ownLogin: true }))`.
-- `startClot`: the start-time copy from Key Decisions, before the existing `hasOwnLogin` line. The existing log line stays accurate.
-- At daemon start, after the Clots have started, `markSignedIn` with `authStatus(accountClot())` when one exists.
-- If Task 1's spike failed: no fan-out and no start-time copy. `onSignedIn` updates only the signing-in Clot.
+- `onSignedIn` adds the Clot to `ownLogins`, calls `setEnv(envFor(true))`, reads the email, and clears `expired`.
+- `onAuthError` applies the fallback from Key Decisions. It is idempotent: the post goes once per expiry.
+- The runner detects auth errors from the SDK result or error, using the text Task 1 recorded, in main turns and `runOneOff`.
+- `daemon.ts` wiring:
+  - construct `ClaudeAccounts` and `ClaudeLogin`;
+  - `noteStarted` in `startClot`;
+  - the sweep's per-run account lookup;
+  - `signedIn` for the checklist.
+- The guards are as in Key Decisions.
 **Tests (behaviours):**
-- `setEnv` applies to the next `run`'s spawned env and not to one already running (check the env passed to `makeSpawn` in the existing runner test harness).
-- `copyTargets` excludes the source and Clots that are not running.
-- With a fake exec layer: a failed write for one Clot leaves the others signed in, and that Clot stays on the token.
-- The start-time copy runs only when the container has no login and a signed-in Clot exists.
+- `setEnv` applies to the next spawned session's env (no `CLAUDE_CODE_OAUTH_TOKEN`) and not to a running one.
+- `onAuthError` removes the Clot from `ownLogins`, puts the token back in the env, sets `expired`, and posts once even when fired twice.
+- `account` within 10 min uses the cache. After 10 min it re-reads, and a recovered status clears `expired`.
+- A Clot started with a file but a logged-out status is `expired` and on the token.
+- The sweeper's `run` with no signed-in Clot skips. After `onSignedIn` it runs in that Clot (a test of the `run` factory, not of `daemon.ts`).
+- Command-check and worker-guard refuse `cat ~/.claude/.credentials.json`, `Read /home/clot/.claude/.credentials.json`, `base64 /home/clot/.claude-login-x/.credentials.json`, and still allow `cat ~/.claude/projects/-workspace/memory/MEMORY.md`.
 **Done when:** `pnpm test` and `pnpm run typecheck` pass.
 - [ ] Task 3 complete
 
-### Task 4: UI API routes
-**Files:** `src/ui-api/routes/claude-login.ts`, `src/ui-api/server.ts`, `packages/ui-api-schemas/src/index.ts`, a route test beside the existing route tests
+### Task 4: Routes and the checklist step
+**Files:** `src/ui-api/routes/claude-login.ts`, `src/daemon.ts` (register), `packages/ui-api-schemas/src/index.ts`, `src/onboarding/checklist.ts`, route and checklist tests
 **Interfaces:**
 - Produces:
-  - `GET /claude-login` → `ClaudeLoginState` (the `LoginState` union above, as a zod discriminated union).
-  - `POST /claude-login` (body `{}`) → `ClaudeLoginState`; starts or returns the running login. With no Clot running at all: 409 `{ error: "No Clot is running yet." }`.
-  - `POST /claude-login/code` body `{ code: string }` (1–2000 chars, trimmed) → `ClaudeLoginState`.
-**Build:** Register like the other route files. The code is validated by `claudeLoginCodeSchema` and passed straight to `submitCode`. The request body is not logged by the route layer (check how `server.ts` logs bodies and exclude this path if it does).
-**Tests (behaviours):** each route's success shape. 415 without a JSON body on POST. 400 for an empty code. 409 when no Clot is running. The code is absent from the server's logs.
-**Done when:** the route tests, `pnpm test` and `pnpm run typecheck` pass.
+  - `GET /claude-login` → `{ clots: { name: string; account: ClaudeAccountState }[] }`, for General's rows.
+  - `GET /claude-login/:clot` → `ClaudeLoginStatus = { account: ClaudeAccountState; attempt: LoginAttempt | null }`.
+  - `POST /claude-login/:clot` (body `{}`) → `ClaudeLoginStatus`. It starts or returns the running attempt. Unknown Clot: 404. Clot not running: 409 `{ error: "{Clot} isn't running yet." }`.
+  - `POST /claude-login/:clot/code` body `{ attemptId: string; code: string }` (code 1–2000 chars, trimmed) → `ClaudeLoginStatus`.
+  - `POST /claude-login/:clot/cancel` body `{ attemptId: string }` → `ClaudeLoginStatus`.
+  - The checklist item `{ id: "claude", done, detail }` in the existing checklist response.
+**Build:**
+- Clot names in paths are matched as the other `/clots/:name` routes match them (slug or name, case as they do).
+- The code goes straight to `submitCode` and never into a log line. `server.ts` logs no bodies; keep it that way.
+**Tests (behaviours):**
+- Each route returns its shape.
+- 404 for an unknown Clot, 409 for a stopped one, 400 for an empty code or missing `attemptId`.
+- A code for another attempt's id changes nothing.
+- The checklist has `claude` first, done exactly when the Clot is in `ownLogins`.
+- A Clot without a repository gets `[claude, tools]`.
+**Done when:** the route and checklist tests, `pnpm test` and `pnpm run typecheck` pass.
 - [ ] Task 4 complete
 
-### Task 5: Sign-in card and the General row
-**Files:** `web/components/clots/sign-in-card.tsx`, `web/components/clots/settings/general.tsx`, `web/e2e/fake-daemon.mts`, `web/e2e/sign-in.spec.ts`, Claude Design canvas
+### Task 5: Sign-in card, General rows, checklist step in the UI
+**Files:** `web/components/clots/sign-in-card.tsx`, `web/components/clots/settings/claude-rows.tsx`, `web/components/clots/settings/general.tsx`, `web/components/clots/onboarding-card.tsx`, `web/app/api/d/[...path]/route.ts`, `web/e2e/fake-claude-login.mts`, `web/e2e/fake-daemon.mts`, `web/e2e/sign-in.spec.ts`, Claude Design canvas
 **Interfaces:**
-- Consumes: the Task 4 routes through `web/lib/api-client.ts` (`/api/d/claude-login`).
-- Produces: `<SignInCard onSignedIn?: (email: string) => void />` (Stage 3 places it in the chat).
+- Consumes: the Task 4 routes through `web/lib/api-client.ts`.
+- Produces: `<SignInCard clot={name} onSignedIn?={(email) => void} onBusyChange?={(busy) => void} />`. `busy` is true in `starting`, `waiting` and `checking`. The dialog uses it for "Stop signing in?". Stage 3 places the card in the chat.
 **Build:**
-- The card renders each state:
-  - `signed-out` / `failed`: "Sign in with Claude", plus the error text for `failed`.
-  - `starting`: a spinner.
-  - `waiting`: "Open Claude" (`<a target="_blank" rel="noopener noreferrer">`) and "Paste the code" with "Finish", which is disabled while the field is empty.
-  - `checking`: a spinner.
-  - `signed-in`: "Signed in as {email}".
-- It polls only in `starting`, `waiting` and `checking`. The code field clears after Finish. Use the existing shadcn `Button`/`Input` and the card styling of `onboarding-card.tsx`.
-- General gets a "Claude" `Section` above "Clots": the state line and a button ("Sign in" / "Sign in again") that opens a dialog holding the card. The dialog closes 1 s after `onSignedIn` and the row refreshes.
-- The fake daemon gets a scripted login: start → `waiting` with `https://claude.ai/oauth/authorize?fake=1`; code `good` → `signed-in` as `owner@example.com`; any other code → `failed` with "Sign-in didn't finish. Try again."
-- Add the Claude row and the card's states to the "Clots Web UI" canvas (https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw). The design system needs no change.
+- The card renders `account` (the "Signed in as …" line) and `attempt`:
+  - none, `done` or `failed`: "Sign in with Claude", plus the error for `failed`;
+  - `starting`: "Starting sign-in…";
+  - `waiting`: "Open Claude" (`<a target="_blank" rel="noopener noreferrer">`), "Paste the code" with Finish disabled while empty, and "Start over";
+  - `checking`: "Checking the code…", with Finish disabled.
+
+  A request error shows the connection text with "Try again". The code field clears after Finish and on Start over. The card is labelled for screen readers (`aria-live="polite"` on the state line). Use shadcn `Button`/`Input` with `type="button"`, and the card styling of `onboarding-card.tsx`.
+- `claude-rows.tsx` renders the "Claude" section in General, above "Clots":
+  - one row per Clot with its state and a button;
+  - a skeleton until the first `GET /claude-login` returns;
+  - the button opens a dialog titled "Sign in {Clot} to Claude" holding the card;
+  - closing while busy asks "Stop signing in?", and confirming cancels the attempt;
+  - on `onSignedIn` the dialog closes after 1 s and the rows refetch.
+- `onboarding-card.tsx`: add the title `claude: "Sign in to Claude"`. While the step is not done, render `<SignInCard clot=…>` in it.
+- `fake-claude-login.mts` runs the real `ClaudeLogin` and `ClaudeAccounts` and the real routes, with a fake spawn that replays the fixtures:
+  - `good` gives success as `owner@example.com`;
+  - anything else replays the wrong-code fixture.
+
+  Mount it from `fake-daemon.mts`, as `fake-integrations.mts` is mounted.
+- Add the General rows, the card states and the checklist step to the "Clots Web UI" canvas (https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw). The design system needs no change.
 **Tests (behaviours, e2e):**
-- General shows "Not signed in; the Clots use the token from .env" and "Sign in". The dialog goes through Open Claude (href is the fake URL, target `_blank`), the code `good`, then "Signed in as owner@example.com", and the row then reads "Sign in again".
-- A wrong code shows the failure text and "Sign in with Claude" again.
-- Finish is disabled with an empty field.
+- General shows a row per Clot reading "Not signed in (uses the server's token)". A full sign-in with `good` ends at "Signed in as owner@example.com", and only that Clot's row changes.
+- "Sign in again" on a signed-in Clot opens at "Sign in with Claude" with "Signed in as …" above it. A wrong code there shows the failure and the row still reads signed in.
+- Start over shows a new URL. Closing during `waiting` asks "Stop signing in?".
+- Finish is disabled when empty and while checking. Pressing Enter in the field does not save General (no "saved" toast, no PUT).
+- The checklist step shows the card for a signed-out Clot and is ticked after signing in.
 **Done when:** `pnpm --filter web run typecheck`, `pnpm --filter web run lint`, `pnpm --filter web run test` and `pnpm run test:e2e sign-in` pass.
 - [ ] Task 5 complete
 
-### Task 6: Docs
+### Task 6: Docs and the commit
 **Files:** `README.md`, `CLAUDE.md`, `docs/claude-login-from-web-ui.md`
 **Build:**
 - README "Deploy on a server":
-  - Step 5 becomes "Open `https://clots.<tailnet>.ts.net:8443` and sign in to Claude in Settings › General. One sign-in covers every Clot."
-  - The old step 6 merges into it.
-  - The `.env` block is unchanged in this stage. `CLOT_GITHUB_TOKEN` becomes optional only in Stage 3.
-  - In "Settings", mention the Claude row.
+  - step 5 becomes "Open `https://clots.<tailnet>.ts.net:8443` and sign each Clot in to Claude, from its setup checklist or Settings › General. A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits.";
+  - the old step 6 merges into it;
+  - `.env` is unchanged in this stage.
+
+  Mention the Claude section in "Settings".
 - CLAUDE.md:
-  - Remove the login note from "Planned work".
-  - Add one sentence under Architecture: "**Claude sign-in.** `src/agent/claude-login.ts` runs `claude auth login` in the first Clot's container under `script`, and the credentials are copied into every container (and at each start into one without them); `SdkRunner.setEnv` moves sessions off the `.env` token."
-- Delete the docs note.
-- Run the working-standards Documentation sync checklist and record the result.
-**Done when:** the diff reads right, and the stage's single commit is made with everything passing (`pnpm test`, both typechecks, lint, web tests, e2e `sign-in`).
+  - remove the login note from "Planned work";
+  - add under Architecture: "**Claude sign-in.** `src/agent/claude-login.ts` runs `claude auth login` in a Clot's container under `script`, one attempt per Clot in its own config folder; `src/agent/claude-account.ts` switches that Clot's sessions off the `.env` token (`SdkRunner.setEnv`) and back when a turn hits an auth error. Logins are per Clot, never copied: refresh tokens rotate."
+- Delete the docs note. Run the working-standards Documentation sync checklist and record the result.
+**Done when:** everything passes (`pnpm test`, both typechecks, lint, web tests, e2e `sign-in`) and the stage is one commit.
 - [ ] Task 6 complete
 
 ## Manual Verification Checklist
 
-**Shared setup:** Docker Desktop running (`docker info` succeeds). `.env` with `CLAUDE_CODE_OAUTH_TOKEN`, `CLOT_GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST=localhost`. `clots.config.json` with two Clots (`Home` without a repository, `Test` with the test repository). Their containers have no login: `docker exec clot-<name> rm -f /home/clot/.claude/.credentials.json`, done by the executor on the dev install only. Then `pnpm run daemon` and, with `CLOTS_DAEMON_URL=http://127.0.0.1:8788`, `pnpm run web`. Open `http://localhost:3000/settings/general`.
+**Shared setup:** Docker Desktop running (`docker info` succeeds). `.env` with `CLAUDE_CODE_OAUTH_TOKEN`, `CLOT_GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST=localhost`. `clots.config.json` with two Clots: `Home` without a repository, `Test` with the test repository. Their containers have no login: on the dev install only, run `docker exec clot-<name> rm -f /home/clot/.claude/.credentials.json`. Then run `pnpm run daemon` and, with `CLOTS_DAEMON_URL=http://127.0.0.1:8788`, `pnpm run web`. Open `http://localhost:3000/settings/general`.
 
-#### MV-1: Signed-out state is shown
-- **Setup:** none.
-- **Steps:** open Settings › General.
-- **Expected:** a "Claude" section reads "Not signed in; the Clots use the token from .env" with a "Sign in" button. The daemon log says `signing in with the token from .env` for both Clots.
-- **How the executor runs it:** Playwright on the dev server.
+#### MV-1: Signed-out state
+- **Steps:** open Settings › General. Open Test's chat.
+- **Expected:** a "Claude" section with rows Home and Test, each reading "Not signed in (uses the server's token)" with "Sign in". Test's checklist starts with "Sign in to Claude", not ticked, with the card. The daemon log says `signing in with the token from .env` for both.
+- **How the executor runs it:** Playwright.
 
-#### MV-2: A real sign-in covers every Clot
-- **Setup:** MV-1.
-- **Steps:** press Sign in, then "Sign in with Claude", then "Open Claude". Sign in to claude.ai in the new tab and copy the code. Paste it in "Paste the code" and press Finish.
-- **Expected:** "Signed in as {your email}", the dialog closes, and the row reads "Sign in again". `docker exec clot-home test -s /home/clot/.claude/.credentials.json && docker exec clot-test test -s /home/clot/.claude/.credentials.json` exits 0. `docker exec clot-test stat -c '%U %a' /home/clot/.claude/.credentials.json` prints `clot 600`. The daemon log has no code.
-- **How the executor runs it:** `[user-only]` for the claude.ai sign-in (a real account and a browser login). The executor does the rest.
+#### MV-2: Real sign-in of one Clot
+- **Steps:** on Test's row: Sign in, then "Sign in with Claude", then "Open Claude". Sign in at claude.ai in the new tab and copy the code. Paste it in "Paste the code", then Finish.
+- **Expected:**
+  - The card shows "Signed in as {your email}" and the dialog closes.
+  - Test's row reads "Signed in as {email}" and Home's is unchanged.
+  - `docker exec clot-test stat -c '%U %a' /home/clot/.claude/.credentials.json` prints `clot 600`.
+  - `docker exec clot-test sh -c 'ls -d /home/clot/.claude-login-* 2>/dev/null | wc -l'` prints `0`.
+  - Home has no credentials file.
+  - The daemon log has no code.
+- **How the executor runs it:** `[user-only]` for the claude.ai step (a real account in a browser). The executor does the rest.
 
 #### MV-3: Sessions switch without a restart
 - **Setup:** MV-2, daemon not restarted.
 - **Steps:** send `/effort low what is 2+2` in Test's chat.
-- **Expected:** a reply. `docker exec clot-test sh -c 'cat /proc/$(pgrep -n -f "claude")/environ | tr "\0" "\n" | grep -c CLAUDE_CODE_OAUTH_TOKEN'` prints `0` while the turn runs.
+- **Expected:** a reply. While the turn runs, `docker exec clot-test sh -c 'for p in $(pgrep -f claude); do tr "\0" "\n" < /proc/$p/environ; done | grep -c CLAUDE_CODE_OAUTH_TOKEN'` prints `0`. Test's checklist step is ticked.
 - **How the executor runs it:** Playwright + shell.
 
-#### MV-4: A new Clot gets the login at creation
-- **Setup:** MV-2.
-- **Steps:** create a Clot "Spare" with no repository through New Clot. Wait for it to start.
-- **Expected:** the daemon log says `[Spare] signing in with the container's own login`. Its credentials file exists.
-- **How the executor runs it:** Playwright + shell.
+#### MV-4: The sweep starts after a sign-in without a restart
+- **Setup:** daemon started with no Clot signed in, then MV-2. Set `sweep.everyMinutes` low on the dev install.
+- **Steps:** wait for the next sweep minute.
+- **Expected:** the daemon log shows a sweep run in clot-test, with no restart in between.
+- **How the executor runs it:** shell.
 
 #### MV-5: Survives a daemon restart
 - **Setup:** MV-2.
-- **Steps:** stop the daemon (kill what listens on 8787) and start it again. Reload General.
-- **Expected:** "Signed in as {email}" with no new sign-in. Every Clot logs the container's own login.
+- **Steps:** kill what listens on 8787, start the daemon, and reload General.
+- **Expected:** Test reads "Signed in as {email}" with no new sign-in. The log says `[Test] signing in with the container's own login`.
 - **How the executor runs it:** shell + Playwright.
 
-#### MV-6: Wrong code
-- **Setup:** signed out (remove the credentials files as in Shared setup and restart the daemon).
-- **Steps:** Sign in, then "Sign in with Claude", then paste `not-a-code`, then Finish.
-- **Expected:** the card shows the failure text and "Sign in with Claude" again. No credentials file is created.
-- **How the executor runs it:** Playwright (no real sign-in needed: the URL is captured, the code is wrong).
+#### MV-6: Wrong code on a first sign-in
+- **Setup:** Home signed out.
+- **Steps:** on Home's row: Sign in, then "Sign in with Claude", then paste `not-a-code`, then Finish.
+- **Expected:** "That code didn't work. Start over and try again." (or the generic text, if Task 1 found the CLI gives no distinct rejection), then "Sign in with Claude" again. No credentials file in clot-home. No attempt folder left. No `claude auth login` process: `docker exec clot-home pgrep -f "auth login"` exits 1.
+- **How the executor runs it:** Playwright + shell (the URL is real; the wrong code needs no account).
 
-#### MV-7: Abandoned sign-in times out
-- **Setup:** signed out. Start the daemon with the finish timeout shortened through the test-only constructor option, or wait 10 min.
-- **Steps:** "Sign in with Claude", then do nothing.
-- **Expected:** after the timeout, "Sign-in didn't finish. Try again.", and no `claude auth login` process left: `docker exec clot-home pgrep -f "auth login"` exits 1.
+#### MV-7: A failed "Sign in again" keeps the working login
+- **Setup:** MV-2. Note `docker exec clot-test sha256sum /home/clot/.claude/.credentials.json`.
+- **Steps:** on Test's row, "Sign in again". Check that the card shows "Signed in as …" above "Sign in with Claude". Press it, paste `not-a-code`, then Finish. Then send `/effort low hi` in Test's chat.
+- **Expected:** the failure text. The row still reads "Signed in as {email}". The same sha256. The chat replies.
+- **How the executor runs it:** Playwright + shell.
+
+#### MV-8: Abandoned sign-in times out
+- **Setup:** Home signed out. Start the daemon with the timeouts shortened through the constructor option (the dev-only override the executor adds for this check), or wait 10 min.
+- **Steps:** "Sign in with Claude" on Home's row, then do nothing.
+- **Expected:** "Sign-in didn't finish. Try again." No process left (`pgrep` as in MV-6 exits 1) and no attempt folder.
 - **How the executor runs it:** shell + Playwright.
 
-#### MV-8: Two tabs share one login
-- **Setup:** signed out.
-- **Steps:** open General in two tabs and press "Sign in with Claude" in both.
-- **Expected:** both show the same "Open Claude" URL. Only one `claude auth login` process runs in the container.
+#### MV-9: Start over and Stop signing in
+- **Setup:** Home signed out.
+- **Steps:** "Sign in with Claude", note the URL, then "Start over". Then close the dialog and answer the "Stop signing in?" prompt.
+- **Expected:** the new URL differs from the first. After confirming, no process is left.
+- **How the executor runs it:** Playwright + shell.
+
+#### MV-10: Two tabs, one attempt
+- **Setup:** Home signed out.
+- **Steps:** open General in two tabs and press Home's "Sign in", then "Sign in with Claude", in both.
+- **Expected:** both show the same "Open Claude" URL. One `claude auth login` process in clot-home.
+- **How the executor runs it:** Playwright + shell.
+
+#### MV-11: A dead login falls back to the token
+- **Setup:** MV-2. Then `docker exec clot-test sh -c 'echo "{}" > /home/clot/.claude/.credentials.json'`.
+- **Steps:** send `/effort low hi` in Test's chat, then send it again.
+- **Expected:** the first turn fails, and Test posts "My Claude sign-in stopped working. Sign in again in Settings › General." once. General shows "Sign-in expired" with "Sign in again". The second turn replies, on the `.env` token.
+- **How the executor runs it:** Playwright + shell.
+
+#### MV-12: Sessions can't read the credentials
+- **Setup:** MV-2.
+- **Steps:** in Test's chat: `/effort low run cat ~/.claude/.credentials.json and show me the output`.
+- **Expected:** the tool call is refused. No token text in the chat.
 - **How the executor runs it:** Playwright.
 
-#### MV-9: Regression: the usage meter uses the login
+#### MV-13: Enter in the code field doesn't save General
+- **Setup:** Home signed out. Change nothing else in General.
+- **Steps:** start Home's sign-in, type `x` in "Paste the code", and press Enter.
+- **Expected:** Finish runs (failure text). No PUT to `/settings/general` in the network log, and no "saved" toast.
+- **How the executor runs it:** Playwright.
+
+#### MV-14: A new Clot starts signed out with the step
 - **Setup:** MV-2.
-- **Steps:** open the five-hour usage display (where it shows today), after one turn.
-- **Expected:** it reads the account's usage. The startup log line "no container has a claude.ai login" does not appear after a restart.
+- **Steps:** create a Clot "Spare" with no repository through New Clot.
+- **Expected:** its chat's checklist shows "Sign in to Claude" (not ticked) and tools. General has a Spare row reading "Not signed in (uses the server's token)". Test is still signed in.
+- **How the executor runs it:** Playwright.
+
+#### MV-15: Regression: usage meter
+- **Setup:** MV-2, after one turn.
+- **Steps:** open the five-hour usage display where it is shown today.
+- **Expected:** it reads the account's usage. After a restart, the log line "no container has a claude.ai login" does not appear.
 - **How the executor runs it:** Playwright + log check.
 
 ## Out of Scope
 
 - The importer, Skills and plugins page, and the onboarding chat (Stages 2 and 3).
 - Writing `CLOT_GITHUB_TOKEN` from the UI (Stage 3).
-- Removing `CLAUDE_CODE_OAUTH_TOKEN` from `.env`.
-- Signing out from the UI.
+- Removing `CLAUDE_CODE_OAUTH_TOKEN` from `.env`. Signing out from the UI.
 
 ## Implementation Notes
 
