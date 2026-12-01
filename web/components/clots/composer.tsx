@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
-import { ArrowUpIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
-import type { CommandInfo } from "@clots/ui-api-schemas";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type Ref } from "react";
+import { ArrowUpIcon, PlusIcon, StopIcon, XIcon } from "@phosphor-icons/react";
+import { MAX_IMAGES, type CommandInfo } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,8 +22,20 @@ export interface Draft {
   images: string[];
 }
 
-/** The message box: attach (desktop), an auto-growing text, send. Typing / opens the slash menu. `clot` keys the draft, `label` is what the box says. */
-export function Composer({ clot, label, onSend, disabled }: { clot: string; label: string; onSend: (draft: Draft) => void; disabled?: boolean }) {
+/** What the chat view can ask of the composer from outside. */
+export interface ComposerHandle {
+  /**
+   * Puts a message back to be edited and sent again (a rewind). It replaces the box: the text becomes exactly the message's text and the
+   * attached pictures exactly its pictures (never cut at the limit); what was typed or attached before is discarded. The caret goes to the end of the restored text.
+   */
+  restore(text: string, images: string[]): void;
+}
+
+/**
+ * The message box: attach (desktop), an auto-growing text, send. Typing / opens the slash menu. `clot` keys the draft, `label` is what the box says.
+ * While the Clot is `working` and the box is empty, a Stop button takes the place of the send arrow.
+ */
+export function Composer({ clot, label, onSend, disabled, working, onStop, ref }: { clot: string; label: string; onSend: (draft: Draft) => void; disabled?: boolean; working?: boolean; onStop?: () => void; ref?: Ref<ComposerHandle> }) {
   const { connection } = useAppState();
   const { keyboard } = useViewport();
   const [typed, setTyped] = useState<{ clot: string; text: string }>();
@@ -72,8 +84,11 @@ export function Composer({ clot, label, onSend, disabled }: { clot: string; labe
     [slash, commands, query],
   );
 
+  // A message sent while a turn runs is delivered into it, so the arrow comes back as soon as there is something to send.
+  const empty = text.trim() === "" && images.length === 0;
+  const showStop = working === true && empty && onStop !== undefined;
   const off = disabled || connection === "down";
-  const canSend = (text.trim() !== "" || images.length > 0) && !off;
+  const canSend = (text.trim() !== "" || images.length > 0) && images.length <= MAX_IMAGES && !off;
   const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
   const send = (words = text) => {
@@ -82,6 +97,24 @@ export function Composer({ clot, label, onSend, disabled }: { clot: string; labe
     edit("");
     setImages([]);
   };
+  useImperativeHandle(
+    ref,
+    () => ({
+      restore(restored, pictures) {
+        // Replaces the box: whatever was typed or attached is discarded. Through the same path as typing, so the draft survives leaving the chat.
+        edit(restored);
+        setImages(pictures);
+        requestAnimationFrame(() => {
+          const el = area.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(restored.length, restored.length);
+        });
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `edit` only closes over `clot`, which is listed.
+    [clot],
+  );
   const choose = (name: string) => {
     edit(`/${name} `);
     area.current?.focus();
@@ -112,7 +145,7 @@ export function Composer({ clot, label, onSend, disabled }: { clot: string; labe
     if (pictures.length === 0) return;
     const prepared = await Promise.all(pictures.map((f) => prepareImage(f).catch(() => undefined)));
     if (prepared.some((x) => x === undefined)) toast("That picture could not be read, so it was left out");
-    setImages((list) => [...list, ...prepared.filter((x): x is string => x !== undefined)].slice(0, 6));
+    setImages((list) => [...list, ...prepared.filter((x): x is string => x !== undefined).slice(0, Math.max(0, MAX_IMAGES - list.length))]);
   };
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const pictures = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
@@ -154,9 +187,15 @@ export function Composer({ clot, label, onSend, disabled }: { clot: string; labe
               placeholder={`Message ${label}…`}
               className={cn("max-h-50 min-h-8.5 flex-1 resize-none self-center rounded-none border-0 bg-transparent px-0 py-1.25 text-base leading-6 shadow-none ring-0 focus-visible:ring-0 md:text-chat max-md:pl-2", text.startsWith("/") && "font-mono md:text-body")}
             />
-            <Button type="button" size="icon" aria-label="Send" disabled={!canSend} onClick={() => send()} className={cn("size-8.5 rounded-full border-0 max-md:size-9 [&_svg:not([class*='size-'])]:size-4", !canSend && "bg-muted-strong text-muted-foreground disabled:opacity-100")}>
-              <ArrowUpIcon weight="bold" />
-            </Button>
+            {showStop ? (
+              <Button type="button" variant="outline" size="icon" aria-label="Stop" onClick={onStop} className="size-8.5 rounded-full max-md:size-9 [&_svg:not([class*='size-'])]:size-4">
+                <StopIcon weight="fill" />
+              </Button>
+            ) : (
+              <Button type="button" size="icon" aria-label="Send" disabled={!canSend} onClick={() => send()} className={cn("size-8.5 rounded-full border-0 max-md:size-9 [&_svg:not([class*='size-'])]:size-4", !canSend && "bg-muted-strong text-muted-foreground disabled:opacity-100")}>
+                <ArrowUpIcon weight="bold" />
+              </Button>
+            )}
           </div>
         </div>
       </div>

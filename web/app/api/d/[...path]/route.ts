@@ -5,7 +5,7 @@ import { guard } from "@/lib/guard";
 export const dynamic = "force-dynamic";
 
 /** The areas of the daemon's API the browser may reach. Anything else is not forwarded. */
-const AREAS = new Set(["clots", "asks", "commands", "settings", "keys", "integrations", "inboxes", "push", "turns", "uploads", "config", "clapboards", "img", "files", "teach", "skills"]);
+const AREAS = new Set(["clots", "asks", "commands", "settings", "keys", "integrations", "inboxes", "push", "turns", "workers", "uploads", "config", "clapboards", "img", "files", "teach", "skills"]);
 
 /** Areas whose files (an image, a download) the daemon says how long to keep: everything else is never cached. */
 const CACHEABLE = new Set(["clapboards", "img", "files"]);

@@ -1,23 +1,28 @@
 "use client";
 
 import { useState } from "react";
-import { CaretDownIcon, GitPullRequestIcon, HourglassIcon, WarningIcon } from "@phosphor-icons/react";
+import { CaretDownIcon, GitPullRequestIcon, HourglassIcon, ProhibitIcon, StopIcon, WarningIcon } from "@phosphor-icons/react";
+import { toast } from "sonner";
 import type { WorkerView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { ConfirmDialog } from "./confirm-dialog";
 import { StatusDot } from "./status-dot";
 
 function Row({ worker }: { worker: WorkerView }) {
+  const [confirming, setConfirming] = useState(false);
   const failed = worker.status === "failed";
-  const Icon = failed ? WarningIcon : worker.status === "queued" ? HourglassIcon : GitPullRequestIcon;
+  const stopped = worker.status === "stopped";
+  const stoppable = worker.status === "queued" || worker.status === "running";
+  const Icon = failed ? WarningIcon : stopped ? ProhibitIcon : worker.status === "queued" ? HourglassIcon : GitPullRequestIcon;
+  const stop = () => void api(`/workers/${encodeURIComponent(worker.id)}/stop`, { method: "POST", body: {} }).catch(() => toast("Could not stop the worker. Try again."));
   const text = (
     <>
-      <Icon size={16} className={cn("shrink-0", failed ? "text-primary-ink" : "text-highlight-ink")} aria-hidden />
-      <span className="min-w-0 flex-1 truncate text-ui">{worker.title}</span>
-      <span className="shrink-0 text-caption font-normal text-muted-foreground">
-        {worker.model} · {worker.effort}
-      </span>
+      <Icon size={16} className={cn("shrink-0", failed ? "text-primary-ink" : stopped ? "text-muted-foreground" : "text-highlight-ink")} aria-hidden />
+      <span className={cn("min-w-0 flex-1 truncate text-ui", stopped && "text-muted-foreground")}>{worker.title}</span>
+      <span className="shrink-0 text-caption font-normal text-muted-foreground">{stopped ? "stopped" : `${worker.model} · ${worker.effort}`}</span>
     </>
   );
   return (
@@ -29,6 +34,14 @@ function Row({ worker }: { worker: WorkerView }) {
       ) : (
         text
       )}
+      {stoppable ? (
+        <>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label="Stop worker" onClick={() => setConfirming(true)} className="-my-1 -mr-1.5 text-muted-foreground">
+            <StopIcon />
+          </Button>
+          <ConfirmDialog open={confirming} onOpenChange={setConfirming} title="Stop this worker?" description={`${worker.title} is stopped and its working copy is removed. Its branch (and pull request, if any) stays, but anything it had not committed is lost.`} confirmLabel="Stop worker" onConfirm={stop} />
+        </>
+      ) : null}
     </li>
   );
 }
@@ -41,7 +54,8 @@ export function workersSummary(workers: WorkerView[]): { text: string; running: 
   if (running > 0) return { text: `${plural(running, "worker", "workers")} running`, running: true };
   const failed = count("failed");
   const opened = count("pr-open");
-  const parts = [opened > 0 ? plural(opened, "pull request opened", "pull requests opened") : "", failed > 0 ? `${plural(failed, "worker", "workers")} failed` : ""].filter(Boolean);
+  const stopped = count("stopped");
+  const parts = [opened > 0 ? plural(opened, "pull request opened", "pull requests opened") : "", failed > 0 ? `${plural(failed, "worker", "workers")} failed` : "", stopped > 0 ? `${plural(stopped, "worker", "workers")} stopped` : ""].filter(Boolean);
   return { text: parts.length > 0 ? parts.join(", ") : `${plural(workers.length, "worker", "workers")} done`, running: false };
 }
 

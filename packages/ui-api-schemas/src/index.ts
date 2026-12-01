@@ -15,6 +15,8 @@ export const UI_EVENT_TYPES = [
   "widget.status",
   /** A Clapboard has a new version. */
   "clapboard.updated",
+  /** A message and everything after it were removed from a Clot's chat (a rewind); the event carries { clot, from } with the first message gone. */
+  "message.removed",
   "activity",
   "clot.state",
   "ask.opened",
@@ -238,7 +240,7 @@ export const commandSchema = z.object({
 });
 export type CommandInfo = z.infer<typeof commandSchema>;
 
-export const WORKER_STATUSES = ["queued", "running", "pr-open", "done", "failed"] as const;
+export const WORKER_STATUSES = ["queued", "running", "pr-open", "done", "stopped", "failed"] as const;
 export type WorkerStatusName = (typeof WORKER_STATUSES)[number];
 
 export const workerViewSchema = z.object({
@@ -255,6 +257,18 @@ export type WorkerView = z.infer<typeof workerViewSchema>;
 
 export const workersResponseSchema = z.object({ turnId: z.string(), clot: z.string(), workers: z.array(workerViewSchema) });
 export type WorkersResponse = z.infer<typeof workersResponseSchema>;
+
+/** What a rewind leaves done, listed for the confirm dialog: an ask that was carried out, or a pull request a removed turn's worker opened. */
+export const irreversibleSchema = z.object({ kind: z.enum(["ask", "pull-request"]), text: z.string() });
+export type Irreversible = z.infer<typeof irreversibleSchema>;
+
+/** The dry run of a rewind: what would stay done. */
+export const rewindPlanSchema = z.object({ irreversible: z.array(irreversibleSchema) });
+export type RewindPlan = z.infer<typeof rewindPlanSchema>;
+
+/** A rewind's answer: the message's text and pictures (as data URLs), to put back in the composer. */
+export const rewindResponseSchema = z.object({ text: z.string(), images: z.array(z.string()) });
+export type RewindResponse = z.infer<typeof rewindResponseSchema>;
 
 export const THEMES = ["system", "light", "dark"] as const;
 export const CONTENT_WIDTHS = ["wide", "medium", "narrow"] as const;

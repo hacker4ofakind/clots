@@ -1,7 +1,7 @@
 import type { WidgetBlock } from "@clots/ui-api-schemas";
 import type { Conversation, ClotState, MessageView, PostOptions } from "../../src/conversation/conversation.js";
 import type { ActivityLine } from "../../src/conversation/activity-lines.js";
-import type { BlockRow, ImageRow } from "../../src/conversation/store.js";
+import type { BlockRow, ImageRow, MessageRow } from "../../src/conversation/store.js";
 import type { TurnActivity } from "../../src/types.js";
 
 /** A conversation that records what was said, for tests. Same recording style as the old fake chat, keyed by Clot. */
@@ -49,6 +49,13 @@ export class FakeConversation implements Conversation {
   }
 
   widgetSubmitted(): void {}
+
+  removed: { clot: string; from: string }[] = [];
+
+  removeFrom(clot: string, messageId: string): MessageRow[] {
+    this.removed.push({ clot, from: messageId });
+    return [];
+  }
 
   addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number }): { message: MessageView; created: boolean } {
     const created = !this.seen.has(m.id);

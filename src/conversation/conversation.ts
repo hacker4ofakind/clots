@@ -62,6 +62,8 @@ export interface Conversation {
   replaceText(clot: string, messageId: string, text: string, blocks: BlockRow[]): void;
   /** A widget was submitted: the UI is told, so it shows what was sent on every device. */
   widgetSubmitted(clot: string, messageId: string, index: number): void;
+  /** Deletes a message and everything after it from a Clot's chat, and tells every open window. Returns the rows removed, oldest first; none when the message is not there. */
+  removeFrom(clot: string, messageId: string): MessageRow[];
 }
 
 export interface ConversationDeps {
@@ -189,6 +191,15 @@ export class ConversationService implements Conversation {
     this.conv.setBlocks(messageId, blocks);
     const row = this.conv.get(messageId);
     if (row) this.d.bus.emit("message.updated", { clot, message: this.view(row) });
+  }
+
+  removeFrom(clot: string, messageId: string): MessageRow[] {
+    const row = this.conv.get(messageId);
+    if (!row || row.clot !== clot) return [];
+    const removed = this.conv.deleteFrom(clot, row.seq);
+    for (const r of removed) this.streaming.delete(r.id);
+    this.d.bus.emit("message.removed", { clot, from: messageId });
+    return removed;
   }
 
   widgetSubmitted(clot: string, messageId: string, index: number): void {

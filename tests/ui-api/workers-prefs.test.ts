@@ -125,3 +125,64 @@ describe("the UI's preferences", () => {
     second.close();
   });
 });
+
+describe("stopping a worker", () => {
+  let api2: UiApi;
+  let post: (path: string) => Promise<Response>;
+  const stopped: string[] = [];
+
+  beforeEach(async () => {
+    stopped.length = 0;
+    api2 = new UiApi({ secret: () => "s", bus });
+    // Like the real one: a stopped worker is marked at once, and asking again only says so.
+    registerWorkerRoutes(api2, {
+      store,
+      workers: {
+        stop: async (_clot, id) => {
+          const w = store.getWorker(id)!;
+          if (w.status === "stopped" || w.status === "closed") return `Worker ${id} is already ${w.status}.`;
+          store.setWorker(id, { status: "stopped" });
+          stopped.push(id);
+          return `Stopped worker ${id}.`;
+        },
+      },
+    });
+    const server = await api2.listen(0);
+    const port = (server.address() as net.AddressInfo).port;
+    post = (path) => fetch(`http://127.0.0.1:${port}/api/v1${path}`, { method: "POST", body: "{}", headers: { "x-clots-ui-secret": "s", "content-type": "application/json" } });
+  });
+
+  afterEach(() => api2.close());
+
+  it("stops a running worker and tells the UI, and stopping again answers 200 with the already message", async () => {
+    worker("a1", "turn-1");
+    store.setWorker("a1", { status: "running" });
+    events.length = 0;
+
+    const first = await post("/workers/a1/stop");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ ok: true, message: "Stopped worker a1." });
+    expect(store.getWorker("a1")!.status).toBe("stopped");
+    expect(events.some((e) => e.type === "workers.updated" && e.data.turnId === "turn-1")).toBe(true);
+
+    const second = await post("/workers/a1/stop");
+    expect(second.status).toBe(200);
+    expect(((await second.json()) as { message: string }).message).toContain("already stopped");
+    expect(stopped).toEqual(["a1"]);
+    // The Clot is told once, at its next turn.
+    expect(store.notes("graphite").filter((n) => n.text.includes("stopped worker"))).toHaveLength(1);
+  });
+
+  it("404s an unknown worker", async () => {
+    expect((await post("/workers/nope/stop")).status).toBe(404);
+  });
+
+  it("shows a stopped worker as pr-open when it has a pull request, and as stopped when it has none", () => {
+    worker("a1", "turn-1");
+    worker("a2", "turn-1");
+    store.setWorker("a1", { status: "stopped", prUrl: "https://github.com/o/r/pull/3", prNumber: 3, prRepo: "o/r" });
+    store.setWorker("a2", { status: "stopped" });
+    expect(workerView(store.getWorker("a1")!)).toMatchObject({ status: "pr-open", pr: "https://github.com/o/r/pull/3" });
+    expect(workerView(store.getWorker("a2")!).status).toBe("stopped");
+  });
+});

@@ -384,12 +384,19 @@ export const workerExec = {
   killSession: (container: string, sessionId: string) => ["exec", container, "pkill", "-f", sessionId],
   deleteSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   sessionExists: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
+  readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cat "$f"', "sh", sessionId],
+  // The part cut away is kept beside the transcript (one backup, overwritten by the next cut) as evidence. With 0 lines to keep the transcript goes: the session begins again.
+  truncateSession: (container: string, sessionId: string, keepLines: number) => [
+    "exec", container, "sh", "-c",
+    'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cp "$f" "$f.rewind-backup" && if [ "$2" -gt 0 ]; then head -n "$2" "$f.rewind-backup" > "$f.rewind-tmp" && mv "$f.rewind-tmp" "$f"; else rm -f "$f"; fi',
+    "sh", sessionId, String(keepLines),
+  ],
   prsForBranch: (container: string, branch: string, repo: string) => ["exec", "-e", "GH_TOKEN", container, "gh", "pr", "list", "-R", repo, "--head", branch, "--state", "all", "--json", "number,url,state,isCrossRepository"],
 };
 
-async function docker(args: string[], env?: Record<string, string>): Promise<string> {
+async function docker(args: string[], env?: Record<string, string>, maxBuffer?: number): Promise<string> {
   try {
-    const { stdout } = await run("docker", args, { timeout: EXEC_TIMEOUT_MS, ...(env ? { env: { ...process.env, ...env } } : {}) });
+    const { stdout } = await run("docker", args, { timeout: EXEC_TIMEOUT_MS, ...(maxBuffer ? { maxBuffer } : {}), ...(env ? { env: { ...process.env, ...env } } : {}) });
     return stdout;
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
@@ -471,6 +478,23 @@ export async function sessionExistsAsync(container: string, sessionId: string): 
     () => true,
     () => false,
   );
+}
+
+/** A session's transcript as Claude Code wrote it (one JSON entry per line), or undefined when the container holds none. */
+export async function readSession(container: string, sessionId: string): Promise<string | undefined> {
+  return docker(workerExec.readSession(container, sessionId), undefined, 256 * 1024 * 1024).then(
+    (text) => text,
+    (error: Error) => {
+      // Only a transcript that is not there is "none": a timeout or a full buffer must not look like it.
+      if (error.message.includes("no-such-transcript")) return undefined;
+      throw error;
+    },
+  );
+}
+
+/** Keeps the first `keepLines` lines of a session's transcript; with 0 the transcript is removed. The cut-off part is kept as `<id>.jsonl.rewind-backup`. */
+export async function truncateSession(container: string, sessionId: string, keepLines: number): Promise<void> {
+  await docker(workerExec.truncateSession(container, sessionId, keepLines));
 }
 
 /** The pull requests GitHub has for a branch name, open or not. A fork's branch can share the name: isCrossRepository says so. */

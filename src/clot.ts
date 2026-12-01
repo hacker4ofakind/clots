@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRunner, TurnHandle, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
+import { promptIdOf } from "./agent/rewind.js";
 import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
 import type { Checker } from "./claritee/check.js";
@@ -17,10 +18,12 @@ import { REGROUND_FAILED_NOTE, regroundNote, type RegroundOutcome } from "./regr
 import { SessionRoster, type RosterEntry } from "./roster.js";
 import type { BookArgs } from "./spend.js";
 import type { Router } from "./router.js";
-import type { InboxRow, SessionRow, Store } from "./store.js";
+import type { InboxRow, SessionRow, Store, WorkerRow } from "./store.js";
 import type { StandingMatch } from "./standing.js";
 import type { DaemonTools, TurnContext, TurnKind } from "./tools.js";
-import type { SeedReason } from "./types.js";
+import type { RouterDecision, SeedReason } from "./types.js";
+import type { Irreversible } from "@clots/ui-api-schemas";
+import type { MessageRow } from "./conversation/store.js";
 
 export interface ClotDeps {
   name: string;
@@ -67,6 +70,10 @@ export interface ClotDeps {
   reground?: (clot: string, recap: string) => Promise<RegroundOutcome>;
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
   roster?: () => RosterEntry[];
+  /** Stops a worker: a rewind stops the workers of the turns it removes. Absent: none is stopped. */
+  workers?: { stop(clot: string, id: string): Promise<string> };
+  /** Withdraws an open ask: a rewind withdraws the asks of the turns it removes. Absent: none is withdrawn. */
+  asks?: { withdraw(id: number, reason: string): Promise<boolean> };
   /** Checks the widgets a main session writes, and copies the files they name. Absent: no widget is ever drawn. */
   widgets?: { check: Checker; snapshot: (clot: string, path: string, kind?: "image") => Promise<Snapshot> };
 }
@@ -109,8 +116,29 @@ export interface UserMessage {
   images?: number;
 }
 
+/** A rewind that cannot go ahead because of what was asked: the message is not there (404) or belongs to a closed session (409). */
+export class RewindError extends Error {
+  constructor(
+    readonly status: 404 | 409,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RewindError";
+  }
+}
+
+/** How long a rewind waits for the running turn to end before it gives up, with nothing removed. */
+const REWIND_WAIT_MS = 30_000;
+
 export class Clot {
   private live?: TurnHandle;
+  /** The row the running turn is for. */
+  private liveRow?: InboxRow;
+  /** A rewind is under way: the drain loop starts nothing, and a stopped turn leaves no note. */
+  private holdDrain = false;
+  private rewinding = false;
+  /** Rewinds run one at a time. */
+  private rewindChain: Promise<unknown> = Promise.resolve();
   /** What the running turn is for. Only a chat turn takes in the user's messages while it runs. */
   private liveKind: TurnKind | "keep-warm" = "chat";
   /** No keep-warm ping is tried before this time: the last one failed. */
@@ -123,9 +151,17 @@ export class Clot {
   private liveRoster?: { session: string; told: string };
   private roster?: SessionRoster;
   private draining = false;
+  /** Set by `stopTurn` when the user stopped the running turn: the turn's end is then a stop, not a failure. */
+  private stopRequested = false;
+  /** Set while the router decides a turn: it wakes that wait when `stopTurn` asks for a stop, so a stop does not wait for the decision. */
+  private wakeOnStop: (() => void) | undefined;
+  /** Set when a turn was stopped before its session started: nothing reached the session, so the stop leaves no "cut off" mark. */
+  private turnNotStarted = false;
   private posts: Promise<void> = Promise.resolve();
   /** The ID each streamed piece of text was sent under, by the runner's key, until its final text arrives. */
   private streams = new Map<string, string>();
+  /** What has been streamed under each of those IDs so far, so that text cut off by a stop can be kept. */
+  private streamed = new Map<string, string>();
   /** The widgets of the running main turn. */
   private widgets?: TurnWidgets;
   /** The texts the running main turn has written, so a stop that names the last one knows it has arrived. */
@@ -141,6 +177,9 @@ export class Clot {
     const clot = store.getClot(name)!;
 
     if (!store.activeSession(name)) store.createSession({ id: this.d.newId(), clot: name, seed: null });
+
+    // A rewind the daemon went down in the middle of is finished first, before anything is requeued.
+    await this.recoverRewind().catch((error) => console.error(`[${name}] finishing an interrupted rewind failed:`, error));
 
     // A session that already ran has a cache of unknown age: its keep-warm clock starts now.
     if (store.activeSession(name)!.started && this.lastTurnAt() === undefined) store.setState(`last-turn:${name}`, String(this.d.now().getTime()));
@@ -192,7 +231,7 @@ export class Clot {
       // Refused once the turn's input has closed; the message then stays pending for the next turn,
       // and a one-off effort is kept for it.
       const images = this.imagesOf(m.id);
-      if (!live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images)) return;
+      if (!live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images, promptIdOf(m.id))) return;
       if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${sent}`.trim();
       if (oneOff !== null) store.setNextEffort(name, null);
       store.appendTail(name, "user", sent);
@@ -230,6 +269,233 @@ export class Clot {
     if (o.timeZone !== undefined) this.d.timeZone = o.timeZone;
   }
 
+  /**
+   * Ends the running main-session turn, whatever started it. The turn is closed and interrupted; the drain loop
+   * then posts "Stopped." and goes on with what is waiting. Does nothing when no turn is live (a keep-warm ping is not a turn of the user's).
+   * A turn that is being prepared (its row is taken and the Clot is "working", but the session is not started yet) is stopped as it starts.
+   */
+  async stopTurn(): Promise<void> {
+    const live = this.live;
+    if (!live) {
+      if (this.liveRow !== undefined) {
+        this.stopRequested = true;
+        this.wakeOnStop?.();
+      }
+      return;
+    }
+    if (this.liveKind === "keep-warm") return;
+    this.stopRequested = true;
+    live.stop();
+  }
+
+  /** Starts a turn of the main session. A stop asked for while the turn was being prepared ends it at once. */
+  private begin(req: TurnRequest): TurnHandle {
+    if (this.stopRequested) {
+      // Stopped while it was being prepared: the session is not started at all, so the message never reaches it and nothing has to be interrupted.
+      this.turnNotStarted = true;
+      return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
+    }
+    return this.d.runner.startTurn(req);
+  }
+
+  /** The router's decision for a turn that is being prepared. A stop asked for meanwhile does not wait for it: the turn is not going to start, so any effort will do. */
+  private async decide(input: Parameters<Router["decide"]>[0]): Promise<RouterDecision> {
+    if (this.stopRequested) return { effort: "medium" };
+    const call = this.d.router.decide(input);
+    void call.catch(() => undefined);
+    const stopped = new Promise<RouterDecision>((resolve) => {
+      this.wakeOnStop = () => resolve({ effort: "medium" });
+    });
+    try {
+      return await Promise.race([call, stopped]);
+    } finally {
+      this.wakeOnStop = undefined;
+    }
+  }
+
+  /** The user's message `messageId` as a rewind needs it. Throws RewindError for a message that is not there, is not the user's, or belongs to a closed session. */
+  private bubbleOf(messageId: string): { row: MessageRow; session: SessionRow } {
+    const { store, name } = this.d;
+    const row = store.conversation.get(messageId);
+    if (!row || row.clot !== name || row.kind !== "user") throw new RewindError(404, "That message could not be found.");
+    const session = store.activeSession(name)!;
+    if (row.sessionId !== session.id) throw new RewindError(409, "That message belongs to a session that was closed.");
+    return { row, session };
+  }
+
+  /** The workers the turns in a range of chat rows started, by the cards in it. */
+  private workersIn(range: MessageRow[]): WorkerRow[] {
+    return range.filter((r) => r.kind === "workers" && r.ref !== null).flatMap((r) => this.d.store.workersOfTurn(r.ref!));
+  }
+
+  /** What a rewind of the rows in `range` would leave done: asks that were carried out or are being, and the pull requests the removed turns' workers opened. */
+  private irreversibleOf(range: MessageRow[]): Irreversible[] {
+    const { store } = this.d;
+    const out: Irreversible[] = [];
+    for (const r of range) {
+      if (r.kind !== "ask" || r.ref === null) continue;
+      const open = store.askById(Number(r.ref));
+      if (open) {
+        if (open.state === "busy") out.push({ kind: "ask", text: `${open.summary} (being carried out now)` });
+        continue;
+      }
+      const past = store.conversation.askOutcome(Number(r.ref));
+      const executed = past !== undefined && (past.result === null ? !/^(withdrawn|declined|blocked|failed)/i.test(past.outcome) : past.result === "approved");
+      if (past && executed) out.push({ kind: "ask", text: past.outcome.trim() === "" ? past.summary : `${past.summary}: ${past.outcome}` });
+    }
+    for (const w of this.workersIn(range)) if (w.prUrl !== null) out.push({ kind: "pull-request", text: `${w.title}: ${w.prUrl}` });
+    return out;
+  }
+
+  /** What a rewind to this message would leave done, for the dialog that asks first. Changes nothing. */
+  async rewindPlan(messageId: string): Promise<{ irreversible: Irreversible[] }> {
+    const { row } = this.bubbleOf(messageId);
+    return { irreversible: this.irreversibleOf(this.d.store.conversation.fromSeq(this.d.name, row.seq)) };
+  }
+
+  /**
+   * Removes the user's message and everything after it from the chat and from the session, stops the workers the
+   * removed turns started, and returns the message's text and pictures (as data URLs). One at a time, and the drain loop
+   * starts nothing meanwhile. Throws, with nothing removed, when anything before the session's truncation fails.
+   */
+  rewind(messageId: string): Promise<{ text: string; images: string[] }> {
+    const run = this.rewindChain.then(() => this.doRewind(messageId));
+    this.rewindChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Cuts the session at the first of the range's user messages that reached it (a bubble that answered an ask's feedback never did). */
+  private async cutSession(sessionId: string, range: MessageRow[]): Promise<{ cut: boolean; empty: boolean }> {
+    if (!this.d.runner.rewindSession) throw new Error("this runner cannot rewind a session");
+    for (const r of range) {
+      if (r.kind !== "user") continue;
+      const done = await this.d.runner.rewindSession(sessionId, promptIdOf(r.id));
+      if (done.cut) return { cut: true, empty: done.empty === true };
+    }
+    return { cut: false, empty: false };
+  }
+
+  private async doRewind(messageId: string): Promise<{ text: string; images: string[] }> {
+    const { store, conv, name } = this.d;
+    let { row, session } = this.bubbleOf(messageId);
+    const result = {
+      text: row.text,
+      images: store.conversation.imagesOf(row.id).map((image) => `data:${image.mediaType};base64,${image.data.toString("base64")}`),
+    };
+    const marker = `rewinding:${name}`;
+    const turn = this.liveRow;
+    this.holdDrain = true;
+    let stoppedLive = false;
+    let cut = { cut: false, empty: false };
+    let noteBase = 0;
+    let stoppedWorkers: string[] = [];
+    try {
+      stoppedLive = await this.endLiveTurn();
+      // A /close or rollover may have replaced the session while the turn wound down: look again.
+      ({ row, session } = this.bubbleOf(messageId));
+      const range = store.conversation.fromSeq(name, row.seq);
+      const workers = this.workersIn(range).filter((w) => w.status === "queued" || w.status === "running" || w.status === "idle");
+      const stops = await Promise.allSettled(workers.map((w) => this.d.workers?.stop(name, w.id) ?? Promise.resolve("")));
+      const failed = stops.find((s) => s.status === "rejected");
+      if (failed) throw (failed as PromiseRejectedResult).reason;
+      stoppedWorkers = workers.map((w) => w.id);
+      noteBase = store.lastNoteSeq(name);
+      for (const r of range) {
+        const ask = r.kind === "ask" && r.ref !== null ? store.askById(Number(r.ref)) : undefined;
+        if (ask?.state === "open") await this.d.asks?.withdraw(ask.id, "rewound");
+      }
+      // The point of no return is the truncation: the marker lets a restart finish what follows it.
+      store.setState(marker, row.id);
+      // Also for a session not marked started: a first turn that was stopped may have written its prompt already.
+      if (this.d.runner.rewindSession) cut = await this.cutSession(session.id, range);
+    } catch (error) {
+      store.deleteState(marker);
+      // Nothing was removed, but the turn is over: say so, as a stop would have.
+      if (stoppedLive) await conv.post(name, "Stopped.", { kind: "note" }).catch(() => undefined);
+      this.rewinding = false;
+      this.holdDrain = false;
+      this.kick();
+      throw error;
+    }
+    try {
+      // The turn that was cut off stays cut off only when it began before the message (a message pushed into it): the rest is gone with the message.
+      const keepInterrupted = turn !== undefined && turn.id !== row.id && turn.receivedAt < row.createdAt;
+      this.finishRewind(row, { ...cut, keepInterrupted, stoppedWorkers, noteBase }, session);
+    } catch (error) {
+      console.error(`[${name}] removing the rewound messages failed after the session was cut:`, error);
+    } finally {
+      this.rewinding = false;
+      this.holdDrain = false;
+      this.kick();
+    }
+    return result;
+  }
+
+  /** Waits for the running turn, and the drain that runs it, to end; the turn is stopped. Returns whether one was stopped. Throws when it does not end in time. */
+  private async endLiveTurn(): Promise<boolean> {
+    this.rewinding = true;
+    let stopped = false;
+    let last: TurnHandle | undefined;
+    const deadline = Date.now() + REWIND_WAIT_MS;
+    while (this.draining || this.live) {
+      const live = this.live;
+      // A turn that starts while the drain winds down is stopped too.
+      if (live && this.liveKind !== "keep-warm" && live !== last) {
+        last = live;
+        stopped = true;
+        this.stopRequested = true;
+        live.stop();
+      }
+      if (Date.now() > deadline) throw new Error("the running turn did not end");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return stopped;
+  }
+
+  /** What a rewind does once the session is cut: the chat rows, the queue, the routing tail and the session's flags. All of it at once, with no wait in between. */
+  private finishRewind(row: MessageRow, o: { cut: boolean; empty: boolean; keepInterrupted: boolean; stoppedWorkers: string[]; noteBase: number | undefined }, session: SessionRow): void {
+    const { store, conv, name } = this.d;
+    const userIds = store.conversation.fromSeq(name, row.seq).filter((r) => r.kind === "user").map((r) => r.id);
+    conv.removeFrom(name, row.id);
+    store.removeInboxAfter(name, row.id, { userIds, stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
+    if (o.noteBase !== undefined) store.clearNotesAfter(name, o.noteBase);
+    store.replaceTail(name, store.conversation.lastExchange(name, 4));
+    if (o.empty && session.started) store.resetSessionStart(session.id);
+    else if (o.cut) store.setInterrupted(session.id, o.keepInterrupted);
+    store.deleteState(`rewinding:${name}`);
+  }
+
+  /** Finishes a rewind the daemon went down in the middle of (its marker is still set): the session is cut again if it was not, and the rows after the message go. */
+  private async recoverRewind(): Promise<void> {
+    const { store, name } = this.d;
+    const marker = `rewinding:${name}`;
+    const id = store.getState(marker);
+    if (id === undefined) return;
+    const row = store.conversation.get(id);
+    const session = store.activeSession(name);
+    if (!row || row.clot !== name || !session) {
+      store.deleteState(marker);
+      return;
+    }
+    let cut = { cut: false, empty: false };
+    const range = store.conversation.fromSeq(name, row.seq);
+    if (this.d.runner.rewindSession) {
+      try {
+        cut = await this.cutSession(session.id, range);
+      } catch (error) {
+        // Refused, so it was never cut: the rewind did not happen.
+        console.error(`[${name}] the interrupted rewind was refused; nothing is removed:`, error);
+        store.deleteState(marker);
+        return;
+      }
+    }
+    const stoppedWorkers = this.workersIn(range).filter((w) => w.status === "stopped").map((w) => w.id);
+    this.finishRewind(row, { ...cut, keepInterrupted: false, stoppedWorkers, noteBase: undefined }, session);
+  }
+
   /** Whether a turn is running. */
   isBusy(): boolean {
     return this.live !== undefined;
@@ -245,7 +511,7 @@ export class Clot {
    */
   async beginMove(): Promise<{ ok: true } | { ok: false; error: string }> {
     const { store, name } = this.d;
-    if (this.draining || this.live) return { ok: false, error: `${name} is working right now. Try again when its turn has ended.` };
+    if (this.draining || this.live || this.holdDrain) return { ok: false, error: `${name} is working right now. Try again when its turn has ended.` };
     this.draining = true;
     let held = false;
     try {
@@ -288,7 +554,7 @@ export class Clot {
    */
   async keepWarm(): Promise<void> {
     const { store, name } = this.d;
-    if (this.draining || this.live) return;
+    if (this.draining || this.live || this.holdDrain) return;
     const session = store.activeSession(name);
     // Nothing is cached before the session's first turn, and a paused Clot would only meet the limit again.
     if (!session?.started) return;
@@ -367,10 +633,12 @@ export class Clot {
   /** Works through pending messages one at a time. Only one drain runs; a call made while one is active does nothing. */
   private async drain(): Promise<void> {
     const { store, name } = this.d;
-    if (this.draining) return;
+    if (this.draining || this.holdDrain) return;
     this.draining = true;
     try {
       while (true) {
+        // A rewind holds the drain once the turn it stopped is over; what is pending goes on when it is done.
+        if (this.holdDrain) return;
         const paused = store.getClot(name)!.pausedUntil;
         if (paused !== null && paused * 1000 > this.d.now().getTime()) return;
         const plan = planDrain(store.pendingRows(name), this.gateState().holds !== null);
@@ -379,6 +647,7 @@ export class Clot {
         if (plan.digest) {
           // The gate has lifted: what waited is looked into together, in turns of at most ten, one after the other.
           for (const chunk of plan.digest) {
+            if (this.holdDrain) return;
             if (!(await this.process(store.makeDigest(name, chunk)))) return;
           }
           continue;
@@ -456,6 +725,9 @@ export class Clot {
       return true;
     }
 
+    this.stopRequested = false;
+    this.turnNotStarted = false;
+    this.liveRow = row;
     conv.setState(name, "working");
     // Between turns, so the daemon never writes in the memory folder while the Clot may be writing there too.
     await this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
@@ -464,8 +736,13 @@ export class Clot {
       result = row.kind === "digest" ? await this.runDigestTurn(row, session) : isEvent ? await this.runEventTurn(row, session) : row.kind === "worker" || row.kind === "choice" ? await this.runWorkerTurn(row, session) : await this.runTurn(row, session, command);
     } finally {
       this.live = undefined;
+      this.liveRow = undefined;
       this.liveContext = undefined;
     }
+    const stopped = this.stopRequested;
+    const notStarted = this.turnNotStarted;
+    this.stopRequested = false;
+    this.turnNotStarted = false;
     await this.posts;
     // Whatever widget is still unsettled settles now, so none stays a skeleton when its turn ended some other way.
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
@@ -486,6 +763,19 @@ export class Clot {
     if (result.ok || result.contextPercent > 0) store.markSessionStarted(session.id);
     store.setInterrupted(session.id, false);
     store.finishRunning(name);
+
+    if (stopped) {
+      // The user ended this turn: not a failure, nothing is retried, and the next prompt says the turn was cut off.
+      store.setInterrupted(session.id, notStarted ? session.interrupted : true);
+      conv.setState(name, "idle");
+      // Text that was still being streamed when the turn ended stays in the chat, as far as it got.
+      for (const [id, text] of this.streamed) if (text.trim() !== "") await conv.post(name, text, { id }).catch(() => undefined);
+      this.streams.clear();
+      this.streamed.clear();
+      // A rewind takes the turn's place in the chat away with it: it leaves no note.
+      if (!this.rewinding) await conv.post(name, "Stopped.", { kind: "note" }).catch(() => undefined);
+      return true;
+    }
 
     if (!result.ok && !result.limit) {
       conv.setState(name, "failed", "Something went wrong. Send a message to try again.");
@@ -555,6 +845,8 @@ export class Clot {
   private turnHooks(): { onText: (text: string, key?: string) => void; onTextDelta: (key: string, delta: string) => void; onToolUse: (block: { name: string; input: unknown }) => void; onStop?: (info: { lastMessage?: string }) => Promise<string | undefined> } {
     const w = this.d.widgets;
     this.turnTexts = new Set();
+    this.streams.clear();
+    this.streamed.clear();
     this.widgets = w
       ? new TurnWidgets({ clot: this.d.name, check: w.check, ops: this.d.conv, snapshot: (path, kind) => w.snapshot(this.d.name, path, kind), note: (text) => this.d.store.addNote(this.d.name, text), log: (text) => console.log(text) })
       : undefined;
@@ -569,6 +861,7 @@ export class Clot {
           id = this.d.newId();
           this.streams.set(key, id);
         }
+        this.streamed.set(id, (this.streamed.get(id) ?? "") + delta);
         this.d.conv.delta(this.d.name, id, delta);
       },
       onToolUse: (block) => this.d.conv.activityLine(this.d.name, activityLine(block)),
@@ -586,13 +879,13 @@ export class Clot {
    */
   private async runEventTurn(row: InboxRow, session: SessionRow): Promise<TurnResult> {
     const { store, name } = this.d;
-    const decision = await this.d.router.decide({ clot: name, text: row.text, tail: store.tail(name, 4) });
+    const decision = await this.decide({ clot: name, text: row.text, tail: store.tail(name, 4) });
     // The event this turn is for. A turn that picks up a cut-off investigation is for the same one.
     const event = row.eventId === null ? undefined : store.getEvent(row.eventId);
     const standing = event === undefined ? [] : (this.d.standingFor?.(name, event) ?? []);
     store.setInboxStatus(row.id, "running");
     this.liveKind = "event";
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({
         text: row.text,
@@ -620,10 +913,10 @@ export class Clot {
     const { store, name } = this.d;
     const events = store.digestEvents(row.eventId ?? "");
     const entries: DigestEntry[] = events.map((event) => ({ event, message: event.triageMessage, standing: (this.d.standingFor?.(name, event) ?? []).map((match) => ({ name: match.rule.name, text: match.filled })) }));
-    const decision = await this.d.router.decide({ clot: name, text: events.map((event) => event.title).join("\n").slice(0, 2000), tail: store.tail(name, 4) });
+    const decision = await this.decide({ clot: name, text: events.map((event) => event.title).join("\n").slice(0, 2000), tail: store.tail(name, 4) });
     store.setInboxStatus(row.id, "running");
     this.liveKind = "event";
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       // Told to carry on only in the session that was cut off. A session that never ran (a `/close` came in between) gets the events in full.
       prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session), event: true, outsider: row.outsider }),
@@ -646,7 +939,7 @@ export class Clot {
     const { store, name } = this.d;
     store.setInboxStatus(row.id, "running");
     this.liveKind = "worker";
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({ text: row.text, ...this.shared(session) }),
       effort: "medium",
@@ -700,6 +993,7 @@ export class Clot {
       this.turnTexts.add(text.trim());
       const id = key === undefined ? undefined : this.streams.get(key);
       if (key !== undefined) this.streams.delete(key);
+      if (id !== undefined) this.streamed.delete(id);
       const widgets = this.widgets;
       // A turn sent back to write a widget again: what it writes goes into the message the widget is in, not to the chat.
       if (widgets?.rewriting) {
@@ -733,7 +1027,7 @@ export class Clot {
   private async runTurn(row: InboxRow, session: SessionRow, command: Command): Promise<TurnResult> {
     const { store, name } = this.d;
     const text = command.kind === "effort" ? command.rest : row.text;
-    const decision = await this.d.router.decide({ clot: name, text, tail: store.tail(name, 4) });
+    const decision = await this.decide({ clot: name, text, tail: store.tail(name, 4) });
     // The user's own choice of effort wins over the router's: given with this message, or set for it beforehand.
     // A one-off effort is spent on this message either way.
     const oneOff = store.takeNextEffort(name);
@@ -748,9 +1042,10 @@ export class Clot {
     const context: TurnContext = { clot: name, kind: "chat", turnId: randomUUID(), outsider: row.outsider, userText: text };
     this.liveContext = context;
     const images = this.imagesOf(row.id);
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt,
+      promptId: promptIdOf(row.id),
       ...(images.length === 0 ? {} : { images }),
       effort,
       role: "main",

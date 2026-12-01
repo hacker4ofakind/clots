@@ -506,6 +506,7 @@ export class Store {
     this.addColumn("memory_changes", "clot", "TEXT");
     if ((this.db.pragma("table_info(memory_restores_old)") as unknown[]).length > 0) this.db.exec("INSERT OR IGNORE INTO memory_restores (clot, file) SELECT 'home', file FROM memory_restores_old; DROP TABLE memory_restores_old");
     this.addColumn("sessions", "seed_reason", "TEXT NOT NULL DEFAULT 'context'");
+    this.addColumn("sessions", "first_seed", "TEXT");
     this.addColumn("clots", "next_effort", "TEXT");
     this.addColumn("inbox", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.addColumn("sessions", "interrupted_kind", "TEXT NOT NULL DEFAULT 'message'");
@@ -757,6 +758,14 @@ export class Store {
     this.db.prepare("DELETE FROM tail WHERE clot = ?").run(clot);
   }
 
+  /** Replaces a Clot's recent exchange (what the routing call is shown) with these messages. */
+  replaceTail(clot: string, messages: TailMessage[]): void {
+    this.inTransaction(() => {
+      this.clearTail(clot);
+      for (const m of messages) this.appendTail(clot, m.role, m.text);
+    });
+  }
+
   upsertClot(name: string): void {
     this.db.prepare("INSERT OR IGNORE INTO clots (name) VALUES (?)").run(name);
   }
@@ -785,7 +794,13 @@ export class Store {
   }
 
   markSessionStarted(id: string): void {
-    this.db.prepare("UPDATE sessions SET started = 1, seed = NULL WHERE id = ?").run(id);
+    // The recap is kept apart once the session has begun with it, for a rewind that takes the session back to its start.
+    this.db.prepare("UPDATE sessions SET started = 1, first_seed = COALESCE(first_seed, seed), seed = NULL WHERE id = ?").run(id);
+  }
+
+  /** Takes a session back to before its first message (a rewind of it): not started, with the recap it began with. */
+  resetSessionStart(id: string): void {
+    this.db.prepare("UPDATE sessions SET started = 0, seed = first_seed, first_seed = NULL, interrupted = 0, interrupted_kind = 'message', interrupted_event = NULL, interrupted_outsider = 0 WHERE id = ?").run(id);
   }
 
   setInterrupted(id: string, interrupted: boolean, kind: InboxKind = "message", eventId: string | null = null, outsider = false): void {
@@ -914,6 +929,27 @@ export class Store {
   /** The events of a digest, in the order they arrived. */
   digestEvents(digestId: string): EventRow[] {
     return this.db.prepare("SELECT events.* FROM digests JOIN events ON events.id = digests.event_id WHERE digests.digest_id = ? ORDER BY digests.position").all(digestId).map(toEvent);
+  }
+
+  /** The status of an inbox row, or undefined when there is none. */
+  inboxStatus(id: string): InboxStatus | undefined {
+    return this.db.prepare("SELECT status FROM inbox WHERE id = ?").pluck().get(id) as InboxStatus | undefined;
+  }
+
+  /**
+   * Removes from a Clot's inbox what a rewind of the user's message `messageId` takes with it: that message's row and the
+   * user's messages after it (any status), and the pending worker reports of `stoppedWorkers`. Events and digests stay.
+   * With `continuations`, the queued `resume-*` rows go too. Returns how many rows went.
+   */
+  removeInboxAfter(clot: string, messageId: string, o: { stoppedWorkers: string[]; continuations: boolean; userIds?: string[] }): number {
+    // A message that answered an ask's feedback has a chat row and no inbox row: the first row of the removed messages that has one marks the start.
+    const rowids = [messageId, ...(o.userIds ?? [])].map((id) => this.db.prepare("SELECT rowid FROM inbox WHERE id = ? AND clot = ?").pluck().get(id, clot) as number | undefined).filter((r): r is number => r !== undefined);
+    const rowid = rowids.length > 0 ? Math.min(...rowids) : undefined;
+    let removed = 0;
+    if (rowid !== undefined) removed += this.db.prepare("DELETE FROM inbox WHERE clot = ? AND kind = 'message' AND rowid >= ? AND id NOT LIKE 'resume-%'").run(clot, rowid).changes;
+    for (const id of o.stoppedWorkers) removed += this.db.prepare("DELETE FROM inbox WHERE clot = ? AND kind = 'worker' AND status = 'pending' AND worker_id = ?").run(clot, id).changes;
+    if (o.continuations) removed += this.db.prepare("DELETE FROM inbox WHERE clot = ? AND status = 'pending' AND id LIKE 'resume-%'").run(clot).changes;
+    return removed;
   }
 
   setInboxStatus(id: string, status: InboxStatus): void {
@@ -1077,6 +1113,16 @@ export class Store {
   notes(clot: string): NoteRow[] {
     const rows: any[] = this.db.prepare("SELECT seq, text FROM notes WHERE clot = ? ORDER BY seq").all(clot);
     return rows.map((r) => ({ seq: r.seq, text: r.text }));
+  }
+
+  /** The sequence number of a Clot's newest note, or 0 when it has none. */
+  lastNoteSeq(clot: string): number {
+    return (this.db.prepare("SELECT MAX(seq) FROM notes WHERE clot = ?").pluck().get(clot) as number | null) ?? 0;
+  }
+
+  /** Removes the notes added after one: what a rewind's own withdrawals told the Clot. */
+  clearNotesAfter(clot: string, seq: number): void {
+    this.db.prepare("DELETE FROM notes WHERE clot = ? AND seq > ?").run(clot, seq);
   }
 
   /** Removes a Clot's notes up to and including one of them, or all of them. */
