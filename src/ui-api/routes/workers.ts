@@ -1,6 +1,7 @@
 import type { WorkerView } from "@clots/ui-api-schemas";
 import { modelLabel } from "../../models.js";
 import type { Store, WorkerRow } from "../../store.js";
+import { shortId } from "../../workers.js";
 import { ApiError, type UiApi } from "../server.js";
 
 /** The first line of a brief, at most 140 characters: one line of the worker card. */
@@ -31,6 +32,9 @@ export function registerWorkerRoutes(api: UiApi, d: { store: Store; /** Stops a 
     const worker = d.store.getWorker(req.params.id!);
     if (!worker) throw new ApiError(404, "That worker could not be found.");
     if (!d.workers) throw new ApiError(503, "Workers are not running. Try again in a moment.");
-    return { ok: true, message: await d.workers.stop(worker.clot, worker.id) };
+    const message = await d.workers.stop(worker.clot, worker.id);
+    // The Clot is told at its next turn, so it does not wait for a report that will not come.
+    if (worker.status !== "stopped" && worker.status !== "closed") d.store.addNote(worker.clot, `The user stopped worker ${shortId(worker.id)} ("${oneLine(worker.title)}") with the stop button on its card. It makes no report; its branch stays.`);
+    return { ok: true, message };
   });
 }

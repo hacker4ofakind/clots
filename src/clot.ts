@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRunner, TurnHandle, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
 import { promptIdOf } from "./agent/rewind.js";
 import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
@@ -268,12 +268,24 @@ export class Clot {
   /**
    * Ends the running main-session turn, whatever started it. The turn is closed and interrupted; the drain loop
    * then posts "Stopped." and goes on with what is waiting. Does nothing when no turn is live (a keep-warm ping is not a turn of the user's).
+   * A turn that is being prepared (its row is taken and the Clot is "working", but the session is not started yet) is stopped as it starts.
    */
   async stopTurn(): Promise<void> {
     const live = this.live;
-    if (!live || this.liveKind === "keep-warm") return;
+    if (!live) {
+      if (this.liveRow !== undefined) this.stopRequested = true;
+      return;
+    }
+    if (this.liveKind === "keep-warm") return;
     this.stopRequested = true;
     live.stop();
+  }
+
+  /** Starts a turn of the main session. A stop asked for while the turn was being prepared ends it at once. */
+  private begin(req: TurnRequest): TurnHandle {
+    const turn = this.d.runner.startTurn(req);
+    if (this.stopRequested) turn.stop();
+    return turn;
   }
 
   /** The user's message `messageId` as a rewind needs it. Throws RewindError for a message that is not there, is not the user's, or belongs to a closed session. */
@@ -834,7 +846,7 @@ export class Clot {
     const standing = event === undefined ? [] : (this.d.standingFor?.(name, event) ?? []);
     store.setInboxStatus(row.id, "running");
     this.liveKind = "event";
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({
         text: row.text,
@@ -865,7 +877,7 @@ export class Clot {
     const decision = await this.d.router.decide({ clot: name, text: events.map((event) => event.title).join("\n").slice(0, 2000), tail: store.tail(name, 4) });
     store.setInboxStatus(row.id, "running");
     this.liveKind = "event";
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       // Told to carry on only in the session that was cut off. A session that never ran (a `/close` came in between) gets the events in full.
       prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session), event: true, outsider: row.outsider }),
@@ -888,7 +900,7 @@ export class Clot {
     const { store, name } = this.d;
     store.setInboxStatus(row.id, "running");
     this.liveKind = "worker";
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({ text: row.text, ...this.shared(session) }),
       effort: "medium",
@@ -991,7 +1003,7 @@ export class Clot {
     const context: TurnContext = { clot: name, kind: "chat", turnId: randomUUID(), outsider: row.outsider, userText: text };
     this.liveContext = context;
     const images = this.imagesOf(row.id);
-    this.live = this.d.runner.startTurn({
+    this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt,
       promptId: promptIdOf(row.id),

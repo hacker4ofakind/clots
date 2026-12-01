@@ -231,6 +231,8 @@ export interface RunnerOptions {
   clot: string;
   env: Record<string, string>;
   graceMs?: number;
+  /** How long a stopped turn gets to end after its interrupt (a running tool may not heed it) before its Claude Code process is killed. */
+  stopKillMs?: number;
   /** The project's test command, which a locked turn may run. */
   testCommand?: string;
   /** Where turns start in the container. A Clot with a repository starts in its clone. */
@@ -392,9 +394,11 @@ export class TextStreams {
 
 export class SdkRunner implements AgentRunner {
   private graceMs: number;
+  private stopKillMs: number;
 
   constructor(private o: RunnerOptions) {
     this.graceMs = o.graceMs ?? 15_000;
+    this.stopKillMs = o.stopKillMs ?? 5_000;
   }
 
   /** The project's test command, changed in the configuration: the next turn's lock reads it. */
@@ -418,6 +422,7 @@ export class SdkRunner implements AgentRunner {
       options: { ...turnOptions(req, this.o), ...(resume ? { resume } : { sessionId: req.newSessionId }) },
     });
 
+    let stopTimer: NodeJS.Timeout | undefined;
     const tracker = new TurnTracker();
     const collector = new ActivityCollector(cwd);
     // Streamed text is keyed by the model's message and the order of its text blocks, which the finished message repeats.
@@ -488,6 +493,11 @@ export class SdkRunner implements AgentRunner {
       stop: () => {
         finish();
         void session.interrupt().catch(() => undefined);
+        // A tool that is running (a long command) can hold the interrupt back: the process is killed when the turn has not ended in time.
+        const sessionId = req.resume ?? req.newSessionId;
+        if (sessionId === undefined || stopTimer !== undefined) return;
+        stopTimer = setTimeout(() => void killSession(container, sessionId), this.stopKillMs);
+        void done.finally(() => clearTimeout(stopTimer));
       },
       done,
     };

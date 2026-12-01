@@ -169,6 +169,8 @@ describe("stopping a worker", () => {
     expect(second.status).toBe(200);
     expect(((await second.json()) as { message: string }).message).toContain("already stopped");
     expect(stopped).toEqual(["a1"]);
+    // The Clot is told once, at its next turn.
+    expect(store.notes("graphite").filter((n) => n.text.includes("stopped worker"))).toHaveLength(1);
   });
 
   it("404s an unknown worker", async () => {

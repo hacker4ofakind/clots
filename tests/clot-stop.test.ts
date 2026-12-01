@@ -55,6 +55,7 @@ let conv: FakeConversation;
 let runner: StoppableRunner;
 let clot: Clot;
 let seq: number;
+let ids: number;
 
 const msg = (text: string): UserMessage => ({ id: `m${(seq += 1)}`, text, at: new Date("2026-10-10T12:00:00Z") });
 const started = () => vi.waitFor(() => expect(runner.release).toBeDefined());
@@ -64,7 +65,7 @@ beforeEach(async () => {
   conv = new FakeConversation();
   runner = new StoppableRunner();
   seq = 0;
-  let ids = 0;
+  ids = 0;
   clot = new Clot({ name: "graphite", store, conv, router, runner, timeZone: "UTC", rolloverPercent: 65, now: () => new Date("2026-10-10T12:00:00Z"), newId: () => `sess-${++ids}`, schedule: () => undefined });
   await clot.init();
 });
@@ -130,6 +131,27 @@ describe("Clot.stopTurn", () => {
     await clot.stopTurn();
     await turn;
     expect(conv.posts.filter((p) => p.text === "Stopped.")).toHaveLength(1);
+  });
+
+  it("stops a turn that is still being prepared as it starts, instead of losing the stop", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    ids = 0;
+    clot = new Clot({ name: "graphite", store, conv, router, runner, timeZone: "UTC", rolloverPercent: 65, now: () => new Date("2026-10-10T12:00:00Z"), newId: () => `sess-${++ids}`, schedule: () => undefined, beforeTurn: () => gate });
+    await clot.init();
+    runner.script = [{ hold: true, say: ["Working on it."] }];
+    const turn = clot.onMessage(msg("write an essay"));
+    await vi.waitFor(() => expect(conv.stateOf("graphite").state).toBe("working"));
+    // The Clot shows "working" but the session has not started: the stop is remembered.
+    await clot.stopTurn();
+    expect(runner.calls).toHaveLength(0);
+    open();
+    await turn;
+
+    expect(runner.stops).toBe(1);
+    expect(conv.texts()).toContain("Stopped.");
+    expect(conv.stateOf("graphite").state).toBe("idle");
+    expect(store.pendingRows("graphite")).toEqual([]);
   });
 
   it("ends an event's turn the same way", async () => {
