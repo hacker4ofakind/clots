@@ -63,6 +63,16 @@ describe("MOVE_CREDENTIALS_SCRIPT", () => {
     if (process.platform !== "win32") expect(statSync(join(home, ".claude", ".credentials.json")).mode & 0o777).toBe(0o600);
   });
 
+  it("leaves the account alone when the credentials cannot be moved into place", () => {
+    writeFileSync(join(dir, ".credentials.json"), good);
+    writeFileSync(join(dir, ".claude.json"), account);
+    // A folder with something in it cannot be renamed over.
+    mkdirSync(join(home, ".claude", ".credentials.json", "x"), { recursive: true });
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "old@example.com" } }));
+    expect(run()).not.toBe(0);
+    expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).oauthAccount.emailAddress).toBe("old@example.com");
+  });
+
   it("creates the home's .claude.json and .claude folder when they do not exist", () => {
     rmSync(join(home, ".claude"), { recursive: true });
     writeFileSync(join(dir, ".credentials.json"), good);

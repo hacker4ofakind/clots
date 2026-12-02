@@ -132,6 +132,22 @@ describe("SdkRunner onAuthError", () => {
   });
 });
 
+describe("a session that outlives a new sign-in", () => {
+  it.each(["turn", "one-off"])("does not count its failure against the new login (%s)", async (kind) => {
+    const onAuthError = vi.fn();
+    const runner = new SdkRunner({ clot: "t", env: {}, onAuthError });
+    fake.servers = [{ name: "x", status: "connected" }];
+    fake.script = lines("auth-error-expired.jsonl");
+    const running = kind === "turn" ? runner.startTurn(request()).done : runner.runOneOff(oneOff);
+    runner.setEnv({});
+    await running;
+    expect(onAuthError).not.toHaveBeenCalled();
+    // A session started on the new login still counts.
+    await runner.startTurn(request()).done;
+    expect(onAuthError).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the CLI's auth error text", () => {
   const said = { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "Looking." }] }, parent_tool_use_id: null };
   /** A turn of one session over a fixture, as the CLI sends it; returns what would be posted as the Clot's reply. */
@@ -158,6 +174,14 @@ describe("the CLI's auth error text", () => {
 
   it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is replaced by what the user can do, in a session on the server's token (%s)", async (file) => {
     expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, file)).toEqual(["Looking.", DEAD_TOKEN]);
+  });
+
+  it("is replaced once when only the result reports the failure", async () => {
+    const posted: string[] = [];
+    const runner = new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" } });
+    fake.script = [lines("auth-error-expired.jsonl")[1]];
+    await runner.startTurn(request({ onText: (text: string) => void posted.push(text) })).done;
+    expect(posted).toEqual([DEAD_TOKEN]);
   });
 
   it("is replaced the same way in a worker on the server's token", async () => {

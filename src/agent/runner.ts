@@ -412,6 +412,8 @@ export class TextStreams {
 export class SdkRunner implements AgentRunner {
   private graceMs: number;
   private stopKillMs: number;
+  /** How many times the sessions have been switched to a login of the Clot's own: a failure counts only against the login its session started on. */
+  private logins = 0;
 
   constructor(private o: RunnerOptions) {
     this.graceMs = o.graceMs ?? 15_000;
@@ -421,6 +423,7 @@ export class SdkRunner implements AgentRunner {
   /** The secrets sessions get, changed by a sign-in or a dead login: sessions started from now on use them, and a running one keeps what it started with. */
   setEnv(env: Record<string, string>): void {
     this.o = { ...this.o, env };
+    if (this.onOwnLogin()) this.logins++;
   }
 
   /**
@@ -457,6 +460,7 @@ export class SdkRunner implements AgentRunner {
     const resume = req.resume ?? (req.role === "main" && req.newSessionId && sessionExists(container, req.newSessionId) ? req.newSessionId : undefined);
 
     const ownLogin = this.onOwnLogin();
+    const login = this.logins;
     const session = query({
       prompt: input,
       options: { ...turnOptions(req, this.o), ...(resume ? { resume } : { sessionId: req.newSessionId }) },
@@ -475,12 +479,13 @@ export class SdkRunner implements AgentRunner {
       const result: TurnResult = { sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false };
       let grace: NodeJS.Timeout | undefined;
       let authFailed = false;
+      let toldDeadToken = false;
       try {
         for await (const message of session) {
           const authError = isAuthError(message);
           if (ownLogin && authError && !authFailed) {
             authFailed = true;
-            this.authFailed();
+            if (login === this.logins) this.authFailed();
           }
           if (!begun && message.type === "system" && message.subtype === "init") {
             begun = true;
@@ -499,7 +504,11 @@ export class SdkRunner implements AgentRunner {
           }
           // The CLI's auth error text ("Please run /login") is never a reply. On the Clot's own login the sign-in notice explains the failure
           // (onAuthError); on the server's token there is no notice, so the reply says what the user can do.
-          if (authError && !ownLogin && message.type === "assistant" && message.parent_tool_use_id === null) req.onText(DEAD_TOKEN_MESSAGE);
+          // Said once: by the assistant message that carries the error, or by the result when it alone does.
+          if (authError && !ownLogin && !toldDeadToken && (message.type === "result" || (message.type === "assistant" && message.parent_tool_use_id === null))) {
+            toldDeadToken = true;
+            req.onText(DEAD_TOKEN_MESSAGE);
+          }
           if (!authError && message.type === "assistant" && message.parent_tool_use_id === null) {
             const messageId = (message.message as { id?: string }).id;
             for (const block of message.message.content) {
@@ -601,6 +610,7 @@ export class SdkRunner implements AgentRunner {
     const env: Record<string, string> = { ...this.o.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
     if (req.kind === "sweep") delete env.GH_TOKEN;
     const ownLogin = this.onOwnLogin();
+    const login = this.logins;
     let authFailed = false;
     let allowed: ReadonlySet<string> = new Set();
     let ready: Promise<Connectors> = Promise.resolve({ tools: new Set<string>(), servers: [] });
@@ -674,7 +684,7 @@ export class SdkRunner implements AgentRunner {
       for await (const message of session) {
         if (!authFailed && isAuthError(message)) {
           authFailed = true;
-          if (ownLogin) this.authFailed();
+          if (ownLogin && login === this.logins) this.authFailed();
         }
         this.observe(message, result);
         if (message.type !== "result") continue;

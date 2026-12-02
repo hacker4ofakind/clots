@@ -356,6 +356,37 @@ describe("ClaudeLogin", () => {
     expect(s.onSignedIn).not.toHaveBeenCalled();
   });
 
+  it("does not cancel or time out once the credentials are being moved into place", async () => {
+    const s = setup();
+    let release!: (moved: boolean) => void;
+    vi.mocked(s.exec.moveAttemptCredentials).mockImplementation(() => new Promise<boolean>((resolve) => (release = resolve)));
+    const a = await toWaiting(s);
+    s.login.submitCode("Test", a.id, CODE);
+    s.procs[0]!.exit(0);
+    await settle();
+    s.login.cancel("Test", a.id);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(s.login.attempt("Test")).toEqual({ id: a.id, state: "checking" });
+    release(true);
+    await settle();
+    expect(s.onSignedIn).toHaveBeenCalledTimes(1);
+    expect(s.login.attempt("Test")).toEqual({ id: a.id, state: "done", email: "owner@example.com" });
+  });
+
+  it("starts the next login only after the old one's cleanup has finished", async () => {
+    const s = setup();
+    const a = await toWaiting(s);
+    let release!: () => void;
+    vi.mocked(s.exec.killLoginProcesses).mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+    s.login.cancel("Test", a.id);
+    s.login.start("Test", "clot-test");
+    await settle();
+    expect(s.spawned).toHaveLength(1);
+    release();
+    await settle();
+    expect(s.spawned).toHaveLength(2);
+  });
+
   it("returns the running attempt for a second start, without spawning", async () => {
     const s = setup();
     const a = await toWaiting(s);

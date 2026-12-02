@@ -7,7 +7,8 @@ import { attemptDirOf, extractLoginUrl, type LoginProcess } from "../src/agent/c
 import { authStatus, spawnLogin } from "../src/agent/container.js";
 
 const IMAGE = process.argv[2] ?? "clots-clot:dev";
-const CONTAINER = "clot-spike-login";
+// A name of this run's own, so that nothing else is ever removed. Not "clot-…", which is what the Clots' containers are called.
+const CONTAINER = `spike-claude-login-${process.pid}-${Date.now()}`;
 const fixture = (name: string) => readFileSync(new URL(`../tests/fixtures/claude-login/${name}`, import.meta.url), "utf8");
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 let failures = 0;
@@ -47,9 +48,8 @@ async function attempt(code: string, id: string): Promise<{ text: string; exit?:
   return after;
 }
 
+docker("run", "-d", "--name", CONTAINER, IMAGE, "sleep", "infinity");
 try {
-  try { docker("rm", "-f", CONTAINER); } catch { /* not running */ }
-  docker("run", "-d", "--name", CONTAINER, IMAGE, "sleep", "infinity");
   const status = await authStatus(CONTAINER);
   check("a fresh container is signed out", status.loggedIn === false, JSON.stringify(status));
 

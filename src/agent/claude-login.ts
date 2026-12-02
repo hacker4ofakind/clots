@@ -91,11 +91,15 @@ interface Entry {
   /** Output after the code went in. */
   after: string;
   finished: boolean;
+  /** The CLI has exited well and its credentials are being moved into place: past here the attempt can no longer be cancelled or time out. */
+  committing?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
 export class ClaudeLogin {
   private entries = new Map<string, Entry>();
+  /** The latest cleanup of each container's login processes: they run one after another. */
+  private cleanups = new Map<string, Promise<void>>();
   private readonly timeouts: LoginTimeouts;
 
   constructor(
@@ -131,7 +135,7 @@ export class ClaudeLogin {
   submitCode(clot: string, attemptId: string, code: string): LoginAttempt {
     const entry = this.entries.get(clot);
     if (!entry) return { id: attemptId, state: "failed", error: LOGIN_FAILED };
-    if (entry.finished || entry.attempt.id !== attemptId || entry.attempt.state !== "waiting" || !entry.proc) return entry.attempt;
+    if (entry.finished || entry.committing || entry.attempt.id !== attemptId || entry.attempt.state !== "waiting" || !entry.proc) return entry.attempt;
     // The output so far holds the URL; what follows may echo the code, so it is only ever matched, never kept.
     entry.buffer = "";
     entry.after = "";
@@ -141,10 +145,10 @@ export class ClaudeLogin {
     return entry.attempt;
   }
 
-  /** Start over, or Stop signing in. Ends the attempt and clears it. */
+  /** Start over, or Stop signing in. Ends the attempt and clears it, unless its login is already being moved into place. */
   cancel(clot: string, attemptId: string): void {
     const entry = this.entries.get(clot);
-    if (!entry || entry.attempt.id !== attemptId) return;
+    if (!entry || entry.attempt.id !== attemptId || (entry.committing && !entry.finished)) return;
     if (!entry.finished) this.fail(entry, LOGIN_FAILED, true);
     this.entries.delete(clot);
   }
@@ -152,7 +156,7 @@ export class ClaudeLogin {
   private async launch(entry: Entry): Promise<void> {
     try {
       // What a crashed daemon left running would answer the new URL's code too.
-      await this.o.exec.killLoginProcesses(entry.container).catch(() => undefined);
+      await this.killStrays(entry.container);
       if (entry.finished) return;
       const proc = this.o.spawn(entry.container, entry.dir);
       entry.proc = proc;
@@ -188,16 +192,24 @@ export class ClaudeLogin {
     const rejected = REJECTION_LINES.some((re) => re.test(entry.after));
     if (code !== 0) return this.fail(entry, rejected ? CODE_REJECTED : LOGIN_FAILED, false);
     try {
+      // Once the move starts the live login may already be replaced, so the outcome has to reach the Clot's runner.
+      entry.committing = true;
+      clearTimeout(entry.timer);
       // Exit 0 alone proves nothing (Ctrl-C also exits 0): the credentials the attempt left decide.
       if (!(await this.o.exec.moveAttemptCredentials(entry.container, entry.dir))) return this.fail(entry, LOGIN_FAILED, false);
-      if (entry.finished) return;
       const email = await this.o.onSignedIn(entry.clot);
-      if (entry.finished) return;
       this.finish(entry, email === undefined ? { id: entry.attempt.id, state: "done" } : { id: entry.attempt.id, state: "done", email });
       void this.o.exec.removeAttemptFolder(entry.container, entry.dir).catch(() => undefined);
     } catch {
       this.fail(entry, LOGIN_FAILED, false);
     }
+  }
+
+  /** A pkill matches every login in the container, so each one waits for the one before: a late one would end a newer attempt's login. */
+  private killStrays(container: string): Promise<void> {
+    const next = (this.cleanups.get(container) ?? Promise.resolve()).then(() => this.o.exec.killLoginProcesses(container)).catch(() => undefined);
+    this.cleanups.set(container, next);
+    return next;
   }
 
   /** (Re)starts the one timer an attempt has: no URL, no code, or no verdict in time. */
@@ -224,7 +236,7 @@ export class ClaudeLogin {
       } catch {
         // already gone
       }
-      void this.o.exec.killLoginProcesses(entry.container).catch(() => undefined);
+      void this.killStrays(entry.container);
     }
     void this.o.exec.removeAttemptFolder(entry.container, entry.dir).catch(() => undefined);
   }

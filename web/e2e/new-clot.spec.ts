@@ -290,6 +290,9 @@ test("Edit gives a Clot with no repository its first one: a confirmation that it
   expect(settings.about).toBe("Errands and family");
   await page.goto(`/c/${bare}`);
   await expect(page.locator("[data-onboarding]").last()).toBeVisible({ timeout: 15_000 });
+  // The card from before the repository keeps its two steps, so the steps that need setting up appear once.
+  await expect(page.locator("[data-onboarding]").first().locator("[data-step]")).toHaveCount(2);
+  await expect(page.locator("[data-onboarding]").last().locator("[data-step]")).toHaveCount(4);
 
   // The next Edit is the Edit of any project Clot: the repository is the saved one, the test command is there, and no warning.
   await page.goto(`/new?edit=${bare}`);

@@ -191,6 +191,29 @@ describe("ClaudeAccounts", () => {
     expect(s.logs).toHaveLength(1);
   });
 
+  it.each([{ loggedIn: false }, { loggedIn: true, email: "old@example.com" }])("ignores a status read that began before a new sign-in (%o)", async (old) => {
+    const s = setup({ own: ["Test"] });
+    let answer!: (status: { loggedIn: boolean; email?: string }) => void;
+    s.authStatus.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const reading = s.accounts.account("Test");
+    await s.accounts.onSignedIn("Test");
+    answer(old);
+    expect(await reading).toEqual({ state: "signed-in", email: "owner@example.com" });
+    expect(s.envs.Test).toEqual([LOGIN_ENV]);
+    expect(s.posts).toEqual([]);
+  });
+
+  it("ignores a status read that began before the login was found dead", async () => {
+    const s = setup({ own: ["Test"] });
+    let answer!: (status: { loggedIn: boolean }) => void;
+    s.authStatus.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const reading = s.accounts.account("Test");
+    s.accounts.onAuthError("Test");
+    answer({ loggedIn: true });
+    expect(await reading).toEqual({ state: "expired" });
+    expect(s.ownLogins.has("Test")).toBe(false);
+  });
+
   it("noteStarted without a login does nothing", async () => {
     const s = setup();
     s.accounts.noteStarted("Home", false);
@@ -212,9 +235,11 @@ describe("accountRun (the sweep's run)", () => {
   it("runs in the first Clot that has a login, looked up at each call, with no restart", async () => {
     const ownLogins = new Set<string>();
     const ran: string[] = [];
+    const told: string[] = [];
     const run = accountRun({
       names: () => ["Home", "Test", "Other"],
       ownLogins,
+      ran: (clot) => void told.push(clot),
       runnerOf: (clot) => ({
         runOneOff: async (): Promise<Result> => {
           ran.push(clot);
@@ -230,5 +255,6 @@ describe("accountRun (the sweep's run)", () => {
     ownLogins.delete("Test");
     await run(request);
     expect(ran).toEqual(["Test", "Other"]);
+    expect(told).toEqual(["Test", "Other"]);
   });
 });

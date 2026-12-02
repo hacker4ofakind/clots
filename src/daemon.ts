@@ -1305,13 +1305,15 @@ late.pipeline = pipeline;
 // before a restart, or delivered while this daemon was starting.
 onEvent = (event) => void pipeline.handle(event);
 
+/** The Clot the latest sweep ran in: a usage limit it hit is that account's. */
+let sweptIn: string | undefined;
 // The sweep: one for the whole daemon, in the first container that has a claude.ai login, looked up at each run (a sign-in from the web UI takes effect without a restart). Its first run is the ticker's next minute.
 const sweeper = new Sweeper({
   store,
   now: () => Date.now(),
   enabled: config.sweep.enabled,
   everyMinutes: config.sweep.everyMinutes,
-  run: accountRun({ names: () => names, ownLogins, runnerOf: (clot) => runners.get(clot) }),
+  run: accountRun({ names: () => names, ownLogins, runnerOf: (clot) => runners.get(clot), ran: (clot) => void (sweptIn = clot) }),
   hasAccount: () => accountClot() !== undefined,
   clots: roster,
   skip: () => skipList(config),
@@ -1324,8 +1326,7 @@ const sweeper = new Sweeper({
   book: (a) => spend.book(a),
   onLimit: (resetsAt) => {
     workers.onLimit(resetsAt);
-    const account = accountClot();
-    if (account !== undefined) void clots.get(account)?.pauseFor(resetsAt);
+    if (sweptIn !== undefined) void clots.get(sweptIn)?.pauseFor(resetsAt);
   },
   log: (text) => console.log(text),
 });

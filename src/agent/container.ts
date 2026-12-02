@@ -145,9 +145,9 @@ const ATTEMPT_DIR = /^\/home\/clot\/\.claude-login-[a-z0-9]+$/;
 
 /**
  * Runs in the container with the attempt's folder and the home folder as arguments. Credentials count only if
- * they parse and hold both OAuth tokens (exit 3 otherwise). The account (`oauthAccount`, where the email is) is
- * merged into the home's own `.claude.json`, which keeps the rest of that file; then the credentials file is
- * renamed over the live one, so a reader never sees half a file. Both folders are on the home volume.
+ * they parse and hold both OAuth tokens (exit 3 otherwise). The credentials file is renamed over the live one, so
+ * a reader never sees half a file; only then is the account (`oauthAccount`, where the email is) merged into the
+ * home's own `.claude.json`, which keeps the rest of that file. Both folders are on the home volume.
  */
 export const MOVE_CREDENTIALS_SCRIPT = `
 const fs = require("fs"), path = require("path");
@@ -157,6 +157,9 @@ let cred;
 try { cred = JSON.parse(fs.readFileSync(credFile, "utf8")); } catch { process.exit(3); }
 const o = cred && cred.claudeAiOauth;
 if (!o || typeof o.accessToken !== "string" || o.accessToken === "" || typeof o.refreshToken !== "string" || o.refreshToken === "") process.exit(3);
+fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+fs.chmodSync(credFile, 0o600);
+fs.renameSync(credFile, path.join(home, ".claude", ".credentials.json"));
 try {
   const account = JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount;
   if (account && typeof account === "object") {
@@ -170,9 +173,6 @@ try {
     }
   }
 } catch {}
-fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
-fs.chmodSync(credFile, 0o600);
-fs.renameSync(credFile, path.join(home, ".claude", ".credentials.json"));
 `;
 
 /** Moves a finished attempt's login into place. False when the attempt left no valid credentials (or the move failed). */

@@ -441,3 +441,23 @@ Code changed in two places, both from what verification saw although its checks 
 - MV-4: `sweep.everyMinutes` has a minimum of 15 and needs no lowering when the last sweep is older than the interval. A time gate can hold the sweep back, so the run set `gates: { "scarce": {}, "leadIn": {} }`. A successful sweep logs nothing: it shows as a newer `sweep-last-start` in the `state` table with `sweep-failures` at 0.
 - MV-12: a resumed session that has refused once declines without calling a tool, so send `/close` first and ask for the command to be attempted (`wc -c ~/.claude/.credentials.json` was refused by the guard).
 - MV-14: use a Clot name that has not been used on the install, since a reused name shows its old chat.
+
+## Differences after review rounds
+
+### Round one (CodeRabbit-Plus full review of `a468eb9`, 10 findings)
+
+- **Task 2 (`ClaudeLogin`), a commit point.** From the CLI's clean exit until the attempt is done or failed, `cancel` and `submitCode` leave the attempt alone and its timer is stopped: the live login may already be replaced, so the runner has to hear of it. The card, on "Start over" against such an attempt, keeps showing it and takes its outcome.
+- **Task 2, cleanup order.** `ClaudeLogin` runs each container's `killLoginProcesses` calls one after another, and a start waits for them, so an old attempt's late `pkill` cannot end the new login.
+- **Spec 3.2 / Task 3, old results after a new sign-in.** `ClaudeAccounts` discards a status read that began before a sign-in or an expiry. `SdkRunner` counts the logins it has been switched to, and a turn or one-off that started on an earlier one does not call `onAuthError`.
+- **Task 2 (`MOVE_CREDENTIALS_SCRIPT`), order.** The credentials file is renamed into place first and the account (`oauthAccount`) merged after, so a failed move leaves the old pair as it was. A failed account merge still counts as signed in: only the email is missing or old.
+- **Differences after verification, dead `.env` token.** `DEAD_TOKEN_MESSAGE` is given once per turn, also when only the result carries the authentication error.
+- **Task 3, the sweep's usage limit.** `accountRun` takes an optional **`ran(clot)`**, and the daemon pauses the Clot the sweep ran in, not whichever Clot is first with a login when it ends.
+- **Spec 3.5, the older checklist card.** A card posted before the Clot had a repository (its message data has no `repo`) shows the sign-in and tools steps only, also after a repository is added; the later card has all four.
+- **Task 1, the spike script.** Its container has a name of its own for each run (`spike-claude-login-<pid>-<time>`), and it removes only that one.
+
+Declined:
+
+- **Keep tool subprocesses from reading the credentials files.** Spec 3.1 asks for the tool guards, and the plan records them as defence in depth, not a sandbox. The CLI and the commands it runs share one container user, so closing this needs a separate sandbox design.
+- **Cancel only the attempt id the closing dialog held.** A Clot has one attempt, shared by every tab, and the dialog's card follows it, so "Stop signing in" means that one. The start request is handled before a request sent two clicks later.
+- **All-or-nothing update of the credentials and `.claude.json`, and failing the sign-in when the account cannot be written.** The login works without the account file; only the order changed (above).
+- **A dead-token message in a worker's failure.** As recorded under "Differences after verification": the worker's report is the fixed reason, and the main session's turn on the same token shows the message.

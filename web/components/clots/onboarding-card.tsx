@@ -56,7 +56,9 @@ function CopyField({ label, value, load, masked }: { label: string; value?: stri
 export function OnboardingCard({ message }: { message: MessageView }) {
   const { subscribe, onResync } = useAppState();
   const data = (message.data ?? {}) as { repo?: string; webhookUrl?: string };
-  const [steps, setSteps] = useState<Step[]>();
+  const [items, setSteps] = useState<Step[]>();
+  // A card posted before the Clot had a repository keeps its two steps once one is added: the later card has the rest, with their instructions.
+  const steps = data.repo === undefined ? items?.filter((s) => s.id === "claude" || s.id === "tools") : items;
   const load = useCallback(async () => {
     try {
       setSteps((await api<{ items: Step[] }>(`/clots/${encodeURIComponent(message.clot)}/onboarding`)).items);

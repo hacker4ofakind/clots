@@ -25,6 +25,8 @@ export class ClaudeAccounts {
   /** Expiries already announced in a chat: one post per expiry. */
   private readonly told = new Set<string>();
   private readonly cache = new Map<string, { readAt: number; email?: string }>();
+  /** Counts each Clot's sign-ins and expiries: a status read that began before one of them is out of date. */
+  private readonly changes = new Map<string, number>();
   private readonly now: () => number;
 
   constructor(
@@ -60,6 +62,7 @@ export class ClaudeAccounts {
 
   /** A login was made in the Clot's container. Returns the account's email, when it can be read. */
   async onSignedIn(clot: string): Promise<string | undefined> {
+    this.changed(clot);
     this.ownLogins.add(clot);
     this.expired.delete(clot);
     this.told.delete(clot);
@@ -83,7 +86,12 @@ export class ClaudeAccounts {
     void this.refresh(clot, false);
   }
 
+  private changed(clot: string): void {
+    this.changes.set(clot, (this.changes.get(clot) ?? 0) + 1);
+  }
+
   private expire(clot: string, post: boolean): void {
+    this.changed(clot);
     this.ownLogins.delete(clot);
     this.o.runnerOf(clot)?.setEnv(this.o.envFor(false));
     this.expired.add(clot);
@@ -100,14 +108,17 @@ export class ClaudeAccounts {
 
   private async refresh(clot: string, post: boolean): Promise<void> {
     let status: { loggedIn: boolean; email?: string };
+    const before = this.changes.get(clot);
     try {
       status = await this.o.authStatus(clot);
     } catch {
+      if (this.changes.get(clot) !== before) return;
       // The container could not be asked: keep what is known, and try again after the next interval.
       const known = this.cache.get(clot);
       this.cache.set(clot, { readAt: this.now(), ...(known?.email === undefined ? {} : { email: known.email }) });
       return;
     }
+    if (this.changes.get(clot) !== before) return;
     if (status.loggedIn) {
       if (!this.ownLogins.has(clot)) {
         this.ownLogins.add(clot);
@@ -132,10 +143,13 @@ export function accountRun<Req, Res extends { ok: boolean; error?: string }>(o: 
   names: () => string[];
   ownLogins: ReadonlySet<string>;
   runnerOf: (clot: string) => { runOneOff(req: Req): Promise<Res> } | undefined;
+  /** Told which Clot a run started in, since the first with a login can change while it runs. */
+  ran?: (clot: string) => void;
 }): (req: Req) => Promise<Res> {
   return async (req) => {
     const clot = o.names().find((name) => o.ownLogins.has(name));
     const runner = clot === undefined ? undefined : o.runnerOf(clot);
+    if (runner !== undefined) o.ran?.(clot!);
     // The type is the caller's one-off result: it has `ok` and `error`, and the skip says nothing else.
     return runner === undefined ? ({ ok: false, error: "no claude.ai login" } as Res) : runner.runOneOff(req);
   };
