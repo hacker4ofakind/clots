@@ -222,6 +222,22 @@ describe("Sweeper", () => {
     expect(store.getState("sweep-record")).toBe("c");
   });
 
+  it("waits while no container has a login and starts once one has, with no new Sweeper", async () => {
+    answers = [ok([], "first")];
+    let account = false;
+    const logs: string[] = [];
+    const sweeper = build({ hasAccount: () => account, log: (t) => void logs.push(t) });
+    await sweeper.tick();
+    await sweeper.tick();
+    expect(requests).toHaveLength(0);
+    expect(store.getState("sweep-last-start")).toBeUndefined();
+    expect(logs).toHaveLength(1);
+    account = true;
+    await sweeper.tick();
+    expect(requests).toHaveLength(1);
+    expect(store.getState("sweep-record")).toBe("first");
+  });
+
   it("keeps its start time across a restart, so a restart does not push the next sweep back", async () => {
     answers = [ok([], "a")];
     await build().tick();

@@ -33,6 +33,7 @@ import { ClotCreator, noRepoReadyText, onboardingMessage, type HeldTools } from 
 import { IconStore } from "../../src/onboarding/icons.js";
 import { registerSettingsRoutes } from "../../src/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
+import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { ConfigStore } from "../../src/config-store.js";
 import { LiveEnv } from "../../src/live-env.js";
 import { Push } from "../../src/push.js";
@@ -162,6 +163,8 @@ configStore.watch();
 registerSettingsRoutes(api, { config: configStore, announce: () => undefined, reorder: () => undefined, removeClot: async () => undefined });
 // The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
 const integrations = registerFakeIntegrations(api, bus);
+// The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs a Clot in.
+const claudeLogin = registerFakeClaudeLogin(api, { names: () => NAMES, ready: (clot) => clots.has(clot) });
 
 // New Clot: the real creator, with a fake GitHub and a fake Docker. Each build step takes `buildMs`; a repository with "broken" in its name
 // fails its first build, one with "private" is not reachable (the machine account must be invited).
@@ -263,7 +266,7 @@ const creator = new ClotCreator({
   },
   onReady: async (name, repo) => {
     if (repo === undefined) {
-      await conv.post(name, noRepoReadyText(name), { kind: "note" });
+      await conv.post(name, noRepoReadyText(name), { kind: "onboarding", data: {} });
       return;
     }
     const { text, data } = onboardingMessage({ name, repo, webhookUrl: "https://box.example.ts.net/webhooks/github" });
@@ -283,11 +286,18 @@ registerClotAdminRoutes(api, {
   icons: new IconStore(path.join(dir, "icons")),
   config: configStore,
   webhookSecret: () => "whsec_fake_secret",
-  onboarding: () => [
-    { id: "webhook", done: onboardingDone.has("webhook"), detail: onboardingDone.has("webhook") ? "GitHub's ping arrived." : "Waiting for GitHub's ping from octo/Truecast." },
-    { id: "tools", done: onboardingDone.has("tools"), detail: "No tool is connected yet." },
-    { id: "push-branch", done: onboardingDone.has("push-branch"), detail: "Done once the Clot has pushed a branch with its own token." },
-  ],
+  onboarding: (name) => {
+    const claude = { id: "claude", done: claudeLogin.ownLogins.has(name), detail: claudeLogin.ownLogins.has(name) ? `Signed in as ${claudeLogin.cachedEmail(name) ?? "owner@example.com"}.` : "Uses the server's token until you sign in." };
+    const tools = { id: "tools", done: onboardingDone.has("tools"), detail: "No tool is connected yet." };
+    // A Clot with no repository has no webhook and no branch to push, as the real checklist has it.
+    if ((config.clots as { name: string; repoUrl?: string }[]).find((c) => c.name === name)?.repoUrl === undefined) return [claude, tools];
+    return [
+      claude,
+      { id: "webhook", done: onboardingDone.has("webhook"), detail: onboardingDone.has("webhook") ? "GitHub's ping arrived." : "Waiting for GitHub's ping from octo/Truecast." },
+      tools,
+      { id: "push-branch", done: onboardingDone.has("push-branch"), detail: "Done once the Clot has pushed a branch with its own token." },
+    ];
+  },
 });
 registerPrefsRoutes(api, { store, emit: (prefs) => void bus.emit("config.changed", { ui: prefs }) });
 store.onWorkerChange((w) => w.turnId !== null && bus.emit("workers.updated", { clot: w.clot, turnId: w.turnId }));
@@ -384,6 +394,9 @@ const control = http.createServer(async (req, res) => {
   } else if (url === "/onboard-done") onboardingDone.add(data.step);
   else if (url === "/integrations/activate") out = integrations.activate(data.jobId);
   else if (url === "/integrations/reset") integrations.reset();
+  // Everyone signed out with no attempt under way; or one Clot signed in without the card.
+  else if (url === "/claude-login/reset") claudeLogin.reset();
+  else if (url === "/claude-login/signed-in") await claudeLogin.signedIn(data.clot ?? "Truecast");
   else if (url === "/timeout") timeoutMinutes = data.minutes;
   else if (url === "/build-ms") buildMs = data.ms ?? 250;
   // A hand edit of clots.config.json (the file watcher picks it up), and the file as it started.

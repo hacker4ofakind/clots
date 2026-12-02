@@ -111,3 +111,22 @@ describe("guardCommand", () => {
     }
   });
 });
+
+describe("the Claude sign-in files", () => {
+  it.each([
+    "cat ~/.claude/.credentials.json",
+    "base64 /home/clot/.claude-login-x/.credentials.json",
+    "cp /home/clot/.claude/.credentials.json /tmp/x",
+    "xxd /home/clot/.claude/.credentials.json | head",
+    "strings /home/clot/.claude/.credentials.json",
+    "cat $HOME/.claude/.credentials.json",
+  ])("refuses %s", (line) => {
+    expect(guardCommand(line, worker)).toMatchObject({ ok: false });
+  });
+
+  it("still lets a worker read the memory folder and other files", () => {
+    expect(guardCommand("cat ~/.claude/projects/-workspace/memory/MEMORY.md", worker)).toEqual({ ok: true });
+    expect(guardCommand("cat credentials.json", worker)).toEqual({ ok: true });
+  });
+});
+

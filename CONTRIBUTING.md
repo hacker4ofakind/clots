@@ -41,6 +41,8 @@ The Claritee catalog e2e spec compares screenshots, with baselines per platform:
 
 The web app reads only its own keys from the repository's `.env` (`CLOTS_UI_SECRET`, `CLOTS_DAEMON_URL`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST`, `CLOTS_UI_DEV_ORIGINS`), never the daemon's credentials, and a variable already in the environment wins. On the server the web service gets its environment from `data/web.env`.
 
+To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `tests/fixtures/claude-login/` in a throwaway container (no account needed).
+
 ## Checking a source against the real service
 
 `scripts/spike-*.ts` and `scripts/capture-*.ts` check assumptions against real services and are not part of the test suite: `spike-2c-email.ts`, `spike-2c-watch.ts`, `spike-2e.ts` (Composio; see its header), and `capture-2c.ts <source>` or `capture-2e.ts` to watch deliveries arrive.

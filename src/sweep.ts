@@ -122,6 +122,8 @@ export interface SweeperDeps {
   everyMinutes: number;
   /** Runs a one-off session in the account's container. Absent when no container has a claude.ai login. */
   run?: (req: OneOffRequest) => Promise<OneOffResult>;
+  /** Whether a container has a claude.ai login now. Asked at each tick, so a sign-in made later starts the sweep; absent means `run` alone decides. */
+  hasAccount?: () => boolean;
   /** The Clots and what they are for, a Clot with no repository defaulting to "anything that belongs to no project". */
   clots: () => { name: string; about: string }[];
   skip: () => string[];
@@ -159,11 +161,12 @@ export class Sweeper {
   async tick(): Promise<void> {
     const { store, now } = this.d;
     if (!this.d.enabled || this.running) return;
-    if (this.d.run === undefined) {
+    if (this.d.run === undefined || this.d.hasAccount?.() === false) {
       if (!this.noContainerLogged) this.d.log?.("[sweep] no container has a claude.ai login, so there are no connectors to sweep");
       this.noContainerLogged = true;
       return;
     }
+    this.noContainerLogged = false;
     const last = Number(store.getState("sweep-last-start") ?? "0");
     if (now() - last < this.d.everyMinutes * 60_000) return;
     if (this.d.held()) {

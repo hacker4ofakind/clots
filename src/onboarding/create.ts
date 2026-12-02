@@ -231,8 +231,8 @@ export class ClotCreator {
  * the card asks the daemon for it when the user copies it.
  */
 export function onboardingMessage(o: { name: string; repo: string; webhookUrl: string }): { text: string; data: { repo: string; webhookUrl: string } } {
-  return { text: `${o.name} is ready. Three steps finish its setup.`, data: { repo: o.repo, webhookUrl: o.webhookUrl } };
+  return { text: `${o.name} is ready. Four steps finish its setup.`, data: { repo: o.repo, webhookUrl: o.webhookUrl } };
 }
 
-/** The first message of a Clot with no repository: no webhook to set up and no branch to push, so no checklist. */
-export const noRepoReadyText = (name: string): string => `${name} is ready. It has no repository, so it works from an empty workspace. Add one from Edit in Settings > Manage Clots if it should work on a project.`;
+/** The first message of a Clot with no repository: no webhook to set up and no branch to push, so its checklist is the sign-in and its tools. */
+export const noRepoReadyText = (name: string): string => `${name} is ready. It has no repository, so it works from an empty workspace. Add one from Edit in Settings > Manage Clots if it should work on a project. Two steps finish its setup.`;

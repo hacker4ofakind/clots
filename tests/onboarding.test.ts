@@ -272,7 +272,7 @@ describe("creating a Clot", () => {
   it("scrubs secrets and URL credentials from a log, and names the checklist's data, with no secret in the message", () => {
     expect(scrub("clone https://user:pw@github.com/x failed with tok_abcdef", ["tok_abcdef"])).toBe("clone https://***@github.com/x failed with ***");
     const message = onboardingMessage({ name: "Fresh", repo: "o/new", webhookUrl: "https://box.ts.net/webhooks/github" });
-    expect(message.text).toBe("Fresh is ready. Three steps finish its setup.");
+    expect(message.text).toBe("Fresh is ready. Four steps finish its setup.");
     expect(message.data).toEqual({ repo: "o/new", webhookUrl: "https://box.ts.net/webhooks/github" });
     expect(JSON.stringify(message)).not.toMatch(/secret/i);
   });

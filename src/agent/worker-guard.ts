@@ -1,5 +1,5 @@
 import path from "node:path";
-import { splitCommandLine, type Verdict } from "./command-check.js";
+import { CREDENTIALS_REFUSAL, mentionsCredentials, splitCommandLine, type Verdict } from "./command-check.js";
 
 /** What the guard knows about the worker: its branch, the default branch it started from, and its repository. */
 export interface GuardContext {
@@ -33,6 +33,7 @@ const PUSH_FLAGS = new Set(["-u", "--set-upstream", "--force-with-lease"]);
  * a mail sender is read closely, and it must then be written plainly enough to be read.
  */
 export function guardCommand(line: string, w: GuardContext): Verdict {
+  if (mentionsCredentials({ command: line })) return { ok: false, reason: CREDENTIALS_REFUSAL };
   const scan = line
     .replace(/["']/g, "")
     .split(/[\s|&;()<>`$=]+/)

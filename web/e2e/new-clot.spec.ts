@@ -66,7 +66,7 @@ test("a taken name, a clash that differs only in capitals, a bad name and a repo
   await expect(page.getByRole("heading", { name: "Creating Graphite" })).toBeVisible({ timeout: 15_000 });
 });
 
-test("a Clot can be made with no repository: the note under the field, no GitHub check, what it is for, and a chat that says it is ready without a checklist", async ({ page }) => {
+test("a Clot can be made with no repository: the note under the field, no GitHub check, what it is for, and a chat that says it is ready with a two-step checklist (sign in, tools)", async ({ page }) => {
   const life = named("Life");
   await page.goto("/new");
   await page.getByLabel("Name").fill(life);
@@ -81,7 +81,8 @@ test("a Clot can be made with no repository: the note under the field, no GitHub
   await expect(page.locator('[data-build-step="cloning"]')).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/c/${life}$`), { timeout: 15_000 });
   await expect(page.getByText(`${life} is ready. It has no repository`)).toBeVisible();
-  await expect(page.locator("[data-onboarding]")).toHaveCount(0);
+  await expect(page.locator("[data-onboarding] [data-step]")).toHaveCount(2);
+  await expect(page.locator("[data-onboarding] [data-step]").first()).toHaveAttribute("data-step", "claude");
   const clots = await page.evaluate(async () => (await (await fetch("/api/d/clots")).json()) as { name: string; repository: string | null }[]);
   expect(clots.find((c) => c.name === life)?.repository).toBeNull();
 });
@@ -146,8 +147,8 @@ test("Tools step: shared accounts first, the old text gone; a tool added for the
   // The new Clot's chat opens with the one-line message and its checklist.
   await expect(page).toHaveURL(new RegExp(`/c/${slate}$`), { timeout: 10_000 });
   const card = page.locator("[data-onboarding]");
-  await expect(card).toContainText(`${slate} is ready. Three steps finish its setup.`);
-  await expect(card.locator("[data-step]")).toHaveCount(3);
+  await expect(card).toContainText(`${slate} is ready. Four steps finish its setup.`);
+  await expect(card.locator("[data-step]")).toHaveCount(4);
   expect(await card.innerHTML()).not.toContain("whsec_fake_secret");
   await expect(page.getByRole("link", { name: slate })).toBeVisible();
 
@@ -288,7 +289,10 @@ test("Edit gives a Clot with no repository its first one: a confirmation that it
   const settings = await page.evaluate(async (n) => (await (await fetch(`/api/d/clots/${n}/settings`)).json()) as { about: string }, bare);
   expect(settings.about).toBe("Errands and family");
   await page.goto(`/c/${bare}`);
-  await expect(page.locator("[data-onboarding]")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("[data-onboarding]").last()).toBeVisible({ timeout: 15_000 });
+  // The card from before the repository keeps its two steps, so the steps that need setting up appear once.
+  await expect(page.locator("[data-onboarding]").first().locator("[data-step]")).toHaveCount(2);
+  await expect(page.locator("[data-onboarding]").last().locator("[data-step]")).toHaveCount(4);
 
   // The next Edit is the Edit of any project Clot: the repository is the saved one, the test command is there, and no warning.
   await page.goto(`/new?edit=${bare}`);
@@ -452,7 +456,7 @@ for (const scheme of ["light", "dark"] as const) {
     await expectNoSeriousViolations(page);
     await expect(page).toHaveURL(new RegExp(`/c/${axe}$`), { timeout: 15_000 });
     await expect(page.locator("[data-onboarding]")).toBeVisible();
-    await expect(page.locator("[data-step]")).toHaveCount(3);
+    await expect(page.locator("[data-step]")).toHaveCount(4);
     await calm(page);
     await expectNoSeriousViolations(page);
   });

@@ -59,6 +59,8 @@ CI (`.github/workflows/ci.yml`) runs typecheck (root and web), lint, unit tests 
 
 **Claritee and Clapboards.** `packages/claritee` (no dependencies) is the markup/script language Clots write in replies and in `.clap` pages. One package holds the parser, linter, catalog and interpreter so the daemon (`src/claritee/`, checked in a worker pool before the user sees a reply) and the web app (`web/components/claritee`) agree. `src/clapboards/` stores published page versions.
 
+**Claude sign-in.** `src/agent/claude-login.ts` runs `claude auth login` in a Clot's container (no tty needed), one attempt per Clot in its own config folder; `src/agent/claude-account.ts` switches that Clot's sessions off the `.env` token (`SdkRunner.setEnv`) and back when a turn hits an auth error. Logins are per Clot, never copied: refresh tokens rotate. `scripts/spike-claude-login.ts` rechecks the CLI's output against `tests/fixtures/claude-login/` after a CLI bump.
+
 **Browser.** Every Clot container runs a headed Chromium (`docker/browser/`); `src/browser/` has the CDP control, tab/snapshot tools, keyword/reviewer checks on risky clicks, the live-view relay, and "Teach" recording → skill generation.
 
 **Plugin.** `plugin/` (skills for browser, clapboards, composio-integration, daemon config) is copied root-owned into every container at `/opt/clots/plugin` at each start.
@@ -88,4 +90,3 @@ CI (`.github/workflows/ci.yml`) runs typecheck (root and web), lint, unit tests 
 `docs/` holds design notes for planned work that is not yet a spec: the basis of decisions, not a finished design. Read the relevant note before brainstorming or specifying that work, and treat what it records as decided unless the project owner reopens it. When the work starts, it gets its own spec and plan in `.superpowers/`.
 
 - `docs/cloud-computer.md`: the post-stage-5 "Cloud" Computer (a real desktop in each Clot's container, with the decisions, reasons and rejected options).
-- `docs/claude-login-from-web-ui.md`: signing each Clot's container in to Claude from the web UI.

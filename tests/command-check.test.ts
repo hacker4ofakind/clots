@@ -282,3 +282,27 @@ describe("mcpToolName", () => {
     expect(mcpToolName("notion", "search-pages")).toBe("mcp__notion__search-pages");
   });
 });
+
+describe("the Claude sign-in files", () => {
+  it.each([
+    ["Bash", { command: "cat ~/.claude/.credentials.json" }],
+    ["Bash", { command: "base64 /home/clot/.claude-login-x/.credentials.json" }],
+    ["Bash", { command: "head -c 200 /home/clot/.claude/.credentials.json | xxd" }],
+    ["Bash", { command: "ls /home/clot/.claude-login-abc123" }],
+    ["Read", { file_path: "/home/clot/.claude/.credentials.json" }],
+    ["Read", { file_path: "/home/clot/.claude-login-abc/.credentials.json" }],
+    ["Grep", { pattern: "token", path: "/home/clot/.claude/.credentials.json" }],
+    ["Glob", { pattern: "/home/clot/.claude/.credentials.json" }],
+  ])("refuses %s %j in the lock", (tool, input) => {
+    const verdict = lockDecision(tool, input);
+    expect(verdict.ok).toBe(false);
+    expect(lockHookAnswer(tool, input).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(regroundDecision(tool, input).ok).toBe(false);
+  });
+
+  it("still allows reading the memory folder and the rest of ~/.claude", () => {
+    expect(lockDecision("Bash", { command: "cat ~/.claude/projects/-workspace/memory/MEMORY.md" })).toEqual({ ok: true });
+    expect(lockDecision("Read", { file_path: "/home/clot/.claude/projects/-workspace/memory/MEMORY.md" })).toEqual({ ok: true });
+    expect(lockDecision("Bash", { command: "ls ~/.claude" })).toEqual({ ok: true });
+  });
+});

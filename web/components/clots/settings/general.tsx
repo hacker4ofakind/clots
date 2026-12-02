@@ -18,6 +18,7 @@ import { FieldRow, PageHeader } from "../field-row";
 import { Segmented } from "../segmented";
 import { Stepper } from "../stepper";
 import { TimeInput } from "../time-input";
+import { ClaudeRows } from "./claude-rows";
 import { Section } from "./section";
 
 interface General {
@@ -148,6 +149,7 @@ export function GeneralSettings() {
           <Input id="url" value={form.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} className="w-75 text-label font-normal md:text-label" />
         </FieldRow>
       </div>
+      <ClaudeRows />
       <Section title="Clots">
         <div>
         <FieldRow label="Start a new session at" help="How full a Clot's context gets before it sums up and starts fresh" htmlFor="rollover" error={errors.rolloverPercent}>
