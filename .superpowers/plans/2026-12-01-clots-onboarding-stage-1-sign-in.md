@@ -474,3 +474,7 @@ Declined:
 
 - **A worker's handling of an authentication failure that only the result reports.** Every failure recorded in Task 1 begins with an assistant message carrying the error, which marks the turn as responded, so the worker does not retry it as a failed start. The worker's report staying the fixed reason is the decision under "Differences after verification".
 - **Tie a sweep's usage limit to the login it ran on.** It takes a sign-in to a different account during a sweep that also ends at the limit, and `workers.onLimit` pauses the workers for any account's limit anyway.
+
+### CI
+
+- **`web/e2e/chat.spec.ts`, "a message that came while the page was away…".** It now waits until no fetch of the chat is in flight before it closes the stream (the stream's opening starts one, but only when the chat is already listening). When that fetch reached the daemon after the test's message, the message came with it and the test failed (once with a passing retry on `a468eb9`, twice on `bbf7239`).

@@ -265,8 +265,15 @@ test("a pasted picture larger than 2048 pixels is shrunk to a JPEG before it is 
 });
 
 test("a message that came while the page was away is fetched when the page is visible again", async ({ page, request }) => {
+  // The stream's opening may fetch the chat again. A message sent while that fetch is on its way would arrive with it.
+  let fetching = 0;
+  const isChat = (r: { url(): string }) => r.url().endsWith("/api/d/clots/home/messages");
+  page.on("request", (r) => void (isChat(r) && (fetching += 1)));
+  page.on("requestfinished", (r) => void (isChat(r) && (fetching -= 1)));
+  page.on("requestfailed", (r) => void (isChat(r) && (fetching -= 1)));
   await gotoLive(page, "/c/home");
   await expect(page.getByLabel("Message Home")).toBeVisible();
+  await expect.poll(() => fetching).toBe(0);
   // The stream goes dead without a word, as on a phone that slept.
   await page.evaluate(() => (window as unknown as { __sources: EventSource[] }).__sources.forEach((source) => source.close()));
   const text = `while away ${Date.now()}`;
