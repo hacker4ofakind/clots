@@ -80,7 +80,7 @@ sudo tailscale set --hostname=clots
 
 4. Run `sudo ./deploy/setup-pi.sh` again. Once both files exist, it starts the services.
 
-5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet and sign each Clot in to Claude, from its setup checklist or from Settings, General. A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
+5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet and sign each Clot in to Claude from Settings, General (a Clot you create in the app also has the sign-in in its setup checklist). A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
 
 ### Connect GitHub
 
