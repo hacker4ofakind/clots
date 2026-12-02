@@ -154,8 +154,22 @@ describe("the CLI's auth error text", () => {
     expect(await replies({}, "auth-error-expired.jsonl", "worker")).toEqual(["Looking."]);
   });
 
-  it("is still the reply of a session on the token, which gets no sign-in notice", async () => {
-    expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, "auth-error-expired.jsonl")).toEqual(["Looking.", "Failed to authenticate: OAuth session expired and could not be refreshed"]);
+  const DEAD_TOKEN = "The server's Claude token isn't working. Sign me in under Settings › General, or replace the token in the server's `.env` file.";
+
+  it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is replaced by what the user can do, in a session on the server's token (%s)", async (file) => {
+    expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, file)).toEqual(["Looking.", DEAD_TOKEN]);
+  });
+
+  it("is replaced the same way in a worker on the server's token", async () => {
+    expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, "auth-error-expired.jsonl", "worker")).toEqual(["Looking.", DEAD_TOKEN]);
+  });
+
+  it("is not the error of a one-off run on the server's token either", async () => {
+    const runner = new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" } });
+    fake.script = lines("auth-error-expired.jsonl");
+    fake.throws = "Claude Code returned an error result: Failed to authenticate";
+    const result = await runner.runOneOff(oneOff);
+    expect(result).toMatchObject({ ok: false, error: "the server's Claude token isn't working" });
   });
 
   it("is not the error of a one-off run on the Clot's own login, which can be posted after repeated failures", async () => {

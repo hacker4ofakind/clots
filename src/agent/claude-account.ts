@@ -2,6 +2,8 @@
 export type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
 
 export const DEAD_LOGIN_MESSAGE = "My Claude sign-in stopped working. Sign in again in Settings › General.";
+/** Stands in for the CLI's own error when a session on the `.env` token cannot authenticate: its text says to run `/login`, which a Clots user cannot. */
+export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign me in under Settings › General, or replace the token in the server's `.env` file.";
 
 /** The state read from the container is trusted for this long. */
 const STATUS_TTL_MS = 10 * 60_000;

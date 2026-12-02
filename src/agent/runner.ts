@@ -4,6 +4,7 @@ import type { Effort, LimitInfo, TurnActivity } from "../types.js";
 import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
+import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
 import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, lockHookAnswer, mentionsCredentials, regroundDecision, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, settledStatus, type Connectors } from "./connectors.js";
 import { toolServer, WORKER_TOOL_PREFIX, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
@@ -496,9 +497,10 @@ export class SdkRunner implements AgentRunner {
             const delta = streams.observe(message.event);
             if (delta) req.onTextDelta(delta.key, delta.text);
           }
-          // On the Clot's own login the CLI's error text ("Please run /login") is not a reply: the chat gets the sign-in notice. A session on the
-          // token has no notice, so there the text stays as the only explanation.
-          if (message.type === "assistant" && message.parent_tool_use_id === null && !(ownLogin && authError)) {
+          // The CLI's auth error text ("Please run /login") is never a reply. On the Clot's own login the sign-in notice explains the failure
+          // (onAuthError); on the server's token there is no notice, so the reply says what the user can do.
+          if (authError && !ownLogin && message.type === "assistant" && message.parent_tool_use_id === null) req.onText(DEAD_TOKEN_MESSAGE);
+          if (!authError && message.type === "assistant" && message.parent_tool_use_id === null) {
             const messageId = (message.message as { id?: string }).id;
             for (const block of message.message.content) {
               if (block.type === "text") {
@@ -670,9 +672,9 @@ export class SdkRunner implements AgentRunner {
       }
       input.push(userMessage(typeof req.prompt === "string" ? req.prompt : req.prompt(connectors.servers)));
       for await (const message of session) {
-        if (ownLogin && !authFailed && isAuthError(message)) {
+        if (!authFailed && isAuthError(message)) {
           authFailed = true;
-          this.authFailed();
+          if (ownLogin) this.authFailed();
         }
         this.observe(message, result);
         if (message.type !== "result") continue;
@@ -693,7 +695,7 @@ export class SdkRunner implements AgentRunner {
       input.close();
       if (timedOut) result.error = "timed out";
       // The SDK's error can quote the CLI's ("Please run /login"), and a repeated failure's reason is posted in the chat.
-      if (authFailed) result.error = "the Claude sign-in stopped working";
+      if (authFailed) result.error = ownLogin ? "the Claude sign-in stopped working" : "the server's Claude token isn't working";
       await deleteSession(container, sessionId);
     }
     return result;
