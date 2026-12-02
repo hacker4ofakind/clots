@@ -9,6 +9,7 @@ function setup(over: { own?: string[]; status?: Status } = {}) {
   const ownLogins = new Set<string>(over.own ?? []);
   const envs: Record<string, Record<string, string>[]> = {};
   const posts: [string, string][] = [];
+  const logs: string[] = [];
   let now = 1_000_000;
   let status: Status = over.status ?? { loggedIn: true, email: "owner@example.com" };
   const authStatus = vi.fn(async () => {
@@ -22,12 +23,14 @@ function setup(over: { own?: string[]; status?: Status } = {}) {
     authStatus,
     post: (clot, text) => void posts.push([clot, text]),
     now: () => now,
+    log: (text) => void logs.push(text),
   });
   return {
     accounts,
     ownLogins,
     envs,
     posts,
+    logs,
     authStatus,
     advance: (ms: number) => void (now += ms),
     setStatus: (s: Status) => void (status = s),
@@ -159,6 +162,33 @@ describe("ClaudeAccounts", () => {
     expect(s.ownLogins.has("Test")).toBe(false);
     expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
     expect(s.posts).toEqual([]);
+  });
+
+  const FOUND_DEAD = "[Test] the container's own login stopped working: signing in with the token from .env";
+
+  it("logs an expiry once, however it is found", async () => {
+    const byTurn = setup({ own: ["Test"] });
+    byTurn.accounts.onAuthError("Test");
+    byTurn.accounts.onAuthError("Test");
+    expect(byTurn.logs).toEqual([FOUND_DEAD]);
+
+    const byReread = setup({ own: ["Test"], status: { loggedIn: false } });
+    await byReread.accounts.account("Test");
+    expect(byReread.logs).toEqual([FOUND_DEAD]);
+
+    const atStart = setup({ status: { loggedIn: false } });
+    atStart.accounts.noteStarted("Test", true);
+    await vi.waitFor(() => expect(atStart.logs).toEqual([FOUND_DEAD]));
+  });
+
+  it("posts the notice for a turn on the dead login that ends after the start-up check had already dropped it", async () => {
+    const s = setup({ status: { loggedIn: false } });
+    s.accounts.noteStarted("Test", true);
+    await vi.waitFor(() => expect(s.envs.Test).toEqual([TOKEN_ENV]));
+    s.accounts.onAuthError("Test");
+    s.accounts.onAuthError("Test");
+    expect(s.posts).toEqual([["Test", DEAD_LOGIN_MESSAGE]]);
+    expect(s.logs).toHaveLength(1);
   });
 
   it("noteStarted without a login does nothing", async () => {

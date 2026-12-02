@@ -11,8 +11,8 @@ const STATUS_TTL_MS = 10 * 60_000;
  *
  * A login is made in the Clot's container (see claude-login.ts), so signing in only has to tell the Clot's
  * runner to stop passing the token (`setEnv`), which sessions started afterwards obey. The other way round,
- * a turn that ends in an authentication error moves the Clot back to the token at once and says so in its
- * chat, once. The state Settings shows is re-read from the container (`claude auth status`) when it is over
+ * a turn on the login that ends in an authentication error moves the Clot back to the token at once and says
+ * so in its chat, once. The state Settings shows is re-read from the container (`claude auth status`) when it is over
  * 10 minutes old; a login that has come back (someone signed in by hand) clears the expiry.
  *
  * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter, the sweep).
@@ -33,6 +33,8 @@ export class ClaudeAccounts {
       envFor: (ownLogin: boolean) => Record<string, string>;
       authStatus: (clot: string) => Promise<{ loggedIn: boolean; email?: string }>;
       post: (clot: string, text: string) => void;
+      /** The daemon's log. */
+      log?: (text: string) => void;
       now?: () => number;
     },
   ) {
@@ -65,9 +67,11 @@ export class ClaudeAccounts {
     return status?.email;
   }
 
-  /** A turn or one-off run of the Clot ended in an authentication error. Only a Clot on its own login is affected: one on the token has nothing to fall back to. */
+  /** A turn or one-off run on the Clot's own login ended in an authentication error (the runner reports no others). */
   onAuthError(clot: string): void {
     if (this.ownLogins.has(clot)) this.expire(clot, true);
+    // The check at start-up drops a dead login without a word; a turn that began on it still ends here, and the chat then says why.
+    else if (this.expired.has(clot)) this.tell(clot);
   }
 
   /** The Clot's container has started: when it holds a login, its email is read in the background and a login that no longer works is dropped. */
@@ -82,10 +86,14 @@ export class ClaudeAccounts {
     this.o.runnerOf(clot)?.setEnv(this.o.envFor(false));
     this.expired.add(clot);
     this.cache.set(clot, { readAt: this.now() });
-    if (post && !this.told.has(clot)) {
-      this.told.add(clot);
-      this.o.post(clot, DEAD_LOGIN_MESSAGE);
-    }
+    this.o.log?.(`[${clot}] the container's own login stopped working: signing in with the token from .env`);
+    if (post) this.tell(clot);
+  }
+
+  private tell(clot: string): void {
+    if (this.told.has(clot)) return;
+    this.told.add(clot);
+    this.o.post(clot, DEAD_LOGIN_MESSAGE);
   }
 
   private async refresh(clot: string, post: boolean): Promise<void> {

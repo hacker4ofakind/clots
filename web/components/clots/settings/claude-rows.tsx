@@ -26,7 +26,9 @@ const stateText = (a: ClaudeAccountState): string => (a.state === "signed-in" ? 
 export function ClaudeRows() {
   const [rows, setRows] = useState<Row[]>();
   const [failed, setFailed] = useState(false);
+  // The Clot the dialog is for. It outlives `open`, so the dialog keeps its name and card while it fades out.
   const [target, setTarget] = useState<string>();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -45,7 +47,7 @@ export function ClaudeRows() {
 
   const close = () => {
     clearTimeout(closeTimer.current);
-    setTarget(undefined);
+    setOpen(false);
     setBusy(false);
     setAsking(false);
     void load();
@@ -86,20 +88,29 @@ export function ClaudeRows() {
                 <p className="truncate text-ui font-[550]">{labelOfName(row.name)}</p>
                 <p className="text-label font-normal text-muted-foreground">{stateText(row.account)}</p>
               </div>
-              <Button type="button" variant="outline" size="sm" onClick={() => setTarget(row.name)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setTarget(row.name);
+                  setOpen(true);
+                }}
+              >
                 {row.account.state === "signed-out" ? "Sign in" : "Sign in again"}
               </Button>
             </ListRow>
           ))}
         </ListCard>
       ) : null}
-      <Dialog open={target !== undefined} onOpenChange={(open) => !open && (busy ? setAsking(true) : close())}>
+      <Dialog open={open} onOpenChange={(next) => !next && (busy ? setAsking(true) : close())}>
         <DialogContent aria-describedby={undefined} className="max-w-md">
           <DialogHeader>
             <DialogTitle>Sign in {target === undefined ? "" : labelOfName(target)} to Claude</DialogTitle>
           </DialogHeader>
           {target === undefined ? null : (
             <SignInCard
+              key={target}
               clot={target}
               onBusyChange={setBusy}
               onSignedIn={() => {

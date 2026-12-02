@@ -248,7 +248,7 @@ export interface RunnerOptions {
   clapboardPathOk?: (path: string) => Promise<boolean>;
   /** Reads and cuts transcripts for `rewindSession`; the Clot's container by default. */
   sessionIo?: SessionIo;
-  /** Called once for each turn or one-off run that ends in an authentication error: the Clot's Claude login (or token) no longer works. */
+  /** Called once for each turn or one-off run on the Clot's own login that ends in an authentication error: that login no longer works. */
   onAuthError?: () => void;
 }
 
@@ -422,7 +422,15 @@ export class SdkRunner implements AgentRunner {
     this.o = { ...this.o, env };
   }
 
-  /** Tells the owner of this runner, once per turn or run, that the login failed. A failing hook never reaches the turn. */
+  /**
+   * Whether a session started now runs on the Clot's own login: it is given no token. Read as a session starts, since the failure of such a
+   * session puts the token back (setEnv) while it still runs.
+   */
+  private onOwnLogin(): boolean {
+    return this.o.env.CLAUDE_CODE_OAUTH_TOKEN === undefined;
+  }
+
+  /** Tells the owner of this runner, once per turn or run, that the Clot's own login failed. A failing hook never reaches the turn. */
   private authFailed(): void {
     try {
       this.o.onAuthError?.();
@@ -447,6 +455,7 @@ export class SdkRunner implements AgentRunner {
     const cwd = req.cwd ?? this.o.cwd ?? CWD;
     const resume = req.resume ?? (req.role === "main" && req.newSessionId && sessionExists(container, req.newSessionId) ? req.newSessionId : undefined);
 
+    const ownLogin = this.onOwnLogin();
     const session = query({
       prompt: input,
       options: { ...turnOptions(req, this.o), ...(resume ? { resume } : { sessionId: req.newSessionId }) },
@@ -467,7 +476,8 @@ export class SdkRunner implements AgentRunner {
       let authFailed = false;
       try {
         for await (const message of session) {
-          if (!authFailed && isAuthError(message)) {
+          const authError = isAuthError(message);
+          if (ownLogin && authError && !authFailed) {
             authFailed = true;
             this.authFailed();
           }
@@ -486,7 +496,9 @@ export class SdkRunner implements AgentRunner {
             const delta = streams.observe(message.event);
             if (delta) req.onTextDelta(delta.key, delta.text);
           }
-          if (message.type === "assistant" && message.parent_tool_use_id === null) {
+          // On the Clot's own login the CLI's error text ("Please run /login") is not a reply: the chat gets the sign-in notice. A session on the
+          // token has no notice, so there the text stays as the only explanation.
+          if (message.type === "assistant" && message.parent_tool_use_id === null && !(ownLogin && authError)) {
             const messageId = (message.message as { id?: string }).id;
             for (const block of message.message.content) {
               if (block.type === "text") {
@@ -586,6 +598,8 @@ export class SdkRunner implements AgentRunner {
     // The sweep has no use for GitHub, and reads text strangers wrote: it does not get the token.
     const env: Record<string, string> = { ...this.o.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
     if (req.kind === "sweep") delete env.GH_TOKEN;
+    const ownLogin = this.onOwnLogin();
+    let authFailed = false;
     let allowed: ReadonlySet<string> = new Set();
     let ready: Promise<Connectors> = Promise.resolve({ tools: new Set<string>(), servers: [] });
     const decide = (name: string, args: Record<string, unknown>): Verdict => (req.kind === "sweep" ? sweepDecision(name, allowed) : regroundDecision(name, args, this.o.testCommand, allowed));
@@ -655,9 +669,8 @@ export class SdkRunner implements AgentRunner {
         return result;
       }
       input.push(userMessage(typeof req.prompt === "string" ? req.prompt : req.prompt(connectors.servers)));
-      let authFailed = false;
       for await (const message of session) {
-        if (!authFailed && isAuthError(message)) {
+        if (ownLogin && !authFailed && isAuthError(message)) {
           authFailed = true;
           this.authFailed();
         }
@@ -679,6 +692,8 @@ export class SdkRunner implements AgentRunner {
       clearTimeout(timer);
       input.close();
       if (timedOut) result.error = "timed out";
+      // The SDK's error can quote the CLI's ("Please run /login"), and a repeated failure's reason is posted in the chat.
+      if (authFailed) result.error = "the Claude sign-in stopped working";
       await deleteSession(container, sessionId);
     }
     return result;

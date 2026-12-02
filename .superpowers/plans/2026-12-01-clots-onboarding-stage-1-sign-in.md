@@ -421,7 +421,15 @@ Each entry: spec section or plan task, what it said, what was done instead, why.
 
 ## Differences after verification
 
-No code changed because of verification.
+Code changed in two places, both from what verification saw although its checks passed: the dead-login turn (below) and the sign-in dialog's title.
+
+**Spec 3.2 / Key Decisions "Dead-login fallback" (what the chat shows).** The turn that found the login dead also posted the CLI's own `Not logged in · Please run /login` (or `Failed to authenticate: …`) as the Clot's reply. A session that **started on the Clot's own login** (no `CLAUDE_CODE_OAUTH_TOKEN` in its env, read as it starts, since the fallback changes the env while it still runs) now passes no auth error text to `onText`, for main sessions and workers alike; the chat shows the sign-in notice and the usual "Something went wrong…" note. A one-off on that login reports its error as "the Claude sign-in stopped working", since a repeated sweep failure's reason is posted. A session on the `.env` token is unchanged: there is no notice for it, so the CLI's text stays as the explanation.
+
+**Task 3 interfaces (`RunnerOptions.onAuthError`).** It now fires only for sessions on the Clot's own login, so a session on the token that fails after a sign-in no longer expires the new login. `ClaudeAccounts.onAuthError(clot)` also posts the notice when the start-up check had already marked the Clot expired without posting, so such a turn is not left unexplained.
+
+**Daemon log.** `ClaudeAccounts` takes an optional **`log`** and writes `[<Clot>] the container's own login stopped working: signing in with the token from .env` once per expiry, however it is found (a turn, a status re-read, the start-up check).
+
+**Task 5 (the dialog).** The title lost the Clot's name while the dialog faded out. `claude-rows.tsx` now keeps `open` apart from the Clot it is for, and keys the card by that Clot.
 
 **Spec 3.5 / MV-1 and the Manual Verification shared setup (which Clots have a checklist).** The setup puts `Home` and `Test` into `clots.config.json` and expects a setup checklist in their chats. Only New Clot (and a Clot's first repository added from Edit) posts the checklist; a Clot added through the config file never gets one, before this stage as well as after it. Spec 3.5 adds a step to that checklist and does not ask for new ones, so the daemon's config-edit path stays as it is, and those Clots sign in from Settings, General. The plan's setup should create `Home` and `Test` through New Clot (their containers signed out first), which is how MV-1 to MV-3 were verified.
 

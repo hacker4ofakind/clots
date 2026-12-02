@@ -23,6 +23,18 @@ async function startSignIn(page: Page, name: string) {
   await expect(field(page)).toBeVisible();
 }
 
+/** Collects every heading the dialog shows from now on, the ones that last only as long as it fades out included. */
+async function recordTitles(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    const note = () => document.querySelectorAll('[role="dialog"] h2').forEach((h) => seen.add(h.textContent ?? ""));
+    new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    note();
+    (window as unknown as { dialogTitles: Set<string> }).dialogTitles = seen;
+  });
+  return () => page.evaluate(() => [...(window as unknown as { dialogTitles: Set<string> }).dialogTitles]);
+}
+
 test("General has a Claude row per Clot, each signed out, and a full sign-in changes only that Clot's row", async ({ page }) => {
   await page.goto("/settings/general");
   await expect(page.getByRole("heading", { name: "Claude" })).toBeVisible();
@@ -38,11 +50,13 @@ test("General has a Claude row per Clot, each signed out, and a full sign-in cha
   await expect(open).toHaveAttribute("target", "_blank");
   await expect(open).toHaveAttribute("rel", /noopener/);
   await field(page).fill("good-code#state");
+  const titles = await recordTitles(page);
   await finish(page).click();
   await expect(dialog(page).getByText("Checking the code…")).toBeVisible();
   await expect(dialog(page).getByText(SIGNED_IN)).toBeVisible();
-  // The dialog closes by itself a moment after.
+  // The dialog closes by itself a moment after, still named for its Clot while it fades out.
   await expect(dialog(page)).toHaveCount(0, { timeout: 5000 });
+  expect(await titles()).toEqual(["Sign in Truecast to Claude"]);
   await expect(row(page, "Truecast")).toContainText(SIGNED_IN);
   await expect(row(page, "Truecast").getByRole("button", { name: "Sign in again" })).toBeVisible();
   await expect(row(page, "home")).toContainText(NOT_SIGNED_IN);

@@ -5,16 +5,21 @@ const fake = vi.hoisted(() => ({
   /** What the next session yields. */
   script: [] as unknown[],
   spawnEnvs: [] as Record<string, string>[],
+  /** The MCP servers the session reports: a run on a login waits until there is one. */
+  servers: [] as unknown[],
+  /** What the session throws after its messages, as the SDK does for an error result. */
+  throws: undefined as string | undefined,
 }));
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => ({
     interrupt: async () => undefined,
     getContextUsage: async () => ({ percentage: 1 }),
-    mcpServerStatus: async () => [],
+    mcpServerStatus: async () => fake.servers,
     async *[Symbol.asyncIterator]() {
       yield { type: "system", subtype: "init" };
       for (const m of fake.script) yield m;
+      if (fake.throws !== undefined) throw new Error(fake.throws);
     },
   }),
 }));
@@ -30,6 +35,11 @@ vi.mock("../src/agent/container.js", async (importOriginal) => ({
   },
 }));
 
+vi.mock("../src/agent/tool-server.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/agent/tool-server.js")>()),
+  workerToolServer: () => ({}),
+}));
+
 import { isAuthError, SdkRunner, type TurnRequest } from "../src/agent/runner.js";
 
 const lines = (name: string) =>
@@ -38,11 +48,14 @@ const lines = (name: string) =>
     .split("\n")
     .map((l) => JSON.parse(l) as Record<string, unknown>);
 const request = (over: Partial<TurnRequest> = {}) => ({ role: "main", prompt: "hi", newSessionId: "sess-1", onText: () => undefined, ...over }) as TurnRequest;
+const oneOff = { kind: "reground", prompt: "p", systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 5000 } as never;
 const okResult = { type: "result", subtype: "success", is_error: false, session_id: "s", result: "fine" };
 
 beforeEach(() => {
   fake.script = [];
   fake.spawnEnvs = [];
+  fake.servers = [];
+  fake.throws = undefined;
 });
 
 describe("isAuthError", () => {
@@ -100,11 +113,57 @@ describe("SdkRunner onAuthError", () => {
 
   it("fires when a one-off run fails the same way", async () => {
     const onAuthError = vi.fn();
-    // With the token in the env no connectors are expected, so the run does not wait for them.
-    const runner = new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" }, onAuthError });
+    const runner = new SdkRunner({ clot: "t", env: {}, onAuthError });
+    // A run on a login waits for its connectors.
+    fake.servers = [{ name: "x", status: "connected" }];
     fake.script = lines("auth-error-not-logged-in.jsonl");
-    const result = await runner.runOneOff({ kind: "reground", prompt: "p", systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 5000 } as never);
+    const result = await runner.runOneOff(oneOff);
     expect(result.ok).toBe(false);
     expect(onAuthError).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fire for a session on the token: there is no login of its own to fall back from", async () => {
+    const onAuthError = vi.fn();
+    const runner = new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" }, onAuthError });
+    fake.script = lines("auth-error-expired.jsonl");
+    await runner.startTurn(request()).done;
+    await runner.runOneOff(oneOff);
+    expect(onAuthError).not.toHaveBeenCalled();
+  });
+});
+
+describe("the CLI's auth error text", () => {
+  const said = { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "Looking." }] }, parent_tool_use_id: null };
+  /** A turn of one session over a fixture, as the CLI sends it; returns what would be posted as the Clot's reply. */
+  async function replies(env: Record<string, string>, file: string, role: "main" | "worker" = "main") {
+    const posted: string[] = [];
+    const runner: SdkRunner = new SdkRunner({ clot: "t", env, onAuthError: () => runner.setEnv({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }) });
+    const [assistant, result] = lines(file);
+    fake.script = [said, { ...assistant, parent_tool_use_id: null }, result];
+    const turn = await runner.startTurn(request({ role, onText: (text: string) => void posted.push(text), ...(role === "worker" ? { workerTools: {} as never, guard: { branch: null, base: "main", repo: null } as never } : {}) })).done;
+    expect(turn.ok).toBe(false);
+    return posted;
+  }
+
+  it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is not a reply of a session on the Clot's own login (%s)", async (file) => {
+    // The fallback switches the env as soon as the error is seen: what counts is what the session started with.
+    expect(await replies({}, file)).toEqual(["Looking."]);
+  });
+
+  it("is not a worker's text either", async () => {
+    expect(await replies({}, "auth-error-expired.jsonl", "worker")).toEqual(["Looking."]);
+  });
+
+  it("is still the reply of a session on the token, which gets no sign-in notice", async () => {
+    expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, "auth-error-expired.jsonl")).toEqual(["Looking.", "Failed to authenticate: OAuth session expired and could not be refreshed"]);
+  });
+
+  it("is not the error of a one-off run on the Clot's own login, which can be posted after repeated failures", async () => {
+    const runner = new SdkRunner({ clot: "t", env: {} });
+    fake.servers = [{ name: "x", status: "connected" }];
+    fake.script = lines("auth-error-not-logged-in.jsonl");
+    fake.throws = "Claude Code returned an error result: Not logged in · Please run /login";
+    const result = await runner.runOneOff(oneOff);
+    expect(result).toMatchObject({ ok: false, error: "the Claude sign-in stopped working" });
   });
 });
