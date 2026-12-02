@@ -19,7 +19,7 @@
 - Body-less POSTs from the web app pass `body: {}` to `api(...)`.
 - No new dependency: the CLI needs no tty.
 - User-facing strings, verbatim:
-  - Card: "Sign in with Claude", "Open Claude", "Paste the code", "Finish", "Start over", "Starting sign-in…", "Checking the code…", "Signed in as {email}" ("Signed in" with no email), "Sign-in expired".
+  - Card: "Sign in with Claude", "Open Claude", "Paste the code", "Finish", "Starting sign-in…", "Checking the code…", "Signed in as {email}" ("Signed in" with no email), "Sign-in expired".
   - Request errors: "Couldn't reach Clots. Check your connection." with "Try again".
   - Dialog: title "Sign in {Clot} to Claude". Closing it during an attempt asks "Stop signing in?", with "Keep going" and "Stop signing in".
   - General section "Claude", one row per Clot: "Signed in as {email}" / "Signed in" / "Sign-in expired" / "Not signed in (uses the server's token)", with buttons "Sign in" / "Sign in again".
@@ -85,7 +85,7 @@
   - `Sweeper`'s optional `hasAccount` is checked before `sweep-last-start` is set, so waiting for a login neither counts failures nor delays the first sweep. The "no container has a claude.ai login" line is logged again after a login appears and disappears.
   - The usage meter looks the account up at each read.
 - **Credentials are off-limits to session tools.** `mentionsCredentials` matches `.credentials.json` and `.claude-login-` in the keys that carry a command or a path (`command`, `file_path`, `path`, `pattern`, `glob`, `notebook_path`), so text a session writes into a file is not refused. It is checked in `lockDecision` (so also `regroundDecision` and `lockHookAnswer`), `guardCommand` and `workerHookAnswer`. Key names such as `accessToken` are not matched, since workers search code for them. This is defence in depth, not a sandbox: closing it needs its own design.
-- **One attempt, every tab.** "Stop signing in" and "Start over" act on the Clot's attempt, which every tab's card follows.
+- **One attempt, every tab.** "Stop signing in" acts on the Clot's attempt, which every tab's card follows.
 - **The Claude rows are in General**, not Manage Clots (spec 3.4).
 - **Web proxy.** `"claude-login"` is in `AREAS` in `web/app/api/d/[...path]/route.ts`, or every call 404s.
 - **Buttons inside General's `<form>`.** `web/components/ui/button.tsx` sets no default `type`, so every button there has `type="button"`. The card has no `<form>`: Enter in the code field calls Finish. React bubbles `submit` through portals, so a form in the dialog would also save General.
@@ -133,7 +133,7 @@
     attempt(clot: string): LoginAttempt | null;
     start(clot: string, container: string): LoginAttempt;   // returns the running attempt if there is one
     submitCode(clot: string, attemptId: string, code: string): LoginAttempt;
-    cancel(clot: string, attemptId: string): void;           // Start over / Stop signing in
+    cancel(clot: string, attemptId: string): void;           // Stop signing in
   }
   interface LoginProcess { stdout: NodeJS.ReadableStream /* stdout and stderr */; stdin: NodeJS.WritableStream; kill(): void; onExit(cb: (code: number | null) => void): void }
   interface LoginExec { killLoginProcesses(c: string): Promise<void>; moveAttemptCredentials(c: string, dir: string): Promise<boolean>; removeAttemptFolder(c: string, dir: string): Promise<void> }
@@ -246,10 +246,10 @@
 - The card renders `account` (the line above) and `attempt`:
   - none, `done` or `failed`: "Sign in with Claude", plus the error for `failed`;
   - `starting`: "Starting sign-in…";
-  - `waiting`: "Open Claude" (`<a target="_blank" rel="noopener noreferrer">`), "Paste the code" with Finish disabled while empty, and "Start over";
+  - `waiting`: "Open Claude" (`<a target="_blank" rel="noopener noreferrer">`), "Paste the code" with Finish disabled while empty;
   - `checking`: "Checking the code…", with Finish disabled.
 
-  A finished attempt is shown only if this card saw it running. A request error shows the connection text with "Try again". The code field clears on Finish and Start over. When Start over's cancel fails, or the daemon keeps the attempt, the card keeps following it. The state line is `aria-live="polite"`.
+  A finished attempt is shown only if this card saw it running. A request error shows the connection text with "Try again". The code field clears on Finish. The card has no button of its own to abandon an attempt: closing the dialog does that. The state line is `aria-live="polite"`.
 - `claude-rows.tsx` renders the "Claude" section in General, above "Clots":
   - one row per Clot (`data-claude-row`) with its state and a button;
   - a skeleton until the first `GET /claude-login` returns;
@@ -265,8 +265,7 @@
 **Tests (behaviours, e2e):**
 - General shows a row per Clot reading "Not signed in (uses the server's token)". A full sign-in with `good` ends at "Signed in as owner@example.com", and only that Clot's row changes.
 - "Sign in again" on a signed-in Clot opens at "Sign in with Claude" with "Signed in as …" above it. A wrong code there shows the failure and the row still reads signed in.
-- Start over shows a new URL. Closing during `waiting` asks "Stop signing in?", and the dialog keeps its title while closing.
-- A Start over whose cancel never arrives keeps following the attempt.
+- Closing during `waiting` asks "Stop signing in?", and the dialog keeps its title while closing. A sign-in started after stopping has a new URL.
 - Stopping while the login is being moved into place still updates the row once it is done.
 - Finish is disabled when empty and while checking. Pressing Enter in the field does not save General (no "saved" toast, no PUT).
 - The checklist step shows the card for a signed-out Clot and is ticked after signing in.
@@ -348,10 +347,10 @@
 - **Expected:** "Sign-in didn't finish. Try again." No process left and no attempt folder.
 - **How the executor runs it:** shell + Playwright.
 
-#### MV-9: Start over and Stop signing in
+#### MV-9: Stop signing in
 - **Setup:** Home signed out.
-- **Steps:** "Sign in with Claude", note the URL, then "Start over". Then close the dialog and answer the "Stop signing in?" prompt.
-- **Expected:** the new URL differs from the first. After confirming, no process is left. The dialog keeps the Clot's name in its title while it closes.
+- **Steps:** "Sign in with Claude", note the URL, close the dialog and answer the "Stop signing in?" prompt. Then open it again and press "Sign in with Claude".
+- **Expected:** after confirming, no process is left, and the dialog keeps the Clot's name in its title while it closes. The new URL differs from the first.
 - **How the executor runs it:** Playwright + shell.
 
 #### MV-10: Two tabs, one attempt

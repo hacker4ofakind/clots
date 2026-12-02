@@ -82,40 +82,23 @@ test("Sign in again opens at the button with who is signed in above it, and a wr
   await expect(row(page, "Truecast")).toContainText(SIGNED_IN);
 });
 
-test("Start over gives a new URL, and closing during a sign-in asks Stop signing in?", async ({ page }) => {
+test("closing during a sign-in asks Stop signing in?", async ({ page }) => {
   await page.goto("/settings/general");
   await startSignIn(page, "home");
   const first = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
-  await dialog(page).getByRole("button", { name: "Start over" }).click();
-  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).toBeVisible();
-  const second = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
-  expect(second).not.toBe(first);
-  await expect(field(page)).toHaveValue("");
 
   // Closing while the attempt waits asks first; keeping going leaves it where it was.
   await page.keyboard.press("Escape");
   const ask = page.getByRole("alertdialog", { name: "Stop signing in?" });
   await expect(ask).toBeVisible();
   await ask.getByRole("button", { name: "Keep going" }).click();
-  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).toHaveAttribute("href", second!);
-  // Confirming cancels the attempt: opening it again starts from the button.
+  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).toHaveAttribute("href", first!);
+  // Confirming cancels the attempt: opening it again starts from the button, and the next one has a new URL.
   await page.keyboard.press("Escape");
   await page.getByRole("alertdialog", { name: "Stop signing in?" }).getByRole("button", { name: "Stop signing in" }).click();
   await expect(dialog(page)).toHaveCount(0);
-  await row(page, "home").getByRole("button", { name: "Sign in" }).click();
-  await expect(dialog(page).getByRole("button", { name: "Sign in with Claude" })).toBeVisible();
-});
-
-test("a Start over whose cancel never reaches Clots keeps following the attempt", async ({ page }) => {
-  await page.goto("/settings/general");
   await startSignIn(page, "home");
-  const first = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
-  await page.route("**/claude-login/home/cancel", (route) => route.abort());
-  await dialog(page).getByRole("button", { name: "Start over" }).click();
-  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).toHaveAttribute("href", first!);
-  await field(page).fill("good-code#state");
-  await finish(page).click();
-  await expect(dialog(page).getByText(SIGNED_IN)).toBeVisible();
+  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).not.toHaveAttribute("href", first!);
 });
 
 test("stopping too late, as the login is moved into place, still updates the row once it is done", async ({ page }) => {

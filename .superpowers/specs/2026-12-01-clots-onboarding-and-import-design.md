@@ -87,13 +87,12 @@ The Sign-in card is an app-native card, not Claritee, because it carries a code.
 with "Signed in as {email}" above it when that Clot is already signed in ("Signed in" when the email is not known, "Sign-in expired"
 when the login has stopped working). Pressing it starts the login and shows:
 - "Open Claude" (the URL, in a new tab);
-- a "Paste the code" field with "Finish", which Enter also presses;
-- "Start over".
+- a "Paste the code" field with "Finish", which Enter also presses.
 
 Its states are "Starting sign-in…", "Checking the code…", "Signed in as {email}", or the error with "Sign in with Claude" again. A
 request that fails shows "Couldn't reach Clots. Check your connection." with "Try again". The card shows a finished attempt only if
-it saw that attempt running, so opening it again shows no old error. When "Start over" cannot confirm that the attempt is gone (the
-request failed, or its login is already being moved into place), the card keeps following it.
+it saw that attempt running, so opening it again shows no old error. The card has no button to abandon an attempt: in Settings,
+closing the dialog does that (3.4).
 
 It is used in Settings (3.4), in each Clot's setup checklist (3.5) and in the onboarding chat (5.4).
 

@@ -36,8 +36,6 @@ export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
   const [pending, setPending] = useState<"starting" | "checking">();
   const seq = useRef(0);
   const applied = useRef(0);
-  /** Attempts started over, whose late answers are ignored. */
-  const retired = useRef(new Set<string>());
   /** Attempts this card has seen under way. */
   const seen = useRef(new Set<string>());
   const reported = useRef<string | undefined>(undefined);
@@ -49,8 +47,8 @@ export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
       const n = ++seq.current;
       try {
         const next = await apiParsed(claudeLoginStatusSchema, `${path}${suffix}`, body === undefined ? {} : { method: "POST", body });
-        // An answer that arrives after a newer one, or about an attempt that was started over, is out of date.
-        if (n < applied.current || (next.attempt && retired.current.has(next.attempt.id))) return true;
+        // An answer that arrives after a newer one is out of date.
+        if (n < applied.current) return true;
         applied.current = n;
         if (isActive(next.attempt)) seen.current.add(next.attempt!.id);
         // A finished attempt this card never saw running is an old one (the daemon keeps it readable): it is not shown.
@@ -110,21 +108,6 @@ export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
     await call("/code", { attemptId, code: value });
     setPending(undefined);
   };
-  const startOver = async () => {
-    if (shown && isActive(shown)) {
-      retired.current.add(shown.id);
-      setPending("starting");
-      setCode("");
-      const after = await apiParsed(claudeLoginStatusSchema, `${path}/cancel`, { method: "POST", body: { attemptId: shown.id } }).catch(() => undefined);
-      // Not confirmed gone: the request failed, or the daemon kept an attempt whose login is being moved into place. Keep following it.
-      if (after === undefined || after.attempt?.id === shown.id) {
-        retired.current.delete(shown.id);
-        await poll();
-      } else await call("", {});
-      setPending(undefined);
-    } else await start();
-  };
-
   const account = status?.account;
   const accountLine = account?.state === "signed-in" ? (account.email === "" ? "Signed in" : `Signed in as ${account.email}`) : account?.state === "expired" ? "Sign-in expired" : undefined;
   const waiting = shown?.state === "waiting" || shown?.state === "checking";
@@ -189,9 +172,6 @@ export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
               </Button>
             </div>
           </div>
-          <Button type="button" variant="ghost" size="sm" className="w-fit" onClick={() => void startOver()}>
-            Start over
-          </Button>
         </div>
       ) : null}
     </div>
