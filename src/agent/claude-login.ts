@@ -126,7 +126,8 @@ export class ClaudeLogin {
     const id = randomBytes(8).toString("hex");
     const entry: Entry = { clot, container, dir: attemptDirOf(id), attempt: { id, state: "starting" }, buffer: "", after: "", finished: false };
     this.entries.set(clot, entry);
-    entry.timer = setTimeout(() => this.fail(entry, LOGIN_FAILED, true), this.timeouts.urlMs);
+    // Bounds the wait for earlier cleanups; the new process then gets the whole URL window.
+    this.arm(entry, 2 * this.timeouts.urlMs);
     void this.launch(entry);
     return entry.attempt;
   }
@@ -158,6 +159,7 @@ export class ClaudeLogin {
       // What a crashed daemon left running would answer the new URL's code too.
       await this.killStrays(entry.container);
       if (entry.finished) return;
+      this.arm(entry, this.timeouts.urlMs);
       const proc = this.o.spawn(entry.container, entry.dir);
       entry.proc = proc;
       const decoder = new StringDecoder("utf8");

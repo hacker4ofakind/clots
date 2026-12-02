@@ -116,8 +116,8 @@ export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
       setPending("starting");
       setCode("");
       const after = await apiParsed(claudeLoginStatusSchema, `${path}/cancel`, { method: "POST", body: { attemptId: shown.id } }).catch(() => undefined);
-      // The daemon keeps an attempt whose login is already being moved into place: its outcome still counts.
-      if (after?.attempt?.id === shown.id) {
+      // Not confirmed gone: the request failed, or the daemon kept an attempt whose login is being moved into place. Keep following it.
+      if (after === undefined || after.attempt?.id === shown.id) {
         retired.current.delete(shown.id);
         await poll();
       } else await call("", {});

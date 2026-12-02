@@ -214,6 +214,33 @@ describe("ClaudeAccounts", () => {
     expect(s.ownLogins.has("Test")).toBe(false);
   });
 
+  it("gives no email, and keeps the expiry, when the new login is found dead while its email is read", async () => {
+    const s = setup();
+    let answer!: (status: { loggedIn: boolean; email?: string }) => void;
+    s.authStatus.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const signing = s.accounts.onSignedIn("Test");
+    s.accounts.onAuthError("Test");
+    answer({ loggedIn: true, email: "owner@example.com" });
+    expect(await signing).toBeUndefined();
+    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
+    expect(s.accounts.cachedEmail("Test")).toBeUndefined();
+  });
+
+  it("ignores an older signed-out read that arrives after a newer one restored the login", async () => {
+    const s = setup({ own: ["Test"] });
+    s.accounts.onAuthError("Test");
+    s.advance(TEN_MIN + 1);
+    const answers: ((status: { loggedIn: boolean }) => void)[] = [];
+    s.authStatus.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const older = s.accounts.account("Test");
+    const newer = s.accounts.account("Test");
+    answers[1]!({ loggedIn: true });
+    await newer;
+    answers[0]!({ loggedIn: false });
+    expect(await older).toEqual({ state: "signed-in", email: "" });
+    expect(s.envs.Test).toEqual([TOKEN_ENV, LOGIN_ENV]);
+  });
+
   it("noteStarted without a login does nothing", async () => {
     const s = setup();
     s.accounts.noteStarted("Home", false);

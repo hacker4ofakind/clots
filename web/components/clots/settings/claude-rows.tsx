@@ -53,7 +53,10 @@ export function ClaudeRows() {
     void load();
   };
 
-  /** Stops what the dialog's card has under way, then closes. The card does not know it is going, so the attempt is looked up here. */
+  /**
+   * Stops what the dialog's card has under way, then closes. The card does not know it is going, so the attempt is looked up here.
+   * One whose login is already being moved into place cannot be stopped: it is followed to its end, and the row then shows the outcome.
+   */
   const stopAndClose = async () => {
     const clot = target;
     close();
@@ -61,7 +64,13 @@ export function ClaudeRows() {
     const path = `/claude-login/${encodeURIComponent(clot)}`;
     try {
       const { attempt } = await api<ClaudeLoginStatus>(path);
-      if (attempt && (attempt.state === "starting" || attempt.state === "waiting" || attempt.state === "checking")) await api(`${path}/cancel`, { method: "POST", body: { attemptId: attempt.id } });
+      if (!attempt || attempt.state === "done" || attempt.state === "failed") return;
+      let { attempt: left } = await api<ClaudeLoginStatus>(`${path}/cancel`, { method: "POST", body: { attemptId: attempt.id } });
+      while (left?.id === attempt.id && left.state !== "done" && left.state !== "failed") {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        ({ attempt: left } = await api<ClaudeLoginStatus>(path));
+      }
+      await load();
     } catch {
       // The attempt ends by itself at its time limit.
     }

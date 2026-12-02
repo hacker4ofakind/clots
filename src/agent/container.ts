@@ -145,9 +145,10 @@ const ATTEMPT_DIR = /^\/home\/clot\/\.claude-login-[a-z0-9]+$/;
 
 /**
  * Runs in the container with the attempt's folder and the home folder as arguments. Credentials count only if
- * they parse and hold both OAuth tokens (exit 3 otherwise). The credentials file is renamed over the live one, so
- * a reader never sees half a file; only then is the account (`oauthAccount`, where the email is) merged into the
- * home's own `.claude.json`, which keeps the rest of that file. Both folders are on the home volume.
+ * they parse and hold both OAuth tokens (exit 3 otherwise). The account (`oauthAccount`, where the email is) is
+ * merged into a copy of the home's own `.claude.json`, which keeps the rest of that file; then the credentials file
+ * and that copy are renamed over the live ones, so a reader never sees half a file. A copy that cannot be written
+ * fails the move before anything changes. Both folders are on the home volume.
  */
 export const MOVE_CREDENTIALS_SCRIPT = `
 const fs = require("fs"), path = require("path");
@@ -157,22 +158,20 @@ let cred;
 try { cred = JSON.parse(fs.readFileSync(credFile, "utf8")); } catch { process.exit(3); }
 const o = cred && cred.claudeAiOauth;
 if (!o || typeof o.accessToken !== "string" || o.accessToken === "" || typeof o.refreshToken !== "string" || o.refreshToken === "") process.exit(3);
+const file = path.join(home, ".claude.json");
+let account, current = {}, readable = true;
+try { account = JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount; } catch {}
+try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") readable = false; }
+const merge = readable && !!account && typeof account === "object";
+if (merge) {
+  current.oauthAccount = account;
+  fs.writeFileSync(file + ".tmp", JSON.stringify(current, null, 2), { mode: 0o600 });
+}
 fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
 fs.chmodSync(credFile, 0o600);
 fs.renameSync(credFile, path.join(home, ".claude", ".credentials.json"));
-try {
-  const account = JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount;
-  if (account && typeof account === "object") {
-    const file = path.join(home, ".claude.json");
-    let current = {}, readable = true;
-    try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") readable = false; }
-    if (readable) {
-      current.oauthAccount = account;
-      fs.writeFileSync(file + ".tmp", JSON.stringify(current, null, 2), { mode: 0o600 });
-      fs.renameSync(file + ".tmp", file);
-    }
-  }
-} catch {}
+// The login is in place from here: nothing after it may fail the move.
+if (merge) try { fs.renameSync(file + ".tmp", file); } catch {}
 `;
 
 /** Moves a finished attempt's login into place. False when the attempt left no valid credentials (or the move failed). */

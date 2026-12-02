@@ -25,7 +25,7 @@ export class ClaudeAccounts {
   /** Expiries already announced in a chat: one post per expiry. */
   private readonly told = new Set<string>();
   private readonly cache = new Map<string, { readAt: number; email?: string }>();
-  /** Counts each Clot's sign-ins and expiries: a status read that began before one of them is out of date. */
+  /** Counts each Clot's sign-ins, expiries and recoveries: a status read that began before one of them is out of date. */
   private readonly changes = new Map<string, number>();
   private readonly now: () => number;
 
@@ -67,7 +67,10 @@ export class ClaudeAccounts {
     this.expired.delete(clot);
     this.told.delete(clot);
     this.o.runnerOf(clot)?.setEnv(this.o.envFor(true));
+    const before = this.changes.get(clot);
     const status = await this.o.authStatus(clot).catch(() => undefined);
+    // Found dead while its email was read: the expiry stands.
+    if (this.changes.get(clot) !== before) return undefined;
     this.cache.set(clot, { readAt: this.now(), ...(status?.email === undefined ? {} : { email: status.email }) });
     return status?.email;
   }
@@ -121,6 +124,7 @@ export class ClaudeAccounts {
     if (this.changes.get(clot) !== before) return;
     if (status.loggedIn) {
       if (!this.ownLogins.has(clot)) {
+        this.changed(clot);
         this.ownLogins.add(clot);
         this.expired.delete(clot);
         this.told.delete(clot);

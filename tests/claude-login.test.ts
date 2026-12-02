@@ -403,6 +403,29 @@ describe("ClaudeLogin", () => {
     expect(t.spawned).toHaveLength(1);
   });
 
+  it("gives the new process its whole URL window after a slow cleanup", async () => {
+    const s = setup();
+    let release!: () => void;
+    vi.mocked(s.exec.killLoginProcesses).mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
+    s.login.start("Test", "clot-test");
+    await vi.advanceTimersByTimeAsync(25_000);
+    release();
+    await settle();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(s.login.attempt("Test")!.state).toBe("starting");
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(s.login.attempt("Test")!.state).toBe("failed");
+  });
+
+  it("still ends an attempt whose cleanup never returns", async () => {
+    const s = setup();
+    vi.mocked(s.exec.killLoginProcesses).mockImplementationOnce(() => new Promise<void>(() => undefined));
+    s.login.start("Test", "clot-test");
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(s.login.attempt("Test")!.state).toBe("failed");
+    expect(s.spawned).toHaveLength(0);
+  });
+
   it("keeps a failed attempt readable, and a new start replaces it", async () => {
     const s = setup();
     s.login.start("Test", "clot-test");

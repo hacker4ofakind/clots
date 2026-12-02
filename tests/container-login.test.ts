@@ -73,6 +73,18 @@ describe("MOVE_CREDENTIALS_SCRIPT", () => {
     expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).oauthAccount.emailAddress).toBe("old@example.com");
   });
 
+  it("keeps the old login and account when the new account cannot be written", () => {
+    writeFileSync(join(dir, ".credentials.json"), good);
+    writeFileSync(join(dir, ".claude.json"), account);
+    writeFileSync(join(home, ".claude", ".credentials.json"), "old");
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "old@example.com" } }));
+    // A folder where the new file is staged makes the write fail.
+    mkdirSync(join(home, ".claude.json.tmp"));
+    expect(run()).not.toBe(0);
+    expect(readFileSync(join(home, ".claude", ".credentials.json"), "utf8")).toBe("old");
+    expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).oauthAccount.emailAddress).toBe("old@example.com");
+  });
+
   it("creates the home's .claude.json and .claude folder when they do not exist", () => {
     rmSync(join(home, ".claude"), { recursive: true });
     writeFileSync(join(dir, ".credentials.json"), good);

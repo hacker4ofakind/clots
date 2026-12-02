@@ -449,7 +449,7 @@ Code changed in two places, both from what verification saw although its checks 
 - **Task 2 (`ClaudeLogin`), a commit point.** From the CLI's clean exit until the attempt is done or failed, `cancel` and `submitCode` leave the attempt alone and its timer is stopped: the live login may already be replaced, so the runner has to hear of it. The card, on "Start over" against such an attempt, keeps showing it and takes its outcome.
 - **Task 2, cleanup order.** `ClaudeLogin` runs each container's `killLoginProcesses` calls one after another, and a start waits for them, so an old attempt's late `pkill` cannot end the new login.
 - **Spec 3.2 / Task 3, old results after a new sign-in.** `ClaudeAccounts` discards a status read that began before a sign-in or an expiry. `SdkRunner` counts the logins it has been switched to, and a turn or one-off that started on an earlier one does not call `onAuthError`.
-- **Task 2 (`MOVE_CREDENTIALS_SCRIPT`), order.** The credentials file is renamed into place first and the account (`oauthAccount`) merged after, so a failed move leaves the old pair as it was. A failed account merge still counts as signed in: only the email is missing or old.
+- **Task 2 (`MOVE_CREDENTIALS_SCRIPT`), order.** The new `.claude.json` (with the merged `oauthAccount`) is written to a temporary file first, then the credentials file and that copy are renamed into place. A failed write or credentials rename fails the sign-in and leaves the old pair as it was. (Round two replaced the round-one order.)
 - **Differences after verification, dead `.env` token.** `DEAD_TOKEN_MESSAGE` is given once per turn, also when only the result carries the authentication error.
 - **Task 3, the sweep's usage limit.** `accountRun` takes an optional **`ran(clot)`**, and the daemon pauses the Clot the sweep ran in, not whichever Clot is first with a login when it ends.
 - **Spec 3.5, the older checklist card.** A card posted before the Clot had a repository (its message data has no `repo`) shows the sign-in and tools steps only, also after a repository is added; the later card has all four.
@@ -459,5 +459,18 @@ Declined:
 
 - **Keep tool subprocesses from reading the credentials files.** Spec 3.1 asks for the tool guards, and the plan records them as defence in depth, not a sandbox. The CLI and the commands it runs share one container user, so closing this needs a separate sandbox design.
 - **Cancel only the attempt id the closing dialog held.** A Clot has one attempt, shared by every tab, and the dialog's card follows it, so "Stop signing in" means that one. The start request is handled before a request sent two clicks later.
-- **All-or-nothing update of the credentials and `.claude.json`, and failing the sign-in when the account cannot be written.** The login works without the account file; only the order changed (above).
 - **A dead-token message in a worker's failure.** As recorded under "Differences after verification": the worker's report is the fixed reason, and the main session's turn on the same token shows the message.
+
+### Round two (CodeRabbit-Plus review of `bbf7239`, 8 findings; the last round)
+
+- **Task 5, "Start over" whose cancel is not confirmed.** When the cancel request fails, the card keeps following the attempt instead of discarding its answers.
+- **Task 5, "Stop signing in" too late.** The dialog closes, then General follows an attempt the daemon would not cancel until it ends, and reloads the rows.
+- **Global Constraints, the 30 s URL limit.** It runs from the spawn of the login. The wait for earlier cleanups before it has its own bound, twice the URL limit.
+- **Task 3 (`ClaudeAccounts`).** `onSignedIn` returns no email, and leaves the expiry alone, when the new login is found dead while its email is read. A recovery found by a status read also makes older reads out of date.
+- **Task 2 (`MOVE_CREDENTIALS_SCRIPT`).** As in the round-one entry above.
+- **Fake daemon.** A code starting `good-slow` takes 3 s to move into place.
+
+Declined:
+
+- **A worker's handling of an authentication failure that only the result reports.** Every failure recorded in Task 1 begins with an assistant message carrying the error, which marks the turn as responded, so the worker does not retry it as a failed start. The worker's report staying the fixed reason is the decision under "Differences after verification".
+- **Tie a sweep's usage limit to the login it ran on.** It takes a sign-in to a different account during a sweep that also ends at the limit, and `workers.onLimit` pauses the workers for any account's limit anyway.

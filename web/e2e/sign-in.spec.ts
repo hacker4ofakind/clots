@@ -106,6 +106,31 @@ test("Start over gives a new URL, and closing during a sign-in asks Stop signing
   await expect(dialog(page).getByRole("button", { name: "Sign in with Claude" })).toBeVisible();
 });
 
+test("a Start over whose cancel never reaches Clots keeps following the attempt", async ({ page }) => {
+  await page.goto("/settings/general");
+  await startSignIn(page, "home");
+  const first = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
+  await page.route("**/claude-login/home/cancel", (route) => route.abort());
+  await dialog(page).getByRole("button", { name: "Start over" }).click();
+  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).toHaveAttribute("href", first!);
+  await field(page).fill("good-code#state");
+  await finish(page).click();
+  await expect(dialog(page).getByText(SIGNED_IN)).toBeVisible();
+});
+
+test("stopping too late, as the login is moved into place, still updates the row once it is done", async ({ page }) => {
+  await page.goto("/settings/general");
+  await startSignIn(page, "home");
+  await field(page).fill("good-slow#state");
+  await finish(page).click();
+  // Past the fake CLI's check, inside the slow move.
+  await page.waitForTimeout(2000);
+  await page.keyboard.press("Escape");
+  await page.getByRole("alertdialog", { name: "Stop signing in?" }).getByRole("button", { name: "Stop signing in" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(row(page, "home")).toContainText(SIGNED_IN, { timeout: 10_000 });
+});
+
 test("Finish is disabled when the field is empty and while the code is checked", async ({ page }) => {
   await page.goto("/settings/general");
   await startSignIn(page, "Encryptify");

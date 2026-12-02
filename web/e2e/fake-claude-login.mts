@@ -1,7 +1,8 @@
 /**
  * The Claude sign-in for the end-to-end tests: the real ClaudeLogin, ClaudeAccounts and routes, with a fake process in place of the
  * container's `claude auth login` that replays the captured CLI output (tests/fixtures/claude-login). A code that starts with `good`
- * signs the Clot in as owner@example.com (after a moment, so the "Checking the code…" state can be seen); any other code gets the
+ * signs the Clot in as owner@example.com (after a moment, so the "Checking the code…" state can be seen), and one that starts with
+ * `good-slow` then takes a while to move into place, when the attempt can no longer be cancelled; any other code gets the
  * CLI's rejection. Each attempt prints its own URL, so a test can tell a restart from the same attempt.
  */
 import { EventEmitter } from "node:events";
@@ -20,6 +21,9 @@ const REJECTED = fixture("code-rejected.txt");
 /** How long a good code takes to be checked, and a wrong one. */
 const GOOD_MS = 1200;
 const BAD_MS = 400;
+const SLOW_MOVE_MS = 3000;
+/** The attempts whose credentials are slow to move. */
+const slowMoves = new Set<string>();
 
 function fakeSpawn(_container: string, dir: string): LoginProcess {
   const out = new PassThrough();
@@ -41,6 +45,7 @@ function fakeSpawn(_container: string, dir: string): LoginProcess {
     const code = line.trim();
     line = "";
     if (code.startsWith("good")) {
+      if (code.startsWith("good-slow")) slowMoves.add(dir);
       setTimeout(() => {
         out.write(SUCCESS);
         end(0);
@@ -67,7 +72,10 @@ export function registerFakeClaudeLogin(api: UiApi, d: { names: () => string[]; 
     });
     const login = new ClaudeLogin({
       spawn: fakeSpawn,
-      exec: { killLoginProcesses: async () => undefined, moveAttemptCredentials: async () => true, removeAttemptFolder: async () => undefined },
+      exec: { killLoginProcesses: async () => undefined, moveAttemptCredentials: async (_c, dir) => {
+        if (slowMoves.has(dir)) await new Promise((resolve) => setTimeout(resolve, SLOW_MOVE_MS));
+        return true;
+      }, removeAttemptFolder: async () => undefined },
       onSignedIn: (clot) => accounts.onSignedIn(clot),
     });
     return { accounts, login };
