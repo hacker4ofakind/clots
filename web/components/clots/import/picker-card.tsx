@@ -35,7 +35,7 @@ function readBrowser(): Browser {
 
 const noChanges = () => () => undefined;
 
-/** The folder's place, with a button copying it as the folder picker's address field takes it. */
+/** The folder's place, with a button copying it as the folder picker's address field takes it. Both stand in the picker's row. */
 function FolderPlace({ path }: { path: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -48,12 +48,12 @@ function FolderPlace({ path }: { path: string }) {
     }
   };
   return (
-    <div className="flex items-center gap-2">
-      <code className="rounded-control border bg-card px-3 py-1.5 font-mono text-code">{path}</code>
-      <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
-        {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied" : "Copy"}
+    <>
+      <code className="flex h-9 items-center rounded-control border bg-card px-3 font-mono text-code">{path}</code>
+      <Button type="button" variant="outline" size="icon" aria-label={copied ? "Copied" : "Copy the folder's path"} onClick={() => void copy()}>
+        {copied ? <CheckIcon /> : <CopyIcon />}
       </Button>
-    </div>
+    </>
   );
 }
 
@@ -89,31 +89,21 @@ export function PickerCard({ onScanned, onSkip, disabled }: { onScanned: (manife
   if (info === undefined) return null;
   return (
     <div className="flex flex-col items-start gap-3">
-      {info.supported ? (
-        <>
-          <p className="text-body">Pick your Claude Code folder. The browser then asks to let this site view its files.</p>
-          <FolderPlace path={info.platform === "windows" ? "%USERPROFILE%\\.claude" : "~/.claude"} />
-          {info.platform === "mac" ? <p className="text-label font-normal text-muted-foreground">Press Cmd+Shift+. to show hidden folders.</p> : null}
-          {info.platform === "linux" ? <p className="text-label font-normal text-muted-foreground">Press Ctrl+H to show hidden folders.</p> : null}
-          <p className="text-label font-normal text-muted-foreground">Linked files and folders don&apos;t show up here.</p>
-        </>
-      ) : (
-        <p className="text-body">{UNSUPPORTED}</p>
-      )}
-      {error ? (
-        <p role="alert" className="text-body text-primary-ink">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex items-center gap-2" aria-live="polite">
-        {scanning ? (
-          <p className="flex items-center gap-2 text-body text-muted-foreground">
-            <Spinner /> Reading the folder
-          </p>
-        ) : info.supported ? (
-          <Button type="button" disabled={disabled} onClick={() => void pick()}>
-            <FolderOpenIcon /> {error ? "Pick again" : "Choose folder"}
-          </Button>
+      <p className="text-body">{info.supported ? "Pick your Claude Code folder. The browser then asks to let this site view its files." : UNSUPPORTED}</p>
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+        {info.supported ? <FolderPlace path={info.platform === "windows" ? "%USERPROFILE%\\.claude" : "~/.claude"} /> : null}
+        {info.supported ? (
+          <div aria-live="polite">
+            {scanning ? (
+              <p className="flex h-9 items-center gap-2 text-body text-muted-foreground">
+                <Spinner /> Reading the folder
+              </p>
+            ) : (
+              <Button type="button" disabled={disabled} onClick={() => void pick()}>
+                <FolderOpenIcon /> {error ? "Pick again" : "Choose folder"}
+              </Button>
+            )}
+          </div>
         ) : null}
         {onSkip && !scanning ? (
           <Button type="button" variant="ghost" onClick={onSkip}>
@@ -121,6 +111,18 @@ export function PickerCard({ onScanned, onSkip, disabled }: { onScanned: (manife
           </Button>
         ) : null}
       </div>
+      {error ? (
+        <p role="alert" className="text-body text-primary-ink">
+          {error}
+        </p>
+      ) : null}
+      {info.supported ? (
+        <>
+          {info.platform === "mac" ? <p className="text-label font-normal text-muted-foreground">Press Cmd+Shift+. to show hidden folders.</p> : null}
+          {info.platform === "linux" ? <p className="text-label font-normal text-muted-foreground">Press Ctrl+H to show hidden folders.</p> : null}
+          <p className="text-label font-normal text-muted-foreground">Linked files and folders don&apos;t show up here.</p>
+        </>
+      ) : null}
     </div>
   );
 }

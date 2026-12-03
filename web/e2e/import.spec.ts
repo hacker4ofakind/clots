@@ -62,7 +62,10 @@ async function openChecklist(page: Page) {
   await gotoLive(page, "/settings/skills");
   // Where the folder is and what to expect are on the page itself; the dialog opens once one is picked.
   await expect(page.getByText("Linked files and folders don't show up here.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy the folder's path" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/[.]claude$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Choose folder" }).click();
   const dialog = page.getByRole("dialog");
