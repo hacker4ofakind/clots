@@ -5,8 +5,8 @@ import { memoryDir } from "../src/agent/memory-folder.js";
 describe("memoryFolderName", () => {
   it("names a folder as Claude Code does", () => {
     expect(memoryFolderName("/workspace/repo/")).toBe("-workspace-repo");
-    expect(memoryFolderName("C:\\Users\\L T\\Documents\\clots")).toBe("C--Users-L-T-Documents-clots");
-    expect(memoryFolderName("C:\\Users\\L T\\Documents\\clots\\")).toBe("C--Users-L-T-Documents-clots");
+    expect(memoryFolderName("C:\\Users\\Sam P\\Documents\\clots")).toBe("C--Users-Sam-P-Documents-clots");
+    expect(memoryFolderName("C:\\Users\\Sam P\\Documents\\clots\\")).toBe("C--Users-Sam-P-Documents-clots");
   });
 
   it("leaves memoryDir as it was for both working directories", () => {

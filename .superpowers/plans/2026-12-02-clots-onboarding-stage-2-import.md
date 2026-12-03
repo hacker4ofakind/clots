@@ -181,7 +181,7 @@ type ServiceServer = { name; url?: string; transport?: "http" | "sse"; command?:
 - Also `mcpServerName(name): string`, `serviceProblem(server, takenNames): string | undefined` and `emptyReason(paths)`, used by the scanner and the daemon alike.
 
 **Tests (behaviours):**
-- `/workspace/repo/` → `-workspace-repo`; `C:\Users\L T\Documents\clots` → `C--Users-L-T-Documents-clots`; `memoryDir` is unchanged for both cwds.
+- `/workspace/repo/` → `-workspace-repo`; `C:\Users\Sam P\Documents\clots` → `C--Users-Sam-P-Documents-clots`; `memoryDir` is unchanged for both cwds.
 - `..`, absolute, drive-letter, backslash, `a:b`, trailing-dot paths are refused.
 - A git URL with user info, an `ssh://` or `git@` URL is refused.
 - `excludedFiles`: nested `.gitignore`, a negation, an ignored folder; `.env` and `x.pem` are secrets, `.env.example` is kept.
