@@ -123,8 +123,10 @@ earlier card keeps its two steps. A Clot added through `clots.config.json` gets 
 The web app runs on the server and the browser on the user's computer, so the browser reads `~/.claude` through
 `showDirectoryPicker()`. The user picks the folder, and the browser asks "Let this site view files?". The picker exists in Chrome
 and Edge on desktop. Other browsers, and any phone, get "Open Clots on a computer in Chrome or Edge to import." and the step can be
-skipped. The card gives the folder's place (`C:\Users\<you>\.claude` on Windows, `~/.claude` elsewhere) and how to show hidden folders on
-macOS (Cmd+Shift+.). The live check (section 6) confirms Chrome lets a page pick that folder.
+skipped. The card gives the folder's place as the picker takes it (`%USERPROFILE%\.claude` on Windows, `~/.claude` elsewhere,
+by the browser's operating system) in one row with an icon button that copies it and "Choose folder", all one height. Under the
+row it says "Linked files and folders don't show up here.", and on macOS and Linux how to show hidden folders (Cmd+Shift+.,
+Ctrl+H). Chrome hides links from a page, so a linked skill (as skills.sh installs them) or rule file is not imported.
 
 The scanner (`web/lib/import/scan.ts`) reads only these, lazily, through the directory handles:
 
@@ -151,8 +153,7 @@ Some files inside a skill or plugin are never uploaded or copied, and are not co
 and dependency folders (`.git/`, `node_modules/`, `__pycache__/`, `.venv/`), system files (`.DS_Store`, `Thumbs.db`), files
 that usually hold secrets (`.env` and `.env.*` other than `.example`, `.sample` and `.template` ones, `*.pem`, `*.key`,
 `id_rsa*`, `id_ed25519*`, `.credentials.json`, `.mcp.json`), and everything a `.gitignore` inside that skill or plugin
-ignores. The daemon applies the same rules to fetched plugins. The row names the secret files left out. On Linux the picker
-card adds "Press Ctrl+H to show hidden folders."
+ignores. The daemon applies the same rules to fetched plugins. The row names the secret files left out.
 
 An upload never carries MCP configuration values: `.mcp.json` is not uploaded, and the uploaded `plugin.json` keeps only the
 names of its MCP servers.
@@ -184,7 +185,8 @@ with a non-empty `memory/`. `memoryFolderName(path)` (in `packages/ui-api-schema
 Code's folder name: every character that is not a letter or digit becomes `-`. So `/workspace/repo/` becomes `-workspace-repo`
 (trailing separators are dropped first) and `C:\Users\Sam P\Documents\clots` becomes `C--Users-Sam-P-Documents-clots`. A
 folder whose
-name does not equal `memoryFolderName(cwd)` is listed by its folder name. The folder whose path ends in the repository's name
+name does not equal `memoryFolderName(cwd)`, ignoring the case of a Windows drive letter (Claude Code writes `c--…` folders for
+`C:` directories and the reverse), is listed by its folder name, as is one with no transcript or no `cwd` in those 64 KB. The folder whose path ends in the repository's name
 (case-insensitive) is preselected. "None" is always offered.
 
 ### 4.3 Plugins in the containers
@@ -302,21 +304,25 @@ The Skills page becomes **Skills and plugins**, with four sections:
 - **Skills.** Imported skills, agents and commands and taught skills together, each tagged "Imported" or "Taught" (an agent or
   command also says which), with scope and Delete.
 - **Rules.** Each imported rule by its path, with Remove. Clots stop following it at their next session.
-- **Import from Claude Code.** A button that opens the import dialog: the picker card (4.1), the checklist (5.4 step 6) with a scope
-  column offering "All Clots" and each Clot, and the services (4.7). The memory group has one row per Clot, preselected for a
-  Clot whose repository's name matches a project folder and "None" for the rest. The summary is posted in the first Clot's chat.
-  This is how an existing install imports. What is already imported or connected is marked so and keeps its current scope. A
-  plugin counts as already imported when
-  its name and marketplace match; another plugin of an imported name says so ("A plugin named {name} is already imported")
-  and starts unchecked.
-  Closing the dialog never drops anything silently: a click outside does nothing, and leaving unfinished choices or services
-  asks first. Closing during the upload cancels it, so nothing is imported.
+- **Import from Claude Code.** The section itself shows the picker card (4.1); the import dialog opens once a folder is picked and
+  scanned. It holds the checklist and the services (4.7). The checklist is a table with no column headers: one divider row per
+  category (Plugins, Services, Skills, Agents, Commands, Rules, Project memories) with a master box, checked, unchecked or mixed,
+  and under it the rows, each with its box, name, description, notes and a scope offering "All Clots" and each Clot. A category
+  with nothing to check has no master box. Plugins with nothing to import come last, and a service with nothing to import as a
+  plugin says "Set up on the services step after the import". Project memories have one row per Clot, with a searchable picker
+  of project folders (each by its folder's name, the parent path under it) or "None", preselected for a Clot whose repository's
+  name matches a project folder. The summary is posted in the first Clot's chat, its lines drawn as a list. This is how an
+  existing install imports. What is already imported or connected is marked so and keeps its current scope. A plugin counts as
+  already imported when its name and marketplace match; another plugin of an imported name says so ("A plugin named {name} is
+  already imported") and starts unchecked. The dialog has no footer button that only closes it: the X does. A click outside does
+  nothing, and leaving unfinished choices or services asks first. Closing during the upload cancels it, so nothing is imported.
 
 What was imported for a Clot that has since been deleted stays listed, and applies to a Clot made with that name again.
 
 ### 4.7 Services
 
-One row per MCP server of the Service plugins. With a Composio key, every server is first looked up in Composio: a toolkit
+One row per MCP server of the Service plugins, under "MCP servers from your plugins. What each value holds is only used once and
+never shown." The one primary button is "Set them up", and "Done" once there is nothing left to set up. With a Composio key, every server is first looked up in Composio: a toolkit
 matching the server's name, the plugin's name or the service's domain in its URL (case, punctuation and the words `mcp`,
 `server` and `plugin` ignored) makes the row "Composio: {toolkit}". Only a server with no match is "MCP server: {url or
 command}". Each row is for "All Clots" (the default) or one Clot.
