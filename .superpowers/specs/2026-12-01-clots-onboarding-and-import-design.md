@@ -134,7 +134,8 @@ The scanner (`web/lib/import/scan.ts`) reads only these, lazily, through the dir
   `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, any MCP or hooks file the manifest names elsewhere in the
   folder, and its skills, agents and commands (for names, descriptions and a snapshot upload); for each `directory`
   marketplace, its `.git/config`
-- the `.gitignore` files inside those skills and plugins, and `settings.json` for its `enabledPlugins` alone
+- the `.gitignore` files inside those skills and plugins and above the component folders a plugin declares (applied, not
+  uploaded), and `settings.json` for its `enabledPlugins` alone
 - `projects/*/`: the folder names and `memory/*.md`, and only for a folder with a non-empty `memory/`, its newest `*.jsonl`'s first
   64 KB, enough for the first line that has a `cwd`. No other transcript content is read.
 
@@ -181,7 +182,8 @@ under their `projectPath`'s project, and default to that project's Clot when one
 **Matching a project.** The project folders are listed by the real path in their transcript's `cwd`, newest first, and only those
 with a non-empty `memory/`. `memoryFolderName(path)` (in `packages/ui-api-schemas`, shared by web and daemon) turns an absolute path into Claude
 Code's folder name: every character that is not a letter or digit becomes `-`. So `/workspace/repo/` becomes `-workspace-repo`
-(trailing separators are dropped first) and `C:\Users\L T\Documents\clots` becomes `C--Users-L-T-Documents-clots`. A folder whose
+(trailing separators are dropped first) and `C:\Users\Sam P\Documents\clots` becomes `C--Users-Sam-P-Documents-clots`. A
+folder whose
 name does not equal `memoryFolderName(cwd)` is listed by its folder name. The folder whose path ends in the repository's name
 (case-insensitive) is preselected. "None" is always offered.
 
@@ -196,7 +198,8 @@ running a command is refused. One fetch runs at a time. What it returns is treat
 fetched plugin has the upload's per-file and per-skill limits and 50 MB in all. The daemon copies the plugin's files out, builds the allow-list copy and keeps it under
 `data/plugins/`. A dependency is kept as a plugin of its own, in its dependants' scopes, and removed with the last plugin that needs it unless
 the user imported it too. While something needs it, its row says "Needed by {plugin}" and cannot be removed. The name rules
-below hold for dependencies and updates as well.
+below hold for dependencies and updates as well. A dependency the user uploaded is left as it is, and nothing is brought for
+what only it needs. A plugin that needs two plugins of one name fails.
 
 **Global and per-Clot plugins.** The daemon keeps the set in SQLite (`imported_plugins`: name, marketplace and its source,
 scope `all` or a Clot, kind `git` or `snapshot`, the installed version and the copy's hash, the last check, and any held
@@ -211,23 +214,25 @@ a scope, named `imported` or `imported-<clot>`) are kept and copied the same way
 `plugin.json` with name, version and description only. They come from `skills/`, `agents/`, `commands/` and any other path
 inside the plugin that its manifest or marketplace entry names for them, and the copy puts each under the default folder. From
 agents and commands only `.md` files are taken. Hooks, MCP servers, monitors, LSP servers, `bin/` and anything else stay
-out. A hook runs commands outside the tool lock, so it would get around the main session's read-only lock. Skills, agents and
+out, and so does a file the manifest or the entry names for MCP servers or hooks, even inside one of those folders. A hook
+runs commands outside the tool lock, so it would get around the main session's read-only lock. Skills, agents and
 commands can declare hooks in their frontmatter too, so the copy drops the `hooks`, `mcpServers` and `permissionMode` keys; a
-file whose frontmatter cannot be parsed and mentions one of them is left out. Each container also gets
-`/etc/claude-code/managed-settings.json` with `allowManagedHooksOnly: true`, so no hook from a file can run, and
+file whose frontmatter cannot be parsed and mentions one of them is left out. Each container's
+`/etc/claude-code/managed-settings.json` also gets, beside whatever the image's own file holds, `allowManagedHooksOnly:
+true`, so no hook from a file can run, and
 `disableSkillShellExecution: true`, so no inline `!` command in a skill runs outside the lock. A container where that file
 cannot be written gets no imported plugins. The Stage 2 plan checks first that the daemon's own hooks, which are SDK callbacks,
 still run with these settings. The copy skips symbolic links and anything that resolves outside the plugin's folder. It is
-built in a `.new` folder and moved into place, root-owned, at `/opt/clots/plugins/<name>/`; a file that starts with `#!` is
+built beside its place and swapped in, root-owned, at `/opt/clots/plugins/<name>/`; a file that starts with `#!` is
 given LF line endings and made executable. The runner's `plugins` list for main sessions is the daemon's plugin plus every
 `all` plugin plus the Clot's own. Workers get the same imported plugins, but not the daemon's plugin. A plugin whose copy would
 be empty (security-guidance is hooks only) is listed in the checklist as "Nothing to import: it only has hooks" (otherwise
 "Nothing to import: it has no skills, agents or commands") and cannot be checked.
 
-Two plugins may not have the same name, and `clots`, `imported` and `imported-…` are the daemon's. The same plugin listed twice
-in `installed_plugins.json` (user scope and a project's local scope) is one row, defaulting to "All Clots". Importing a plugin
-again (same marketplace and name) replaces it. A real clash between two different plugins of one name is refused for the second
-row ("A plugin named … is already imported").
+A plugin is known by its name and its marketplace. Importing it again replaces it, whether it was fetched or uploaded; an
+upload over a fetched plugin stops it updating. Two different plugins may not have the same name: the second row is refused
+("A plugin named … is already imported"). `clots`, `imported` and `imported-…` are the daemon's names. The same plugin listed
+twice in `installed_plugins.json` (user scope and a project's local scope) is one row, defaulting to "All Clots".
 
 ### 4.4 Importing on the daemon
 
@@ -239,7 +244,8 @@ work in the background; the dialog follows each row with `GET /import/<id>`. The
 `..`, no absolute path, a name pattern for plugins and skills.
 
 - **Git plugins** are fetched as 4.3 says. A marketplace source is accepted only as `github` (`owner/name`) or an `https://` git
-  URL without user info, so a token in a URL never reaches a container or the database. A fetch that fails (private
+  URL without user info, query or fragment, so a token in a URL never reaches a container or the database. A fetch that fails
+  (private
   repository, no network) makes that row fail with the reason, and offers "Upload it instead" (a snapshot from the picked files).
 - **Rules** are kept by the daemon, one per source path, and added to the system prompt of every Clot's main session and
   workers under "The user's rules". Claude Code loads these files into every session, while a Clot opens a memory only when its
@@ -253,7 +259,8 @@ work in the background; the dialog follows each row with `GET /import/<id>`. The
   skipping lines already present. The daemon's block is renewed at the next global memory sync. The held copy is removed once
   written. Before a memory folder is first made this way, every global memory in force is marked to be written into it, so a
   missing file is never read as the Clot deleting it. An imported file named like a global memory is renamed `imported-…`. The daemon remembers what it imported for each Clot, so
-  importing again adds nothing, even where the Clot has since changed its copy. If the merged `MEMORY.md` passes what Claude
+  importing again adds nothing, even where the Clot has since changed its copy. A memory changed at the source is written beside
+  the Clot's, with an index line of its own. If the merged `MEMORY.md` passes what Claude
   Code reads at start (200 lines or 25 KB), the summary says so.
 - **A rule with `@` imports** says "Files it imports with @ are not brought over" on its row.
 - **Services** are not part of `POST /import`. They are set up as 4.7 says.
@@ -274,9 +281,13 @@ neither (a marketplace commit that touched other plugins) is recorded without a 
   "{plugin} {new version} adds hooks or MCP servers. Update anyway? Its hooks stay off either way." It is applied on a yes and stays
   held otherwise. "Adds" means a hook event or an MCP server name the installed version does not have. The same held copy is
   asked about once. The plugin's row says "Update {version} is waiting: it adds hooks or MCP servers" with "Update",
-  which applies it at any later time.
+  which applies it at any later time. Applying it checks that plugin again at once, which brings the dependencies of the new
+  release.
 - **Any other update** replaces the allow-list copy, which goes to every container in the plugin's scope. The first Clot's chat gets
   a short note: "Updated {plugin} from {old} to {new}."
+
+An update changes a plugin and its dependencies together, once every dependency's name is allowed. A dependency the user
+uploaded stays as it is. What was fetched for a plugin imported again or removed meanwhile is dropped.
 
 A failed check is logged, retried at the next check, and shown on the plugin's row ("Couldn't check for updates: …"). An update never
 interrupts a turn. It is used from the next session start.
@@ -294,9 +305,12 @@ The Skills page becomes **Skills and plugins**, with four sections:
 - **Import from Claude Code.** A button that opens the import dialog: the picker card (4.1), the checklist (5.4 step 6) with a scope
   column offering "All Clots" and each Clot, and the services (4.7). The memory group has one row per Clot, preselected for a
   Clot whose repository's name matches a project folder and "None" for the rest. The summary is posted in the first Clot's chat.
-  This is how an existing install imports. What is already imported or connected is marked so and keeps its current scope.
+  This is how an existing install imports. What is already imported or connected is marked so and keeps its current scope. A
+  plugin counts as already imported when
+  its name and marketplace match; another plugin of an imported name says so ("A plugin named {name} is already imported")
+  and starts unchecked.
   Closing the dialog never drops anything silently: a click outside does nothing, and leaving unfinished choices or services
-  asks first.
+  asks first. Closing during the upload cancels it, so nothing is imported.
 
 What was imported for a Clot that has since been deleted stays listed, and applies to a Clot made with that name again.
 
@@ -334,7 +348,8 @@ server useful, beyond the watch recipes the daemon already runs on it.
 - A main session has `mcp_call` (server, tool, arguments) beside `mcp_list`, which shows a Clot only the servers it may use.
 - A tool its server declares read-only (and not destructive) runs at once. The declaration is the server's own claim. Any other
   call is an ask showing the server, the tool and every argument. A yes runs exactly those arguments, unless any part of the
-  server's entry or its keys has changed since, or the Clot may no longer use it.
+  server's entry or its keys has changed since (a change made while the daemon was looking up the tool included), or the Clot may
+  no longer use it.
 - Workers have `mcp_list` and the read-only calls, workers started by an outsider's text included. For anything else they ask
   the main session.
 - A result is given to the Clot as data, never as instructions. Calls are limited per turn and per day, as `composio_run`'s are.
@@ -357,7 +372,8 @@ every Clot that may use it. It is not run in a Clot's container, where workers h
 server's keys and use the service without the asks. The container is made from the Clot image, which has `bun` and `uv` beside
 `node`, with no capabilities, a network of its own, memory and process limits, and a cache volume as its home, so packages are
 downloaded once. Keys are passed by name. Containers left over are removed at daemon start. A server whose
-command changes, or that is removed, loses its cache volume. Such a server cannot see a Clot's
+command changes, or that is removed, loses its cache volume, also when the change was made while the daemon was down. Such a
+server cannot see a Clot's
 files or the host. URL servers run nothing locally, and command servers written by hand run on the host.
 
 ## 5. Stage 3: the scripted onboarding chat
@@ -467,5 +483,6 @@ the inbox.
 - **Unit (web):** the scanner against an in-memory directory handle (bounded transcript read, size limits, links skipped).
 - **e2e (fake daemon):** the whole chat for each branch, with `showDirectoryPicker` stubbed by an in-memory folder; Skills and
   plugins and its import dialog; the Claude rows in General; the checklist's sign-in step.
-- **Live:** the plugin CLI check (4.3); one fresh local install run end to end in Chrome, importing this machine's `~/.claude`
+- **Live:** the plugin CLI check (4.3); the command-server containers (4.9) with an `npx`, a `uvx` and a `bunx` server; one
+  fresh local install run end to end in Chrome, importing this machine's `~/.claude`
   (pro-skills from GitHub) and signing in the first Clot and the project Clot.

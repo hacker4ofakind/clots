@@ -79,7 +79,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck (root and web), lint, unit tests 
 - **Body-less POSTs from the web app** must pass `body: {}` to `api(...)` (`web/lib/api-client.ts`), or the daemon answers 415 (it only sets `content-type: application/json` when there is a body).
 - **Verifying the web app in a browser:** use dev mode (`pnpm run web` with `CLOTS_DAEMON_URL=http://127.0.0.1:8788`, opened at `http://localhost:3000`); the production build is refused or blocked on localhost/the tailnet name there.
 - **Resumed sessions keep their system prompt and plugin list.** After changing `src/agent/prompts.ts`, `plugin/`, or the daemon's tools (`mcp_call`'s prompt line among them), send `/close` to each Clot before live checks, or it acts on the old instructions. A daemon restart/deploy during a turn interrupts it; the daemon resumes the turn.
-- **Line endings:** `src/commands.ts` and `tests/commands.test.ts` are CRLF in git; everything else is LF.
+- **Line endings:** some files are CRLF in git and the rest LF (`git ls-files --eol` marks them `i/crlf`). Keep each file's own: a rewrite with the other ending shows the whole file as changed.
 - **Stopping the daemon:** killing the Claude Code background task can leave the node process holding port 8787; kill whatever listens on 8787. Never reset Docker Desktop to factory defaults (it deletes the Clots' volumes).
 - **Specs and plans** in `.superpowers/` are written as the design as built, as if it had always been so (no "changed from" notes); a follow-up to a built stage gets its own spec and plan files. Small fixes get neither.
 - Small changes are committed straight to `master`; pull requests are for features, stages and big bug fixes.
