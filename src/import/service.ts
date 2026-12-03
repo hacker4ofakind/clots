@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EMPTY_REASONS, IMPORT_LIMITS, isSafeRelativePath, type ImportBody, type ImportFilesBody, type ImportItem, type ImportRowState, type ImportStatus, type MarketplaceSource, type PluginView, type RuleView } from "@clots/ui-api-schemas";
 import type { Store } from "../store.js";
-import { fetchKey, type FetchedPlugin, type PluginFetcher } from "./fetcher.js";
+import { fetchKey, reachedFrom, type FetchedPlugin, type PluginFetcher } from "./fetcher.js";
 import { beyondNote, type IncomingMemory } from "./memories.js";
 import { buildPlugin, type BuiltPlugin } from "./plugin-copy.js";
 import type { PluginRow } from "./store.js";
@@ -269,14 +269,17 @@ export class ImportService {
     if (mainCopy.empty !== undefined) throw new Error(EMPTY_REASONS[mainCopy.empty]);
     // An empty dependency (hooks only, say) brings nothing: it is left out, and no edge names it.
     const deps = rest.map((plugin) => ({ plugin, copy: this.built(plugin) })).filter((d) => d.copy.empty === undefined);
-    for (const { plugin } of [{ plugin: main }, ...deps]) {
+    // A dependency the user uploaded stays theirs, with what it needs.
+    const fetched = reachedFrom(main, deps, (plugin) => {
+      const row = store.get(plugin.name);
+      return row?.kind === "snapshot" && row.marketplace === plugin.marketplace;
+    });
+    for (const { plugin } of [{ plugin: main }, ...fetched]) {
       const problem = store.nameProblem(plugin.name, plugin.marketplace);
       if (problem !== undefined) throw new Error(problem);
     }
     const put = (plugin: FetchedPlugin, copy: BuiltPlugin, explicit: boolean) =>
       store.put({ name: plugin.name, clot: explicit ? item.clot : null, kind: "git", marketplace: plugin.marketplace, source: item.source, version: copy.version, hash: copy.hash, features: copy.features, explicit, checkedAt: this.now() }, copy.files);
-    // A dependency the user uploaded stays theirs, with what it needs.
-    const fetched = deps.filter(({ plugin }) => store.get(plugin.name)?.kind !== "snapshot");
     for (const { plugin, copy } of fetched) {
       put(plugin, copy, false);
       this.d.onReplaced?.(plugin.name);

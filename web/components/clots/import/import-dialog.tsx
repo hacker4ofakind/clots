@@ -81,7 +81,7 @@ export function ImportDialog(props: ImportDialogProps) {
   );
 }
 
-function Flow({ clots, current, onAccepted, onGuard, close }: ImportDialogProps & { onGuard: (guard: Guard) => void; close: () => void }) {
+function Flow({ open, clots, current, onAccepted, onGuard, close }: ImportDialogProps & { onGuard: (guard: Guard) => void; close: () => void }) {
   const [step, setStep] = useState<Step>("picker");
   const [manifest, setManifest] = useState<Manifest>();
   const [importId, setImportId] = useState("");
@@ -112,6 +112,7 @@ function Flow({ clots, current, onAccepted, onGuard, close }: ImportDialogProps 
   }
   return (
     <Loaded
+      open={open}
       manifest={manifest}
       importId={importId}
       clots={clots}
@@ -132,6 +133,7 @@ const rowIcon = (row: ImportRowState): ReactNode =>
   row.state === "done" ? <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : row.state === "failed" ? <WarningIcon className="size-4 shrink-0 text-primary-ink" aria-hidden /> : <Spinner className="size-4 shrink-0" />;
 
 function Loaded({
+  open,
   manifest,
   importId,
   clots,
@@ -145,6 +147,7 @@ function Loaded({
   unfinishedServices,
   onUnfinished,
 }: {
+  open: boolean;
   manifest: Manifest;
   importId: string;
   clots: ImportClot[];
@@ -171,6 +174,10 @@ function Loaded({
     cancel.current = controller;
     return () => controller.abort();
   }, []);
+  // At the close itself: the dialog stays mounted while it animates out.
+  useEffect(() => {
+    if (!open) cancel.current?.abort();
+  }, [open]);
   const hasServices = manifest.services.length > 0;
   const choices = useMemo<ImportChoices>(
     () => ({

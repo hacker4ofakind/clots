@@ -228,6 +228,20 @@ describe("PluginUpdates", () => {
     expect(store.imports.requiredBy("dep")).toEqual(["pro"]);
   });
 
+  it("writes the parent and what it needs before anything is said", async () => {
+    install("pro", "one");
+    upstream(plugin("pro", "two", { dependencies: ["dep"] }), { ...plugin("dep", "d"), requiredBy: "pro" });
+    const deps = (updates as unknown as { d: { say(text: string): Promise<void> } }).d;
+    const say = deps.say;
+    let needed: string[] = [];
+    deps.say = async (text) => {
+      needed = store.imports.requiredBy("dep");
+      await say(text);
+    };
+    await updates.run();
+    expect(needed).toEqual(["pro"]);
+  });
+
   it("does not run two checks at once", async () => {
     install("pro", "one");
     upstream(plugin("pro", "one"));

@@ -148,7 +148,7 @@ export class ImportStore {
     for (const dir of [this.pluginsDir, this.heldDir]) {
       if (!fs.existsSync(dir)) continue;
       for (const entry of fs.readdirSync(dir)) {
-        const left = /^(.*)\.(tmp|old)-[0-9a-f]+$/.exec(entry);
+        const left = /^\.(.+)\.(tmp|old)-[0-9a-f]+$/.exec(entry);
         if (!left) continue;
         const [, name, kind] = left;
         // A replacement stopped between its two renames: the previous copy is the only one.
@@ -171,7 +171,9 @@ export class ImportStore {
   /** Writes a folder beside its place and renames it in, so a reader never sees half a copy. */
   private write(root: string, name: string, files: Map<string, Buffer>): void {
     const dir = this.folder(root, name);
-    const tmp = `${dir}.tmp-${randomBytes(4).toString("hex")}`;
+    // No plugin name starts with a dot, so these folders can never be taken for a plugin's.
+    const beside = (kind: "tmp" | "old") => path.join(root, `.${name}.${kind}-${randomBytes(4).toString("hex")}`);
+    const tmp = beside("tmp");
     fs.mkdirSync(tmp, { recursive: true });
     try {
       for (const [file, data] of files) {
@@ -181,7 +183,7 @@ export class ImportStore {
         fs.writeFileSync(target, data);
       }
       // The previous copy is set aside, not removed, until the new one is in its place.
-      const old = `${dir}.old-${randomBytes(4).toString("hex")}`;
+      const old = beside("old");
       const had = fs.existsSync(dir);
       if (had) fs.renameSync(dir, old);
       try {

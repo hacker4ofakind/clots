@@ -186,6 +186,15 @@ describe("HeldMemories", () => {
     expect(index()).toBe("- [A](a.md) the a\n- [B](b.md)\n- [A](a-imported.md) the a\n");
   });
 
+  it("links a revised memory that shares its index line with an unchanged one", async () => {
+    const theirs = "- [A](a.md), see [B](b.md)\n";
+    held.hold("Test", [file("a.md", "one"), file("b.md", "B")], theirs);
+    await held.apply("Test");
+    held.hold("Test", [file("a.md", "two"), file("b.md", "B")], theirs);
+    await held.apply("Test");
+    expect(index()).toBe("- [A](a.md), see [B](b.md)\n- [A](a-imported.md), see [B](b.md)\n");
+  });
+
   it("says how many imported memories are beyond what Claude Code reads of MEMORY.md", async () => {
     folders.folders.set("Test", { files: new Map(), index: Array.from({ length: 198 }, (_, i) => `line ${i}`).join("\n") });
     held.hold("Test", [file("a.md", "A"), file("b.md", "B"), file("c.md", "C")], "- [A](a.md)\n- [B](b.md)\n- [C](c.md)");

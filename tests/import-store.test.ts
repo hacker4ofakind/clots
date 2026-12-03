@@ -158,9 +158,9 @@ describe("ImportStore", () => {
   });
 
   it("removes what a stopped daemon left half written", () => {
-    fs.mkdirSync(path.join(root, "plugins", "x.tmp-12ab"), { recursive: true });
+    fs.mkdirSync(path.join(root, "plugins", ".x.tmp-12ab"), { recursive: true });
     new Store(":memory:", { importDir: root }).close();
-    expect(fs.existsSync(path.join(root, "plugins", "x.tmp-12ab"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "plugins", ".x.tmp-12ab"))).toBe(false);
   });
 
   it("keeps rules by path, up to 40 KB in all", () => {
@@ -179,11 +179,14 @@ describe("a replacement a stopped daemon left half done", () => {
     add("a");
     add("b");
     const dir = imports.dirOf("a");
-    fs.renameSync(dir, `${dir}.old-0a1b2c3d`);
-    fs.cpSync(imports.dirOf("b"), `${imports.dirOf("b")}.old-0a1b2c3d`, { recursive: true });
+    const aside = (name: string) => path.join(root, "plugins", `.${name}.old-0a1b2c3d`);
+    fs.renameSync(dir, aside("a"));
+    fs.cpSync(imports.dirOf("b"), aside("b"), { recursive: true });
+    // A plugin whose name looks like one of these folders is still a plugin.
+    add("notes.old-deadbeef");
     store.close();
     store = new Store(":memory:", { importDir: root });
     expect(fs.existsSync(path.join(dir, "skills", "a", "SKILL.md"))).toBe(true);
-    expect(fs.readdirSync(path.join(root, "plugins")).sort()).toEqual(["a", "b"]);
+    expect(fs.readdirSync(path.join(root, "plugins")).sort()).toEqual(["a", "b", "notes.old-deadbeef"]);
   });
 });

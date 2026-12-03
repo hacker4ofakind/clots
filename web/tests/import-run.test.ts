@@ -62,8 +62,10 @@ describe("a cancelled import", () => {
     const a = api({ "/import/files": [() => abort.abort()] });
     await runImport({ ...requests, uploads: [requests.uploads[0]!, requests.uploads[0]!] }, a.api, () => undefined, { signal: abort.signal, sleep: async () => undefined });
     expect(a.calls).toEqual(["/import/files"]);
-    const last = api({ "/import/files": [() => abort.abort()] });
-    await runImport(requests, last.api, () => undefined, { signal: abort.signal });
-    expect(last.calls).toEqual([]);
+    // Cancelled while the only upload was sent: the import is not posted.
+    const again = new AbortController();
+    const last = api({ "/import/files": [() => again.abort()] });
+    await runImport(requests, last.api, () => undefined, { signal: again.signal });
+    expect(last.calls).toEqual(["/import/files"]);
   });
 });

@@ -86,7 +86,11 @@ export function mergeMemories(
   const skip = incoming.skip ?? new Set<string>();
   const lines = incoming.index.replace(/^﻿/, "").replace(/\r\n/g, "\n").split("\n");
   const renamed = lines
-    .filter((line) => ![...line.matchAll(LINK)].some((m) => skip.has(linkTarget(m[1]!))))
+    // A line of a skipped file goes, unless it links a memory that is coming over too.
+    .filter((line) => {
+      const targets = [...line.matchAll(LINK)].map((m) => linkTarget(m[1]!));
+      return !targets.some((t) => skip.has(t)) || targets.some((t) => renames.has(t));
+    })
     .map((line) =>
       line.replace(LINK, (whole, raw: string) => {
         const to = renames.get(linkTarget(raw));

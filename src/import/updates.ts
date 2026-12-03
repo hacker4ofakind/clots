@@ -1,6 +1,6 @@
 import { marketplaceArg } from "@clots/ui-api-schemas";
 import { updatedLine, type PluginUpdatePayload } from "../asks/plugin-update.js";
-import { fetchKey, type FetchedPlugin, type FetchRequest, type PluginFetcher } from "./fetcher.js";
+import { fetchKey, reachedFrom, type FetchedPlugin, type FetchRequest, type PluginFetcher } from "./fetcher.js";
 import { buildPlugin, type BuiltPlugin } from "./plugin-copy.js";
 import type { Features, ImportStore, PluginRow } from "./store.js";
 
@@ -94,59 +94,71 @@ export class PluginUpdates {
     this.d.store.put({ name: row.name, clot: row.clot, kind: "git", marketplace: row.marketplace, source: row.source, version: copy.version, hash: copy.hash, features: copy.features, explicit: row.explicit, checkedAt: this.now() }, copy.files);
   }
 
-  /** Brings one installed plugin to what was fetched, or holds it. */
-  private async update(row: PluginRow, plugin: FetchedPlugin): Promise<"installed" | "held"> {
+  /**
+   * Brings one installed plugin to what was fetched, or holds it. The writes are made at once; what is then said, asked or
+   * withdrawn is answered as `after`, so nothing else can come between a plugin's writes and its dependencies'.
+   */
+  private update(row: PluginRow, plugin: FetchedPlugin): { held: boolean; after(): Promise<void> } {
     const copy = this.built(plugin);
+    const nothing = async () => undefined;
     if (copy.hash === row.hash && sameFeatures(copy.features, row.features)) {
-      if (row.held) {
-        this.d.store.clearHeld(row.name);
-        await this.d.withdraw(row.name, "the plugin is back at the installed version");
-      }
+      if (row.held) this.d.store.clearHeld(row.name);
       if (copy.version !== row.version) this.d.store.setVersion(row.name, copy.version);
-      return "installed";
+      return { held: false, after: row.held ? () => this.d.withdraw(row.name, "the plugin is back at the installed version") : nothing };
     }
     const adds = added(copy.features, row.features);
     if (adds.hooks.length > 0 || adds.mcp.length > 0) {
       const same = row.held?.hash === copy.hash && sameFeatures(row.held.features, copy.features);
-      if (same && row.held!.asked) return "held";
-      if (!same) {
-        if (row.held) await this.d.withdraw(row.name, "there is a newer version");
-        this.d.store.hold(row.name, { version: copy.version, hash: copy.hash, features: copy.features, asked: false }, copy.files);
-      }
-      if (await this.d.ask({ name: row.name, from: row.version, version: copy.version, hash: copy.hash, adds })) this.d.store.setHeldAsked(row.name);
-      return "held";
+      if (same && row.held!.asked) return { held: true, after: nothing };
+      if (!same) this.d.store.hold(row.name, { version: copy.version, hash: copy.hash, features: copy.features, asked: false }, copy.files);
+      return {
+        held: true,
+        after: async () => {
+          if (!same && row.held) await this.d.withdraw(row.name, "there is a newer version");
+          if (await this.d.ask({ name: row.name, from: row.version, version: copy.version, hash: copy.hash, adds })) this.d.store.setHeldAsked(row.name);
+        },
+      };
     }
     this.install(row, copy);
-    await this.d.withdraw(row.name, "the plugin was updated");
-    await this.d.say(updatedLine(row.name, row.version, copy.version));
-    return "installed";
+    return {
+      held: false,
+      after: async () => {
+        await this.d.withdraw(row.name, "the plugin was updated");
+        await this.d.say(updatedLine(row.name, row.version, copy.version));
+      },
+    };
   }
 
   private async compare(row: PluginRow, plugins: FetchedPlugin[]): Promise<void> {
     const [main, ...rest] = plugins;
     if (!main) throw new Error("The plugin could not be fetched.");
-    const dependencies = rest.flatMap((plugin) => {
+    const built = rest.flatMap((plugin) => {
       const copy = this.built(plugin);
       return copy.empty === undefined ? [{ plugin, copy }] : [];
+    });
+    // One the user uploaded stays theirs, with what it needs: it does not update.
+    const dependencies = reachedFrom(main, built, (plugin) => {
+      const installed = this.d.store.get(plugin.name);
+      return installed?.kind === "snapshot" && installed.marketplace === plugin.marketplace;
     });
     // Every name is checked before anything is installed or said.
     for (const { plugin } of dependencies) {
       const problem = this.d.store.nameProblem(plugin.name, plugin.marketplace);
       if (problem !== undefined) throw new Error(problem);
     }
+    const updated = this.update(row, main);
+    const after = [updated.after];
     // A held update leaves its dependencies as they are too: they are brought over once it is applied.
-    if ((await this.update(row, main)) === "held") return;
-    for (const { plugin, copy } of dependencies) {
-      const installed = this.d.store.get(plugin.name);
-      if (installed === undefined) {
-        this.install({ name: plugin.name, clot: null, marketplace: plugin.marketplace, source: row.source, explicit: false }, copy);
-        continue;
+    if (!updated.held) {
+      for (const { plugin, copy } of dependencies) {
+        const installed = this.d.store.get(plugin.name);
+        if (installed === undefined) this.install({ name: plugin.name, clot: null, marketplace: plugin.marketplace, source: row.source, explicit: false }, copy);
+        else if (installed.kind === "git" && !installed.explicit) after.push(this.update(installed, plugin).after);
       }
-      // One the user uploaded stays theirs: it does not update.
-      if (installed.kind === "git" && !installed.explicit) await this.update(installed, plugin);
+      for (const plugin of [main, ...dependencies.map((d) => d.plugin)]) this.d.store.setDependencies(plugin.name, plugin.dependencies);
+      for (const gone of this.d.store.sweepOrphans()) after.push(() => this.d.withdraw(gone, "the plugin was removed"));
     }
-    for (const plugin of [main, ...dependencies.map((d) => d.plugin)]) this.d.store.setDependencies(plugin.name, plugin.dependencies);
-    for (const gone of this.d.store.sweepOrphans()) await this.d.withdraw(gone, "the plugin was removed");
+    for (const step of after) await step();
   }
 
   /** Puts a held copy in place, for the ask's Update or the button in Settings, and withdraws an open ask. */

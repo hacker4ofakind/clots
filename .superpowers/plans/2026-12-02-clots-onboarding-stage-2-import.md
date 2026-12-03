@@ -689,3 +689,26 @@ Interfaces and names that differ from the tasks, or were added:
 - **Task 13.** A chat note of several lines (the import summary) keeps its lines and reads from the left (`chat-parts.tsx`). A plugin row's origin, update and scope line wraps; it was cut, hiding the scope, at 1024px. To match the mockups, the page's Import button has the upload icon and a command server row's "Environment:" line comes after its "From …" line.
 - **Line endings.** `src/asks.ts` is CRLF in git and the stage's commit had rewritten it as LF; it is CRLF again.
 - **Manual checks.** Run with a stubbed folder picker. Not run: the real native picker (MV-1, MV-2), including what Chrome lists for linked files (MV-1), and a real Composio sign-in (MV-17, MV-23). MV-31's watch recipes were not checked live, as the dev config has none on that server. The dev config's `context7` matches a Composio toolkit, so the MCP checks used command servers under other names. The arm64 spike waits for deploy.
+
+## Differences after review rounds
+
+- **Tasks 4 and 6, managed settings (spec 4.3).** The daemon merges its two settings into whatever an image's own `managed-settings.json` holds, with a node script (`WRITE_MANAGED_SCRIPT`, exported); it overwrote the file before. A file that is not a JSON object fails the write, so no imported plugin is loaded.
+- **Task 3 (spec 4.3).** A file that the manifest or the marketplace entry names for `mcpServers` or `hooks` is left out of every copy, also inside a component folder. It is still read for the features.
+- **Task 12 (spec 4.1).** The `.gitignore` files above a plugin's declared component folders are read and applied; they are not uploaded.
+- **Tasks 5, 7 and 8, dependencies.** The fetcher follows a dependency by `name@marketplace` and fails a plugin that needs two plugins of one name. A dependency the user uploaded is left as it is at an import too, and nothing is brought for what only it needs (`reachedFrom`, used by import and update). An update checks every dependency's name before it changes anything, and writes the parent, the dependencies and the edges together before it says, asks or withdraws anything.
+- **Task 8, held updates.** Applying a held update checks that plugin again at once, in the background (`PluginUpdates.settled()` resolves when done), which brings the dependencies of the new release. A fetched result is dropped when the plugin's kind, marketplace or source changed meanwhile, not only its hash.
+- **Tasks 4 and 7, folders.** The folders beside a plugin while it is written are `.<name>.tmp-<hex>` and `.<name>.old-<hex>`, which no plugin name can be. The previous copy is set aside until the new one is in place, and the next start puts it back if the new one never arrived. A staging batch that fails half way is still counted and swept. `deploy/backup.sh` also copies `data/plugins-held`.
+- **Task 6.** A revised memory gets an index line pointing at its new file even when the source's `MEMORY.md` is unchanged. A line is dropped for a known file only when it links no incoming one.
+- **Task 9.** `McpCalls` refuses a call, and `check` withdraws a yes, when the server's entry changed while its tools were being listed. `McpHub` discards a connect that a removal or change of its server overtook.
+- **Task 10.** `McpContainers.prepare` answers the removal of that start's container, which does nothing once a later start has taken the name.
+- **Task 13.** Closing the dialog cancels an upload under way, so an import not yet posted is never posted.
+
+Review findings declined:
+- Project-scoped plugins that match no Clot still default to "All Clots", as spec 4.7 and Task 13 say; every row shows its scope.
+- The managed settings file stays mode 0644: Claude Code runs as the Clot's user and must read it.
+- A held update does not store its dependencies; they are fetched when it is applied, and by the daily check if that fails.
+- An approved MCP call is not tied to a session object: nothing can change the configuration between the check and the dispatch.
+- A contained server's `docker run` that arrives after a newer start's cleanup can fail that one connect; the next use connects.
+- Hook files named by a manifest are uploaded like `hooks/hooks.json`, which feature detection reads; they stay out of the copy.
+- A stop between a folder swap and its database row is not reconciled; the next update check brings the two together.
+- A failed staging batch can pass the 200 MB cap by at most one 4 MB request, until it is swept.

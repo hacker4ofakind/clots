@@ -141,6 +141,15 @@ describe("ImportService", () => {
     expect(store.imports.requiredBy("child")).toEqual(["parent"]);
   });
 
+  it("looks no further than an uploaded dependency into what the fetched one needs", async () => {
+    service.addFiles({ importId: "imp-1", key: "u1", files: [{ path: "skills/mine/SKILL.md", data: b64(skillText("mine")) }] });
+    await run([{ kind: "snapshot-plugin", key: "u1", name: "child", marketplace: "mkt", clot: null }]);
+    store.imports.put({ name: "deep", clot: null, kind: "snapshot", marketplace: "elsewhere", source: null, version: "1", hash: "h", features: { hooks: [], mcp: [] }, explicit: true }, new Map([["skills/a/SKILL.md", Buffer.from("a")]]));
+    answer("parent", plugin("parent", { dependencies: ["child"] }), plugin("child", { requiredBy: "parent", dependencies: ["deep"] }), plugin("deep", { requiredBy: "child" }));
+    expect(states(await run([{ kind: "git-plugin", key: "p1", name: "parent", marketplace: "mkt", source, clot: null }], "imp-2"))).toEqual(["parent:done"]);
+    expect(store.imports.get("deep")).toMatchObject({ marketplace: "elsewhere" });
+  });
+
   it("counts and sweeps what a failed upload batch did write", () => {
     const file = (path: string) => ({ path, data: b64("x") });
     expect(() => service.addFiles({ importId: "imp-1", key: "s1", files: [file("skills/a"), file("skills/a/SKILL.md")] })).toThrow();

@@ -154,6 +154,21 @@ function json(data: Buffer | string | undefined): Record<string, unknown> | unde
 /** A path the CLI names, accepted only under its plugin folder. */
 const underPlugins = (p: unknown): p is string => typeof p === "string" && p.startsWith(`${PLUGIN_HOME}/`) && !p.split("/").includes("..");
 
+/** The fetched dependencies still wanted: those reached from `main` without passing through one that is `kept` as it is, which has what it needs already. */
+export function reachedFrom<T extends { plugin: FetchedPlugin }>(main: FetchedPlugin, dependencies: T[], kept: (plugin: FetchedPlugin) => boolean): T[] {
+  const reached = new Set<string>();
+  const queue = [main];
+  while (queue.length > 0) {
+    for (const name of queue.shift()!.dependencies) {
+      const found = dependencies.find((d) => d.plugin.name === name);
+      if (found === undefined || reached.has(name) || kept(found.plugin)) continue;
+      reached.add(name);
+      queue.push(found.plugin);
+    }
+  }
+  return dependencies.filter((d) => reached.has(d.plugin.name));
+}
+
 export class PluginFetcher {
   private docker: FetchDocker;
   private queue: Promise<unknown> = Promise.resolve();
