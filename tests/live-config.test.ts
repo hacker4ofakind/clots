@@ -147,7 +147,7 @@ describe("what changed", () => {
   });
 
   it("tells which MCP servers are new, gone or changed", () => {
-    const http = (url: string): McpServer => ({ kind: "http", url, headers: {}, oauth: false });
+    const http = (url: string): McpServer => ({ kind: "http", url, headers: {}, oauth: false, callable: false });
     expect(diffServers({ a: http("https://a"), b: http("https://b") }, { b: http("https://b2"), c: http("https://c") })).toEqual({ added: ["c"], removed: ["a"], changed: ["b"] });
   });
 });

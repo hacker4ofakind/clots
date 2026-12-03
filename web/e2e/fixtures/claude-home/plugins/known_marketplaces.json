@@ -1,0 +1,34 @@
+{
+  "pro-skills-dev": {
+    "source": {
+      "source": "github",
+      "repo": "hacker4ofakind/pro-skills"
+    },
+    "installLocation": "C:\\Users\\sam\\.claude\\plugins\\marketplaces\\pro-skills-dev",
+    "lastUpdated": "2026-11-20T00:00:00Z"
+  },
+  "claude-plugins-official": {
+    "source": {
+      "source": "github",
+      "repo": "anthropics/claude-plugins-official"
+    },
+    "installLocation": "C:\\Users\\sam\\.claude\\plugins\\marketplaces\\claude-plugins-official",
+    "lastUpdated": "2026-11-20T00:00:00Z"
+  },
+  "private-mkt": {
+    "source": {
+      "source": "github",
+      "repo": "hacker4ofakind/this-repository-does-not-exist"
+    },
+    "installLocation": "C:\\Users\\sam\\.claude\\plugins\\marketplaces\\private-mkt",
+    "lastUpdated": "2026-11-20T00:00:00Z"
+  },
+  "local-mkt": {
+    "source": {
+      "source": "file",
+      "path": "C:\\Users\\sam\\marketplace.json"
+    },
+    "installLocation": "C:\\Users\\sam\\.claude\\plugins\\marketplaces\\local-mkt",
+    "lastUpdated": "2026-11-20T00:00:00Z"
+  }
+}

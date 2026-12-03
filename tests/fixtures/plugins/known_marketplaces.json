@@ -1,0 +1,18 @@
+{
+  "pro-skills-dev": {
+    "source": {
+      "source": "github",
+      "repo": "hacker4ofakind/pro-skills"
+    },
+    "installLocation": "/home/clot/.claude/plugins/marketplaces/pro-skills-dev",
+    "lastUpdated": "2026-12-03T06:01:33.424Z"
+  },
+  "spike-mkt": {
+    "source": {
+      "source": "directory",
+      "path": "/home/clot/mkt"
+    },
+    "installLocation": "/home/clot/mkt",
+    "lastUpdated": "2026-12-03T06:01:34.800Z"
+  }
+}

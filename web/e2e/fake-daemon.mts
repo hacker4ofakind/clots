@@ -34,6 +34,7 @@ import { IconStore } from "../../src/onboarding/icons.js";
 import { registerSettingsRoutes } from "../../src/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
+import { registerFakeImport } from "./fake-import.mts";
 import { ConfigStore } from "../../src/config-store.js";
 import { LiveEnv } from "../../src/live-env.js";
 import { Push } from "../../src/push.js";
@@ -163,6 +164,8 @@ configStore.watch();
 registerSettingsRoutes(api, { config: configStore, announce: () => undefined, reorder: () => undefined, removeClot: async () => undefined });
 // The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
 const integrations = registerFakeIntegrations(api, bus);
+// The importer and what it brought are fake too.
+const imports = registerFakeImport(api);
 // The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs a Clot in.
 const claudeLogin = registerFakeClaudeLogin(api, { names: () => NAMES, ready: (clot) => clots.has(clot) });
 
@@ -221,7 +224,7 @@ function heldOverlay(method: string, route: string, req: ApiRequest, out: unknow
     else heldJobs.delete(jobId);
   }
   if (route === "/integrations/jobs/:jobId" && heldJobs.has(req.params.jobId!)) return { ...(out as object), held: true };
-  if (route === "/integrations" && method === "GET") return { ...(out as { tools: { clot: string | null }[] }), tools: (out as { tools: { clot: string | null }[] }).tools.filter((t) => t.clot === null || NAMES.some((n) => sameName(n, t.clot!))) };
+  if (route === "/integrations" && method === "GET") return { ...(out as { tools: { clot: string | null }[] }), tools: (out as { tools: { clot: string | null }[] }).tools.filter((t) => t.clot === null || NAMES.some((n) => sameName(n, t.clot!))), mcpServers: imports.mcpServers() };
   return out;
 }
 const creator = new ClotCreator({
@@ -397,6 +400,9 @@ const control = http.createServer(async (req, res) => {
   // Everyone signed out with no attempt under way; or one Clot signed in without the card.
   else if (url === "/claude-login/reset") claudeLogin.reset();
   else if (url === "/claude-login/signed-in") await claudeLogin.signedIn(data.clot ?? "Truecast");
+  else if (url === "/import/reset") imports.reset();
+  else if (url === "/import/knobs") imports.knobs(data);
+  else if (url === "/import/posted") out = imports.posted();
   else if (url === "/timeout") timeoutMinutes = data.minutes;
   else if (url === "/build-ms") buildMs = data.ms ?? 250;
   // A hand edit of clots.config.json (the file watcher picks it up), and the file as it started.

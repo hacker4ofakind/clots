@@ -133,9 +133,11 @@ const SourcesSchema = z
   })
   .prefault({});
 
+// `clot` keeps a server to one Clot. Only a `callable` one can be run with mcp_call: others are watched only.
+const McpShared = { clot: z.string().min(1).optional(), callable: z.boolean().default(false) };
 const McpServerSchema = z.union([
-  z.strictObject({ command: z.string().min(1), args: z.array(z.string()).default([]), env: z.record(z.string(), envKey).default({}) }),
-  z.strictObject({ url: z.url(), headers: z.record(z.string(), envKey).default({}), oauth: z.boolean().default(false) }),
+  z.strictObject({ command: z.string().min(1), args: z.array(z.string()).default([]), env: z.record(z.string(), envKey).default({}), container: z.boolean().optional(), ...McpShared }),
+  z.strictObject({ url: z.url(), headers: z.record(z.string(), envKey).default({}), oauth: z.boolean().default(false), ...McpShared }),
 ]);
 
 const FileSchema = z.object({
@@ -246,7 +248,10 @@ export interface Sources {
   email: EmailAccount[];
   composio: ComposioAccount[];
 }
-export type McpServer = { kind: "stdio"; command: string; args: string[]; env: Record<string, string> } | { kind: "http"; url: string; headers: Record<string, string>; oauth: boolean };
+export type McpServer = ({ kind: "stdio"; command: string; args: string[]; env: Record<string, string>; container?: boolean } | { kind: "http"; url: string; headers: Record<string, string>; oauth: boolean }) & {
+  clot?: string;
+  callable: boolean;
+};
 
 export interface Config {
   timeZone: string;
@@ -372,8 +377,9 @@ export interface SkippedAccount {
  * `.env` key skips the later entry.
  */
 export function loadConfigLeaving(json: unknown, env: Record<string, string | undefined>): { config: Config; skipped: SkippedAccount[] } {
+  const done = (config: Config, skipped: SkippedAccount[]) => ({ config, skipped: [...skipped, ...strayServers(json, config)] });
   try {
-    return { config: loadConfig(json, env), skipped: [] };
+    return done(loadConfig(json, env), []);
   } catch (error) {
     const root = json as { sources?: { composio?: unknown } } | null;
     const entries = root?.sources?.composio;
@@ -392,8 +398,14 @@ export function loadConfigLeaving(json: unknown, env: Record<string, string | un
         skipped.push({ entry: `${String(e?.toolkit ?? "?")}:${String(e?.account ?? "?")}`, problem: problem instanceof Error ? problem.message : String(problem) });
       }
     }
-    return { config: loadConfig(withEntries(kept), env), skipped };
+    return done(loadConfig(withEntries(kept), env), skipped);
   }
+}
+
+/** The MCP servers left out because the Clot they name is not there. */
+function strayServers(json: unknown, config: Config): SkippedAccount[] {
+  const servers = (json as { mcpServers?: Record<string, { clot?: unknown }> } | null)?.mcpServers ?? {};
+  return Object.entries(servers).flatMap(([name, server]) => (typeof server?.clot === "string" && !(name in config.mcpServers) ? [{ entry: `mcpServers.${name}`, problem: `there is no Clot named ${server.clot}` }] : []));
 }
 
 /**
@@ -515,10 +527,18 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
   const composioApiKey = composio.length > 0 ? secret(env, "COMPOSIO_API_KEY") : env.COMPOSIO_API_KEY || undefined;
 
   const mcpServers: Record<string, McpServer> = Object.fromEntries(
-    Object.entries(file.mcpServers).map(([name, server]) => [
-      name,
-      "command" in server ? { kind: "stdio" as const, command: server.command, args: server.args, env: values(env, server.env) } : { kind: "http" as const, url: server.url, headers: values(env, server.headers), oauth: server.oauth },
-    ]),
+    Object.entries(file.mcpServers)
+      // A server of a Clot that is not there is left out (loadConfigLeaving says so), never the whole file.
+      .filter(([, server]) => server.clot === undefined || clotNames.has(server.clot))
+      .map(([name, server]) => {
+        const shared = { ...(server.clot === undefined ? {} : { clot: server.clot }), callable: server.callable };
+        return [
+          name,
+          "command" in server
+            ? { kind: "stdio" as const, command: server.command, args: server.args, env: values(env, server.env), ...(server.container ? { container: true } : {}), ...shared }
+            : { kind: "http" as const, url: server.url, headers: values(env, server.headers), oauth: server.oauth, ...shared },
+        ];
+      }),
   );
 
   const publicUrl = (file.publicUrl ?? "").replace(/\/+$/, "");

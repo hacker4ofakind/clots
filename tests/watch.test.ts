@@ -98,7 +98,7 @@ describe("Watcher", () => {
     store = new Store(":memory:");
     delivered = [];
     items = [page("p1", "A")];
-    tools = [{ name: "search", description: "", readOnly: true }];
+    tools = [{ name: "search", description: "", readOnly: true, destructive: false }];
   });
 
   it("sets a baseline, then reports each new item once, across restarts", async () => {
@@ -143,7 +143,7 @@ describe("Watcher", () => {
   });
 
   it("refuses a tool that does not declare itself read-only, unless the recipe says so", async () => {
-    tools = [{ name: "search", description: "", readOnly: false }];
+    tools = [{ name: "search", description: "", readOnly: false, destructive: false }];
     await expect(watcher().run()).rejects.toThrow("does not declare itself read-only");
     await expect(watcher({ ...recipe, notReadOnly: true }).run()).resolves.toBeUndefined();
     tools = [];
@@ -164,7 +164,7 @@ describe("Watcher", () => {
     expect(text).toContain("1 item");
     expect(text).toContain('"title":"A"');
     expect(store.statesWithPrefix("watch:")).toEqual([]);
-    tools = [{ name: "search", description: "", readOnly: false }];
+    tools = [{ name: "search", description: "", readOnly: false, destructive: false }];
     expect(await tryRecipe(() => hub, recipe)).toContain("Refused");
     // notReadOnly is the user's yes to a saved recipe; a draft that says it is still refused.
     expect(await tryRecipe(() => hub, { ...recipe, notReadOnly: true })).toContain("Refused");

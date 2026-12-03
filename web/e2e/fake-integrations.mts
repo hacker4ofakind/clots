@@ -85,6 +85,9 @@ const TOOLKITS: Toolkit[] = [
   { slug: "googlecalendar", name: "Google Calendar", auth: "oauth" },
 ];
 
+/** What the importer's services are matched to: configurable, but not in the pick step's list. */
+const IMPORT_TOOLKITS: Toolkit[] = [{ slug: "supabase", name: "Supabase", auth: "oauth" }];
+
 const KEY_INSTRUCTIONS = ["1. Open https://elevenlabs.io/app/developers/api-keys.", "2. Select Create API key and name it Clots.", "3. Under permissions, leave Text to Speech and Voices on; turn the rest off.", "4. Copy the key and paste it above. ElevenLabs only shows it once."].join("\n");
 
 const initialTools = (): Tool[] => [
@@ -101,7 +104,7 @@ export function registerFakeIntegrations(api: UiApi, bus: EventBus, now: () => n
   let inboxes = initialInboxes();
   const jobs = new Map<string, Job>();
 
-  const toolkit = (slug: string) => TOOLKITS.find((t) => t.slug === slug);
+  const toolkit = (slug: string) => [...TOOLKITS, ...IMPORT_TOOLKITS].find((t) => t.slug === slug);
   const emit = (job: Job) => {
     const { jobId, toolkit: slug, state, link, instructions, keyName, error, oauthReadyAt } = job;
     void bus.emit("integration.status", { jobId, toolkit: slug, state, ...(link ? { link } : {}), ...(instructions ? { instructions } : {}), ...(keyName ? { keyName } : {}), ...(error ? { error } : {}), ...(oauthReadyAt ? { oauthReadyAt } : {}) });

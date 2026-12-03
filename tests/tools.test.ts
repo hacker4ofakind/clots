@@ -686,7 +686,7 @@ describe("watch recipe tools", () => {
         senders: {},
         say: async () => undefined,
         handOver: async () => "",
-        mcp: { describe: async () => "", listTools: async () => [{ name: "search", description: "", readOnly: true }], callTool: async () => ({ text: '{"results":[{"id":"p1"}]}', isError: false }) },
+        mcp: { describe: async () => "", listTools: async () => [{ name: "search", description: "", readOnly: true, destructive: false }], callTool: async () => ({ text: '{"results":[{"id":"p1"}]}', isError: false }) },
       },
       { clot: "graphite", kind: "event", event: issue(), outsider: false },
     );
@@ -709,7 +709,7 @@ describe("watch recipes on a Composio account", () => {
         say: async () => undefined,
         handOver: async () => "",
         composio: { find: async () => "", run: async () => "", ...composio },
-        composioHub: { listTools: async () => [{ name: "REDDIT_GET_NEW_POSTS", description: "", readOnly: true }], callTool: async () => ({ text: '{"posts":[{"id":"a"}]}', isError: false }) },
+        composioHub: { listTools: async () => [{ name: "REDDIT_GET_NEW_POSTS", description: "", readOnly: true, destructive: false }], callTool: async () => ({ text: '{"posts":[{"id":"a"}]}', isError: false }) },
       },
       { clot: "graphite", kind: "chat", outsider: false },
     );

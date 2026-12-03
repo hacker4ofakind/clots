@@ -7,6 +7,7 @@ import { demoteFences, WORKER_WIDGET_LINE } from "@clots/claritee";
 import type { Store, WorkerRow } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
 import type { ClapboardService } from "./clapboards/tools.js";
+import type { WorkerTools } from "./tools.js";
 import type { Caller } from "./browser/tabs.js";
 import type { BrowserToolSet } from "./browser/tools.js";
 import { clapboardTools } from "./tools.js";
@@ -42,6 +43,8 @@ export interface WorkersDeps {
   store: Store;
   /** The Clot's SdkRunner. */
   runnerFor(clot: string): AgentRunner;
+  /** The MCP tools for a worker's turn: its Clot's servers, read-only calls only. Absent when the daemon has no server. */
+  mcp?(clot: string, o: { outsider: boolean }): Pick<WorkerTools, "mcpList" | "mcpCall"> | undefined;
   /** The worktree steps in a Clot's container (container.ts), injectable for tests. */
   container: {
     defaultBranch(clot: string): Promise<string>;
@@ -465,6 +468,7 @@ export class Workers {
       guard: { branch: worker.branch, base: worker.base, repo },
       workerTools: {
         askMain: async ({ question }) => this.askMain(w.id, question),
+        ...this.d.mcp?.(w.clot, { outsider: worker.outsider }),
         ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}),
         ...(this.d.browser ? { browser: this.d.browser.tools(w.clot, { kind: "worker", id: w.id, title: worker.title }, { dryRun: this.d.teach?.owns(w.id) === true }) } : {}),
       },

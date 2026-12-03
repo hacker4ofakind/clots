@@ -1,0 +1,2 @@
+- [Deploys](deploys.md): when to deploy
+- [Style](style.md): house style

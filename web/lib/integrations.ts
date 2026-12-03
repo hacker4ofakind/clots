@@ -1,5 +1,6 @@
 "use client";
 
+import type { McpServerView } from "@clots/ui-api-schemas";
 import { useCallback, useEffect, useState } from "react";
 import { composioLogo } from "@/components/clots/connection-icon";
 import { api } from "@/lib/api-client";
@@ -54,6 +55,7 @@ export interface InboxRow {
 export interface Overview {
   inboxes: InboxRow[];
   tools: ToolRow[];
+  mcpServers?: McpServerView[];
 }
 
 export type JobState = "working" | "oauth" | "key" | "active" | "failed";

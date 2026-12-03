@@ -1,0 +1,8 @@
+{
+  "enabledPlugins": {
+    "offline@claude-plugins-official": false
+  },
+  "env": {
+    "SETTINGS_ONLY": "never-sent"
+  }
+}

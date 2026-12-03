@@ -1,0 +1,68 @@
+{
+  "version": 2,
+  "plugins": {
+    "pro-skills@pro-skills-dev": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\pro-skills-dev\\pro-skills\\0.1.0",
+        "version": "0.1.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ],
+    "skill-creator@claude-plugins-official": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\claude-plugins-official\\skill-creator\\1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ],
+    "supabase@claude-plugins-official": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\claude-plugins-official\\supabase\\1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ],
+    "security-guidance@claude-plugins-official": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\claude-plugins-official\\security-guidance\\1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ],
+    "offline@claude-plugins-official": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\claude-plugins-official\\offline\\1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ],
+    "private-notes@private-mkt": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\private-mkt\\private-notes\\1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ],
+    "demo-services@local-mkt": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\sam\\.claude\\plugins\\cache\\local-mkt\\demo-services\\1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-11-01T00:00:00Z",
+        "lastUpdated": "2026-11-20T00:00:00Z"
+      }
+    ]
+  }
+}

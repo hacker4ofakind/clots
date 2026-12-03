@@ -6,3 +6,6 @@ allowBuilds:
 permissions:
   '@tanstack/react-table':
     skills: false
+# cross-spawn spawns MCP stdio servers: below 7.1.0 it allows command injection on Windows (GHSA-ghv9-86vm-4v8m).
+overrides:
+  'cross-spawn@<7.1.0': ^7.1.0

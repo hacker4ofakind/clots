@@ -57,8 +57,8 @@ class FakeOpener implements Opener {
     if (failure) throw failure;
     return {
       listTools: async () => [
-        { name: "search", description: "Searches the workspace.", readOnly: true },
-        { name: "create-page", description: "Creates a page.", readOnly: false },
+        { name: "search", description: "Searches the workspace.", readOnly: true, destructive: false },
+        { name: "create-page", description: "Creates a page.", readOnly: false, destructive: false },
       ],
       callTool: async (tool) => {
         if (tool === "broken") throw new Error("session lost");
@@ -115,6 +115,30 @@ describe("McpHub", () => {
     expect(opener.opened).toEqual(["tracker", "tracker"]);
   });
 
+  it("gives up a connection that was still opening when its server changed", async () => {
+    const gates: (() => void)[] = [];
+    const closed: number[] = [];
+    let count = 0;
+    const slow: Opener = {
+      open: () => {
+        const n = ++count;
+        return new Promise((resolve) => gates.push(() => resolve({ listTools: async () => [{ name: `v${n}`, description: "", readOnly: true, destructive: false }], callTool: async () => ({ text: "", isError: false }), close: async () => void closed.push(n) })));
+      },
+      finishLogin: async () => undefined,
+    };
+    const h = new McpHub({ names: ["notion"], opener: slow, tell: async () => undefined });
+    const old = h.listTools("notion");
+    h.setServers(["notion"], ["notion"]);
+    gates[0]!();
+    await expect(old).rejects.toThrow("changed");
+    expect(closed).toEqual([1]);
+    const fresh = h.listTools("notion");
+    expect(count).toBe(2);
+    gates[1]!();
+    expect((await fresh).map((t) => t.name)).toEqual(["v2"]);
+    expect(h.status("notion")).toEqual({ status: "connected" });
+  });
+
   it("finishes a login, connects, and says so", async () => {
     opener.fail.notion = new LoginNeeded("x");
     const h = hub();
@@ -132,7 +156,8 @@ describe("McpHub", () => {
     expect(text).toContain("notion: connected");
     expect(text).toContain("- search (read-only): Searches the workspace.");
     expect(text).toContain("- create-page (may change things): Creates a page.");
-    expect(text).toContain("tracker: failing (ECONNREFUSED)");
+    expect(text).toContain("tracker: failing");
+    expect(text).toContain("<mcp_error>" + String.fromCharCode(10) + "ECONNREFUSED");
   });
 });
 

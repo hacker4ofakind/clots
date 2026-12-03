@@ -468,6 +468,99 @@ export async function installPlugin(container: string, source: string): Promise<
   }
 }
 
+/** Where the imported plugins are in every container: outside the home volume, and the root user's. */
+export const PLUGINS_DIR = "/opt/clots/plugins";
+
+/** Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the lock. */
+export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true });
+
+/**
+ * Run as `node -e <script> <file> <settings>`: puts the settings into the managed settings file, keeping whatever else an
+ * image's own file holds. A file that cannot be read as an object fails, so no imported plugin is loaded beside it.
+ */
+export const WRITE_MANAGED_SCRIPT = `
+const fs = require("fs"), path = require("path");
+const [file, settings] = process.argv.slice(1);
+let kept = {};
+try { kept = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+if (kept === null || typeof kept !== "object" || Array.isArray(kept)) throw new Error(file + " is not an object");
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file + ".tmp", JSON.stringify({ ...kept, ...JSON.parse(settings) }));
+fs.chmodSync(file + ".tmp", 0o644);
+fs.renameSync(file + ".tmp", file);
+`;
+
+/** Puts the staged folder ($2) where the plugin is ($1). `mv new x` onto an existing folder would nest it, so the old one goes aside ($3) first. */
+export const SWAP_PLUGIN_SCRIPT = `set -e
+rm -rf "$3"
+if [ -e "$1" ]; then mv "$1" "$3"; fi
+mv "$2" "$1"
+rm -rf "$3"`;
+
+/** Root's and read-only to the Clot; a script is made executable, since a copy from a Windows host carries no modes. */
+const OWN_PLUGIN_SCRIPT = `set -e
+chown -R root:root "$1"
+chmod -R a+rX,go-w "$1"
+find "$1" -type f -exec sh -c 'for f; do [ "$(head -c 2 "$f")" = "#!" ] && chmod a+x "$f"; done; true' sh {} +`;
+
+/** Each plugin folder with the hash in it. */
+const PLUGIN_HASHES_SCRIPT = `d="${PLUGINS_DIR}"
+[ -d "$d" ] || exit 0
+for p in "$d"/*; do
+  [ -d "$p" ] || continue
+  printf '%s %s\\n' "\${p##*/}" "$(cat "$p/.clots-hash" 2>/dev/null)"
+done
+exit 0`;
+
+/** The staging and set-aside names start with a dot, which no plugin name does. */
+const stagingDir = (name: string) => `${PLUGINS_DIR}/.new-${name}`;
+const asideDir = (name: string) => `${PLUGINS_DIR}/.old-${name}`;
+
+const PLUGIN_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+
+function checkPluginFolder(name: string): void {
+  if (!PLUGIN_FOLDER.test(name)) throw new Error(`not a plugin name: ${name}`);
+}
+
+/** The docker arguments that copy one imported plugin into a container, in order, as `pluginInstallSteps` copies the daemon's own. */
+export function importedPluginSteps(container: string, name: string): { args: string[]; inSource: boolean }[] {
+  checkPluginFolder(name);
+  const staged = stagingDir(name);
+  return [
+    { args: ["exec", "-u", "root", container, "sh", "-c", 'rm -rf "$1" && mkdir -p "$1"', "sh", staged], inSource: false },
+    { args: ["cp", "./.", `${container}:${staged}`], inSource: true },
+    { args: ["exec", "-u", "root", container, "sh", "-c", OWN_PLUGIN_SCRIPT, "sh", staged], inSource: false },
+    { args: ["exec", "-u", "root", container, "sh", "-c", SWAP_PLUGIN_SCRIPT, "sh", `${PLUGINS_DIR}/${name}`, staged, asideDir(name)], inSource: false },
+  ];
+}
+
+export async function writeManagedSettings(container: string): Promise<void> {
+  await docker(["exec", "-u", "root", container, "node", "-e", WRITE_MANAGED_SCRIPT, "/etc/claude-code/managed-settings.json", MANAGED_SETTINGS]);
+}
+
+export async function importedPluginHashes(container: string): Promise<Map<string, string>> {
+  const out = await docker(["exec", container, "sh", "-c", PLUGIN_HASHES_SCRIPT]);
+  const found = new Map<string, string>();
+  for (const line of out.split("\n")) {
+    const [name, hash = ""] = line.split(" ");
+    if (name && PLUGIN_FOLDER.test(name)) found.set(name, hash);
+  }
+  return found;
+}
+
+/** Copies a host folder in as an imported plugin. `bytes` is its size: a large plugin gets longer. */
+export async function installImportedPlugin(container: string, name: string, source: string, bytes: number): Promise<void> {
+  const timeout = EXEC_TIMEOUT_MS + Math.ceil(bytes / 100);
+  for (const step of importedPluginSteps(container, name)) {
+    await run("docker", step.args, { timeout, ...(step.inSource ? { cwd: source } : {}) });
+  }
+}
+
+export async function removeImportedPlugin(container: string, name: string): Promise<void> {
+  checkPluginFolder(name);
+  await docker(["exec", "-u", "root", container, "rm", "-rf", `${PLUGINS_DIR}/${name}`, stagingDir(name), asideDir(name)]);
+}
+
 // Workers. Every git command the daemon runs in a container goes through that container's own
 // chain, one at a time: git commands in one shared .git collide on its lock files.
 

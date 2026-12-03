@@ -178,6 +178,11 @@ export class IntegrationJobs {
     return flag === undefined || flag instanceof Promise ? undefined : flag.value;
   }
 
+  /** Every toolkit Composio has, as cached: what the importer matches a plugin's services against, without waiting on webhook flags. */
+  catalogue(): Promise<ToolkitSummaryView[]> {
+    return this.loadToolkits();
+  }
+
   /**
    * The toolkits whose name or slug holds `q`, at most 60, each with whether it has a webhook trigger. A short answer (a toolkit looked
    * up by name) waits for that to be read; a long one gets what is known and reads the rest in the background for the next ask.

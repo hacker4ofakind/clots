@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SkillStore } from "../src/browser/teach/skills.js";
+import { registerSkillRoutes } from "../src/ui-api/routes/skills.js";
 import { registerTeachRoutes } from "../src/ui-api/routes/teach.js";
 import { ApiError } from "../src/ui-api/server.js";
 
@@ -25,10 +26,12 @@ beforeEach(() => {
   calls = [];
   nextFail = undefined;
   const result = <T>(name: string, extra: T) => async (...a: unknown[]) => (calls.push(`${name} ${a.join(" ")}`), nextFail ? { ok: false as const, reason: nextFail } : { ok: true as const, ...extra });
-  registerTeachRoutes({ route: (m: string, p: string, h: never) => void routes.set(`${m} ${p}`, h) } as never, {
+  const api = { route: (m: string, p: string, h: never) => void routes.set(`${m} ${p}`, h) } as never;
+  const names = () => ["Graphite", "My Shop"];
+  registerSkillRoutes(api, { skills, imports: { listLoose: () => [], removeLoose: () => false }, names });
+  registerTeachRoutes(api, {
     teach: { start: result("start", { id: "r1" }), stop: result("stop", {}), save: result("save", { name: "book" }), redo: result("redo", { id: "r2" }), discard: result("discard", {}) } as never,
-    skills,
-    names: () => ["Graphite", "My Shop"],
+    names,
   });
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));

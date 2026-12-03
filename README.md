@@ -30,6 +30,7 @@ Clots is inspired by Grok Bot and OpenAI dots, and runs on your own Claude subsc
 - Let it handle GitHub: it investigates new issues, failing CI and review comments, and sends code work to worker sessions that open pull requests.
 - Connect your mail, calendar and the services you use, and set standing rules ("reply to invoice questions with this template", "send Linear bugs about billing to the shop Clot").
 - Watch the Clot's browser live, take over to log in somewhere, or teach it a task by doing it once.
+- Bring your Claude Code setup with you: plugins, skills, agents, commands, rules, project memories and MCP services.
 - Get answers as interactive widgets, and have a Clot publish and keep editing a small web page (a Clapboard) for you.
 - Keep your own Claude usage first: during the hours you choose, Clots hold ordinary events and catch up afterwards.
 
@@ -175,7 +176,7 @@ To set Composio up, make a project at composio.dev, create an API key and put it
 - Notion: the connection's secret, with the pages shared with it. In the connection's Webhooks tab, set `<publicUrl>/webhooks/notion/<account>`; the daemon prints the verification token in its log.
 - PostHog: a personal API key with the `hog_function:write` scope, the region in `connect.subdomain` and your project ID and event names in the trigger.
 - Services that sign in with OAuth (Slack and many others): the Clot posts a sign-in link. Sign in with the Clots' own account at that service, not yours. `/composio reconnect <toolkit>:<account>` starts over if you used the wrong one.
-- MCP servers go under `mcpServers`; OAuth servers get a sign-in link in chat.
+- MCP servers go under `mcpServers`; OAuth servers get a sign-in link in chat. See [MCP servers](#mcp-servers).
 - Any other webhook: ask a Clot for a webhook recipe. It gets its own address, `/webhooks/r/<recipe>`.
 
 Composio's free plan allows 100,000 tool calls and 50,000 trigger events a month. The daemon counts them and tells you at 70% and 90%.
@@ -193,6 +194,26 @@ Clots also keep memories. Global memories apply to every Clot; `/memory` lists t
 Every Clot has its own Chromium. Press Browser in the chat header to watch it live. Take over gives you the mouse and keyboard, for logging in or getting past a captcha; Give back returns it. The Clots never type passwords.
 
 To teach a Clot a task, press Teach, choose whether the skill is for this Clot or all of them, do the task once, and press Stop. The Clot names the task, turns the recording into a skill and tries it, then a card asks you to Save, Redo or Discard it.
+
+### Importing your Claude Code setup
+
+In Settings, Skills and plugins, under **Import from Claude Code**, press **Choose folder** and pick your `.claude` folder. The page shows where it is, with a Copy button (`~/.claude`, or `%USERPROFILE%\.claude` on Windows). It needs Chrome or Edge on a computer. Linked files and folders don't show up in the browser's picker, so they are not imported: that includes skills installed with skills.sh, which links them into `skills/`. The browser reads only what an import can use: your credentials, your transcripts' contents (beyond the folder each project ran in) and the rest of `settings.json` stay on your computer.
+
+What comes over:
+
+- **Plugins.** A plugin from a git marketplace is fetched again on your server and keeps updating. One with no git source, or from a repository the server cannot reach ("Upload it instead"), is uploaded and doesn't update. A copy holds only its skills, agents and commands.
+- **Skills, agents and commands** of your own.
+- **Rules**: `CLAUDE.md` and `rules/`, which every Clot follows from its next session. Together they can be at most 40 KB.
+- **Project memories**, into the memory of the Clot you choose, beside what it already has.
+- **MCP services**, offered as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A command server runs in a container of its own. A secret value is written to `.env` and never shown again.
+
+Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
+
+Git plugins are checked daily. An update is applied with a note in your first Clot's chat; one that adds hooks or MCP servers waits for your yes. Settings, Skills and plugins lists everything, with Remove.
+
+### MCP servers
+
+Clots can call the tools of the servers under `mcpServers`: a tool its server marks read-only runs at once, and any other call is an ask showing the tool and its arguments. Only a server marked `"callable": true` can be called (the import marks what it adds); the others are watch only. `"clot": "<name>"` keeps a server to one Clot. Settings, Integrations lists them, with Remove.
 
 ### Widgets and Clapboards
 
@@ -238,7 +259,7 @@ General also has a Claude section with one row per Clot: who it is signed in as,
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
-- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files and each Clot's home volume, but not `.env`, so keep that in a password manager. They're on the same disk as the data, so copy them somewhere else.
+- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home volume, but not `.env`, so keep that in a password manager. They're on the same disk as the data, so copy them somewhere else.
 - Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your `publicUrl` and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 

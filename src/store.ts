@@ -5,6 +5,7 @@ import { ComposioStore } from "./composio/store.js";
 import { ClapboardStore } from "./clapboards/store.js";
 import { ConversationStore } from "./conversation/store.js";
 import { FileStore } from "./files/store.js";
+import { ImportStore } from "./import/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
 import type { Effort, MainEffort, SeedReason, TailMessage, WorkerModel } from "./types.js";
@@ -488,8 +489,10 @@ export class Store {
   readonly clapboards: ClapboardStore;
   /** The browser's tab owners, whether it runs, and who has control. */
   readonly browser: BrowserStore;
+  /** The plugins, skills, rules and memories imported from the user's Claude Code setup. */
+  readonly imports: ImportStore;
 
-  constructor(path: string, o: { filesDir?: string; clapboardsDir?: string } = {}) {
+  constructor(path: string, o: { filesDir?: string; clapboardsDir?: string; importDir?: string } = {}) {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.migrateFromChannels();
@@ -501,6 +504,7 @@ export class Store {
     this.files = new FileStore(this.db, o.filesDir ?? (path === ":memory:" ? undefined : "data/files"));
     this.clapboards = new ClapboardStore(this.db, o.clapboardsDir ?? (path === ":memory:" ? undefined : "data/clapboards"));
     this.browser = new BrowserStore(this.db);
+    this.imports = new ImportStore(this.db, o.importDir ?? (path === ":memory:" ? undefined : "data"));
     this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
     this.files.keepIf((id) => this.clapboards.usesFile(id));
     this.addColumn("memory_changes", "clot", "TEXT");

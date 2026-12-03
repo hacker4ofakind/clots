@@ -1,0 +1,61 @@
+[
+  {
+    "id": "child@spike-mkt",
+    "version": "2.0.0",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/home/clot/.claude/plugins/cache/spike-mkt/child/2.0.0",
+    "readFromFolder": "/home/clot/mkt/plugins/child",
+    "folderVersion": "2.0.0",
+    "installedAt": "2026-12-03T06:01:34.914Z",
+    "lastUpdated": "2026-12-03T06:01:34.914Z",
+    "projectEnabled": false
+  },
+  {
+    "id": "parent@spike-mkt",
+    "version": "1.0.0",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/home/clot/.claude/plugins/cache/spike-mkt/parent/1.0.0",
+    "readFromFolder": "/home/clot/mkt/plugins/parent",
+    "folderVersion": "1.0.0",
+    "installedAt": "2026-12-03T06:01:34.890Z",
+    "lastUpdated": "2026-12-03T06:01:34.890Z",
+    "projectEnabled": false
+  },
+  {
+    "id": "pro-skills@pro-skills-dev",
+    "version": "0.1.0",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/home/clot/.claude/plugins/cache/pro-skills-dev/pro-skills/0.1.0",
+    "installedAt": "2026-12-03T06:01:33.485Z",
+    "lastUpdated": "2026-12-03T06:01:33.485Z",
+    "projectEnabled": false
+  },
+  {
+    "id": "cc-plugin-agents-md@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "hasUserConfig": true
+  },
+  {
+    "id": "cc-plugin-plugin-authoring@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true
+  },
+  {
+    "id": "cc-plugin-privacy@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true
+  },
+  {
+    "id": "cc-plugin-telemetry@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true
+  }
+]

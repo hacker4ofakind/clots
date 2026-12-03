@@ -1,4 +1,4 @@
-import { configureBodySchema, inboxBodySchema, jobKeyBodySchema, type ToolView } from "@clots/ui-api-schemas";
+import { configureBodySchema, inboxBodySchema, jobKeyBodySchema, type McpServerView, type ToolView } from "@clots/ui-api-schemas";
 import { isBuiltinToolkit } from "../../events/kinds.js";
 import type { ConfigStore } from "../../config-store.js";
 import { JobError, type IntegrationJobs } from "../../integrations/jobs.js";
@@ -42,6 +42,8 @@ export interface IntegrationRouteDeps {
   statusOf?: (id: string) => ToolView["status"];
   /** Whether a built-in tool added since the daemon started still needs a restart to be wired. */
   restartNeeded?: (id: string) => boolean;
+  /** Where an MCP server's connection stands. */
+  mcpStatus?: (name: string) => { status: McpServerView["status"]; reason?: string };
 }
 
 /** A refusal from the jobs becomes an answer with its status. */
@@ -66,6 +68,20 @@ export function registerIntegrationRoutes(api: UiApi, d: IntegrationRouteDeps): 
   api.route("GET", "/integrations", () => {
     const c = d.config.current;
     return {
+      mcpServers: Object.entries(c.mcpServers)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, server]): McpServerView => {
+          const state = d.mcpStatus?.(name) ?? { status: "not connected" as const };
+          return {
+            name,
+            ...(server.kind === "http" ? { url: server.url } : { command: [server.command, ...server.args] }),
+            clot: server.clot ?? null,
+            status: state.status,
+            ...(state.reason === undefined ? {} : { reason: state.reason }),
+            container: server.kind === "stdio" && server.container === true,
+            callable: server.callable,
+          };
+        }),
       inboxes: c.sources.email.map((a) => ({ account: a.account, address: a.address, clot: a.clot ?? null, shared: a.shared, provider: providerOf(a.address), mailboxes: a.mailboxes, imap: a.imap, smtp: a.smtp, addresses: a.addresses, tellAddress: a.tellAddress })),
       tools: c.sources.composio.map((a): ToolView => {
         const id = `${a.toolkit}:${a.account}`;
@@ -100,6 +116,24 @@ export function registerIntegrationRoutes(api: UiApi, d: IntegrationRouteDeps): 
   );
 
   api.route("POST", "/integrations/tools/:id/reconnect", (req) => answer(async () => ({ jobId: await jobs().reconnect(req.params.id!) })));
+
+  // Removing a server takes its entry and the keys nothing else names; the daemon drops its session, container and login as the file changes.
+  api.route("DELETE", "/integrations/mcp/:name", async (req) => {
+    const name = req.params.name!;
+    let keys: string[] = [];
+    const done = await d.config.update<ApiResult>((raw) => {
+      const servers = { ...((raw.mcpServers ?? {}) as Record<string, { env?: Record<string, unknown>; headers?: Record<string, unknown> }>) };
+      const found = Object.hasOwn(servers, name) ? servers[name] : undefined;
+      if (found === undefined) throw new ApiError(404, "That server could not be found.");
+      keys = Object.values({ ...found.env, ...found.headers }).filter((k): k is string => typeof k === "string");
+      delete servers[name];
+      return { patch: { mcpServers: servers } };
+    });
+    if ("refused" in done) return done.refused;
+    if (!done.saved.ok) throw new ApiError(400, "The server could not be removed. Try again.");
+    for (const key of new Set(keys)) if (d.config.usersOf(key).length === 0) d.config.removeKey(key);
+    return { ok: true };
+  });
 
   api.route("DELETE", "/integrations/tools/:id", async (req) => {
     const sources = sourcesOf() ?? {};

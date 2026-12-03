@@ -62,7 +62,8 @@ export function KeyStep({ toolkit, instructions, saving, error, onBack, onDone }
         </>
       }
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-5.5 overflow-y-auto py-3.5">
+      {/* The side padding is room for the field's focus ring, which the scroller would clip. */}
+      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-5.5 overflow-y-auto px-1 py-3.5">
         <p className="text-chat">You’re almost done! Enter an API key.</p>
         <div className="flex flex-col gap-2">
           <Label htmlFor={id} className="text-label text-foreground-soft">
@@ -85,7 +86,7 @@ export function KeyStep({ toolkit, instructions, saving, error, onBack, onDone }
         {steps.length > 0 ? (
           <div className="flex flex-col gap-2.5">
             <h3 className="text-label text-foreground-soft">How to get one</h3>
-            <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-body">
+            <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-body wrap-anywhere">
               {steps.map((step, i) => (
                 <li key={i}>
                   <Linked text={step} />

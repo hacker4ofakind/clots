@@ -1,0 +1,6 @@
+{
+  "name": "supabase",
+  "description": "Supabase databases.",
+  "skills": "./skills/",
+  "mcpServers": "./agents/claude/.mcp.json"
+}
