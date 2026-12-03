@@ -1,0 +1,63 @@
+{
+  "mcpServers": {
+    "demo-docs": {
+      "type": "http",
+      "url": "https://docs.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DEMO_TOKEN}",
+        "X-Client": "sekrit-123"
+      }
+    },
+    "demo-tool": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-everything",
+        "stdio",
+        "--verbose",
+        "--name",
+        "demo"
+      ],
+      "env": {
+        "DEMO_MODE": "full"
+      }
+    },
+    "demo-local": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server.js"
+      ]
+    },
+    "demo-secret-arg": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "pkg",
+        "--api-key",
+        "x"
+      ]
+    },
+    "demo-sse": {
+      "type": "sse",
+      "url": "https://sse.example.com/sse"
+    },
+    "demo-docker": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "image"
+      ]
+    },
+    "demo-node-options": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "pkg"
+      ],
+      "env": {
+        "NODE_OPTIONS": "--require x"
+      }
+    }
+  }
+}

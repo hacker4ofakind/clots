@@ -51,6 +51,8 @@ export const TOOL_AXES: Record<RatedTool, Axes> = {
   composioRecipeTry: LOW,
   composioRecipe: LOW,
   mcpList: LOW,
+  // Rates each call itself, in code (src/mcp/calls.ts): a tool that may change things becomes an ask there.
+  mcpCall: LOW,
   watchTry: LOW,
   watch: LOW,
   webhook: LOW,

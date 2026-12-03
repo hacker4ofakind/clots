@@ -57,8 +57,8 @@ class FakeOpener implements Opener {
     if (failure) throw failure;
     return {
       listTools: async () => [
-        { name: "search", description: "Searches the workspace.", readOnly: true },
-        { name: "create-page", description: "Creates a page.", readOnly: false },
+        { name: "search", description: "Searches the workspace.", readOnly: true, destructive: false },
+        { name: "create-page", description: "Creates a page.", readOnly: false, destructive: false },
       ],
       callTool: async (tool) => {
         if (tool === "broken") throw new Error("session lost");
@@ -132,7 +132,8 @@ describe("McpHub", () => {
     expect(text).toContain("notion: connected");
     expect(text).toContain("- search (read-only): Searches the workspace.");
     expect(text).toContain("- create-page (may change things): Creates a page.");
-    expect(text).toContain("tracker: failing (ECONNREFUSED)");
+    expect(text).toContain("tracker: failing");
+    expect(text).toContain("<mcp_error>" + String.fromCharCode(10) + "ECONNREFUSED");
   });
 });
 

@@ -20,20 +20,35 @@ export function consumeLoginState(store: Store, state: string, now: number): str
   return now - at <= LOGIN_TTL_MS ? server : undefined;
 }
 
+/** Forgets everything kept of a server's login: when it is removed, or its URL changes. */
+export function forgetOAuth(store: Store, server: string): void {
+  for (const what of ["client", "tokens", "verifier", "url"]) store.deleteState(`oauth:${server}:${what}`);
+}
+
 /**
  * One MCP server's OAuth login, kept in the daemon's database: the client it registered as, its
  * tokens, and the code verifier of a login in progress (which never leaves the daemon). A login
  * link is handed to `onLink`, for the daemon to post in chat.
  */
 export class StoredOAuth implements OAuthClientProvider {
-  constructor(private o: { server: string; store: Store; redirectUrl: string; now: () => number; onLink: (url: string) => void }) {}
+  /** `url` is the server's: a login is kept with the URL it was made for, and dropped when the server of that name has another. */
+  constructor(private o: { server: string; url?: string; store: Store; redirectUrl: string; now: () => number; onLink: (url: string) => void }) {}
+
+  private checkUrl(): void {
+    if (this.o.url === undefined) return;
+    const saved = this.o.store.getState(`oauth:${this.o.server}:url`);
+    if (saved !== undefined && saved !== this.o.url) forgetOAuth(this.o.store, this.o.server);
+  }
 
   private read<T>(what: string): T | undefined {
+    this.checkUrl();
     const value = this.o.store.getState(`oauth:${this.o.server}:${what}`);
     return value === undefined ? undefined : (JSON.parse(value) as T);
   }
 
   private write(what: string, value: unknown): void {
+    this.checkUrl();
+    if (this.o.url !== undefined) this.o.store.setState(`oauth:${this.o.server}:url`, this.o.url);
     this.o.store.setState(`oauth:${this.o.server}:${what}`, JSON.stringify(value));
   }
 

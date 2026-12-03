@@ -16,7 +16,7 @@ export function composioHub(c: Pick<Composio, "account" | "tool" | "run">): Hub 
       if (account === undefined || tool === undefined) return [];
       const info = await c.tool(tool);
       if (info === undefined || info.toolkit !== account.toolkit) return [];
-      return [{ name: info.slug, description: info.description, readOnly: isRead(info) }];
+      return [{ name: info.slug, description: info.description, readOnly: isRead(info), destructive: false }];
     },
     async callTool(name, tool, args): Promise<ToolResult> {
       const account = c.account(name);

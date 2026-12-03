@@ -166,7 +166,12 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     if (d.building?.(name)) throw new ApiError(409, `The Clot ${name} is being set up right now. Wait for that to finish.`);
     // From the file itself: an entry the loader left out as unusable still names the Clot, and would break once the Clot is gone.
     const sources = (d.config.json().sources ?? {}) as { email?: { account?: string; clot?: string }[]; composio?: { toolkit?: string; account?: string; clot?: string }[] };
-    const users = [...(sources.email ?? []).filter((a) => a.clot === name).map((a) => `the inbox ${a.account}`), ...(sources.composio ?? []).filter((a) => a.clot === name).map((a) => `the tool ${a.toolkit}:${a.account}`)];
+    const servers = (d.config.json().mcpServers ?? {}) as Record<string, { clot?: string }>;
+    const users = [
+      ...(sources.email ?? []).filter((a) => a.clot === name).map((a) => `the inbox ${a.account}`),
+      ...(sources.composio ?? []).filter((a) => a.clot === name).map((a) => `the tool ${a.toolkit}:${a.account}`),
+      ...Object.entries(servers).filter(([, s]) => s?.clot === name).map(([server]) => `the MCP server ${server}`),
+    ];
     if (users.length > 0) {
       // Kept short enough (the web app shows only sentences up to 240 characters); the full list is in `users`.
       const shown = users.length > 3 ? [...users.slice(0, 3), `${users.length - 3} more`] : users;

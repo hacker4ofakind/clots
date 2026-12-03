@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "plugins": {
+    "pro-skills@pro-skills-dev": [
+      {
+        "scope": "user",
+        "installPath": "/home/clot/.claude/plugins/cache/pro-skills-dev/pro-skills/0.1.0",
+        "version": "0.1.0",
+        "installedAt": "2026-12-03T06:01:33.485Z",
+        "lastUpdated": "2026-12-03T06:01:33.485Z",
+        "gitCommitSha": "50939176d2cfdcf0a575441231429e5cdfc17105"
+      }
+    ],
+    "parent@spike-mkt": [
+      {
+        "scope": "user",
+        "installPath": "/home/clot/.claude/plugins/cache/spike-mkt/parent/1.0.0",
+        "version": "1.0.0",
+        "installedAt": "2026-12-03T06:01:34.890Z",
+        "lastUpdated": "2026-12-03T06:01:34.890Z"
+      }
+    ],
+    "child@spike-mkt": [
+      {
+        "scope": "user",
+        "installPath": "/home/clot/.claude/plugins/cache/spike-mkt/child/2.0.0",
+        "version": "2.0.0",
+        "installedAt": "2026-12-03T06:01:34.914Z",
+        "lastUpdated": "2026-12-03T06:01:34.914Z",
+        "auto": true
+      }
+    ]
+  }
+}

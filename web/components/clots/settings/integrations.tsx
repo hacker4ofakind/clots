@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { ArrowsClockwiseIcon, PencilSimpleIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon, PencilSimpleIcon, PlugIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import type { McpServerView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
+import { labelOfName } from "@/lib/clots";
 import { readableError } from "@/lib/readable-error";
 import { scopeLabel, useIntegrations, useToolkitNames, type InboxRow, type ToolRow } from "@/lib/integrations";
 import { ConfirmDialog } from "../confirm-dialog";
@@ -23,6 +25,17 @@ interface Removal {
 }
 
 const failure = (e: unknown) => readableError(e, "That could not be done. Try again.");
+
+const SERVER_STATES: Record<McpServerView["status"], string> = {
+  connected: "Connected",
+  starting: "Starting",
+  "needs login": "Sign-in needed",
+  failing: "Not working",
+  "not connected": "Not connected",
+};
+
+/** What a server's row says: which Clot may use it, and whether it works, or that it is only watched. */
+const serverMeta = (server: McpServerView): string => `${server.clot === null ? "All Clots" : labelOfName(server.clot)} · ${server.callable ? SERVER_STATES[server.status] : "Watch only"}`;
 
 /** The words under a tool's name: where it is used and who can see it, or what is wrong with it. */
 function toolMeta(tool: ToolRow): string {
@@ -117,6 +130,31 @@ export function IntegrationsSettings() {
           </ListCard>
         ) : null}
       </Section>
+      {overview?.mcpServers?.length ? (
+        <Section title="MCP servers">
+          <ListCard>
+            {overview.mcpServers.map((server) => (
+              <ConnectionRow
+                key={server.name}
+                icon={<PlugIcon className="size-5 shrink-0 text-muted-foreground" />}
+                label={
+                  <>
+                    {server.name}
+                    <span className="block truncate font-mono text-caption text-muted-foreground" title={server.url ?? server.command?.join(" ")}>
+                      {server.url ?? server.command?.join(" ")}
+                    </span>
+                  </>
+                }
+                meta={serverMeta(server)}
+              >
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${server.name}`} onClick={() => setRemoval({ path: `/integrations/mcp/${encodeURIComponent(server.name)}`, what: server.name })}>
+                  <TrashIcon />
+                </Button>
+              </ConnectionRow>
+            ))}
+          </ListCard>
+        </Section>
+      ) : null}
       <Keys version={overview} />
       <ConfirmDialog
         open={removal !== undefined}

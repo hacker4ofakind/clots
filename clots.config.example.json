@@ -34,5 +34,9 @@
       { "toolkit": "supabase", "account": "graphite", "clot": "graphite", "audience": "team", "fields": { "full": "SUPABASE_GRAPHITE_URL", "bearer_token": "SUPABASE_GRAPHITE_KEY" } }
     ]
   },
-  "mcpServers": { "notion": { "url": "https://mcp.notion.com/mcp", "oauth": true } }
+  "mcpServers": {
+    "notion": { "url": "https://mcp.notion.com/mcp", "oauth": true },
+    "docs": { "url": "https://mcp.context7.com/mcp", "callable": true },
+    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-everything"], "container": true, "callable": true, "clot": "graphite" }
+  }
 }

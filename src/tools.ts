@@ -12,6 +12,9 @@ import type { ClotEvent } from "./events/types.js";
 import { UNLOGGED_NOTE, type WriteResult } from "./rule-writer.js";
 import { describeMatch, describeRouting, describeStanding, type RuleEdit, type RuleScope } from "./rulebook-edit.js";
 import type { ToolInfo, ToolResult } from "./mcp/hub.js";
+import { mayUse, scopedHub, type McpCalls } from "./mcp/calls.js";
+import type { McpServer } from "./config.js";
+import { sameClot } from "./clot-name.js";
 import { parseComposioRecipe, parseWatch, parseWebhook, problemText, type Prefilter, type RoutingRule, type RuleFile, type StandingRule, type WatchRecipe, type WebhookRecipe } from "./rulebook.js";
 import type { ComposioAuthoring } from "./composio/authoring.js";
 import { tryRecipe, type Hub } from "./watch.js";
@@ -57,14 +60,15 @@ export function gate(_ctx: TurnContext, tool: RatedTool, run: (() => Promise<str
   return step();
 }
 
-/** The hub a watch recipe calls: a Composio account's tools for one that names an account, an MCP server's for one that names a server. */
-function watchHub(d: Pick<ToolDeps, "mcp" | "composioHub">, recipe: WatchRecipe): Hub {
+/** The hub a watch recipe calls: a Composio account's tools for one that names an account, an MCP server's for one that names a server, held to `clot`'s scope. */
+function watchHub(d: Pick<ToolDeps, "mcp" | "composioHub">, recipe: WatchRecipe, clot: string): Hub {
   if (recipe.account !== undefined) {
     if (d.composioHub === undefined) throw new Error("no Composio account is configured, so a watch cannot name one");
     return d.composioHub;
   }
   if (d.mcp?.listTools === undefined || d.mcp.callTool === undefined) throw new Error("the daemon has no MCP servers");
-  return { listTools: d.mcp.listTools, callTool: d.mcp.callTool };
+  const hub: Hub = { listTools: d.mcp.listTools, callTool: d.mcp.callTool };
+  return d.mcp.servers === undefined ? hub : scopedHub(hub, d.mcp.servers, clot);
 }
 
 /** What a rulebook edit from an outsider's turn is told. */
@@ -87,6 +91,9 @@ export interface ClapboardTools {
 
 export interface WorkerTools {
   askMain(a: { question: string }): Promise<string>;
+  /** The MCP servers the worker's Clot may use, and their read-only tools run; only when the daemon has servers. */
+  mcpList?(): Promise<string>;
+  mcpCall?(a: { server: string; tool: string; args: Record<string, unknown> }): Promise<string>;
   clapboards?: ClapboardTools;
   /** The browser's tools: all of them, in the worker's own tabs. */
   browser?: BrowserToolSet;
@@ -128,6 +135,8 @@ export interface DaemonTools {
   composioRecipe?(a: { action: "set" | "remove"; file: RuleScope; recipe?: unknown; name?: string }): Promise<string>;
   /** Only when the daemon has MCP servers. */
   mcpList?(): Promise<string>;
+  /** Rates each call itself, in code: a read-only tool runs, any other is put to the user. */
+  mcpCall?(a: { server: string; tool: string; args: Record<string, unknown> }): Promise<string>;
   watchTry?(recipe: WatchRecipe): Promise<string>;
   watch(a: { action: "set" | "remove"; file: RuleScope; recipe?: WatchRecipe; name?: string }): Promise<string>;
   webhook(a: { action: "set" | "remove"; file: RuleScope; recipe?: WebhookRecipe; name?: string }): Promise<string>;
@@ -205,7 +214,15 @@ export interface ToolDeps {
   /** Why a watch recipe on a Composio account would take polling past the month's limit, if it would. */
   watchBudgetProblem?: (recipe: WatchRecipe) => string | undefined;
   /** The daemon's MCP servers. Absent when it has none. */
-  mcp?: { describe(): Promise<string>; listTools?(server: string): Promise<ToolInfo[]>; callTool?(server: string, tool: string, args: Record<string, unknown>): Promise<ToolResult> };
+  mcp?: {
+    describe(clot?: string): Promise<string>;
+    listTools?(server: string): Promise<ToolInfo[]>;
+    callTool?(server: string, tool: string, args: Record<string, unknown>): Promise<ToolResult>;
+    /** `mcp_call`, with its limits. */
+    calls?: Pick<McpCalls, "call" | "countCall">;
+    /** The servers by name, with the Clot each is kept to. */
+    servers?(): Record<string, McpServer>;
+  };
 }
 
 /** The longest text of its own a Clot may hand to a send. A template is at most 2,000 characters. */
@@ -336,15 +353,18 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
           },
         }),
     // These only read, so they work under the lock too. Trying a recipe refuses a tool that may change things.
-    ...(d.mcp === undefined ? {} : { mcpList: () => d.mcp!.describe() }),
+    ...(d.mcp === undefined ? {} : { mcpList: () => d.mcp!.describe(ctx.clot) }),
+    ...(d.mcp?.calls === undefined ? {} : { mcpCall: (a: { server: string; tool: string; args: Record<string, unknown> }) => gate(ctx, "mcpCall", () => d.mcp!.calls!.call(ctx, a)) }),
     ...(d.mcp?.listTools === undefined && d.composioHub === undefined
       ? {}
       : {
           watchTry: async (recipe: WatchRecipe) => {
-            // A try on a Composio account makes a real call: it counts against composio_run's limits, as composio_try's reads do.
-            const limit = recipe.account === undefined ? undefined : d.composio?.countCall?.(ctx);
+            const server = recipe.server === undefined ? undefined : d.mcp?.servers?.()[recipe.server];
+            if (server !== undefined && !mayUse(server, ctx.clot)) return `Refused: ${recipe.server} is only ${server.clot}'s.`;
+            // A try makes a real call: it counts against composio_run's or mcp_call's limits.
+            const limit = recipe.account === undefined ? d.mcp?.calls?.countCall(ctx) : d.composio?.countCall?.(ctx);
             if (limit !== undefined) return limit;
-            return tryRecipe((r) => watchHub(d, r), recipe);
+            return tryRecipe((r) => watchHub(d, r, ctx.clot), recipe);
           },
         }),
 
@@ -366,6 +386,14 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         if (parsed.account !== undefined && d.composio?.hasAccount?.(parsed.account) === false) return `Not done: no Composio account ${parsed.account} is configured. The accounts are: ${d.composio.accountNames?.().join(", ") || "none"}.`;
         const over = d.watchBudgetProblem?.(parsed);
         if (over !== undefined) return `Not done: ${over}.`;
+        const server = parsed.server === undefined ? undefined : d.mcp?.servers?.()[parsed.server];
+        // A Clot's own server is watched only from that Clot's own rules: its events then stay with it.
+        if (server?.clot !== undefined && (file !== "own" || !sameClot(server.clot, ctx.clot))) return `Not done: ${parsed.server} is only ${server.clot}'s, so a watch on it goes in ${server.clot}'s own rules.`;
+        // A watch on a tool that may change things is the user's to allow, always: it would be called on a timer.
+        if (parsed.server !== undefined && parsed.notReadOnly) {
+          const asked = await d.asks.rule(ctx.clot, file, { op: "set_watch", recipe: parsed }, ctx.outsider);
+          return ctx.outsider ? `${OUTSIDER_ASKED}${asked}` : asked;
+        }
         return await submit("watch", file, { op: "set_watch", recipe: parsed });
       } catch (error) {
         return `Not done: ${problemText(error)}.`;

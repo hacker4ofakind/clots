@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./import";
+
 /**
  * Request and response shapes of the daemon's UI API (/api/v1), shared by the daemon and the web app.
  * The daemon validates every request with them; the web app uses the types and validates what it forwards.
@@ -384,6 +386,21 @@ export const toolViewSchema = z.object({
 });
 export type ToolView = z.infer<typeof toolViewSchema>;
 
+/** An MCP server in Settings, Integrations. Its keys are never given: only what runs or where it is. */
+export const mcpServerViewSchema = z.object({
+  name: z.string(),
+  url: z.string().optional(),
+  command: z.array(z.string()).optional(),
+  clot: z.string().nullable(),
+  status: z.enum(["connected", "starting", "needs login", "failing", "not connected"]),
+  reason: z.string().optional(),
+  /** A command server that runs in a container of its own. */
+  container: z.boolean(),
+  /** Whether Clots may run its tools with mcp_call; otherwise it is only watched. */
+  callable: z.boolean(),
+});
+export type McpServerView = z.infer<typeof mcpServerViewSchema>;
+
 export const inboxBodySchema = z.object({
   address: z.email().max(200),
   account: z.string().regex(/^[a-z][a-z0-9-]{0,30}$/).optional(),
@@ -579,8 +596,15 @@ export type TeachCard = z.infer<typeof teachCardSchema>;
 export const teachUpdatedEventSchema = z.object({ clot: z.string(), card: teachCardSchema });
 export type TeachUpdatedEvent = z.infer<typeof teachUpdatedEventSchema>;
 
-/** A taught skill, in settings: one Clot's own (`clot` names it) or every Clot's. */
-export const skillViewSchema = z.object({ scope: z.enum(TEACH_SCOPES), clot: z.string().optional(), name: z.string(), description: z.string() });
+/** A skill, agent or command in settings, taught or imported: one Clot's own (`clot` names it) or every Clot's. */
+export const skillViewSchema = z.object({
+  scope: z.enum(TEACH_SCOPES),
+  clot: z.string().optional(),
+  name: z.string(),
+  description: z.string(),
+  source: z.enum(["taught", "imported"]),
+  type: z.enum(["skill", "agent", "command"]),
+});
 export type SkillView = z.infer<typeof skillViewSchema>;
 export const skillsResponseSchema = z.object({ skills: z.array(skillViewSchema) });
 export type SkillsResponse = z.infer<typeof skillsResponseSchema>;

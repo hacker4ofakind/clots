@@ -30,6 +30,8 @@ export interface IntegrationDialogProps {
   edit?: string;
   /** A job already under way (Reconnect): the dialog opens on whichever step it is at. */
   resume?: string;
+  /** With `resume`: only finish that job's sign-in or key. No pick or options step, and Back and close only close, leaving the job. */
+  connectOnly?: boolean;
   /** Toolkits already added by the caller (a Clot that does not exist yet), shown as "added". */
   added?: string[];
   /** A job the caller holds for a Clot that does not exist yet: the dialog opens on its options, and Finish runs the same job again. */
@@ -92,7 +94,7 @@ export function IntegrationDialog(props: IntegrationDialogProps) {
   );
 }
 
-function Flow({ clot: given, edit, resume, added = [], retool, onAdded, onOpenChange, close, registerLeave, onLayout }: IntegrationDialogProps & { close: () => void; registerLeave: (fn: (() => void) | undefined) => void; onLayout: (layout: Layout) => void }) {
+function Flow({ clot: given, edit, resume, connectOnly = false, added = [], retool, onAdded, onOpenChange, close, registerLeave, onLayout }: IntegrationDialogProps & { close: () => void; registerLeave: (fn: (() => void) | undefined) => void; onLayout: (layout: Layout) => void }) {
   const { subscribe, onResync } = useAppState();
   const [step, setStepState] = useState<Step>(edit !== undefined || resume !== undefined ? "loading" : retool ? "options" : "pick");
   const [toolkit, setToolkit] = useState<Toolkit | undefined>(retool?.toolkit);
@@ -128,11 +130,11 @@ function Flow({ clot: given, edit, resume, added = [], retool, onAdded, onOpenCh
 
   const abandon = useCallback(() => {
     // A job the caller holds is not the dialog's to drop: closing the options leaves it as it was.
-    if (retool !== undefined) return;
+    if (retool !== undefined || connectOnly) return;
     const id = jobId.current;
     jobId.current = undefined;
     if (id !== undefined && !finished.current) void api(`/integrations/jobs/${id}/abandon`, { method: "POST", body: {} }).catch(() => undefined);
-  }, [retool]);
+  }, [retool, connectOnly]);
   useEffect(() => {
     registerLeave(abandon);
     return () => registerLeave(undefined);
@@ -194,6 +196,11 @@ function Flow({ clot: given, edit, resume, added = [], retool, onAdded, onOpenCh
         if (!live) return;
         setToolkit(listed ?? { slug, name: loaded?.name ?? toolkitName(slug), logo: tool?.logo, auth: "oauth" });
         if (tool?.clot) setEditClot(tool.clot);
+        // A retry from here keeps what the import asked for: team, the user's own account, no events.
+        if (connectOnly && loaded) {
+          if (loaded.clot) setEditClot(loaded.clot);
+          setOptions({ ...DEFAULT_OPTIONS, audience: "team", selfIsUser: true, events: false, shared: !loaded.clot });
+        }
         if (tool) setOptions({ audience: tool.audience, selfIsUser: tool.selfIsUser ?? true, shared: tool.shared, events: tool.events ?? true, pollMinutes: tool.pollMinutes ?? 30, leadTimes: tool.leadTimes?.join(", ") ?? DEFAULT_OPTIONS.leadTimes, checkoutCompleted: tool.checkoutCompleted ?? false });
         if (loaded) {
           jobId.current = loaded.jobId;
@@ -208,7 +215,7 @@ function Flow({ clot: given, edit, resume, added = [], retool, onAdded, onOpenCh
     return () => {
       live = false;
     };
-  }, [edit, resume, applyJob, go]);
+  }, [edit, resume, connectOnly, applyJob, go]);
 
   const configure = async () => {
     if (!toolkit) return;
@@ -299,6 +306,7 @@ function Flow({ clot: given, edit, resume, added = [], retool, onAdded, onOpenCh
       />
     );
   }
+  const back = () => (connectOnly ? close() : go("options"));
   if (step === "working") {
     return (
       <WorkingStep
@@ -306,15 +314,15 @@ function Flow({ clot: given, edit, resume, added = [], retool, onAdded, onOpenCh
         error={failure}
         onBack={() => {
           setFailure(undefined);
-          go("options");
+          back();
         }}
         onRetry={() => void configure()}
       />
     );
   }
   return kind === "key" ? (
-    <KeyStep toolkit={toolkit} instructions={job?.instructions} saving={saving} error={keyError} onBack={() => go("options")} onDone={(value) => void saveKey(value)} />
+    <KeyStep toolkit={toolkit} instructions={job?.instructions} saving={saving} error={keyError} onBack={back} onDone={(value) => void saveKey(value)} />
   ) : (
-    <OAuthStep toolkit={toolkit} link={job?.link} active={job?.state === "active"} needsRestart={job?.needsRestart === true} shownAt={shownAt} readyAt={job?.oauthReadyAt} onBack={() => go("options")} onDone={finish} />
+    <OAuthStep toolkit={toolkit} link={job?.link} active={job?.state === "active"} needsRestart={job?.needsRestart === true} shownAt={shownAt} readyAt={job?.oauthReadyAt} onBack={back} onDone={finish} />
   );
 }

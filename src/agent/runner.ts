@@ -251,6 +251,10 @@ export interface RunnerOptions {
   sessionIo?: SessionIo;
   /** Called once for each turn or one-off run on the Clot's own login that ends in an authentication error: that login no longer works. */
   onAuthError?: () => void;
+  /** The imported plugins synced into this Clot's container, for main sessions and workers. One-off sessions get none. */
+  pluginDirs?: () => string[];
+  /** The user's imported rules, as one block of the system prompt; "" when there are none. Read as each turn starts. */
+  userRules?: () => string;
 }
 
 /** What Claude Code says when the login it has is missing or dead (see tests/fixtures/claude-login/auth-error-*.jsonl). */
@@ -282,12 +286,16 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
   const cwd = req.cwd ?? o.cwd ?? CWD;
   const container = containerName(o.clot);
   const roster = req.role === "main" ? (req.roster ?? "") : "";
+  const rules = o.userRules?.() ?? "";
+  const imported = (o.pluginDirs?.() ?? []).map((path) => ({ type: "local" as const, path }));
   const common = {
     model: req.model,
     effort: req.effort,
     cwd,
     allowDangerouslySkipPermissions: true,
-    systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: (req.systemPrompt ?? o.systemPrompt ?? CLOT_SYSTEM_PROMPT) + roster },
+    systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: (req.systemPrompt ?? o.systemPrompt ?? CLOT_SYSTEM_PROMPT) + roster + (rules === "" ? "" : `
+
+${rules}`) },
     // A main session's text is streamed to the chat as it is written; workers are not streamed.
     ...(req.role === "main" && req.onTextDelta ? { includePartialMessages: true } : {}),
   };
@@ -297,6 +305,7 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
       ...common,
       mcpServers: { [WORKER_TOOL_SERVER]: workerToolServer(req.workerTools) },
       permissionMode: "bypassPermissions",
+      ...(imported.length > 0 ? { plugins: imported } : {}),
       // Workers keep no memory of their own: the main session's is the one it trusts.
       settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryEnabled: false } as Options["settings"],
       // AskUserQuestion cannot reach chat. A worker asks the main session with ask_main.
@@ -312,7 +321,7 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
     ...common,
     ...(req.tools ? { mcpServers: { [DAEMON_TOOL_SERVER]: toolServer(req.tools) } } : {}),
     // The daemon's own skills, installed into the container at its start (the sessions load no settings, so a skill in ~/.claude would not be found).
-    plugins: [{ type: "local" as const, path: PLUGIN_DIR }],
+    plugins: [{ type: "local" as const, path: PLUGIN_DIR }, ...imported],
     // The lock has two parts. The hook below is asked before every tool call, ahead of any
     // permission rule, and refuses what the lock does not approve: an allow rule in a settings
     // file cannot get past it. What it lets through goes on to the usual check, where in the

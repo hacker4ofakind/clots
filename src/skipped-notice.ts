@@ -20,6 +20,8 @@ function told(state: NoticeState): Record<string, string> {
 
 /** The note for an entry the loader left out, in plain words. */
 export function skippedEntryNote(s: { entry: string; problem: string }): string {
+  const server = /^mcpServers\.(.+)$/.exec(s.entry)?.[1];
+  if (server !== undefined) return `The MCP server ${server} in clots.config.json cannot be used (${s.problem}), so Clots leaves it out. Everything else keeps running. Fix or remove it in the file.`;
   const missing = [...s.problem.matchAll(/\b([A-Z][A-Z0-9_]*) is not set in \.env/g)].map((m) => m[1]!);
   const reason = missing.length > 0 ? `the key ${[...new Set(missing)].join(", ")} is missing from .env` : s.problem.replaceAll(/sources\.composio\[\d+\]\./g, "").replaceAll("(account)", "the entry");
   return `The tool ${s.entry} in clots.config.json cannot be used (${reason}), so Clots leaves it out. Everything else keeps running. Fix it or remove it under Settings, Integrations.`;

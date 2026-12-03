@@ -23,6 +23,11 @@ COPY browser/policies.json /etc/chromium/policies/managed/clots.json
 COPY browser/clot-browser /usr/local/bin/clot-browser
 RUN chmod 755 /usr/local/bin/clot-browser
 
+# bun and uv/uvx, beside node's npx, so a contained MCP server of any of those runs in this image. Pinned: a bump is a change here.
+COPY --from=oven/bun:1.4.5-slim /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /usr/local/bin/
+
 # The installer puts Claude Code in the installing user's home. A Clot's home is
 # a volume that would hide it, so the binary moves to /usr/local/bin, and the
 # image, not the Clot, decides the version.

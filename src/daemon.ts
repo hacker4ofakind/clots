@@ -47,11 +47,14 @@ import { bindingResolver, EventRouter } from "./routing.js";
 import type { ClotEvent } from "./events/types.js";
 import { inlineCommentReader } from "./events/review-comments.js";
 import { McpHub, oauthCallbackHandler, sdkOpener } from "./mcp/hub.js";
+import { McpCalls, scopedHub } from "./mcp/calls.js";
+import { mcpKind } from "./asks/mcp.js";
 import { Watcher, type Hub } from "./watch.js";
 import { composioHub } from "./composio/hub.js";
 import { readEnvFile } from "./env-file.js";
 import { recipeHandler } from "./webhook-recipe.js";
-import { StoredOAuth } from "./mcp/oauth.js";
+import { forgetOAuth, StoredOAuth } from "./mcp/oauth.js";
+import { dropStaleCaches, mcpContainers } from "./mcp/container.js";
 import { CalendarFeed } from "./sources/calendar.js";
 import { calendarOverComposio } from "./sources/calendar-composio.js";
 import { composioKind } from "./asks/composio.js";
@@ -112,7 +115,11 @@ import { DockerTeachContainer } from "./browser/teach/container.js";
 import { TeachRecorder } from "./browser/teach/recorder.js";
 import { Teach } from "./browser/teach/service.js";
 import { DockerSkillFolders, SkillStore, TaughtSkills } from "./browser/teach/skills.js";
+import { createImporter } from "./import/index.js";
+import { pluginUpdateKind, updatedLine, type PluginUpdatePayload } from "./asks/plugin-update.js";
 import { askShareSkill, skillKind } from "./asks/skill.js";
+import { registerImportRoutes } from "./ui-api/routes/import.js";
+import { registerSkillRoutes } from "./ui-api/routes/skills.js";
 import { registerTeachRoutes } from "./ui-api/routes/teach.js";
 import { askBrowserAction, browserKind, tabBusyFrom, withdrawOnBrowserEvents, type PendingAction } from "./asks/browser.js";
 import { GateTicker } from "./gate-ticker.js";
@@ -333,6 +340,48 @@ rulebook.ensure();
 rulebook.load();
 rulebook.watch();
 
+// The hub and `mcp_call` are made here, before the API listens and before any worker or turn can reach them.
+// The daemon's MCP servers. A server that needs a login gets a link in chat, at most once an hour. They follow `mcpServers` as it changes.
+/** Who hears about a server: each Clot with a recipe on it in its own file; otherwise the first Clot. */
+const tellServer = async (server: string, text: string) => {
+  // A Clot's own server tells that Clot alone: its notes and sign-in links are about its account.
+  const only = config.mcpServers[server]?.clot;
+  if (only !== undefined) return void (await say(only, text));
+  const owners = [...new Set(rulebook.watches().filter((entry) => watchTarget(entry.recipe) === server && entry.recipe.account === undefined && entry.file !== "global").map((entry) => entry.file))];
+  for (const name of owners.length > 0 ? owners : firstOnly()) await say(name, text);
+};
+const lastLink = new Map<string, number>();
+const oauthLogins = new Map<string, StoredOAuth>();
+/** The login of a server that uses OAuth, made when it is first needed. */
+const oauthFor = (name: string): StoredOAuth | undefined => {
+  const server = config.mcpServers[name];
+  if (server === undefined || server.kind !== "http" || !server.oauth) return undefined;
+  let login = oauthLogins.get(name);
+  if (login === undefined) {
+    login = new StoredOAuth({
+      server: name,
+      url: server.url,
+      store,
+      redirectUrl: `${config.publicUrl}/oauth/callback`,
+      now: () => Date.now(),
+      onLink: (url) => {
+        if (Date.now() - (lastLink.get(name) ?? 0) < 3_600_000) return;
+        lastLink.set(name, Date.now());
+        void tellServer(name, `Sign in to ${name} so Clots can use it. The link works once and expires in ten minutes: ${url}`);
+      },
+    });
+    oauthLogins.set(name, login);
+  }
+  return login;
+};
+const mcp = new McpHub({ names: Object.keys(config.mcpServers), opener: sdkOpener({ servers: () => config.mcpServers, auth: oauthFor, image: () => config.image }), tell: tellServer, server: (name) => config.mcpServers[name] });
+const mcpCalls: McpCalls = new McpCalls({
+  servers: () => config.mcpServers,
+  hub: mcp,
+  store,
+  ask: (clot, payload, o) => asks.open(mcpAsk, clot, payload, { ...o, max: config.maxProposals }),
+  now: () => Date.now(),
+});
 /** The skills the user taught (per Clot and for every Clot), copied into the containers before each turn. */
 const skillStore = new SkillStore("data/skills");
 /** Each Clot's browser: started on demand, stopped when idle, at most `maxBrowsers` at once. */
@@ -429,6 +478,12 @@ const workers = new Workers({
   },
   prsForBranch: (clot, branch, repo) => prsForBranch(containerName(clot), { branch, repo, githubToken: config.githubToken }),
   knows: (clot) => runners.has(clot),
+  // The worker's own turn is the one that counts: its calls are limited as a turn of the main session's are.
+  mcp: (clot, o) => {
+    if (Object.keys(config.mcpServers).length === 0) return undefined;
+    const turn = { clot, kind: "worker" as const, outsider: o.outsider, worker: true };
+    return { mcpList: () => mcp.describe(clot), mcpCall: (a) => mcpCalls.call(turn, a) };
+  },
   repoOf: (clot) => repoOf.get(clot) ?? null,
   limit: config.maxWorkers,
   now: () => Date.now(),
@@ -474,6 +529,8 @@ const browserAsk = browserKind({
   say: (clot, line) => conv.activityLine(clot, line),
 });
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
+/** A call on an MCP server that may change things. */
+const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o) } });
 const interventionAsk = interventionKind({
   store: store.browser,
   control: browserControl,
@@ -499,6 +556,25 @@ const teach: Teach = new Teach({
   log: (line) => console.log(line),
 });
 const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)) });
+/** What was imported from the user's Claude Code setup. */
+const importer = createImporter({
+  store,
+  workerRunning: (clot) => store.workersOf(clot).some((w) => w.status === "running"),
+  isBusy: (clot) => clots.get(clot)?.isBusy() ?? false,
+  cwdOf: (clot) => (repoOf.get(clot) ? "/workspace/repo" : "/workspace"),
+  say,
+  clots: () => names,
+  image: () => config.image,
+  firstClot,
+  askUpdate: (payload) => {
+    const first = firstClot();
+    if (first === undefined) return Promise.resolve(false);
+    return asks.open(pluginUpdateAsk, first, payload, { summary: `update the plugin ${payload.name} to ${payload.version}`, dedupe: `${payload.name}:${payload.hash}`, max: config.maxProposals }).then((answer) => answer === pluginUpdateAsk.texts.filed);
+  },
+  withdrawUpdate: (plugin, reason) => asks.withdrawWhere<PluginUpdatePayload>("plugin-update", (p) => p.name === plugin, reason),
+});
+importer.start();
+const pluginUpdateAsk = pluginUpdateKind({ apply: (plugin) => importer.applyHeld(plugin) });
 // Changing the configuration and restarting: asked of the user, and carried out by any Clot's tools.
 const CONFIG_FILE = "clots.config.json";
 const configAsk = configKind({ apply: (key, value) => applyChangeLive(configStore, liveEnv.all(), key, value) });
@@ -576,7 +652,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -685,7 +761,8 @@ registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => c
 registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
-registerTeachRoutes(ui, { teach, skills: skillStore, names: () => names });
+registerTeachRoutes(ui, { teach, names: () => names });
+registerSkillRoutes(ui, { skills: skillStore, imports: store.imports, names: () => names });
 registerBrowserRoutes(ui, { manager: browsers, control: browserControl, asks, names: () => names, frame: (clot, tabId) => browserTools.frame(clot, tabId) });
 const nameOfClot = (param: string): string | undefined => names.find((n) => n === param || slugOf(n) === param);
 registerBrowserStream(ui, {
@@ -716,6 +793,7 @@ async function removeClotLive(name: string): Promise<void> {
   clots.delete(name);
   runners.delete(name);
   repoOf.delete(name);
+  importer.sync.forget(name);
   store.clearInbox(name);
   await stopContainer(containerName(name));
   bus.emit("clot.state", { clot: name, state: "idle", removed: true });
@@ -754,7 +832,24 @@ const integrationJobs =
       });
 // Sign-ins are watched, and an abandoned one is removed after an hour.
 if (integrationJobs !== undefined) setInterval(() => void integrationJobs.tick().catch((error) => console.error("[integrations] the check failed:", error)), 3_000);
-registerIntegrationRoutes(ui, { config: configStore, jobs: integrationJobs, statusOf: (id) => composio?.statusOf(id) ?? "unknown", restartNeeded: (id) => restartNeeded.has(id) });
+registerIntegrationRoutes(ui, { config: configStore, jobs: integrationJobs, statusOf: (id) => composio?.statusOf(id) ?? "unknown", restartNeeded: (id) => restartNeeded.has(id), mcpStatus: (name) => mcp.status(name) });
+registerImportRoutes(ui, {
+  services: {
+    config: configStore,
+    clots: () => names,
+    // A contained server's first start can take minutes: the answer waits only briefly.
+    status: (name) => mcp.settle(name, 15_000),
+    ...(integrationJobs === undefined ? {} : { catalogue: () => integrationJobs.catalogue() }),
+  },
+  service: importer.service,
+  syncErrors: (plugin) => importer.sync.errors(plugin),
+  applyHeld: async (plugin) => {
+    const done = await importer.applyHeld(plugin);
+    const first = firstClot();
+    if (done && first !== undefined) await say(first, updatedLine(plugin, done.from, done.to));
+    return done !== undefined;
+  },
+});
 // New Clots: made from the UI, started here once. A Clot whose create is in progress is not started again by anything else.
 const icons = new IconStore("data/icons");
 const creator: ClotCreator = new ClotCreator({
@@ -938,6 +1033,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   if (login) clotLogin = login;
   // The daemon's own skills go into every container at every start, so they change with the daemon. A failed copy is logged: the Clot starts without them.
   await installPlugin(containerName(c.name), PLUGIN_SOURCE).catch((error) => console.warn(`[${c.name}] could not install the daemon's plugin; the Clot starts without its skills: ${error instanceof Error ? error.message : String(error)}`));
+  // The imported plugins go in at every start too: the folder is in the container's own layer.
+  await importer.atStart(c.name);
   if (c.repoUrl !== undefined) repoToClot.set(repoSlug(c.repoUrl)!, c.name);
   // A session a `docker exec` kept alive past the last daemon must not run beside the one resumed now.
   await killStrayClaude(containerName(c.name));
@@ -948,6 +1045,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     clot: c.name,
     env: sessionEnv({ claudeToken: config.claudeToken, githubToken: config.githubToken, ownLogin }),
     testCommand: c.testCommand,
+    pluginDirs: () => importer.pluginDirs(c.name),
+    userRules: () => importer.userRules(),
     // A Clot with no repository has no clone to start in, and a system prompt that names no project.
     ...(c.repoUrl === undefined ? { cwd: "/workspace", systemPrompt: NO_REPO_SYSTEM_PROMPT + composioNote(config.sources.composio) } : config.sources.composio.length > 0 ? { systemPrompt: CLOT_SYSTEM_PROMPT + composioNote(config.sources.composio) } : {}),
     onRateLimit: (state) => meter.observe(state),
@@ -957,6 +1056,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   });
   runners.set(c.name, runner);
   accounts.noteStarted(c.name, ownLogin);
+  let started = false;
   const clot = new Clot({
     name: c.name,
     store,
@@ -980,11 +1080,17 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     // After each Clot's turns, and once at its start, its global memories are looked at.
     onTurnEnd: async (name: string, turn: { outsider: boolean }) => {
       await memory.afterTurn(name, turn);
+      // Project memories held for this Clot go in once at its start, after its global memories; later ones before its next turn.
+      if (!started) {
+        started = true;
+        await importer.afterStart(name);
+      }
     },
     beforeTurn: async (name) => {
       await drafts.check(name);
       await memory.beforeTurn(name);
       await taughtSkills.beforeTurn(name);
+      await importer.beforeTurn(name);
       // The main session cannot pull, so the daemon keeps its clone on the latest default branch. Old code is better than none.
       if (repoOf.get(name)) await refreshMainCheckout(containerName(name), config.githubToken).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
     },
@@ -1010,6 +1116,8 @@ for (const c of [...definitions]) await startClot(c);
 
 // Every Clot is ready: the workers' queue starts, after a check of their worktrees and pull requests.
 await workers.startUp();
+// Plugin updates are checked from now on, the first a minute later, holding nothing up.
+importer.startUpdates();
 // Browsers still running from before the restart count against the limit and get their idle timers.
 await browsers.adopt(names);
 browserControl.restore();
@@ -1159,59 +1267,43 @@ configStore.onChange(
   }),
 );
 
-// The daemon's MCP servers. A server that needs a login gets a link in chat, at most once an hour. They follow `mcpServers` as it changes.
-/** Who hears about a server: each Clot with a recipe on it in its own file; otherwise the first Clot. */
-const tellServer = async (server: string, text: string) => {
-  const owners = [...new Set(rulebook.watches().filter((entry) => watchTarget(entry.recipe) === server && entry.recipe.account === undefined && entry.file !== "global").map((entry) => entry.file))];
-  for (const name of owners.length > 0 ? owners : firstOnly()) await say(name, text);
-};
-const lastLink = new Map<string, number>();
-const oauthLogins = new Map<string, StoredOAuth>();
-/** The login of a server that uses OAuth, made when it is first needed. */
-const oauthFor = (name: string): StoredOAuth | undefined => {
-  const server = config.mcpServers[name];
-  if (server === undefined || server.kind !== "http" || !server.oauth) return undefined;
-  let login = oauthLogins.get(name);
-  if (login === undefined) {
-    login = new StoredOAuth({
-      server: name,
-      store,
-      redirectUrl: `${config.publicUrl}/oauth/callback`,
-      now: () => Date.now(),
-      onLink: (url) => {
-        if (Date.now() - (lastLink.get(name) ?? 0) < 3_600_000) return;
-        lastLink.set(name, Date.now());
-        void tellServer(name, `Sign in to ${name} so Clots can use it. The link works once and expires in ten minutes: ${url}`);
-      },
-    });
-    oauthLogins.set(name, login);
-  }
-  return login;
-};
-const mcp = new McpHub({ names: Object.keys(config.mcpServers), opener: sdkOpener({ servers: () => config.mcpServers, auth: oauthFor }), tell: tellServer });
 handlers.set("/oauth/callback", oauthCallbackHandler({ store, now: () => Date.now(), finish: (server, code) => mcp.finishLogin(server, code) }));
 /** The Clots' MCP tools exist while there is a server. */
 function syncMcpTools(): void {
   if (Object.keys(config.mcpServers).length === 0) delete toolDeps.mcp;
-  else toolDeps.mcp = { describe: () => mcp.describe(), listTools: (server) => mcp.listTools(server), callTool: (server, tool, args) => mcp.callTool(server, tool, args) };
+  else toolDeps.mcp = { describe: (clot) => mcp.describe(clot), listTools: (server) => mcp.listTools(server), callTool: (server, tool, args) => mcp.callTool(server, tool, args), calls: mcpCalls, servers: () => config.mcpServers };
 }
 /** A server the daemon has not seen before is pointed out to the Clots, which may propose a recipe for it. */
 function noteNewServers(): void {
   const servers = Object.keys(config.mcpServers);
   const known = new Set(JSON.parse(store.getState("mcp-known-servers") ?? "[]") as string[]);
   for (const name of servers.filter((server) => !known.has(server))) {
-    for (const clot of firstOnly()) store.addNote(clot, `A new MCP server is set up for the daemon: ${name}. Look at its tools with mcp_list; if one of its read-only tools would show something worth hearing about, propose a watch recipe with rulebook_watch.`);
+    const server = config.mcpServers[name]!;
+    const use = server.callable ? " Run its tools with mcp_call when they help." : " It is watch only.";
+    for (const clot of server.clot === undefined ? firstOnly() : [server.clot]) store.addNote(clot, `A new MCP server is set up for the daemon: ${name}. Look at its tools with mcp_list.${use} If one of its read-only tools would show something worth hearing about, propose a watch recipe with rulebook_watch.`);
   }
   store.setState("mcp-known-servers", JSON.stringify(servers));
 }
 syncMcpTools();
 noteNewServers();
 late.mcp = (next, prev) => {
-  mcp.setServers(Object.keys(next), diffServers(prev, next).changed);
+  const diff = diffServers(prev, next);
+  // A login belongs to the URL it was made for: a removed server, or one moved, forgets it.
+  const url = (server: Config["mcpServers"][string] | undefined) => (server?.kind === "http" ? server.url : undefined);
+  for (const name of [...diff.removed, ...diff.changed.filter((n) => url(prev[n]) !== url(next[n]))]) {
+    oauthLogins.delete(name);
+    lastLink.delete(name);
+    forgetOAuth(store, name);
+  }
+  // A contained server removed, or running something else now, loses its cache, before it starts again.
+  dropStaleCaches(store, next);
+  mcp.setServers(Object.keys(next), diff.changed);
   syncMcpTools();
   noteNewServers();
 };
-if (Object.keys(config.mcpServers).length > 0) void mcp.start();
+// Containers an earlier daemon left go before any server starts, and the caches of servers changed or removed since.
+dropStaleCaches(store, config.mcpServers);
+void mcpContainers.sweep().then(() => (Object.keys(config.mcpServers).length > 0 ? mcp.start() : undefined));
 
 // Watch recipes, from the rulebook: started, and restarted or stopped when the files change.
 const watchHub: Hub = { listTools: (server) => mcp.listTools(server), callTool: (server, tool, args) => mcp.callTool(server, tool, args) };
@@ -1242,7 +1334,8 @@ const syncWatches = () => {
     const tell = file === "global" ? (text: string) => (recipe.account === undefined ? tellServer(target, text) : tellComposio(composio?.account(target) ?? {})(text)) : (text: string) => say(file, text);
     // A watch on a Composio account waits for the account to be signed in, as the calendar's poll does.
     const active = recipe.account === undefined ? undefined : () => store.composio.account(recipe.account!)?.status === "active";
-    const watcher = new Watcher({ recipe, hubFor: (r) => (r.account === undefined ? watchHub : composioWatchHub!), store, deliver: (event) => deliver(event), now: () => Date.now(), tell, ...(active ? { active } : {}) });
+    // An MCP watch is held to the scope of the rule file it is in, checked at each call.
+    const watcher = new Watcher({ recipe, hubFor: (r) => (r.account === undefined ? scopedHub(watchHub, () => config.mcpServers, file) : composioWatchHub!), store, deliver: (event) => deliver(event), now: () => Date.now(), tell, ...(active ? { active } : {}) });
     // A watch on a Composio account counts every call against the allowance, so a failure is not retried faster than it runs.
     const stop = supervisor.start({ name: `watch recipe ${name}`, everyMs: recipe.every * 60_000, tell, run: () => watcher.run(), ...(recipe.account === undefined ? {} : { minRetryMs: recipe.every * 60_000 }) });
     running.set(name, { definition: JSON.stringify(recipe), stop });

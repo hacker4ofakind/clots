@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { memoryFolderName } from "@clots/ui-api-schemas";
 import { isGlobalFile } from "../memory-index.js";
 import { containerName } from "./container.js";
 
@@ -7,7 +8,7 @@ const run = promisify(execFile);
 
 /** Where Claude Code keeps the auto memory of a session that starts in this directory. */
 export function memoryDir(cwd: string): string {
-  return `/home/clot/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}/memory`;
+  return `/home/clot/.claude/projects/${memoryFolderName(cwd)}/memory`;
 }
 
 /** The global memories in one Clot's memory folder, and its index. */
@@ -116,5 +117,46 @@ export class DockerMemoryFolders implements MemoryFolders {
 
   async write(clot: string, change: FolderChange): Promise<void> {
     await runWithInput(["exec", "-i", containerName(clot), "sh", "-c", WRITE_SCRIPT, "sh", memoryDir(this.cwdOf(clot))], encodeChange(change));
+  }
+}
+
+/** Prints every markdown file of the folder as `F <name, base64> <text, base64>`, `MEMORY.md` among them. */
+export const READ_ALL_SCRIPT = `d="$1"
+[ -d "$d" ] || { echo MISSING; exit 0; }
+cd "$d" && [ -r . ] || exit 1
+for f in *.md; do
+  [ -f "$f" ] || continue
+  n=$(printf '%s' "$f" | base64 -w0) || exit 1
+  b=$(base64 -w0 < "$f") || exit 1
+  echo "F $n $b"
+done
+exit 0`;
+
+/** A whole memory folder, as the import of project memories reads and writes it (`src/import/memories.ts`). */
+export class DockerProjectMemoryFolders {
+  async readAll(clot: string, dir: string): Promise<{ files: Map<string, string>; index: string } | undefined> {
+    const { stdout } = await run("docker", ["exec", containerName(clot), "sh", "-c", READ_ALL_SCRIPT, "sh", dir], { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 });
+    const lines = stdout.split("\n").filter((line) => line !== "");
+    if (lines[0] === "MISSING") return undefined;
+    const files = new Map<string, string>();
+    let index = "";
+    for (const line of lines) {
+      const [op, name, data] = line.split(" ");
+      if (op !== "F") continue;
+      const file = decode(name);
+      if (file === "MEMORY.md") index = decode(data);
+      else files.set(file, decode(data));
+    }
+    return { files, index };
+  }
+
+  /** Writes new files under names without spaces or slashes, and the index, creating the folder when needed. */
+  async writeAll(clot: string, dir: string, change: { put: Record<string, string>; index: string }): Promise<void> {
+    const lines = Object.entries(change.put).map(([name, text]) => {
+      if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.md$/.test(name)) throw new Error(`not a memory name: ${name}`);
+      return `P ${name} ${encode(text)}`;
+    });
+    lines.push(`I - ${encode(change.index)}`);
+    await runWithInput(["exec", "-i", containerName(clot), "sh", "-c", WRITE_SCRIPT, "sh", dir], lines.map((line) => `${line}\n`).join(""));
   }
 }

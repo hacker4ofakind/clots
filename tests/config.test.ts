@@ -325,9 +325,9 @@ it("reads the daemon's MCP servers, replacing each .env key by its value", () =>
     { ...env, TRACKER: "Bearer t", LOCAL: "l" },
   );
   expect(config.mcpServers).toEqual({
-    notion: { kind: "http", url: "https://mcp.notion.com/mcp", headers: {}, oauth: true },
-    tracker: { kind: "http", url: "https://t.example/mcp", headers: { Authorization: "Bearer t" }, oauth: false },
-    local: { kind: "stdio", command: "npx", args: ["-y", "x"], env: { API_KEY: "l" } },
+    notion: { kind: "http", url: "https://mcp.notion.com/mcp", headers: {}, oauth: true, callable: false },
+    tracker: { kind: "http", url: "https://t.example/mcp", headers: { Authorization: "Bearer t" }, oauth: false, callable: false },
+    local: { kind: "stdio", command: "npx", args: ["-y", "x"], env: { API_KEY: "l" }, callable: false },
   });
 });
 

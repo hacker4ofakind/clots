@@ -43,6 +43,8 @@ The web app reads only its own keys from the repository's `.env` (`CLOTS_UI_SECR
 
 To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `tests/fixtures/claude-login/` in a throwaway container (no account needed).
 
+After a CLI or SDK bump, `pnpm exec tsx scripts/spike-plugins.ts` checks what importing relies on (the managed settings stop file hooks and inline commands while the daemon's own hooks run, a plugin copy loads, and the plugin CLI fetches); it needs `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. `scripts/spike-mcp-container.ts` starts an `npx`, a `uvx` and a `bunx` MCP server in containers; run it after changing the image, and on arm64 at deploy.
+
 ## Checking a source against the real service
 
 `scripts/spike-*.ts` and `scripts/capture-*.ts` check assumptions against real services and are not part of the test suite: `spike-2c-email.ts`, `spike-2c-watch.ts`, `spike-2e.ts` (Composio; see its header), and `capture-2c.ts <source>` or `capture-2e.ts` to watch deliveries arrive.

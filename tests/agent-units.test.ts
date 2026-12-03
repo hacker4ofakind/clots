@@ -283,6 +283,19 @@ describe("the runner's worker turns", () => {
     const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined, onTextDelta: () => undefined };
     expect(turnOptions(worker, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
   });
+
+  it("gives main sessions and workers the imported plugins, and ends both appended prompts with the user's rules", () => {
+    let rules = "";
+    const o = { clot: "graphite", env: {}, pluginDirs: () => ["/opt/clots/plugins/pro-skills"], userRules: () => rules };
+    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", roster: " ROSTER", systemPrompt: "MAIN", onText: () => undefined };
+    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined };
+    expect(turnOptions(main, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
+    expect(turnOptions(worker, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugins/pro-skills" }]);
+    expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: "MAIN ROSTER" });
+    rules = "## The user's rules\nBe brief.";
+    expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: `MAIN ROSTER\n\n${rules}` });
+    expect(turnOptions(worker, o).systemPrompt).toMatchObject({ append: `WORKER\n\n${rules}` });
+  });
 });
 
 describe("worker steps in the container", () => {
