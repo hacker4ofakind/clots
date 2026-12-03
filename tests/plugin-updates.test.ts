@@ -197,6 +197,37 @@ describe("PluginUpdates", () => {
     expect(store.imports.get("dep")).toBeUndefined();
   });
 
+  it("drops what was fetched for a plugin the user has since replaced with an upload of the same files", async () => {
+    install("pro", "one");
+    upstream(plugin("pro", "two", { version: "2" }));
+    const running = updates.run();
+    const row = store.imports.get("pro")!;
+    store.imports.put({ name: "pro", clot: null, kind: "snapshot", marketplace: "mkt", source: null, version: row.version, hash: row.hash, features: row.features, explicit: true }, store.imports.read("pro"));
+    await running;
+    expect(installed()).toContain("one");
+    expect(store.imports.get("pro")).toMatchObject({ kind: "snapshot", checkedAt: null, checkError: null });
+  });
+
+  it("installs nothing, and says nothing, when a dependency's name is taken", async () => {
+    install("pro", "one");
+    store.imports.put({ name: "dep", clot: null, kind: "snapshot", marketplace: "elsewhere", source: null, version: "1", hash: "h", features: { hooks: [], mcp: [] }, explicit: true }, plugin("dep", "x").files);
+    upstream(plugin("pro", "two", { dependencies: ["dep"] }), { ...plugin("dep", "d"), requiredBy: "pro" });
+    await updates.run();
+    expect(installed()).toContain("one");
+    expect(said()).toEqual([]);
+    expect(store.imports.get("pro")!.checkError).toBe("A plugin named dep is already imported");
+  });
+
+  it("brings a held update's new dependency once it is applied", async () => {
+    install("pro", "one");
+    upstream(plugin("pro", "two", { version: "2", hooks: true, dependencies: ["dep"] }), { ...plugin("dep", "d"), requiredBy: "pro" });
+    await updates.run();
+    expect(store.imports.get("dep")).toBeUndefined();
+    await updates.applyHeld("pro");
+    await updates.settled();
+    expect(store.imports.requiredBy("dep")).toEqual(["pro"]);
+  });
+
   it("does not run two checks at once", async () => {
     install("pro", "one");
     upstream(plugin("pro", "one"));

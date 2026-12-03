@@ -95,11 +95,24 @@ export class ImportService {
     for (const [id, other] of this.staging) if (id !== body.importId) for (const size of other.sizes.values()) bytes += size;
     for (const size of total.values()) bytes += size;
     if (bytes > IMPORT_LIMITS.stagingBytes) throw new ImportError(413, "That is too much to import at once. Import fewer items.");
+    // Each file is counted as it is written, so a batch that fails half way is still counted and swept.
+    entry.at = this.now();
+    this.staging.set(body.importId, entry);
     for (const file of files) {
-      fs.mkdirSync(path.dirname(file.target), { recursive: true });
-      fs.writeFileSync(file.target, file.data);
+      try {
+        fs.mkdirSync(path.dirname(file.target), { recursive: true });
+        fs.writeFileSync(file.target, file.data);
+      } catch (error) {
+        try {
+          fs.rmSync(file.target, { force: true });
+        } catch {
+          // A folder stands there: it holds other files of the import.
+        }
+        entry.sizes.delete(file.key);
+        throw error;
+      }
+      entry.sizes.set(file.key, file.data.length);
     }
-    this.staging.set(body.importId, { sizes: total, at: this.now() });
   }
 
   private staged(importId: string, key: string): Map<string, Buffer> {
@@ -262,13 +275,15 @@ export class ImportService {
     }
     const put = (plugin: FetchedPlugin, copy: BuiltPlugin, explicit: boolean) =>
       store.put({ name: plugin.name, clot: explicit ? item.clot : null, kind: "git", marketplace: plugin.marketplace, source: item.source, version: copy.version, hash: copy.hash, features: copy.features, explicit, checkedAt: this.now() }, copy.files);
-    for (const { plugin, copy } of deps) {
+    // A dependency the user uploaded stays theirs, with what it needs.
+    const fetched = deps.filter(({ plugin }) => store.get(plugin.name)?.kind !== "snapshot");
+    for (const { plugin, copy } of fetched) {
       put(plugin, copy, false);
       this.d.onReplaced?.(plugin.name);
     }
     put(main, mainCopy, true);
     this.d.onReplaced?.(main.name);
-    for (const plugin of [main, ...deps.map((d) => d.plugin)]) store.setDependencies(plugin.name, plugin.dependencies);
+    for (const plugin of [main, ...fetched.map((d) => d.plugin)]) store.setDependencies(plugin.name, plugin.dependencies);
     for (const gone of store.sweepOrphans()) this.d.onReplaced?.(gone);
   }
 

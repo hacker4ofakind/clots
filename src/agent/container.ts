@@ -474,11 +474,21 @@ export const PLUGINS_DIR = "/opt/clots/plugins";
 /** Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the lock. */
 export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true });
 
-const WRITE_MANAGED_SCRIPT = `set -e
-mkdir -p /etc/claude-code
-printf '%s' "$1" > /etc/claude-code/managed-settings.json.tmp
-chmod 644 /etc/claude-code/managed-settings.json.tmp
-mv /etc/claude-code/managed-settings.json.tmp /etc/claude-code/managed-settings.json`;
+/**
+ * Run as `node -e <script> <file> <settings>`: puts the settings into the managed settings file, keeping whatever else an
+ * image's own file holds. A file that cannot be read as an object fails, so no imported plugin is loaded beside it.
+ */
+export const WRITE_MANAGED_SCRIPT = `
+const fs = require("fs"), path = require("path");
+const [file, settings] = process.argv.slice(1);
+let kept = {};
+try { kept = JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+if (kept === null || typeof kept !== "object" || Array.isArray(kept)) throw new Error(file + " is not an object");
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file + ".tmp", JSON.stringify({ ...kept, ...JSON.parse(settings) }));
+fs.chmodSync(file + ".tmp", 0o644);
+fs.renameSync(file + ".tmp", file);
+`;
 
 /** Puts the staged folder ($2) where the plugin is ($1). `mv new x` onto an existing folder would nest it, so the old one goes aside ($3) first. */
 export const SWAP_PLUGIN_SCRIPT = `set -e
@@ -525,7 +535,7 @@ export function importedPluginSteps(container: string, name: string): { args: st
 }
 
 export async function writeManagedSettings(container: string): Promise<void> {
-  await docker(["exec", "-u", "root", container, "sh", "-c", WRITE_MANAGED_SCRIPT, "sh", MANAGED_SETTINGS]);
+  await docker(["exec", "-u", "root", container, "node", "-e", WRITE_MANAGED_SCRIPT, "/etc/claude-code/managed-settings.json", MANAGED_SETTINGS]);
 }
 
 export async function importedPluginHashes(container: string): Promise<Map<string, string>> {

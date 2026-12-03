@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { importedPluginSteps, MANAGED_SETTINGS, SWAP_PLUGIN_SCRIPT } from "../src/agent/container.js";
+import { importedPluginSteps, MANAGED_SETTINGS, SWAP_PLUGIN_SCRIPT, WRITE_MANAGED_SCRIPT } from "../src/agent/container.js";
 import { buildPlugin } from "../src/import/plugin-copy.js";
 import { PluginSync, type PluginContainers } from "../src/import/sync.js";
 import { Store } from "../src/store.js";
@@ -159,6 +159,19 @@ describe("PluginSync", () => {
 describe("the container side", () => {
   it("writes the managed settings that stop file hooks and inline commands", () => {
     expect(JSON.parse(MANAGED_SETTINGS)).toEqual({ allowManagedHooksOnly: true, disableSkillShellExecution: true });
+  });
+
+  it("keeps what an image's managed settings already hold, and fails on a file it cannot read", () => {
+    const file = path.join(root, "etc", "managed-settings.json");
+    const write = () => execFileSync(process.execPath, ["-e", WRITE_MANAGED_SCRIPT, file, MANAGED_SETTINGS], { stdio: "pipe" });
+    write();
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(JSON.parse(MANAGED_SETTINGS));
+    fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ["WebFetch"] }, allowManagedHooksOnly: false }));
+    write();
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ permissions: { deny: ["WebFetch"] }, ...JSON.parse(MANAGED_SETTINGS) });
+    fs.writeFileSync(file, "not json");
+    expect(write).toThrow();
+    expect(fs.readFileSync(file, "utf8")).toBe("not json");
   });
 
   it("copies into a staging folder, hands it to root and swaps it in", () => {

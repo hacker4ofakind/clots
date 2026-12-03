@@ -438,8 +438,17 @@ async function scanPlugin(root: DirHandle, id: string, installs: Install[], mark
     // The component files, from the default folders and those the manifest names.
     const roots = componentPaths(manifest, undefined);
     const all = new Map<string, FileHandle>();
-    const rootIgnore = await fileAt(dir, ".gitignore");
-    if (rootIgnore) all.set(".gitignore", rootIgnore);
+    // The `.gitignore` files above the component folders apply to them too; they are read, not uploaded.
+    const above = new Set<string>();
+    for (const path of [...roots.skills, ...roots.agents, ...roots.commands]) {
+      const parts = path.split("/");
+      for (let i = 0; i < parts.length; i++) above.add([...parts.slice(0, i), ".gitignore"].join("/"));
+    }
+    for (const path of above) {
+      const handle = await fileAt(dir, path);
+      if (handle) all.set(path, handle);
+      else above.delete(path);
+    }
     for (const kind of ["skills", "agents", "commands"] as const) {
       for (const path of roots[kind]) {
         const folder = await dirAt(dir, path.split("/"));
@@ -453,7 +462,7 @@ async function scanPlugin(root: DirHandle, id: string, installs: Install[], mark
     // MCP configuration is never uploaded, wherever the manifest names it.
     const secretFiles = new Set(declaredPaths(manifest?.mcpServers));
     const { kept, secrets } = await allowed([...all].map(([path, handle]) => ({ path, handle })));
-    const files = kept.filter((f) => f.path !== ".gitignore" && !secretFiles.has(f.path));
+    const files = kept.filter((f) => !above.has(f.path) && !secretFiles.has(f.path));
     plugin.leftOut = secrets.filter((file) => !secretFiles.has(file) && !file.endsWith(".mcp.json"));
 
     const components = files.flatMap(({ path }) => {

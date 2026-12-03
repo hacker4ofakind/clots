@@ -49,7 +49,7 @@ const CONTAINER_CONNECT_MS = 5 * 60_000;
 const STDERR_TAIL = 400;
 
 /** The MCP SDK's client: a command started on this machine or in a container of its own, or a server reached over HTTP, logging in through OAuth when it is set to. */
-export function sdkOpener(o: { servers: Record<string, McpServer> | (() => Record<string, McpServer>); auth: (name: string) => StoredOAuth | undefined; image?: () => string; containers?: Pick<McpContainers, "prepare" | "remove"> }): Opener {
+export function sdkOpener(o: { servers: Record<string, McpServer> | (() => Record<string, McpServer>); auth: (name: string) => StoredOAuth | undefined; image?: () => string; containers?: Pick<McpContainers, "prepare"> }): Opener {
   const containers = o.containers ?? mcpContainers;
   // A login is finished on the transport that started it.
   const waiting = new Map<string, StreamableHTTPClientTransport>();
@@ -80,7 +80,8 @@ export function sdkOpener(o: { servers: Record<string, McpServer> | (() => Recor
       if (!server) throw new Error(`there is no MCP server named ${name}`);
       const client = new Client({ name: "clots", version: "1.0.0" });
       if (server.kind === "stdio") {
-        if (server.container) await containers.prepare(name);
+        // Removes this start's container, unless a later start of the server has taken the name.
+        const release = server.container ? await containers.prepare(name) : undefined;
         const transport = new StdioClientTransport({ ...stdioParams(name, server, o.image?.() ?? "clots-clot:dev"), stderr: "pipe" });
         let tail = "";
         // Read even once connected: a full pipe would stall the server.
@@ -88,16 +89,16 @@ export function sdkOpener(o: { servers: Record<string, McpServer> | (() => Recor
         try {
           await client.connect(transport, server.container ? { timeout: CONTAINER_CONNECT_MS } : undefined);
         } catch (error) {
-          if (server.container) await containers.remove(name, { volume: false });
+          await release?.();
           const said = tail.trim();
           throw said === "" ? error : new Error(said);
         }
         const open = session(client);
-        if (!server.container) return open;
+        if (release === undefined) return open;
         return {
           ...open,
           close: async () => {
-            const removal = containers.remove(name, { volume: false });
+            const removal = release();
             await open.close().catch(() => undefined);
             await removal;
           },
@@ -132,6 +133,8 @@ export class McpHub {
   private sessions = new Map<string, McpSession>();
   private opening = new Map<string, Promise<McpSession>>();
   private states = new Map<string, Status>();
+  /** Moves each time a server is removed or changed: a connect begun before that is no longer its server's. */
+  private generations = new Map<string, number>();
 
   /** `server` gives each one's entry, whose keys are masked from what the server says and whose `clot` limits who it is listed to. */
   constructor(private d: { names: string[]; opener: Opener; tell: (server: string, text: string) => Promise<void>; server?: (name: string) => McpServer | undefined }) {}
@@ -150,6 +153,7 @@ export class McpHub {
   }
 
   private forget(name: string): void {
+    this.generations.set(name, (this.generations.get(name) ?? 0) + 1);
     this.drop(name);
     this.states.delete(name);
     this.opening.delete(name);
@@ -229,18 +233,24 @@ export class McpHub {
     const server = this.d.server?.(name);
     // A contained server's first start downloads its packages, which takes a while.
     if (server?.kind === "stdio" && server.container) this.states.set(name, { status: "starting" });
+    const generation = this.generations.get(name) ?? 0;
+    const current = () => (this.generations.get(name) ?? 0) === generation;
     const attempt = (async () => {
       try {
         const session = await this.d.opener.open(name);
+        if (!current()) {
+          void session.close().catch(() => undefined);
+          throw new Error(`${name} changed while it was being connected`);
+        }
         this.sessions.set(name, session);
         this.states.set(name, { status: "connected" });
         return session;
       } catch (error) {
         const reason = cleanMcpError(server, error);
-        this.states.set(name, error instanceof LoginNeeded ? { status: "needs login" } : { status: "failing", reason });
+        if (current()) this.states.set(name, error instanceof LoginNeeded ? { status: "needs login" } : { status: "failing", reason });
         throw error instanceof LoginNeeded ? error : new Error(reason);
       } finally {
-        this.opening.delete(name);
+        if (current()) this.opening.delete(name);
       }
     })();
     this.opening.set(name, attempt);
@@ -254,7 +264,7 @@ export class McpHub {
     try {
       return await run(session);
     } catch (error) {
-      this.drop(name);
+      if (this.sessions.get(name) === session) this.drop(name);
       throw new Error(cleanMcpError(server, error));
     }
   }

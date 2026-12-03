@@ -173,3 +173,17 @@ describe("ImportStore", () => {
     expect(imports.removeRule("rules/a.md")).toBe(false);
   });
 });
+
+describe("a replacement a stopped daemon left half done", () => {
+  it("puts the previous copy back at the next start, and keeps a finished one", () => {
+    add("a");
+    add("b");
+    const dir = imports.dirOf("a");
+    fs.renameSync(dir, `${dir}.old-0a1b2c3d`);
+    fs.cpSync(imports.dirOf("b"), `${imports.dirOf("b")}.old-0a1b2c3d`, { recursive: true });
+    store.close();
+    store = new Store(":memory:", { importDir: root });
+    expect(fs.existsSync(path.join(dir, "skills", "a", "SKILL.md"))).toBe(true);
+    expect(fs.readdirSync(path.join(root, "plugins")).sort()).toEqual(["a", "b"]);
+  });
+});

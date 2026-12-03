@@ -154,11 +154,15 @@ export function buildPlugin(i: { name: string; version?: string; description?: s
   const entry = record(i.entry);
   const { kept } = excludedFiles([...i.files].map(([file, data]) => ({ path: file, ...(file === ".gitignore" || file.endsWith("/.gitignore") ? { text: data.toString("utf8") } : {}) })));
 
+  // A file that declares MCP servers or hooks is no part of the copy, wherever it stands: it can hold keys.
+  const declaring = new Set([manifest, entry].flatMap((from) => [...declaredPaths(from?.mcpServers), ...declaredPaths(from?.hooks)]));
+  const copyable = kept.filter((file) => !declaring.has(file));
+
   // Re-rooted under the default folders; a clash keeps the default folder's file, which is read first.
   const roots = componentPaths(manifest, entry);
   const chosen = new Map<string, Buffer>();
   for (const kind of ["skills", "agents", "commands"] as const) {
-    for (const root of roots[kind]) for (const [target, source] of placed(kind, root, kept)) if (!chosen.has(target) && isSafeRelativePath(target)) chosen.set(target, i.files.get(source)!);
+    for (const root of roots[kind]) for (const [target, source] of placed(kind, root, copyable)) if (!chosen.has(target) && isSafeRelativePath(target)) chosen.set(target, i.files.get(source)!);
   }
 
   const frontmatters: unknown[] = [];

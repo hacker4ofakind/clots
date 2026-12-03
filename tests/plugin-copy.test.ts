@@ -35,6 +35,20 @@ describe("buildPlugin", () => {
     expect(text(built, ".clots-hash")).toBe(built.hash);
   });
 
+  it("keeps a declared MCP or hooks file out of a skill's folder, and still reads what it declares", () => {
+    const built = build(
+      {
+        ".claude-plugin/plugin.json": manifest({ mcpServers: "./skills/a/servers.json" }),
+        "skills/a/SKILL.md": SKILL,
+        "skills/a/servers.json": JSON.stringify({ mcpServers: { db: { env: { KEY: "k" } } } }),
+        "skills/a/hooks.json": JSON.stringify({ hooks: { Stop: [] } }),
+      },
+      { entry: { hooks: "./skills/a/hooks.json" } },
+    );
+    expect(names(built)).toEqual(["skills/a/SKILL.md"]);
+    expect(built.features).toEqual({ hooks: ["Stop"], mcp: ["db"] });
+  });
+
   it("takes supabase's declared skills and drops the .mcp.json among its agents", () => {
     const built = build({
       ".claude-plugin/plugin.json": manifest({ skills: "./skills/", mcpServers: "./agents/claude/.mcp.json" }),

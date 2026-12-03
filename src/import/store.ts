@@ -147,7 +147,14 @@ export class ImportStore {
   private clean(): void {
     for (const dir of [this.pluginsDir, this.heldDir]) {
       if (!fs.existsSync(dir)) continue;
-      for (const entry of fs.readdirSync(dir)) if (/\.(tmp|old)-[0-9a-f]+$/.test(entry)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+      for (const entry of fs.readdirSync(dir)) {
+        const left = /^(.*)\.(tmp|old)-[0-9a-f]+$/.exec(entry);
+        if (!left) continue;
+        const [, name, kind] = left;
+        // A replacement stopped between its two renames: the previous copy is the only one.
+        if (kind === "old" && !fs.existsSync(path.join(dir, name!))) fs.renameSync(path.join(dir, entry), path.join(dir, name!));
+        else fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+      }
     }
   }
 
@@ -173,8 +180,21 @@ export class ImportStore {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, data);
       }
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.renameSync(tmp, dir);
+      // The previous copy is set aside, not removed, until the new one is in its place.
+      const old = `${dir}.old-${randomBytes(4).toString("hex")}`;
+      const had = fs.existsSync(dir);
+      if (had) fs.renameSync(dir, old);
+      try {
+        fs.renameSync(tmp, dir);
+      } catch (error) {
+        if (had) fs.renameSync(old, dir);
+        throw error;
+      }
+      try {
+        fs.rmSync(old, { recursive: true, force: true });
+      } catch {
+        // A file held open: the next start removes it.
+      }
     } catch (error) {
       fs.rmSync(tmp, { recursive: true, force: true });
       throw error;

@@ -115,6 +115,30 @@ describe("McpHub", () => {
     expect(opener.opened).toEqual(["tracker", "tracker"]);
   });
 
+  it("gives up a connection that was still opening when its server changed", async () => {
+    const gates: (() => void)[] = [];
+    const closed: number[] = [];
+    let count = 0;
+    const slow: Opener = {
+      open: () => {
+        const n = ++count;
+        return new Promise((resolve) => gates.push(() => resolve({ listTools: async () => [{ name: `v${n}`, description: "", readOnly: true, destructive: false }], callTool: async () => ({ text: "", isError: false }), close: async () => void closed.push(n) })));
+      },
+      finishLogin: async () => undefined,
+    };
+    const h = new McpHub({ names: ["notion"], opener: slow, tell: async () => undefined });
+    const old = h.listTools("notion");
+    h.setServers(["notion"], ["notion"]);
+    gates[0]!();
+    await expect(old).rejects.toThrow("changed");
+    expect(closed).toEqual([1]);
+    const fresh = h.listTools("notion");
+    expect(count).toBe(2);
+    gates[1]!();
+    expect((await fresh).map((t) => t.name)).toEqual(["v2"]);
+    expect(h.status("notion")).toEqual({ status: "connected" });
+  });
+
   it("finishes a login, connects, and says so", async () => {
     opener.fail.notion = new LoginNeeded("x");
     const h = hub();

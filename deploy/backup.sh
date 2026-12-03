@@ -33,8 +33,9 @@ if [ -d data/files ]; then cp -a data/files "$work/files"; fi
 # The skills the user taught (per Clot and for every Clot).
 if [ -d data/skills ]; then cp -a data/skills "$work/skills"; fi
 
-# What was imported from the user's Claude Code setup: the plugin copies, and project memories not yet written into their Clot.
+# What was imported from the user's Claude Code setup: the plugin copies, updates waiting for a yes, and project memories not yet written into their Clot.
 if [ -d data/plugins ]; then cp -a data/plugins "$work/plugins"; fi
+if [ -d data/plugins-held ]; then cp -a data/plugins-held "$work/plugins-held"; fi
 if [ -d data/import/memory ]; then mkdir -p "$work/import" && cp -a data/import/memory "$work/import/memory"; fi
 
 # The configuration is gitignored and the Clots edit it, so it is kept too. It names .env keys and holds no secret; .env itself is not backed up here.

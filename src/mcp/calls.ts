@@ -99,6 +99,9 @@ export class McpCalls {
     } catch (error) {
       return `${a.server} could not be reached just now. What it said, as data:\n${dataBlock("mcp_error", error instanceof Error ? error.message : String(error))}`;
     }
+    // The configuration may have changed while the server was asked: what was listed is then not what would run.
+    const now = this.server(ctx.clot, a.server);
+    if (now === undefined || !now.callable || entryHash(now) !== entryHash(server)) return `Refused: ${a.server} changed while it was being asked for its tools. Nothing was run.`;
     const tool = tools.find((t) => t.name === a.tool);
     if (!tool) return `Refused: ${a.server} has no tool named ${a.tool}. Its tools are: ${tools.map((t) => t.name).join(", ") || "none"}.`;
     if (readOnly(tool)) return (await this.execute({ clot: ctx.clot, server: a.server, tool: a.tool, args })).text;
@@ -109,12 +112,16 @@ export class McpCalls {
 
   /** Why what the user was asked about may no longer run, if it may not. */
   async check(clot: string, p: Pick<McpPayload, "server" | "tool" | "hash">): Promise<string | undefined> {
-    const server = this.server(clot, p.server);
-    if (server === undefined) return `${p.server} is no longer a server this Clot may use`;
-    if (!server.callable || entryHash(server) !== p.hash) return `${p.server} changed since it was shown`;
+    const entry = (): string | undefined => {
+      const server = this.server(clot, p.server);
+      if (server === undefined) return `${p.server} is no longer a server this Clot may use`;
+      return !server.callable || entryHash(server) !== p.hash ? `${p.server} changed since it was shown` : undefined;
+    };
+    const before = entry();
+    if (before !== undefined) return before;
     const tools = await this.d.hub.listTools(p.server).catch(() => undefined);
-    if (!tools?.some((t) => t.name === p.tool)) return `${p.server} no longer offers ${p.tool}`;
-    return undefined;
+    if (!tools?.some((t) => t.name === p.tool)) return entry() ?? `${p.server} no longer offers ${p.tool}`;
+    return entry();
   }
 
   /** Runs a call that was approved, or that only reads. */

@@ -164,6 +164,13 @@ function Loaded({
   const [names, setNames] = useState<Record<string, string>>({});
   const [retrying, setRetrying] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
+  // Closing the dialog cancels an upload under way, so an import not yet posted never is.
+  const cancel = useRef<AbortController>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    cancel.current = controller;
+    return () => controller.abort();
+  }, []);
   const hasServices = manifest.services.length > 0;
   const choices = useMemo<ImportChoices>(
     () => ({
@@ -188,17 +195,22 @@ function Loaded({
     setRows([]);
     const requests = await buildRequests(manifest, choices);
     setNames(Object.fromEntries([...requests.body.items.map((item) => [item.key, "path" in item ? item.path : item.kind === "memory" ? `Memories for ${item.clot}` : item.name]), ...requests.failed.map((f) => [f.key, f.name])]));
-    await runImport(requests, api, (next) => follow(next, requests.body.importId));
+    await runImport(requests, api, (next) => follow(next, requests.body.importId), { signal: cancel.current?.signal });
     setStarting(false);
   };
 
   const retry = async (key: string) => {
     setRetrying((all) => new Set(all).add(key));
     const requests = await uploadInstead(manifest, choices, key, newId());
-    await runImport(requests, api, (next) => {
-      if (next.phase === "importing" || next.phase === "done" || next.phase === "interrupted") setRows((before) => mergeRows(before, next.rows.filter((row) => row.key === key)));
-      if (next.phase === "upload-failed") toast(readableError(next.error, "The upload failed. Try again."));
-    });
+    await runImport(
+      requests,
+      api,
+      (next) => {
+        if (next.phase === "importing" || next.phase === "done" || next.phase === "interrupted") setRows((before) => mergeRows(before, next.rows.filter((row) => row.key === key)));
+        if (next.phase === "upload-failed") toast(readableError(next.error, "The upload failed. Try again."));
+      },
+      { signal: cancel.current?.signal },
+    );
     setRetrying((all) => new Set([...all].filter((k) => k !== key)));
   };
 

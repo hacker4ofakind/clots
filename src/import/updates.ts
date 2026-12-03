@@ -33,6 +33,7 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
 
 export class PluginUpdates {
   private running: Promise<void> | undefined;
+  private following: Promise<void> = Promise.resolve();
 
   constructor(private d: PluginUpdatesDeps) {}
 
@@ -58,7 +59,10 @@ export class PluginUpdates {
   }
 
   private async check(atStart: boolean): Promise<void> {
-    const due = this.d.store.list().filter((row) => row.kind === "git" && row.explicit && row.source !== null && !(atStart && row.checkedAt !== null && this.now() - row.checkedAt < FRESH_MS));
+    await this.checkRows(this.d.store.list().filter((row) => row.kind === "git" && row.explicit && row.source !== null && !(atStart && row.checkedAt !== null && this.now() - row.checkedAt < FRESH_MS)));
+  }
+
+  private async checkRows(due: PluginRow[]): Promise<void> {
     const groups = new Map<string, PluginRow[]>();
     for (const row of due) groups.set(marketplaceArg(row.source!), [...(groups.get(marketplaceArg(row.source!)) ?? []), row]);
     for (const rows of groups.values()) {
@@ -68,7 +72,8 @@ export class PluginUpdates {
         const result = results.get(fetchKey({ name: row.name, marketplace: row.marketplace! }));
         // Removed or replaced while it was fetched: what came back is not about what is installed now.
         const current = this.d.store.get(row.name);
-        if (current === undefined || current.hash !== row.hash) continue;
+        // The hash alone does not tell: the same files may since have been uploaded, or come from another source.
+        if (current === undefined || current.kind !== "git" || current.hash !== row.hash || current.marketplace !== row.marketplace || JSON.stringify(current.source) !== JSON.stringify(row.source)) continue;
         try {
           if (!result?.ok) throw new Error(result?.reason ?? "The plugin could not be fetched.");
           await this.compare(current, result.plugins);
@@ -120,21 +125,23 @@ export class PluginUpdates {
   private async compare(row: PluginRow, plugins: FetchedPlugin[]): Promise<void> {
     const [main, ...rest] = plugins;
     if (!main) throw new Error("The plugin could not be fetched.");
-    // A held update leaves its dependencies as they are too: they are brought over once it is applied.
-    if ((await this.update(row, main)) === "held") return;
     const dependencies = rest.flatMap((plugin) => {
       const copy = this.built(plugin);
       return copy.empty === undefined ? [{ plugin, copy }] : [];
     });
+    // Every name is checked before anything is installed or said.
+    for (const { plugin } of dependencies) {
+      const problem = this.d.store.nameProblem(plugin.name, plugin.marketplace);
+      if (problem !== undefined) throw new Error(problem);
+    }
+    // A held update leaves its dependencies as they are too: they are brought over once it is applied.
+    if ((await this.update(row, main)) === "held") return;
     for (const { plugin, copy } of dependencies) {
       const installed = this.d.store.get(plugin.name);
       if (installed === undefined) {
-        const problem = this.d.store.nameProblem(plugin.name, plugin.marketplace);
-        if (problem !== undefined) throw new Error(problem);
         this.install({ name: plugin.name, clot: null, marketplace: plugin.marketplace, source: row.source, explicit: false }, copy);
         continue;
       }
-      if (installed.marketplace !== plugin.marketplace) throw new Error(`A plugin named ${plugin.name} is already imported`);
       // One the user uploaded stays theirs: it does not update.
       if (installed.kind === "git" && !installed.explicit) await this.update(installed, plugin);
     }
@@ -149,6 +156,19 @@ export class PluginUpdates {
     const change = { from: row.version, to: row.held.version };
     if (!this.d.store.applyHeld(row.name)) return undefined;
     await this.d.withdraw(row.name, "the update was applied");
+    // The release may need other plugins than before: it is checked again now rather than in a day. Not awaited: a fetch takes minutes.
+    const applied = this.d.store.get(row.name);
+    if (applied?.kind === "git" && applied.source !== null) {
+      this.following = this.following
+        .then(() => this.running)
+        .then(() => this.checkRows([applied]))
+        .catch((error) => this.log(`[import] checking ${applied.name} failed: ${reasonOf(error)}`));
+    }
     return change;
+  }
+
+  /** Resolves when the checks that follow applied updates have ended. */
+  settled(): Promise<void> {
+    return this.following;
   }
 }

@@ -156,3 +156,20 @@ describe("scan", () => {
     await expect(scan(memoryHandle({ "notes.txt": "x" }))).rejects.toThrow("That folder doesn't look like a Claude configuration folder. Pick the .claude folder.");
   });
 });
+
+describe("a plugin's declared component folders", () => {
+  it("obeys the .gitignore files above them", async () => {
+    const manifest = await scan(
+      memoryHandle({
+        "plugins/known_marketplaces.json": markets,
+        "plugins/installed_plugins.json": installed({ "deep@official": [{ installPath: `${WIN}\\cache\\official\\deep\\1` }] }),
+        "plugins/cache/official/deep/1/.claude-plugin/plugin.json": JSON.stringify({ name: "deep", skills: "./tools/claude/skills" }),
+        "plugins/cache/official/deep/1/tools/.gitignore": "private.txt\n",
+        "plugins/cache/official/deep/1/tools/claude/skills/a/SKILL.md": skill("a"),
+        "plugins/cache/official/deep/1/tools/claude/skills/a/private.txt": "p",
+      }),
+    );
+    const sent = (await manifest.plugins[0]!.files()).map((f) => f.path).sort();
+    expect(sent).toEqual([".claude-plugin/plugin.json", "tools/claude/skills/a/SKILL.md"]);
+  });
+});

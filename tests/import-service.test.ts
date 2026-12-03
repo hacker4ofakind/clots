@@ -131,6 +131,26 @@ describe("ImportService", () => {
     expect(store.imports.scopeOf("child")).toEqual({ all: false, clots: ["Test"] });
   });
 
+  it("leaves a dependency the user uploaded as it is, and records that the parent needs it", async () => {
+    service.addFiles({ importId: "imp-1", key: "u1", files: [{ path: "skills/mine/SKILL.md", data: b64(skillText("mine")) }] });
+    await run([{ kind: "snapshot-plugin", key: "u1", name: "child", marketplace: "mkt", clot: "Test" }]);
+    const hash = store.imports.get("child")!.hash;
+    answer("parent", plugin("parent", { dependencies: ["child"] }), plugin("child", { requiredBy: "parent" }));
+    await run([{ kind: "git-plugin", key: "p1", name: "parent", marketplace: "mkt", source, clot: null }], "imp-2");
+    expect(store.imports.get("child")).toMatchObject({ kind: "snapshot", source: null, hash, explicit: true, clot: "Test" });
+    expect(store.imports.requiredBy("child")).toEqual(["parent"]);
+  });
+
+  it("counts and sweeps what a failed upload batch did write", () => {
+    const file = (path: string) => ({ path, data: b64("x") });
+    expect(() => service.addFiles({ importId: "imp-1", key: "s1", files: [file("skills/a"), file("skills/a/SKILL.md")] })).toThrow();
+    const staged = path.join(root, "import", "staging", "imp-1");
+    expect(fs.existsSync(staged)).toBe(true);
+    clock += 61 * 60_000;
+    service.sweep();
+    expect(fs.existsSync(staged)).toBe(false);
+  });
+
   it("drops a dependency a replaced plugin no longer needs", async () => {
     answer("parent", plugin("parent", { dependencies: ["child"] }), plugin("child", { requiredBy: "parent" }));
     await run([{ kind: "git-plugin", key: "p1", name: "parent", marketplace: "mkt", source, clot: null }]);

@@ -45,6 +45,9 @@ export class McpContainers {
   /** One step at a time per server, so a removal under way never takes the container that replaces it. */
   private queue = new Map<string, Promise<unknown>>();
 
+  /** How many starts each server has had. */
+  private starts = new Map<string, number>();
+
   constructor(private docker: ContainerDocker = defaultDocker) {}
 
   private serial(name: string, step: () => Promise<void>): Promise<void> {
@@ -57,13 +60,18 @@ export class McpContainers {
     return this.docker(args).catch(() => undefined);
   }
 
-  /** Before a start: whatever is left of an earlier one goes, and the server's network is made. */
-  prepare(name: string): Promise<void> {
+  /**
+   * Before a start: whatever is left of an earlier one goes, and the server's network is made. Answers the removal of this
+   * start's container, which does nothing once a later start has taken the name.
+   */
+  prepare(name: string): Promise<() => Promise<void>> {
+    const start = (this.starts.get(name) ?? 0) + 1;
+    this.starts.set(name, start);
     return this.serial(name, async () => {
       await this.quiet(["rm", "-f", containerOf(name)]);
       // "already exists" is the usual answer.
       await this.quiet(["network", "create", containerOf(name)]);
-    });
+    }).then(() => () => (this.starts.get(name) === start ? this.remove(name, { volume: false }) : Promise.resolve()));
   }
 
   /** Removes the container; with `volume`, its cache and network too (the server is gone, or runs something else now). */

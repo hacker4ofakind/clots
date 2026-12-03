@@ -112,6 +112,18 @@ describe("mcp_call", () => {
     expect(store.conversation.askOutcome(1)?.result).toBe("withdrawn");
   });
 
+  it("runs nothing when the server changes while its tools are being listed", async () => {
+    const listTools = hub.listTools.bind(hub);
+    hub.listTools = async (name) => {
+      const tools = await listTools(name);
+      servers.docs = { ...servers.docs!, clot: "Test" };
+      return tools;
+    };
+    expect(await call("docs", "search")).toContain("changed");
+    expect(ran).toEqual([]);
+    expect(open()).toEqual([]);
+  });
+
   it("refuses a worker anything but reads, and tells it to ask the main session", async () => {
     expect(await call("docs", "write", {}, ctx("Home", { worker: true }))).toContain("ask_main");
     expect(await call("docs", "search", {}, ctx("Home", { worker: true, outsider: true }))).toContain("<mcp_result>");

@@ -50,6 +50,18 @@ describe("a command server's container", () => {
     expect(calls).toEqual(["ps -aq --filter label=clots.mcp=1", "rm -f a1 b2"]);
   });
 
+  it("lets only the newest start remove the container of that name", async () => {
+    const ran: string[] = [];
+    const containers = new McpContainers(async (args) => (ran.push(args.join(" ")), { stdout: "" }));
+    const first = await containers.prepare("demo");
+    const second = await containers.prepare("demo");
+    ran.length = 0;
+    await first();
+    expect(ran).toEqual([]);
+    await second();
+    expect(ran).toEqual(["rm -f clots-mcp-demo"]);
+  });
+
   it("drops the cache of a server gone or running something else, also after a restart, and keeps the others", () => {
     const state = new Map<string, string>();
     const store = { getState: (k: string) => state.get(k), setState: (k: string, v: string) => void state.set(k, v) };

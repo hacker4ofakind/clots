@@ -200,7 +200,10 @@ export class HeldMemories {
     const incoming = batch.files.filter((item) => !known(item));
     const indexSource = `${folderName(batch.files[0]?.source ?? "")}MEMORY.md`;
     const newIndex = batch.index !== undefined && !store.imports.importedMemory(clot, indexSource, sha(batch.index));
-    const index = newIndex ? batch.index : undefined;
+    // An index that has not changed still has lines for a memory that has: they are added again, to point at its new file.
+    const changed = new Set(incoming.map((item) => item.name));
+    const linking = (line: string) => [...line.matchAll(LINK)].some((m) => changed.has(linkTarget(m[1]!)));
+    const index = newIndex ? batch.index : batch.index?.split(/\r?\n/).filter(linking).join("\n") || undefined;
 
     if (incoming.length > 0 || index !== undefined) {
       const dir = memoryDir(this.d.cwdOf(clot));
@@ -213,7 +216,7 @@ export class HeldMemories {
       const merged = mergeMemories(existing, { files: incoming, ...(index === undefined ? {} : { index }), skip });
       if (Object.keys(merged.put).length > 0 || merged.index !== existing.index) await folders.writeAll(clot, dir, { put: merged.put, index: merged.index });
       for (const item of incoming) store.imports.recordMemory(clot, item.source ?? item.name, sha(item.text));
-      if (index !== undefined) store.imports.recordMemory(clot, indexSource, sha(index));
+      if (newIndex) store.imports.recordMemory(clot, indexSource, sha(batch.index!));
       fs.rmSync(file, { force: true });
       return beyondLimit(merged.index, new Set(Object.keys(merged.put)));
     }

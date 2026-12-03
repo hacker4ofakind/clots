@@ -32,9 +32,12 @@ export async function runImport(requests: ImportRequests, api: Api, onState: (st
   if (items.length === 0) return onState({ phase: "done", rows: unread });
   try {
     for (const [i, upload] of requests.uploads.entries()) {
+      // Closed before the import was posted: nothing is started.
+      if (o.signal?.aborted) return;
       onState({ phase: "uploading", done: i, total: requests.uploads.length });
       await api("/import/files", { method: "POST", body: upload });
     }
+    if (o.signal?.aborted) return;
     await api("/import", { method: "POST", body: requests.body });
   } catch (error) {
     return onState({ phase: "upload-failed", error });

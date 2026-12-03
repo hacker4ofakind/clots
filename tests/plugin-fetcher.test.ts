@@ -87,6 +87,17 @@ describe("PluginFetcher", () => {
     expect(calls.at(-1)).toEqual(["rm", "-f", "abc123"]);
   });
 
+  it("keeps each dependency's marketplace, and fails a plugin that needs two of one name", async () => {
+    plugins = [
+      { id: "parent@mkt", version: "1", files: { ".claude-plugin/plugin.json": JSON.stringify({ name: "parent", dependencies: ["child@other", "mid"] }) } },
+      { id: "mid@mkt", version: "1", files: { ".claude-plugin/plugin.json": JSON.stringify({ name: "mid", dependencies: ["child"] }) } },
+      { id: "child@mkt", version: "1", files: {} },
+      { id: "child@other", version: "1", files: {} },
+    ];
+    const got = await fetcher().fetch([request("parent")]);
+    expect(got.get("parent@mkt")).toEqual({ ok: false, reason: "It needs two plugins named child." });
+  });
+
   it("runs a throwaway container that holds nothing, with no prompt allowed", async () => {
     await fetcher().fetch([request("parent"), request("child")]);
     const runs = calls.filter((c) => c[0] === "run");

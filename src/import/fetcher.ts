@@ -269,6 +269,8 @@ export class PluginFetcher {
     };
 
     const exported = new Map<string, FetchedPlugin>();
+    /** What each needs, by `name@marketplace`. */
+    const needs = new Map<string, string[]>();
     const load = async (id: string): Promise<FetchedPlugin> => {
       const done = exported.get(id);
       if (done) return done;
@@ -281,6 +283,7 @@ export class PluginFetcher {
       const dependencies = [...new Set([...dependencyIds(manifest?.dependencies, marketplace), ...dependencyIds((entry as { dependencies?: unknown } | undefined)?.dependencies, marketplace)])].filter((d) => d !== id && listed.has(d));
       const plugin: FetchedPlugin = { name, marketplace, files, entry, version: String(info.version ?? ""), dependencies: dependencies.map((d) => d.split("@")[0]!) };
       exported.set(id, plugin);
+      needs.set(id, dependencies);
       return plugin;
     };
 
@@ -291,10 +294,12 @@ export class PluginFetcher {
         // What it needs, and what those need.
         for (let i = 0; i < out.length; i++) {
           const parent = out[i]!;
-          for (const dependency of parent.dependencies) {
-            if (out.some((p) => p.name === dependency)) continue;
-            const id = [...listed.keys()].find((k) => k === `${dependency}@${parent.marketplace}`) ?? [...listed.keys()].find((k) => k.split("@")[0] === dependency);
-            if (id !== undefined) out.push({ ...(await load(id)), requiredBy: parent.name });
+          for (const id of needs.get(fetchKey(parent)) ?? []) {
+            const name = id.split("@")[0]!;
+            const taken = out.find((p) => p.name.toLowerCase() === name.toLowerCase());
+            // Plugins are kept by name, so one name cannot stand for two.
+            if (taken !== undefined && fetchKey(taken) !== id) throw new Error(`It needs two plugins named ${name}.`);
+            if (taken === undefined) out.push({ ...(await load(id)), requiredBy: parent.name });
           }
         }
         results.set(key, { ok: true, plugins: out });

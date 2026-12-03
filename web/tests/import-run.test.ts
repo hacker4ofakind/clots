@@ -55,3 +55,15 @@ describe("runImport", () => {
     expect(mergeRows([{ key: "p0", name: "p", state: "failed" }, { key: "r0", name: "r", state: "done" }], [{ key: "p0", name: "p", state: "done" }])).toEqual([{ key: "p0", name: "p", state: "done" }, { key: "r0", name: "r", state: "done" }]);
   });
 });
+
+describe("a cancelled import", () => {
+  it("sends nothing more, and never starts the import", async () => {
+    const abort = new AbortController();
+    const a = api({ "/import/files": [() => abort.abort()] });
+    await runImport({ ...requests, uploads: [requests.uploads[0]!, requests.uploads[0]!] }, a.api, () => undefined, { signal: abort.signal, sleep: async () => undefined });
+    expect(a.calls).toEqual(["/import/files"]);
+    const last = api({ "/import/files": [() => abort.abort()] });
+    await runImport(requests, last.api, () => undefined, { signal: abort.signal });
+    expect(last.calls).toEqual([]);
+  });
+});
