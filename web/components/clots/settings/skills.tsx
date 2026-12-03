@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { TrashIcon, UploadSimpleIcon } from "@phosphor-icons/react";
+import { TrashIcon } from "@phosphor-icons/react";
 import type { ImportStatus, PluginsResponse, PluginView, RulesResponse, RuleView, SkillsResponse, SkillView } from "@clots/ui-api-schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,12 +10,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import type { Current, ImportClot } from "@/lib/import/rows";
+import type { Manifest } from "@/lib/import/scan";
 import type { Overview } from "@/lib/integrations";
 import { readableError } from "@/lib/readable-error";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
 import { PageHeader } from "../field-row";
 import { ImportDialog } from "../import/import-dialog";
+import { PickerCard } from "../import/picker-card";
 import { ListCard, ListRow } from "../list-card";
 import { Section } from "./section";
 
@@ -75,7 +77,8 @@ export function SkillSettings() {
   const [data, setData] = useState<Data>();
   const [failed, setFailed] = useState(false);
   const [removal, setRemoval] = useState<Removal>();
-  const [importing, setImporting] = useState(false);
+  // The folder just scanned: the import dialog is open while there is one.
+  const [scanned, setScanned] = useState<Manifest>();
   const [job, setJob] = useState<string>();
   const [updating, setUpdating] = useState<string>();
 
@@ -146,12 +149,11 @@ export function SkillSettings() {
       ) : null}
 
       <Section title="Import from Claude Code">
-        <div className="flex items-center gap-3">
-          <Button type="button" variant="outline" disabled={data === undefined || clots.length === 0} onClick={() => setImporting(true)}>
-            <UploadSimpleIcon /> Import from Claude Code
-          </Button>
-          <p aria-live="polite" className="text-label font-normal text-muted-foreground">
-            {job === undefined ? "Plugins, skills, rules and project memories from your computer." : "Importing…"}
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-body text-muted-foreground">Plugins, skills, rules and project memories from your computer.</p>
+          <PickerCard disabled={data === undefined || clots.length === 0} onScanned={setScanned} />
+          <p aria-live="polite" className="text-label font-normal text-muted-foreground empty:hidden">
+            {job === undefined ? "" : "Importing…"}
           </p>
         </div>
       </Section>
@@ -274,10 +276,10 @@ export function SkillSettings() {
         }}
       />
       <ImportDialog
-        open={importing}
-        onOpenChange={(open) => {
-          setImporting(open);
-          if (!open) void load();
+        manifest={scanned}
+        onClose={() => {
+          setScanned(undefined);
+          void load();
         }}
         clots={importClots}
         current={current}

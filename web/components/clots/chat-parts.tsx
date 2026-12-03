@@ -68,6 +68,21 @@ export function Activity({ message }: { message: MessageView }) {
   );
 }
 
+/** A note's text as blocks: each run of `- ` lines is one list, and the lines between stay as they are. */
+function noteBlocks(text: string): (string | string[])[] {
+  const blocks: (string | string[])[] = [];
+  for (const line of text.split("\n")) {
+    const last = blocks[blocks.length - 1];
+    const item = line.startsWith("- ") ? line.slice(2) : undefined;
+    if (item !== undefined) {
+      if (Array.isArray(last)) last.push(item);
+      else blocks.push([item]);
+    } else if (typeof last === "string") blocks[blocks.length - 1] = `${last}\n${line}`;
+    else blocks.push(line);
+  }
+  return blocks;
+}
+
 /** A centred system line (the context limit, a pause), or the folded recap a new session starts with. */
 export function Note({ message }: { message: MessageView }) {
   const recap = (message.data as { recap?: boolean } | null)?.recap === true;
@@ -75,12 +90,26 @@ export function Note({ message }: { message: MessageView }) {
     // A note of several lines (an import's summary) keeps them, and reads from the left.
     const lines = message.text.includes("\n");
     return (
-      <p className={cn("flex gap-1.5 self-center py-1 text-caption leading-normal font-normal text-muted-foreground", lines ? "items-start text-left" : "items-center text-center")}>
+      <div className={cn("flex gap-1.5 self-center py-1 text-caption leading-normal font-normal text-muted-foreground", lines ? "items-start text-left" : "items-center text-center")}>
         <InfoIcon size={16} className={cn("shrink-0", lines && "mt-0.5")} aria-hidden />
-        <span className="whitespace-pre-line">
-          <InlineCode text={message.text} />
-        </span>
-      </p>
+        <div className="min-w-0">
+          {noteBlocks(message.text).map((block, i) =>
+            Array.isArray(block) ? (
+              <ul key={i} className="list-disc pl-4">
+                {block.map((item, j) => (
+                  <li key={j}>
+                    <InlineCode text={item} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p key={i} className="whitespace-pre-line">
+                <InlineCode text={block} />
+              </p>
+            ),
+          )}
+        </div>
+      </div>
     );
   }
   const [first, ...rest] = message.text.split("\n\n");

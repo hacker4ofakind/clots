@@ -144,6 +144,13 @@ describe("scan", () => {
     expect(matchProject(manifest.projects, null)).toBeUndefined();
   });
 
+  it("matches a folder whose drive letter differs from its cwd's only in case", async () => {
+    const projects = (folder: string, cwd: string) => ({ [`projects/${folder}/memory/a.md`]: "A", [`projects/${folder}/s.jsonl`]: `${JSON.stringify({ cwd })}
+` });
+    const found = await scan(memoryHandle({ "skills/x/SKILL.md": skill("x"), ...projects("c--code-web", "C:\\code\\web"), ...projects("C--code-api", "c:\\code\\api"), ...projects("C--code-other", "C:\\code\\Other") }));
+    expect(Object.fromEntries(found.projects.map((p) => [p.folder, p.path]))).toEqual({ "c--code-web": "C:\\code\\web", "C--code-api": "c:\\code\\api", "C--code-other": undefined });
+  });
+
   it("marks an item over a limit, and a file that cannot be read, without failing the scan", async () => {
     const big = await scan(memoryHandle({ ...base, "skills/big/SKILL.md": skill("big"), "skills/big/x.bin": "x".repeat(1024 * 1024 + 1) }, { failing: new Set(["agents/reviewer.md", "plugins/installed_plugins.json"]), mtimes }));
     expect(big.skills.find((s) => s.name === "big")!.problem).toContain("1 MB");

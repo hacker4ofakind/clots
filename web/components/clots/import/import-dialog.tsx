@@ -17,15 +17,15 @@ import { readableError } from "@/lib/readable-error";
 import { ConfirmDialog } from "../confirm-dialog";
 import { StepFrame } from "../integration-dialog/step-frame";
 import { ImportChecklist, useChecklist } from "./checklist";
-import { PickerCard } from "./picker-card";
 import { ServicesStep } from "./services-step";
 
-type Step = "picker" | "checklist" | "progress" | "services";
+type Step = "checklist" | "progress" | "services";
 type Guard = () => { title: string; description: string } | { say: string } | undefined;
 
 export interface ImportDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /** The scanned folder to import from: the dialog is open while there is one. */
+  manifest: Manifest | undefined;
+  onClose: () => void;
   clots: ImportClot[];
   current: Current;
   /** The daemon took an import: the page follows it, even after the dialog closes. */
@@ -35,34 +35,35 @@ export interface ImportDialogProps {
 const newId = () => crypto.randomUUID().toLowerCase();
 
 /**
- * Importing from Claude Code: pick the folder, choose what comes over, watch it come over, and set up its services. A click
+ * Importing from Claude Code, once its folder is scanned: choose what comes over, watch it come over, and set up its services. A click
  * outside never closes it; Escape or the close button ask first when something would be lost.
  */
 export function ImportDialog(props: ImportDialogProps) {
+  const open = props.manifest !== undefined;
   const [closing, setClosing] = useState<{ title: string; description: string }>();
   // What closing would lose, as the step shown says it.
   const guard = useRef<Guard>(() => undefined);
   const onGuard = useCallback((next: Guard) => void (guard.current = next), []);
   // Remounted at each opening: nothing of an earlier import stays.
   const [session, setSession] = useState(0);
-  const [wasOpen, setWasOpen] = useState(props.open);
-  if (props.open !== wasOpen) {
-    setWasOpen(props.open);
-    if (props.open) setSession((n) => n + 1);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setSession((n) => n + 1);
   }
 
   const requestClose = () => {
     const answer = guard.current();
     if (answer && "title" in answer) return setClosing(answer);
     if (answer) toast(answer.say);
-    props.onOpenChange(false);
+    props.onClose();
   };
 
   return (
     <>
-      <Dialog open={props.open} onOpenChange={(open) => (open ? props.onOpenChange(true) : requestClose())}>
+      <Dialog open={open} onOpenChange={(next) => (next ? undefined : requestClose())}>
         <DialogContent showCloseButton={false} aria-describedby={undefined} onInteractOutside={(e) => e.preventDefault()} className="flex h-140 max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-180">
-          <Flow key={session} {...props} onGuard={onGuard} close={requestClose} />
+          <Flow key={session} {...props} open={open} onGuard={onGuard} close={requestClose} />
         </DialogContent>
       </Dialog>
       <ConfirmDialog
@@ -74,42 +75,25 @@ export function ImportDialog(props: ImportDialogProps) {
         cancelLabel="Keep going"
         onConfirm={() => {
           setClosing(undefined);
-          props.onOpenChange(false);
+          props.onClose();
         }}
       />
     </>
   );
 }
 
-function Flow({ open, clots, current, onAccepted, onGuard, close }: ImportDialogProps & { onGuard: (guard: Guard) => void; close: () => void }) {
-  const [step, setStep] = useState<Step>("picker");
-  const [manifest, setManifest] = useState<Manifest>();
-  const [importId, setImportId] = useState("");
+function Flow({ open, manifest: scanned, clots, current, onAccepted, onGuard, close }: ImportDialogProps & { open: boolean; onGuard: (guard: Guard) => void; close: () => void }) {
+  // Held from the opening: the dialog still shows it while it animates out.
+  const [manifest] = useState(scanned);
+  const [step, setStep] = useState<Step>("checklist");
+  const [importId] = useState(newId);
   // Held at the choices made, so a failed upload keeps them and a row can be sent again.
-  const [snapshot, setSnapshot] = useState<Current>(current);
+  const [snapshot] = useState<Current>(current);
   const unfinishedServices = useRef(false);
   const onUnfinished = useCallback((unfinished: boolean) => void (unfinishedServices.current = unfinished), []);
   const summaryClot = clots[0]?.name ?? "";
 
-  const picking = step === "picker" || !manifest;
-  useEffect(() => {
-    if (picking) onGuard(() => undefined);
-  }, [picking, onGuard]);
-
-  if (step === "picker" || !manifest) {
-    return (
-      <StepFrame title="Import from Claude Code" closable>
-        <PickerCard
-          onScanned={(found) => {
-            setManifest(found);
-            setSnapshot(current);
-            setImportId(newId());
-            setStep("checklist");
-          }}
-        />
-      </StepFrame>
-    );
-  }
+  if (!manifest) return null;
   return (
     <Loaded
       open={open}
@@ -130,7 +114,7 @@ function Flow({ open, clots, current, onAccepted, onGuard, close }: ImportDialog
 }
 
 const rowIcon = (row: ImportRowState): ReactNode =>
-  row.state === "done" ? <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : row.state === "failed" ? <WarningIcon className="size-4 shrink-0 text-primary-ink" aria-hidden /> : <Spinner className="size-4 shrink-0" />;
+  row.state === "done" ? <CheckCircleIcon weight="fill" className="size-4 shrink-0 text-highlight-ink" aria-hidden /> : row.state === "failed" ? <WarningIcon className="size-4 shrink-0 text-primary-ink" aria-hidden /> : <Spinner className="size-4 shrink-0" />;
 
 function Loaded({
   open,
@@ -232,12 +216,6 @@ function Loaded({
   };
   useEffect(() => onGuard(guard));
 
-  const header = (
-    <Button type="button" variant="ghost" size="sm" onClick={close}>
-      Close
-    </Button>
-  );
-
   if (step === "checklist") {
     const nothing = list.count === 0;
     return (
@@ -245,16 +223,9 @@ function Loaded({
         title="What to import"
         closable
         footer={
-          <>
-            {header}
-            <Button
-              type="button"
-              disabled={starting || (nothing && !hasServices)}
-              onClick={() => (nothing ? setStep("services") : void start())}
-            >
-              {nothing && hasServices ? "Continue" : `Import ${list.count}`}
-            </Button>
-          </>
+          <Button type="button" className="ml-auto" disabled={starting || (nothing && !hasServices)} onClick={() => (nothing ? setStep("services") : void start())}>
+            {nothing && hasServices ? "Continue" : `Import ${list.count}`}
+          </Button>
         }
       >
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -267,20 +238,7 @@ function Loaded({
   if (step === "services") {
     return (
       <StepFrame title="Services" closable>
-        <ServicesStep
-          manifest={manifest}
-          clots={clots}
-          current={current}
-          onUnfinished={onUnfinished}
-          footer={(actions) => (
-            <div className="flex shrink-0 items-center justify-between pt-3.5 pb-3.5">
-              <Button type="button" variant="ghost" size="sm" onClick={close}>
-                Done
-              </Button>
-              {actions}
-            </div>
-          )}
-        />
+        <ServicesStep manifest={manifest} clots={clots} current={current} onUnfinished={onUnfinished} onDone={close} />
       </StepFrame>
     );
   }
@@ -291,27 +249,20 @@ function Loaded({
       title={state?.phase === "uploading" ? "Uploading" : finished ? "Imported" : failedUpload ? "The upload failed" : "Importing"}
       closable
       footer={
-        <>
-          {header}
-          {failedUpload ? (
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={() => setStep("checklist")}>
-                Back
-              </Button>
-              <Button type="button" onClick={() => void start()}>
-                Try again
-              </Button>
-            </div>
-          ) : finished && hasServices ? (
-            <Button type="button" onClick={() => setStep("services")}>
-              Next: services
+        failedUpload ? (
+          <div className="ml-auto flex gap-2">
+            <Button type="button" variant="outline" onClick={() => setStep("checklist")}>
+              Back
             </Button>
-          ) : finished ? (
-            <Button type="button" onClick={close}>
-              Done
+            <Button type="button" onClick={() => void start()}>
+              Try again
             </Button>
-          ) : null}
-        </>
+          </div>
+        ) : finished ? (
+          <Button type="button" className="ml-auto" onClick={hasServices ? () => setStep("services") : close}>
+            {hasServices ? "Next: services" : "Done"}
+          </Button>
+        ) : undefined
       }
     >
       <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">

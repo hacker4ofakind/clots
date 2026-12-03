@@ -556,6 +556,9 @@ async function cwdOf(transcripts: { handle: FileHandle; modified: number }[]): P
   return undefined;
 }
 
+/** Claude Code on Windows can name a folder with one case of the drive letter and record `cwd` with the other. */
+const lowerDrive = (folder: string): string => folder.replace(/^[A-Z](?=--)/, (drive) => drive.toLowerCase());
+
 async function scanProjects(root: DirHandle): Promise<ProjectRow[]> {
   const folder = await dirAt(root, ["projects"]);
   if (!folder) return [];
@@ -575,7 +578,7 @@ async function scanProjects(root: DirHandle): Promise<ProjectRow[]> {
       }
       row.newest = Math.max(0, ...transcripts.map((t) => t.modified));
       const cwd = await cwdOf(transcripts);
-      if (cwd !== undefined && memoryFolderName(cwd) === name) row.path = cwd;
+      if (cwd !== undefined && lowerDrive(memoryFolderName(cwd)) === lowerDrive(name)) row.path = cwd;
       for (const { file, handle: h } of found) {
         const text = await readText(h);
         if (file === "MEMORY.md") row.index = text;

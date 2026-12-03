@@ -40,7 +40,8 @@ export interface MemoryRow {
   clot: string;
   /** The project folder chosen by default, or null for none. */
   folder: string | null;
-  options: { folder: string; label: string }[];
+  /** Each by its project folder's name, with the path above it; a folder whose path is not known goes by its own name. */
+  options: { folder: string; name: string; parent: string }[];
 }
 
 export interface ImportRows {
@@ -95,6 +96,7 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
     description: plugin.description,
     notes: withNotes(
       service && selectable && "Import its skills too",
+      !selectable && "Set up on the services step after the import",
       plugin.kind === "snapshot" && "Doesn't update",
       plugin.hasHooks && "Its hooks are left out",
       plugin.off && "Off in your Claude Code",
@@ -110,8 +112,20 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
   };
 }
 
+function projectOption({ folder, path }: { folder: string; path?: string }): MemoryRow["options"][number] {
+  const whole = path?.replace(/[\\/]+$/, "");
+  const name = whole?.split(/[\\/]/).pop();
+  if (!whole || !name) return { folder, name: path ?? folder, parent: "" };
+  return { folder, name, parent: whole.slice(0, -name.length).replace(/(?<=.)[\\/]$/, "") };
+}
+
 export function importRows(manifest: Manifest, clots: ImportClot[], current: Current): ImportRows {
-  const plugins = manifest.plugins.map((plugin, i) => pluginRow(manifest, clots, current, plugin, i));
+  // Those with nothing to import go last. A row's key stays its place in the manifest.
+  const nothing = (plugin: ScannedPlugin) => Number(plugin.empty !== undefined);
+  const plugins = manifest.plugins
+    .map((plugin, i) => ({ plugin, row: pluginRow(manifest, clots, current, plugin, i) }))
+    .sort((a, b) => nothing(a.plugin) - nothing(b.plugin))
+    .map(({ row }) => row);
   const loose = (type: "skill" | "agent" | "command", list: Manifest["skills"]): ImportRow[] =>
     list.map((item, i) => {
       const imported = current.skills.find((s) => s.source === "imported" && s.type === type && s.name === item.name);
@@ -151,7 +165,7 @@ export function importRows(manifest: Manifest, clots: ImportClot[], current: Cur
           key: keys.memory(i),
           clot: clot.name,
           folder: matchProject(projects, clot.repository) ?? null,
-          options: projects.map((p) => ({ folder: p.folder, label: p.path ?? p.folder })),
+          options: projects.map(projectOption),
         }));
   return { groups, memories, services: manifest.services.length > 0 };
 }

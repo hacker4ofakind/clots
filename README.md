@@ -197,7 +197,7 @@ To teach a Clot a task, press Teach, choose whether the skill is for this Clot o
 
 ### Importing your Claude Code setup
 
-In Settings, Skills and plugins, press **Import from Claude Code** and pick your `.claude` folder (`~/.claude`, or `C:\Users\<you>\.claude` on Windows). It needs Chrome or Edge on a computer. The browser reads only what an import can use: your credentials, your transcripts' contents (beyond the folder each project ran in) and the rest of `settings.json` stay on your computer.
+In Settings, Skills and plugins, under **Import from Claude Code**, press **Choose folder** and pick your `.claude` folder. The page shows where it is, with a Copy button (`~/.claude`, or `%USERPROFILE%\.claude` on Windows). It needs Chrome or Edge on a computer. Linked files and folders don't show up in the browser's picker, so they are not imported: that includes skills installed with skills.sh, which links them into `skills/`. The browser reads only what an import can use: your credentials, your transcripts' contents (beyond the folder each project ran in) and the rest of `settings.json` stay on your computer.
 
 What comes over:
 

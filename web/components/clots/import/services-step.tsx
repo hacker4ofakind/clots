@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { matchRequest, serviceRows, type ComposioServiceRow, type Current, type ImportClot, type McpServiceRow, type ServiceRow } from "@/lib/import/rows";
@@ -35,14 +36,14 @@ export function ServicesStep({
   manifest,
   clots,
   current,
-  footer,
+  onDone,
   onUnfinished,
 }: {
   manifest: Manifest;
   clots: ImportClot[];
   current: Current;
-  /** Draws the pinned footer's buttons around the step's own. */
-  footer: (actions: React.ReactNode) => React.ReactNode;
+  /** "Done", once there is nothing left here to set up. */
+  onDone: () => void;
   /** Whether something here is not done yet, so closing asks first. */
   onUnfinished: (unfinished: boolean) => void;
 }) {
@@ -86,6 +87,8 @@ export function ServicesStep({
 
   const patch = (key: string, change: Partial<ServiceRow>) => setRows((all) => all.map((row) => (row.key === key ? ({ ...row, ...change } as ServiceRow) : row)));
   const secretsOf = (row: McpServiceRow) => ({ ...row.service.secrets, ...values[row.key] });
+  const toSetUp = rows.some((row) => waiting(row) && outcomes[row.key]?.state !== "connect");
+  const nothingLeft = match !== undefined && !running && !toSetUp;
   const missing = rows.some((row) => row.kind === "mcp" && waiting(row) && row.needs.some((need) => !secretsOf(row)[need]));
 
   /** Follows a Composio job until it needs the user, or ends. */
@@ -127,8 +130,8 @@ export function ServicesStep({
   const failedBefore = rows.some((row) => outcomes[row.key]?.state === "failed");
   return (
     <>
-      <p className="pb-2 text-label font-normal text-muted-foreground">The servers your plugins bring. What each value holds is sent once and never shown.</p>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <p className="pb-2 text-label font-normal text-muted-foreground">MCP servers from your plugins. What each value holds is only used once and never shown.</p>
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         {matchFailed ? (
           <div className="flex flex-col items-start gap-3">
             <p role="alert" className="text-body text-primary-ink">
@@ -165,11 +168,17 @@ export function ServicesStep({
           </>
         )}
       </div>
-      {footer(
-        <Button type="button" onClick={() => void setUp()} disabled={running || missing || !rows.some((row) => waiting(row) && outcomes[row.key]?.state !== "connect")}>
-          {failedBefore ? "Retry the failed ones" : "Set them up"}
-        </Button>,
-      )}
+      <div className="flex shrink-0 justify-end py-3.5">
+        {nothingLeft ? (
+          <Button key="done" type="button" onClick={onDone}>
+            Done
+          </Button>
+        ) : (
+          <Button key="set-up" type="button" onClick={() => void setUp()} disabled={running || missing || !toSetUp}>
+            {failedBefore ? "Retry the failed ones" : "Set them up"}
+          </Button>
+        )}
+      </div>
       <IntegrationDialog
         open={finishing?.open ?? false}
         onOpenChange={(open) => {
@@ -225,7 +234,8 @@ function ServiceItem({
             ))
           : null}
         {outcome ? (
-          <p className={outcome.state === "failed" ? "text-label font-normal text-primary-ink" : "text-label font-normal"}>
+          <p className={outcome.state === "failed" ? "text-label font-normal text-primary-ink" : "flex items-center gap-1.5 text-label font-normal"}>
+            {outcome.state === "running" ? <Spinner className="size-3.5 shrink-0" aria-hidden /> : null}
             {outcome.text}
           </p>
         ) : null}

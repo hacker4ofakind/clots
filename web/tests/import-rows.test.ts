@@ -65,6 +65,24 @@ describe("importRows", () => {
     expect(rows.memories.map((m) => [m.clot, m.folder])).toEqual([["Home", null], ["Web", "C--code-Web"]]);
     expect(chosenCount(rows, defaultChoices(rows))).toBe(5);
   });
+
+  it("names each project by its folder with the path above it, and one with no known path by its own name", () => {
+    const named = importRows({ ...manifest, projects: [{ folder: "C--code-Web", path: "C:\\code\\web\\", newest: 2, files: [] }, { folder: "-srv-api", path: "/srv/api", newest: 1, files: [] }, { folder: "C--code-gone", newest: 0, files: [] }] }, clots, current);
+    expect(named.memories[0]!.options).toEqual([
+      { folder: "C--code-Web", name: "web", parent: "C:\\code" },
+      { folder: "-srv-api", name: "api", parent: "/srv" },
+      { folder: "C--code-gone", name: "C--code-gone", parent: "" },
+    ]);
+  });
+
+  it("says where a service with nothing to import is set up", () => {
+    expect(row("context7").notes).toContain("Set up on the services step after the import");
+    expect(row("supabase").notes).not.toContain("Set up on the services step after the import");
+  });
+
+  it("puts the plugins with nothing to import last, keeping their keys", () => {
+    expect(rows.groups[0]!.rows.map((r) => [r.name, r.key])).toEqual([["pro", "p0"], ["snap", "p1"], ["off", "p2"], ["local", "p6"], ["hooks", "p3"]]);
+  });
 });
 
 describe("serviceRows", () => {

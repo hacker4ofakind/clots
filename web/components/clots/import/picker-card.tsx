@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { FolderOpenIcon } from "@phosphor-icons/react";
+import { CheckIcon, CopyIcon, FolderOpenIcon } from "@phosphor-icons/react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { NOT_CLAUDE_FOLDER, NotClaudeFolder, scan, type DirHandle, type Manifest } from "@/lib/import/scan";
@@ -34,11 +35,33 @@ function readBrowser(): Browser {
 
 const noChanges = () => () => undefined;
 
+/** The folder's place, with a button copying it as the folder picker's address field takes it. */
+function FolderPlace({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast("Could not copy. Select the text and copy it by hand.");
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <code className="rounded-control border bg-card px-3 py-1.5 font-mono text-code">{path}</code>
+      <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+        {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "Copied" : "Copy"}
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Picking the `.claude` folder: where it is, how to see hidden folders, and the button that opens the browser's picker. The
  * folder is scanned here and only the manifest is passed on; the folder's handle is not kept.
  */
-export function PickerCard({ onScanned, onSkip }: { onScanned: (manifest: Manifest) => void; onSkip?: () => void }) {
+export function PickerCard({ onScanned, onSkip, disabled }: { onScanned: (manifest: Manifest) => void; onSkip?: () => void; disabled?: boolean }) {
   const info = useSyncExternalStore(noChanges, readBrowser, () => undefined);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string>();
@@ -68,11 +91,11 @@ export function PickerCard({ onScanned, onSkip }: { onScanned: (manifest: Manife
     <div className="flex flex-col items-start gap-3">
       {info.supported ? (
         <>
-          <p className="text-body">
-            Pick your Claude Code folder: <code className="font-mono text-code">{info.platform === "windows" ? "C:\\Users\\<you>\\.claude" : "~/.claude"}</code>. The browser then asks to let this site view its files.
-          </p>
+          <p className="text-body">Pick your Claude Code folder. The browser then asks to let this site view its files.</p>
+          <FolderPlace path={info.platform === "windows" ? "%USERPROFILE%\\.claude" : "~/.claude"} />
           {info.platform === "mac" ? <p className="text-label font-normal text-muted-foreground">Press Cmd+Shift+. to show hidden folders.</p> : null}
           {info.platform === "linux" ? <p className="text-label font-normal text-muted-foreground">Press Ctrl+H to show hidden folders.</p> : null}
+          <p className="text-label font-normal text-muted-foreground">Linked files and folders don&apos;t show up here.</p>
         </>
       ) : (
         <p className="text-body">{UNSUPPORTED}</p>
@@ -88,7 +111,7 @@ export function PickerCard({ onScanned, onSkip }: { onScanned: (manifest: Manife
             <Spinner /> Reading the folder
           </p>
         ) : info.supported ? (
-          <Button type="button" onClick={() => void pick()}>
+          <Button type="button" disabled={disabled} onClick={() => void pick()}>
             <FolderOpenIcon /> {error ? "Pick again" : "Choose folder"}
           </Button>
         ) : null}

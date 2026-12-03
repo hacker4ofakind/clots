@@ -60,26 +60,43 @@ test.beforeEach(async ({ request }) => {
 async function openChecklist(page: Page) {
   await stubPicker(page);
   await gotoLive(page, "/settings/skills");
-  await page.getByRole("button", { name: "Import from Claude Code" }).click();
+  // Where the folder is and what to expect are on the page itself; the dialog opens once one is picked.
+  await expect(page.getByText("Linked files and folders don't show up here.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Choose folder" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Choose folder" }).click();
   await expect(dialog.getByRole("heading", { name: "What to import" })).toBeVisible();
   return dialog;
 }
 
 test("lists what was found, and posts exactly what is checked, with where it goes", async ({ page, request }) => {
   const dialog = await openChecklist(page);
-  await expect(dialog.getByRole("region", { name: "Services" })).toContainText("supabase");
+  await expect(dialog.getByRole("rowgroup", { name: "Services" })).toContainText("supabase");
+  await expect(dialog.getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
   await expect(dialog.getByText("Nothing to import: it only has hooks")).toBeVisible();
   await expect(dialog.getByText("Off in your Claude Code")).toBeVisible();
   await expect(dialog.getByText("Left out: .env, key.pem")).toBeVisible();
   await expect(dialog.getByText("synced")).toHaveCount(0);
   await expectNoSeriousViolations(page);
 
+  // A category's box checks and clears all of it, and is mixed in between.
+  const everySkill = dialog.getByRole("checkbox", { name: "Select all skills" });
+  const skills = dialog.getByRole("rowgroup", { name: "Skills" }).getByRole("checkbox");
+  await expect(everySkill).toBeChecked();
+  await everySkill.click();
+  for (const box of await skills.all()) await expect(box).not.toBeChecked();
+  await everySkill.click();
+  for (const box of await skills.all()) await expect(box).toBeChecked();
+  const everyPlugin = dialog.getByRole("checkbox", { name: "Select all plugins" });
+  await expect(everyPlugin).toHaveAttribute("aria-checked", "mixed");
+
   await dialog.getByRole("combobox", { name: "Where skill-creator goes" }).click();
   await page.getByRole("option", { name: "Truecast" }).click();
   await dialog.getByRole("combobox", { name: "Project memories for Truecast" }).click();
-  await page.getByRole("option", { name: "/home/sam/code/web-app" }).click();
+  await page.getByRole("combobox", { name: "Search projects" }).fill("web-app");
+  await page.getByRole("option", { name: /web-app/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "Project memories for Truecast" })).toHaveText("web-app");
   await dialog.getByRole("button", { name: /^Import \d+$/ }).click();
   await expect(dialog.getByRole("heading", { name: "Imported" })).toBeVisible({ timeout: 15_000 });
 
@@ -122,6 +139,8 @@ test("services: an MCP server with a value, and a Composio one finished in its d
   // A command server shows all it runs, starts unchecked and says where it runs.
   await expect(dialog.getByText("MCP server: npx -y @modelcontextprotocol/server-everything stdio --verbose --name demo")).toBeVisible();
   await expect(dialog.getByText("It sets NODE_OPTIONS, which changes what runs.")).toBeVisible();
+  await expect(dialog.getByText("MCP servers from your plugins. What each value holds is only used once and never shown.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Done" })).toHaveCount(0);
   const go = dialog.getByRole("button", { name: "Set them up" });
   await expect(go).toBeDisabled();
   await dialog.getByLabel("DEMO_TOKEN").fill("abc123");
@@ -130,6 +149,10 @@ test("services: an MCP server with a value, and a Composio one finished in its d
   const mcp = (await posted(request)).find((p) => p.path === "/import/services/mcp")!.body;
   expect(mcp.secrets).toMatchObject({ DEMO_TOKEN: "abc123" });
   expect(mcp.server.headers.Authorization).toBe("Bearer {{DEMO_TOKEN}}");
+  // What is left waits on its own button, so the primary one closes, after asking.
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeEnabled({ timeout: 15_000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Keep going" }).click();
   await dialog.getByRole("button", { name: "Finish connecting" }).click({ timeout: 15_000 });
   const connect = page.getByRole("dialog").filter({ hasText: "Supabase" }).last();
   await expect(connect.getByRole("link", { name: /Sign in/ })).toBeVisible({ timeout: 15_000 });
@@ -181,8 +204,18 @@ test("Integrations lists MCP servers with their Clot and removes one", async ({ 
 test("a browser without the folder picker says where to import", async ({ page }) => {
   await page.addInitScript(() => void delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker);
   await gotoLive(page, "/settings/skills");
-  await page.getByRole("button", { name: "Import from Claude Code" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByText("Open Clots on a computer in Chrome or Edge to import.")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Choose folder" })).toHaveCount(0);
+  await expect(page.getByText("Open Clots on a computer in Chrome or Edge to import.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose folder" })).toHaveCount(0);
+});
+
+test("a folder that is not a Claude one says so on the page, with Pick again", async ({ page }) => {
+  await page.addInitScript(() => {
+    const empty = { kind: "directory", name: "Documents", async *entries() {} };
+    (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => empty;
+  });
+  await gotoLive(page, "/settings/skills");
+  await page.getByRole("button", { name: "Choose folder" }).click();
+  await expect(page.getByText("That folder doesn't look like a Claude configuration folder.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pick again" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
