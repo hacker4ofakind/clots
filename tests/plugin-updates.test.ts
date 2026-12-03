@@ -176,6 +176,16 @@ describe("PluginUpdates", () => {
     expect(fetched.slice(1)).toEqual([["old@mkt", "pro@mkt"]]);
   });
 
+  it("leaves a dependency the user uploaded as it is, and still updates what needs it", async () => {
+    install("pro", "one");
+    const mine = buildPlugin({ name: "dep", files: plugin("dep", "mine").files });
+    store.imports.put({ name: "dep", clot: null, kind: "snapshot", marketplace: "mkt", source: null, version: mine.version, hash: mine.hash, features: mine.features, explicit: true }, mine.files);
+    upstream(plugin("pro", "two", { dependencies: ["dep"] }), { ...plugin("dep", "theirs"), requiredBy: "pro" });
+    await updates.run();
+    expect(store.imports.get("dep")).toMatchObject({ kind: "snapshot", hash: mine.hash });
+    expect(store.imports.get("pro")!.checkError).toBeNull();
+  });
+
   it("adds a dependency an update brings, and removes one no longer needed", async () => {
     install("pro", "one");
     upstream(plugin("pro", "two", { dependencies: ["dep"] }), { ...plugin("dep", "d"), requiredBy: "pro" });

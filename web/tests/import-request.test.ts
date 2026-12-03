@@ -50,7 +50,7 @@ describe("buildRequests", () => {
 
   it("sends a git plugin as its files when asked", async () => {
     const { uploads, body } = await buildRequests(manifest, { ...choices, checked: { p0: true }, memories: {}, snapshot: new Set(["p0"]) });
-    expect(body.items).toEqual([{ kind: "snapshot-plugin", key: "p0", name: "pro", clot: null }]);
+    expect(body.items).toEqual([{ kind: "snapshot-plugin", key: "p0", name: "pro", marketplace: "m", clot: null }]);
     expect(uploads[0]!.files[0]!.path).toBe("skills/p/SKILL.md");
   });
 });

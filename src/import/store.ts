@@ -211,10 +211,10 @@ export class ImportStore {
   }
 
   /** Why this name cannot be this plugin's, or undefined when it can. */
-  nameProblem(name: string, marketplace: string | null, kind: PluginKind): string | undefined {
+  nameProblem(name: string, marketplace: string | null): string | undefined {
     if (!PLUGIN_NAME.test(name) || isReservedPluginName(name)) return `The plugin name ${name.slice(0, 64)} is not allowed`;
     const other = this.get(name);
-    if (other !== undefined && (other.name !== name || other.marketplace !== marketplace || other.kind !== kind)) return `A plugin named ${name} is already imported`;
+    if (other !== undefined && (other.name !== name || other.marketplace !== marketplace)) return `A plugin named ${name} is already imported`;
     return undefined;
   }
 
@@ -223,7 +223,7 @@ export class ImportStore {
    * the user gave it. A replaced copy drops its held update.
    */
   put(row: PluginPut, files: Map<string, Buffer>): void {
-    const problem = this.nameProblem(row.name, row.marketplace, row.kind);
+    const problem = this.nameProblem(row.name, row.marketplace);
     if (problem !== undefined) throw new Error(problem);
     const old = this.get(row.name);
     const explicit = row.explicit || (old?.explicit ?? false);

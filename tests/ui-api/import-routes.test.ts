@@ -48,7 +48,7 @@ describe("the import routes", () => {
   it("takes files and an import, and reports its rows", async () => {
     const skill = Buffer.from("---\nname: a\n---\nx").toString("base64");
     expect(await call("/import/files", "POST", { importId: "i1", key: "u1", files: [{ path: "skills/a/SKILL.md", data: skill }] })).toEqual({ status: 200, body: { ok: true } });
-    expect((await call("/import", "POST", { importId: "i1", clot: "Home", items: [{ kind: "snapshot-plugin", key: "u1", name: "mine", clot: null }, { kind: "rule", key: "r1", path: "CLAUDE.md", text: "# Rule\nBe brief." }] })).status).toBe(201);
+    expect((await call("/import", "POST", { importId: "i1", clot: "Home", items: [{ kind: "snapshot-plugin", key: "u1", name: "mine", marketplace: "mkt", clot: null }, { kind: "rule", key: "r1", path: "CLAUDE.md", text: "# Rule\nBe brief." }] })).status).toBe(201);
     await service.settled("i1");
     expect((await call("/import/i1")).body).toMatchObject({ state: "done", rows: [{ state: "done" }, { state: "done" }] });
     expect((await call("/plugins")).body.plugins).toEqual([expect.objectContaining({ name: "mine", origin: "Uploaded", syncErrors: [{ clot: "Home", reason: "no space" }] })]);

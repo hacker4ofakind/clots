@@ -129,12 +129,14 @@ export class PluginUpdates {
     for (const { plugin, copy } of dependencies) {
       const installed = this.d.store.get(plugin.name);
       if (installed === undefined) {
-        const problem = this.d.store.nameProblem(plugin.name, plugin.marketplace, "git");
+        const problem = this.d.store.nameProblem(plugin.name, plugin.marketplace);
         if (problem !== undefined) throw new Error(problem);
         this.install({ name: plugin.name, clot: null, marketplace: plugin.marketplace, source: row.source, explicit: false }, copy);
-      } else if (installed.marketplace !== plugin.marketplace || installed.kind !== "git") {
-        throw new Error(`A plugin named ${plugin.name} is already imported`);
-      } else if (!installed.explicit) await this.update(installed, plugin);
+        continue;
+      }
+      if (installed.marketplace !== plugin.marketplace) throw new Error(`A plugin named ${plugin.name} is already imported`);
+      // One the user uploaded stays theirs: it does not update.
+      if (installed.kind === "git" && !installed.explicit) await this.update(installed, plugin);
     }
     for (const plugin of [main, ...dependencies.map((d) => d.plugin)]) this.d.store.setDependencies(plugin.name, plugin.dependencies);
     for (const gone of this.d.store.sweepOrphans()) await this.d.withdraw(gone, "the plugin was removed");

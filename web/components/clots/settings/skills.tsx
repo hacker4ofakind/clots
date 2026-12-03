@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { DownloadSimpleIcon, TrashIcon } from "@phosphor-icons/react";
+import { TrashIcon, UploadSimpleIcon } from "@phosphor-icons/react";
 import type { ImportStatus, PluginsResponse, PluginView, RulesResponse, RuleView, SkillsResponse, SkillView } from "@clots/ui-api-schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -134,7 +134,7 @@ export function SkillSettings() {
   };
 
   const importClots = useMemo<ImportClot[]>(() => clots.map((c) => ({ name: c.name, repository: c.repository })), [clots]);
-  const current = useMemo<Current>(() => ({ plugins: data?.plugins ?? [], skills: data?.skills ?? [], tools: data?.tools ?? [] }), [data]);
+  const current = useMemo<Current>(() => ({ plugins: data?.plugins ?? [], skills: data?.skills ?? [], tools: data?.tools ?? [], rules: data?.rules ?? [] }), [data]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -148,7 +148,7 @@ export function SkillSettings() {
       <Section title="Import from Claude Code">
         <div className="flex items-center gap-3">
           <Button type="button" variant="outline" disabled={data === undefined || clots.length === 0} onClick={() => setImporting(true)}>
-            <DownloadSimpleIcon /> Import from Claude Code
+            <UploadSimpleIcon /> Import from Claude Code
           </Button>
           <p aria-live="polite" className="text-label font-normal text-muted-foreground">
             {job === undefined ? "Plugins, skills, rules and project memories from your computer." : "Importing…"}
@@ -162,7 +162,7 @@ export function SkillSettings() {
             <ListRow key={plugin.name} className="items-start gap-3.5 py-3">
               <div className="min-w-0 flex-1">
                 <p className="truncate font-mono text-code">{plugin.name}</p>
-                <p className="truncate text-label font-normal text-muted-foreground">
+                <p className="text-label font-normal break-words text-muted-foreground">
                   {[plugin.origin, plugin.kind === "git" ? `Updates automatically${plugin.checkedAt ? `, checked ${checked(plugin.checkedAt)}` : ""}` : "Doesn't update", scopeName(plugin), plugin.requiredBy ? `Needed by ${plugin.requiredBy.join(", ")}` : undefined].filter(Boolean).join(" · ")}
                 </p>
                 {plugin.checkError ? <p className="text-label font-normal text-primary-ink">Couldn&apos;t check for updates: {plugin.checkError}</p> : null}

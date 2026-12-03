@@ -213,8 +213,8 @@ function ServiceItem({
         <label htmlFor={id} className="text-body break-all">
           {row.title}
         </label>
-        {row.kind === "mcp" && row.envNames.length > 0 ? <p className="text-label font-normal text-muted-foreground">Environment: {row.envNames.join(", ")}</p> : null}
         <p className="text-label font-normal text-muted-foreground">{[row.kind === "composio" ? `From ${row.plugins.join(", ")}` : `From ${row.plugin}`, ...row.notes].join(" · ")}</p>
+        {row.kind === "mcp" && row.envNames.length > 0 ? <p className="text-label font-normal text-muted-foreground">Environment: {row.envNames.join(", ")}</p> : null}
         {problem ? <p className="text-label font-normal text-primary-ink">{problem}</p> : null}
         {row.kind === "mcp" && !problem && row.checked
           ? row.needs.map((need) => (

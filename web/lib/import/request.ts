@@ -95,7 +95,7 @@ export async function buildRequests(manifest: Manifest, choices: ImportChoices):
       continue;
     }
     const files = await read(key, plugin.name, () => plugin.files());
-    if (files) add(key, plugin.name, { kind: "snapshot-plugin", key, name: plugin.name, clot: scope(key) }, files);
+    if (files) add(key, plugin.name, { kind: "snapshot-plugin", key, name: plugin.name, marketplace: plugin.marketplace, clot: scope(key) }, files);
   }
   for (const [type, list] of [["skill", manifest.skills], ["agent", manifest.agents], ["command", manifest.commands]] as const) {
     for (const [i, item] of list.entries()) {

@@ -72,10 +72,14 @@ export function Activity({ message }: { message: MessageView }) {
 export function Note({ message }: { message: MessageView }) {
   const recap = (message.data as { recap?: boolean } | null)?.recap === true;
   if (!recap) {
+    // A note of several lines (an import's summary) keeps them, and reads from the left.
+    const lines = message.text.includes("\n");
     return (
-      <p className="flex items-center gap-1.5 self-center py-1 text-center text-caption leading-normal font-normal text-muted-foreground">
-        <InfoIcon size={16} className="shrink-0" aria-hidden />
-        <span><InlineCode text={message.text} /></span>
+      <p className={cn("flex gap-1.5 self-center py-1 text-caption leading-normal font-normal text-muted-foreground", lines ? "items-start text-left" : "items-center text-center")}>
+        <InfoIcon size={16} className={cn("shrink-0", lines && "mt-0.5")} aria-hidden />
+        <span className="whitespace-pre-line">
+          <InlineCode text={message.text} />
+        </span>
       </p>
     );
   }

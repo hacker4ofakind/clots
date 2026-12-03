@@ -142,7 +142,7 @@ describe("ImportService", () => {
 
   it("fails a plugin whose dependency's name is taken by another, and imports neither", async () => {
     answer("child", plugin("child", { marketplace: "mkt" }));
-    store.imports.put({ name: "taken", clot: null, kind: "snapshot", marketplace: null, source: null, version: "1", hash: "h", features: { hooks: [], mcp: [] }, explicit: true }, new Map([["skills/a/SKILL.md", Buffer.from("a")]]));
+    store.imports.put({ name: "taken", clot: null, kind: "snapshot", marketplace: "elsewhere", source: null, version: "1", hash: "h", features: { hooks: [], mcp: [] }, explicit: true }, new Map([["skills/a/SKILL.md", Buffer.from("a")]]));
     answer("parent", plugin("parent", { dependencies: ["taken"] }), plugin("taken", { requiredBy: "parent" }));
     const status = await run([{ kind: "git-plugin", key: "p1", name: "parent", marketplace: "mkt", source, clot: null }]);
     expect(states(status)).toEqual(["parent:failed:A plugin named taken is already imported"]);
@@ -156,8 +156,8 @@ describe("ImportService", () => {
     service.addFiles({ importId: "imp-2", key: "u2", files: [{ path: "skills/x/SKILL.md", data: b64(skillText("x")) }] });
     const status = await run(
       [
-        { kind: "snapshot-plugin", key: "u1", name: "pro", clot: null },
-        { kind: "snapshot-plugin", key: "u2", name: "imported", clot: null },
+        { kind: "snapshot-plugin", key: "u1", name: "pro", marketplace: "other", clot: null },
+        { kind: "snapshot-plugin", key: "u2", name: "imported", marketplace: "mkt", clot: null },
         { kind: "git-plugin", key: "p1", name: "pro", marketplace: "mkt", source, clot: "Test" },
       ],
       "imp-2",
@@ -166,11 +166,27 @@ describe("ImportService", () => {
     expect(store.imports.get("pro")!.clot).toBe("Test");
   });
 
+  it("replaces an uploaded plugin with the same plugin fetched, or uploaded again, and refuses another marketplace's", async () => {
+    const upload = async (id: string, marketplace: string) => {
+      service.addFiles({ importId: id, key: "u1", files: [{ path: "skills/x/SKILL.md", data: b64(skillText("x")) }] });
+      return states(await run([{ kind: "snapshot-plugin", key: "u1", name: "pro", marketplace, clot: null }], id));
+    };
+    expect(await upload("imp-1", "mkt")).toEqual(["pro:done"]);
+    expect(await upload("imp-2", "mkt")).toEqual(["pro:done"]);
+    expect(await upload("imp-3", "other")).toEqual(["pro:failed:A plugin named pro is already imported"]);
+    answer("pro");
+    expect(states(await run([{ kind: "git-plugin", key: "p1", name: "pro", marketplace: "mkt", source, clot: null }], "imp-4"))).toEqual(["pro:done"]);
+    expect(store.imports.get("pro")).toMatchObject({ kind: "git", marketplace: "mkt" });
+    // Uploaded over a fetched one (it can no longer be fetched): it stops updating.
+    expect(await upload("imp-5", "mkt")).toEqual(["pro:done"]);
+    expect(store.imports.get("pro")).toMatchObject({ kind: "snapshot", source: null });
+  });
+
   it("takes an upload in chunks and imports it as a snapshot", async () => {
     service.addFiles({ importId: "imp-1", key: "u1", files: [{ path: "skills/a/SKILL.md", data: b64(skillText("a")) }] });
     service.addFiles({ importId: "imp-1", key: "u1", files: [{ path: "skills/b/SKILL.md", data: b64(skillText("b")) }] });
     service.addFiles({ importId: "imp-1", key: "u1", files: [{ path: "skills/b/SKILL.md", data: b64(skillText("b", "again")) }] });
-    const status = await run([{ kind: "snapshot-plugin", key: "u1", name: "mine", clot: null }]);
+    const status = await run([{ kind: "snapshot-plugin", key: "u1", name: "mine", marketplace: "mkt", clot: null }]);
     expect(states(status)).toEqual(["mine:done"]);
     expect([...store.imports.read("mine").keys()].filter((f) => f.endsWith("SKILL.md")).sort()).toEqual(["skills/a/SKILL.md", "skills/b/SKILL.md"]);
     expect(store.imports.get("mine")).toMatchObject({ kind: "snapshot", source: null });
@@ -181,7 +197,7 @@ describe("ImportService", () => {
     answer("hooks", plugin("hooks", { files: new Map([["hooks/hooks.json", Buffer.from(JSON.stringify({ hooks: { Stop: [] } }))]]) }));
     const status = await run([
       { kind: "git-plugin", key: "p1", name: "hooks", marketplace: "mkt", source, clot: null },
-      { kind: "snapshot-plugin", key: "u1", name: "nothing-sent", clot: null },
+      { kind: "snapshot-plugin", key: "u1", name: "nothing-sent", marketplace: "mkt", clot: null },
     ]);
     expect(states(status)).toEqual(["hooks:failed:Nothing to import: it only has hooks", "nothing-sent:failed:Its files did not arrive. Import again."]);
   });
@@ -238,7 +254,7 @@ describe("ImportService", () => {
     service.addFiles({ importId: "imp-1", key: "u1", files: [{ path: "skills/a/SKILL.md", data: b64(skillText("a")) }] });
     await run([
       { kind: "git-plugin", key: "p1", name: "parent", marketplace: "mkt", source, clot: "Test" },
-      { kind: "snapshot-plugin", key: "u1", name: "mine", clot: null },
+      { kind: "snapshot-plugin", key: "u1", name: "mine", marketplace: "mkt", clot: null },
     ]);
     const views = service.plugins(() => []);
     expect(views.find((p) => p.name === "mine")).toMatchObject({ scope: "all", kind: "snapshot", origin: "Uploaded" });

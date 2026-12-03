@@ -51,7 +51,7 @@ describe("runImport", () => {
   it("sends one failed row again as its files, and updates only that row", async () => {
     const manifest = { plugins: [{ id: "p@m", name: "p", marketplace: "m", kind: "git", source: { type: "github", repo: "o/r" }, files: async () => [{ path: "skills/x/SKILL.md", data: new Uint8Array(1) }] }], skills: [], agents: [], commands: [], rules: [], projects: [] } as unknown as Manifest;
     const again = await uploadInstead(manifest, { importId: "i1", clot: "Home", checked: { p0: true, r0: true }, scope: {}, memories: { m0: "x" }, memoryClots: {} }, "p0", "i2");
-    expect(again.body).toEqual({ importId: "i2", clot: "Home", items: [{ kind: "snapshot-plugin", key: "p0", name: "p", clot: null }] });
+    expect(again.body).toEqual({ importId: "i2", clot: "Home", items: [{ kind: "snapshot-plugin", key: "p0", name: "p", marketplace: "m", clot: null }] });
     expect(mergeRows([{ key: "p0", name: "p", state: "failed" }, { key: "r0", name: "r", state: "done" }], [{ key: "p0", name: "p", state: "done" }])).toEqual([{ key: "p0", name: "p", state: "done" }, { key: "r0", name: "r", state: "done" }]);
   });
 });

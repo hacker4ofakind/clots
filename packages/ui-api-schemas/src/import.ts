@@ -346,7 +346,7 @@ const textUpTo = (bytes: number) => z.string().max(bytes);
 
 export const importItemSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("git-plugin"), key, name: z.string().min(1).max(100), marketplace: z.string().min(1).max(100), source: marketplaceSourceSchema, clot: scopeClot }),
-  z.object({ kind: z.literal("snapshot-plugin"), key, name: z.string().min(1).max(100), clot: scopeClot }),
+  z.object({ kind: z.literal("snapshot-plugin"), key, name: z.string().min(1).max(100), marketplace: z.string().min(1).max(100), clot: scopeClot }),
   z.object({ kind: z.literal("skill"), key, name: singleName, clot: scopeClot }),
   z.object({ kind: z.literal("agent"), key, name: singleName, clot: scopeClot }),
   z.object({ kind: z.literal("command"), key, name: looseName, clot: scopeClot }),

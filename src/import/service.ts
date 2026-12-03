@@ -175,7 +175,7 @@ export class ImportService {
 
     // Git plugins are fetched together, one container for each marketplace source.
     const git = items.filter((i) => i.kind === "git-plugin").filter((item) => {
-      const problem = this.d.store.imports.nameProblem(item.name, item.marketplace, "git");
+      const problem = this.d.store.imports.nameProblem(item.name, item.marketplace);
       if (problem !== undefined) fail(item.key, problem);
       return problem === undefined;
     });
@@ -257,7 +257,7 @@ export class ImportService {
     // An empty dependency (hooks only, say) brings nothing: it is left out, and no edge names it.
     const deps = rest.map((plugin) => ({ plugin, copy: this.built(plugin) })).filter((d) => d.copy.empty === undefined);
     for (const { plugin } of [{ plugin: main }, ...deps]) {
-      const problem = store.nameProblem(plugin.name, plugin.marketplace, "git");
+      const problem = store.nameProblem(plugin.name, plugin.marketplace);
       if (problem !== undefined) throw new Error(problem);
     }
     const put = (plugin: FetchedPlugin, copy: BuiltPlugin, explicit: boolean) =>
@@ -275,12 +275,12 @@ export class ImportService {
   private snapshot(importId: string, item: Extract<ImportItem, { kind: "snapshot-plugin" }>): void {
     const store = this.d.store.imports;
     const files = this.staged(importId, item.key);
-    const problem = store.nameProblem(item.name, null, "snapshot");
+    const problem = store.nameProblem(item.name, item.marketplace);
     if (problem !== undefined) throw new Error(problem);
     if (files.size === 0) throw new Error("Its files did not arrive. Import again.");
     const copy = buildPlugin({ name: item.name, files });
     if (copy.empty !== undefined) throw new Error(EMPTY_REASONS[copy.empty]);
-    store.put({ name: item.name, clot: item.clot, kind: "snapshot", marketplace: null, source: null, version: copy.version, hash: copy.hash, features: copy.features, explicit: true }, copy.files);
+    store.put({ name: item.name, clot: item.clot, kind: "snapshot", marketplace: item.marketplace, source: null, version: copy.version, hash: copy.hash, features: copy.features, explicit: true }, copy.files);
     this.d.onReplaced?.(item.name);
     for (const gone of store.sweepOrphans()) this.d.onReplaced?.(gone);
   }

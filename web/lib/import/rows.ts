@@ -1,4 +1,4 @@
-import { EMPTY_REASONS, mcpServerName, type PluginView, type ServiceMatchResponse, type SkillView, type ToolView } from "@clots/ui-api-schemas";
+import { EMPTY_REASONS, mcpServerName, type PluginView, type RuleView, type ServiceMatchResponse, type SkillView, type ToolView } from "@clots/ui-api-schemas";
 import { matchProject, type Manifest, type ScannedPlugin, type ScannedService } from "./scan";
 
 /** What the import dialog shows of a scan: groups, rows, their defaults and notes, and why a row cannot be chosen. Pure. */
@@ -13,6 +13,7 @@ export interface Current {
   plugins: PluginView[];
   skills: SkillView[];
   tools: Pick<ToolView, "toolkit">[];
+  rules: RuleView[];
 }
 
 export type GroupId = "plugins" | "services" | "skills" | "agents" | "commands" | "rules" | "memories";
@@ -78,7 +79,10 @@ const leftOut = (files: string[]): string[] => (files.length > 0 ? [`Left out: $
 const withNotes = (...notes: (string | false)[]): string[] => notes.filter((n): n is string => n !== false);
 
 function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, plugin: ScannedPlugin, i: number): ImportRow {
-  const imported = current.plugins.find((p) => p.name.toLowerCase() === plugin.name.toLowerCase());
+  const named = current.plugins.find((p) => p.name.toLowerCase() === plugin.name.toLowerCase());
+  // The same plugin is the same name from the same marketplace. Another of that name would be refused.
+  const imported = named?.name === plugin.name && named.marketplace === plugin.marketplace ? named : undefined;
+  const clash = named !== undefined && imported === undefined;
   const empty = plugin.empty ? EMPTY_REASONS[plugin.empty] : undefined;
   const service = plugin.mcp;
   const disabled = plugin.problem ?? (service ? undefined : empty);
@@ -95,11 +99,12 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
       plugin.hasHooks && "Its hooks are left out",
       plugin.off && "Off in your Claude Code",
       imported !== undefined && "Already imported",
+      clash && `A plugin named ${plugin.name} is already imported`,
       ...leftOut(plugin.leftOut),
     ),
     ...(disabled && selectable ? { disabled } : {}),
     selectable,
-    checked: !disabled && selectable && !service && !plugin.off && plugin.kind !== "snapshot",
+    checked: !disabled && !clash && selectable && !service && !plugin.off && plugin.kind !== "snapshot",
     scope: imported ? scopeOf(imported) : clotOfProject(manifest, clots, plugin.projectPath),
     scopeable: true,
   };
@@ -128,7 +133,7 @@ export function importRows(manifest: Manifest, clots: ImportClot[], current: Cur
     group: "rules" as const,
     name: rule.path,
     description: rule.text.replace(/^---[\s\S]*?\n---\s*/, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "",
-    notes: withNotes(rule.imports && "Files it imports with @ are not brought over"),
+    notes: withNotes(current.rules.some((r) => r.path === rule.path) && "Already imported", rule.imports && "Files it imports with @ are not brought over"),
     ...(rule.problem ? { disabled: rule.problem } : {}),
     selectable: true,
     checked: !rule.problem,

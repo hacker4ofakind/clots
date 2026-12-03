@@ -23,7 +23,7 @@ interface Item {
 
 const initialPlugins = () => [
   { name: "pro-skills", scope: "all", kind: "git", origin: "hacker4ofakind/pro-skills", version: "0.1.0", checkedAt: Date.UTC(2026, 11, 2, 9), marketplace: "pro-skills-dev" },
-  { name: "supabase", scope: "clot", clot: "Truecast", kind: "git", origin: "anthropics/claude-plugins-official", version: "1.0.0", held: { version: "1.1.0" } },
+  { name: "supabase", scope: "clot", clot: "Truecast", kind: "git", origin: "anthropics/claude-plugins-official", version: "1.0.0", held: { version: "1.1.0" }, marketplace: "claude-plugins-official" },
 ];
 const initialRules = () => [{ path: "CLAUDE.md", firstLine: "# How I work" }];
 const initialSkills = () => [

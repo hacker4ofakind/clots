@@ -63,6 +63,9 @@ describe("ImportStore", () => {
     expect(fs.readdirSync(path.join(root, "plugins"))).toEqual(["a"]);
     expect(() => add("a", { marketplace: "other" })).toThrow("A plugin named a is already imported");
     expect(() => add("A")).toThrow("A plugin named A is already imported");
+    // The same plugin uploaded, or fetched again, is not another one: the marketplace and the name say which it is.
+    add("a", { kind: "snapshot" });
+    add("a");
     expect(() => add("a", { kind: "snapshot", marketplace: null })).toThrow("already imported");
     for (const name of ["imported", "clots", "Imported-x", "a/b", "..", ""]) expect(() => add(name), name).toThrow();
   });

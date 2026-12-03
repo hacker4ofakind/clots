@@ -28,7 +28,7 @@ const manifest: Manifest = {
   projects: [{ folder: "C--code-Web", path: "C:\\code\\web", newest: 2, files: [] }],
 };
 const clots = [{ name: "Home", repository: null }, { name: "Web", repository: "me/web" }];
-const current: Current = { plugins: [{ name: "pro", scope: "clot", clot: "Web", kind: "git", origin: "o/r" }], skills: [{ source: "imported", type: "skill", name: "tidy", scope: "all", description: "d" }], tools: [{ toolkit: "supabase" }] };
+const current: Current = { plugins: [{ name: "pro", scope: "clot", clot: "Web", kind: "git", origin: "o/r", marketplace: "m" }], skills: [{ source: "imported", type: "skill", name: "tidy", scope: "all", description: "d" }], tools: [{ toolkit: "supabase" }], rules: [] };
 const rows = importRows(manifest, clots, current);
 const row = (name: string) => rows.groups.flatMap((g) => g.rows).find((r) => r.name === name)!;
 
@@ -49,6 +49,16 @@ describe("importRows", () => {
     expect(row("tidy")).toMatchObject({ checked: true, scope: null, notes: ["Already imported", "Left out: .env, key.pem"] });
     expect(row("big")).toMatchObject({ checked: false, disabled: "x is over 1 MB." });
     expect(row("CLAUDE.md")).toMatchObject({ scopeable: false, description: "Be kind", notes: ["Files it imports with @ are not brought over"] });
+  });
+
+  it("calls a plugin already imported only when it is the same one, and leaves another of its name unchecked", () => {
+    const other = importRows(manifest, clots, { ...current, plugins: [{ ...current.plugins[0]!, marketplace: "elsewhere" }] });
+    expect(other.groups[0]!.rows[0]).toMatchObject({ name: "pro", checked: false, scope: null, notes: ["A plugin named pro is already imported"] });
+  });
+
+  it("marks a rule that is already imported", () => {
+    const again = importRows(manifest, clots, { ...current, rules: [{ path: "CLAUDE.md", firstLine: "Be kind" }] });
+    expect(again.groups.at(-1)!.rows[0]).toMatchObject({ checked: true, notes: ["Already imported", "Files it imports with @ are not brought over"] });
   });
 
   it("offers each Clot the project memories, its repository's preselected", () => {
