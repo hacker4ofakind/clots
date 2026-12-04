@@ -42,9 +42,12 @@ function setup() {
   const el = view.container.firstElementChild as HTMLDivElement;
   Object.defineProperty(el, "clientHeight", { value: 500 });
   Object.defineProperty(el, "scrollHeight", { get: () => height });
-  Object.defineProperty(el, "scrollTop", { value: 0, writable: true });
+  // As a browser keeps it: never past the end.
+  let top = 0;
+  Object.defineProperty(el, "scrollTop", { get: () => top, set: (value: number) => void (top = Math.min(value, height - 500)) });
   return {
     el,
+    followEnd: () => act(() => hook.jumpToEnd()),
     /** The user's view is at `top`, and the scroll event of it is handled now. */
     scrolled: (top: number) => {
       el.scrollTop = top;
@@ -62,7 +65,17 @@ describe("following the end of a chat", () => {
     chat.grow(200);
     chat.scrolled(500);
     act(() => resized());
-    expect(chat.el.scrollTop).toBe(1200);
+    expect(chat.el.scrollTop).toBe(700);
+  });
+
+  it("is left by a scroll up that comes before the chat's own scroll was handled", () => {
+    const chat = setup();
+    chat.followEnd();
+    // The user's wheel moves the view up before any event of the jump to the end has run.
+    chat.scrolled(300);
+    chat.grow(200);
+    act(() => resized());
+    expect(chat.el.scrollTop).toBe(300);
   });
 
   it("is left when the user scrolls up", () => {

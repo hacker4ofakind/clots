@@ -24,6 +24,16 @@ test("both account keys are listed, set or not, and can be added or replaced but
   await expectNoSeriousViolations(page);
 });
 
+test("at a narrow width the account keys' names are still read in full", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto("/settings/integrations");
+  for (const name of ["CLOT_GITHUB_TOKEN", "COMPOSIO_API_KEY"]) {
+    const label = page.locator(`[data-key=${name}]`).getByTitle(name, { exact: true });
+    await expect(label).toBeVisible();
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
 test("a refused GitHub token says why and writes nothing; a good one is saved", async ({ page }) => {
   await page.goto("/settings/integrations");
   const github = page.locator("[data-key=CLOT_GITHUB_TOKEN]");

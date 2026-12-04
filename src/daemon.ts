@@ -52,7 +52,7 @@ import { SdkRoutingCall } from "./routing-call.js";
 import { bindingResolver, EventRouter } from "./routing.js";
 import type { ClotEvent } from "./events/types.js";
 import { inlineCommentReader } from "./events/review-comments.js";
-import { McpHub, oauthCallbackHandler, sdkOpener } from "./mcp/hub.js";
+import { McpHub, newServerNote, oauthCallbackHandler, sdkOpener } from "./mcp/hub.js";
 import { McpCalls, scopedHub } from "./mcp/calls.js";
 import { mcpKind } from "./asks/mcp.js";
 import { Watcher, type Hub } from "./watch.js";
@@ -1328,8 +1328,7 @@ function noteNewServers(): void {
   const known = new Set(JSON.parse(store.getState("mcp-known-servers") ?? "[]") as string[]);
   for (const name of servers.filter((server) => !known.has(server))) {
     const server = config.mcpServers[name]!;
-    const use = server.callable ? " Run its tools with mcp_call when they help." : " It is watch only.";
-    for (const clot of server.clot === undefined ? firstOnly() : [server.clot]) store.addNote(clot, `A new MCP server is set up for the daemon: ${name}. Look at its tools with mcp_list.${use} If one of its read-only tools would show something worth hearing about, propose a watch recipe with rulebook_watch.`);
+    for (const clot of server.clot === undefined ? firstOnly() : [server.clot]) store.addNote(clot, newServerNote(name, server.callable));
   }
   store.setState("mcp-known-servers", JSON.stringify(servers));
 }

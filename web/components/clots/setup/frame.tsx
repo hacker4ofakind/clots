@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 export interface CardProps<K extends SetupCardName = SetupCardName> {
   messageId: string;
   data: Extract<SetupCard, { card: K }>;
+  /** The message's own words, for a card that decides when to say them (the build card). */
+  text: string;
 }
 
 /** A card that is not to be used: posted again after a restart, so replaced below, or left by "Skip setup". */

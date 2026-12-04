@@ -434,3 +434,11 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 - MV-10: `auto` and manual restarts are as before; a skipped key stays skipped over a reload.
 - MV-15: the withdrawn card reads "Skipped".
 - MV-18: only turns wait. Haiku routing and triage still run for events during setup (spec 5.5); the behaviour is unchanged.
+
+**After the second verification round**
+- The web app reads the Clots again on every `clot.build` event: a Clot whose retried build succeeded stayed out of the rail.
+- The build card says its own line (`CardProps` has `text`): none once the build failed, where "Setting up {name}." contradicted the failure.
+- The note about a new MCP server (`newServerNote` in `src/mcp/hub.ts`) says it was added and that this does not mean it works: during setup it read as a success beside the summary's "didn't start". Not stage 3 code, but what setup's import triggers.
+- A service that did not start says why through `readableText`, never the library's message.
+- Settings' Integrations and Keys lists show `RowSkeletons` (now in `list-card.tsx`) until loaded; the Keys list said "No key is stored." meanwhile. Key rows give the name the room: their meta column is narrow, and the name has a tooltip.
+- `useChatScroll` records where its own jump to the end put the view, so a scroll up before that event is handled still leaves the end.

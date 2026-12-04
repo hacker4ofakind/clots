@@ -87,13 +87,20 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
     }
   }, [setPrefs]);
 
+  /** The Clots as the daemon has them now, for a change it tells of without the list. */
+  const reloadClots = useCallback(() => void api<ClotSummary[]>("/clots").then((next) => setClots(next.map((c) => (c.name === active.current ? { ...c, unread: 0 } : c))), () => undefined), []);
+
   const onEvent = useCallback((event: StreamEvent) => {
     switch (event.type) {
       case "onboarding.changed":
         onboardingEvents.current += 1;
         setOnboarding(event.data);
         // A Clot made by the setup chat shows in the lists at once.
-        void api<ClotSummary[]>("/clots").then(setClots, () => undefined);
+        reloadClots();
+        break;
+      case "clot.build":
+        // A Clot being built joins the lists, and one whose build failed leaves them; a retry brings it back.
+        reloadClots();
         break;
       case "clot.state":
         setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, state: event.data.state, reason: event.data.reason } : c)));
@@ -134,7 +141,7 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
         break;
     }
     for (const fn of listeners.current) fn(event);
-  }, [setPrefs]);
+  }, [setPrefs, reloadClots]);
 
   const connection = useStream({
     onEvent,

@@ -11,7 +11,8 @@ export function ConnectionRow({ icon, label, mono, meta, children, ...props }: {
     <ListRow className="py-2 pr-2 pl-3.5" {...props}>
       {icon}
       <span className={cn("min-w-0 flex-1 truncate", mono ? "font-mono text-code" : "text-body")}>{label}</span>
-      {meta ? <span className={cn("w-42.5 shrink-0", mono ? "font-mono text-caption text-muted-foreground" : "text-label font-normal text-muted-foreground")}>{meta}</span> : null}
+      {/* A key's meta is a few characters, so its name gets the rest of the row. */}
+      {meta ? <span className={cn("shrink-0", mono ? "w-22 font-mono text-caption text-muted-foreground" : "w-42.5 text-label font-normal text-muted-foreground")}>{meta}</span> : null}
       {children}
     </ListRow>
   );

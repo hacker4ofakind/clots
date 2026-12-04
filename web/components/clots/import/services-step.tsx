@@ -22,11 +22,11 @@ type Outcome = { state: "running"; text: string } | { state: "done"; text: strin
 const POLL_MS = 1500;
 
 /** What an added server's row says. */
-function mcpOutcome(result: ServiceMcpResult, clot: string): Outcome {
+export function mcpOutcome(result: ServiceMcpResult, clot: string): Outcome {
   if (result.status === "connected") return { state: "done", text: "Connected" };
   if (result.status === "needs login") return { state: "done", caveat: "needs a sign-in", text: `Sign-in needed. Open the link in ${labelOfName(clot)}'s chat within 10 minutes` };
   if (result.status === "starting") return { state: "done", caveat: "still starting", text: "Added. Still starting; check Integrations in a few minutes." };
-  return { state: "done", caveat: "added, but it didn't start", text: `Added, but it didn't start: ${result.reason ?? "no reason was given"}` };
+  return { state: "done", caveat: "added, but it didn't start", text: `Added, but it didn't start. ${readableText(result.reason, "Its state is under Settings, Integrations.")}` };
 }
 
 /**

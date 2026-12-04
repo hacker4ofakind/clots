@@ -32,9 +32,9 @@ export function SetupCard({ message }: { message: MessageView }) {
   const Card = CARDS[data.card] as ComponentType<CardProps>;
   return (
     <div data-setup-message={message.id} data-card={data.card} data-state={data.state} className={cn("flex flex-col gap-3", data.state === "withdrawn" && "opacity-55")}>
-      {/* The build card's words are about a build under way: once the Clot is up they say that instead. */}
-      <Markdown text={data.card === "project-build" && data.state === "answered" ? `${data.clot} is set up.` : message.text} />
-      {data.state === "withdrawn" ? <Withdrawn skipped={data.skipped} /> : data.state === "live" || data.card === "project-build" ? <Card messageId={message.id} data={data} /> : <Outcome text={data.outcome ?? "Skipped"} />}
+      {/* The build card says its words itself: they are about a build under way, which may since have ended. */}
+      {data.card === "project-build" && data.state !== "withdrawn" ? null : <Markdown text={message.text} />}
+      {data.state === "withdrawn" ? <Withdrawn skipped={data.skipped} /> : data.state === "live" || data.card === "project-build" ? <Card messageId={message.id} data={data} text={message.text} /> : <Outcome text={data.outcome ?? "Skipped"} />}
     </div>
   );
 }

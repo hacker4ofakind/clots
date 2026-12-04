@@ -42,7 +42,10 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
 
   const toEnd = useCallback(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    // So a scroll up that comes before this one's event is still seen as going up from here.
+    lastTop.current = el.scrollTop;
   }, []);
 
   // After every change of the messages: put the view back where it was when older ones came in above it, follow the end when

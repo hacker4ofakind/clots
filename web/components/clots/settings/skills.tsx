@@ -6,7 +6,6 @@ import { TrashIcon } from "@phosphor-icons/react";
 import type { ImportStatus, PluginView, RuleView, SkillView } from "@clots/ui-api-schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { fetchImported } from "@/lib/import/current";
@@ -19,7 +18,7 @@ import { ConfirmDialog } from "../confirm-dialog";
 import { PageHeader } from "../field-row";
 import { ImportDialog } from "../import/import-dialog";
 import { PickerCard } from "../import/picker-card";
-import { ListCard, ListRow } from "../list-card";
+import { ListCard, ListRow, RowSkeletons } from "../list-card";
 import { Section } from "./section";
 
 interface Data {
@@ -47,21 +46,6 @@ const skillPath = (s: SkillView) => {
   if (s.source === "imported") return `/skills/imported/${s.type}?name=${encodeURIComponent(s.name)}${s.scope === "clot" ? `&clot=${encodeURIComponent(s.clot ?? "")}` : ""}`;
   return s.scope === "all" ? `/skills/all/${encodeURIComponent(s.name)}` : `/clots/${encodeURIComponent(s.clot ?? "")}/skills/${encodeURIComponent(s.name)}`;
 };
-
-function RowSkeletons() {
-  return (
-    <ListCard>
-      {[0, 1].map((i) => (
-        <ListRow key={i} className="py-3">
-          <div className="flex flex-1 flex-col gap-1.5">
-            <Skeleton className="h-4 w-40 bg-muted-strong" />
-            <Skeleton className="h-3.5 w-72 bg-muted-strong" />
-          </div>
-        </ListRow>
-      ))}
-    </ListCard>
-  );
-}
 
 function List<T>({ items, empty, children }: { items: T[] | undefined; empty: string; children: (item: T) => ReactNode }) {
   if (items === undefined) return <RowSkeletons />;

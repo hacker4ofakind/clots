@@ -132,6 +132,26 @@ test("Projects with no token: the key card, the project Clot and its build, one 
   await expect(composer(page)).toBeEnabled();
 });
 
+test("a failed project build says only that, leaves the rail, and comes back to it when tried again", async ({ page, request }) => {
+  await toWhatFor(page, request, { token: true });
+  await next(page, "Automate tech projects");
+  const project = live(page, "project");
+  await project.getByLabel("Name").fill("Flaky");
+  // The fake daemon fails the first build of a repository with "broken" in its name.
+  await project.getByLabel("GitHub repository").fill("octo/broken-flaky");
+  await project.getByRole("button", { name: "Create" }).click();
+  const build = card(page, "project-build");
+  await expect(build.getByText("Flaky couldn't be set up.")).toBeVisible({ timeout: 15_000 });
+  await expect(build.getByText("Setting up Flaky.")).toHaveCount(0);
+  await page.reload();
+  await expect(build.getByText("Flaky couldn't be set up.")).toBeVisible();
+  await expect(build.getByText("Setting up Flaky.")).toHaveCount(0);
+  await expect(page.locator('[data-rail-clot="Flaky"]')).toHaveCount(0);
+  await build.getByRole("button", { name: "Try again" }).click();
+  await expect(build.getByText("Flaky is set up.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-rail-clot="Flaky"]')).toBeVisible();
+});
+
 test("Both, with the time zone changed: the pick is saved, and Connect one opens the inbox dialog", async ({ page, request }) => {
   await stubPicker(page, ONE_SKILL);
   await begin(page, request, { token: true, composio: true });

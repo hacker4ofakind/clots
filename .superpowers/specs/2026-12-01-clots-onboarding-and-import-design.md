@@ -334,7 +334,8 @@ command}". Each row is for "All Clots" (the default) or one Clot.
   with the reason.
 - **An MCP row** is written to `mcpServers` by the daemon from the plugin's own configuration, with no model call, so what the
   row shows is what runs: a command row shows every argument and the names of its environment variables. After adding, the row
-  says whether the server connected, needs a sign-in or did not start. A command server runs in a container of its own (4.9): its row says "Runs in its own container
+  says whether the server connected, needs a sign-in or did not start, with the reason in words for people. The note that tells a
+  Clot of a new server says it was added, not that it works, since it is written before the server has connected. A command server runs in a container of its own (4.9): its row says "Runs in its own container
   on your Clots server" and starts unchecked. A URL server that answers 401 is written with `oauth: true`, and the daemon's existing login link
   is posted in chat.
 - **Secrets.** Every `env` and header value is a secret: it is never shown, never sent to a model and never written to
@@ -448,7 +449,8 @@ While the first Clot's container is still starting, its chat says that it is sta
      warns that this token is the user's own and Clots will ignore the user's pushes and comments, without blocking "Create".
    - The Clot is created by `ClotCreator.create` with no tools. Its build runs in the background, with the existing progress events,
      while the flow goes on. Its build card reads "Setting up {project Clot}." and, once the Clot runs, "{project Clot} is set up."
-     A failed build is posted with "Try again" and does not block the next steps. The import holds that Clot's
+     A failed build is posted with "Try again" and does not block the next steps: its card says "{project Clot} couldn't be set
+     up." in place of "Setting up". The rail and the lists follow the build, so a Clot tried again is in them. The import holds that Clot's
      memories until it starts (4.4). The script records the created Clot's name, so a restart after this point never asks again.
    - Once its container runs, the project Clot's own Sign-in card is posted here: "Sign {project Clot} in to Claude too. Each Clot
      signs in on its own." with the same "Use the server's token for now" option. It does not hold up the next steps.

@@ -14,7 +14,7 @@ import { api } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
-import { ListCard } from "../list-card";
+import { ListCard, RowSkeletons } from "../list-card";
 import { ComposioRestart, type RestartWait } from "../setup/composio-restart";
 import { ConnectionRow } from "./connection-row";
 import { Section } from "./section";
@@ -50,8 +50,9 @@ const waitOf = (key: KeyRow | undefined): RestartWait => ({ restart: key?.restar
  * tool was added or removed, which writes or drops its key) and when the daemon says its configuration changed.
  */
 export function Keys({ version }: { version?: unknown }) {
-  const { subscribe } = useAppState();
-  const [keys, setKeys] = useState<KeyRow[]>([]);
+  const { subscribe, onResync } = useAppState();
+  // Undefined until the daemon has said which there are.
+  const [keys, setKeys] = useState<KeyRow[]>();
   // `help`: what to paste, for an account key's own row; its name is not asked for.
   const [editing, setEditing] = useState<{ name: string; replace: boolean; help?: ReactNode }>();
   const [removing, setRemoving] = useState<string>();
@@ -63,6 +64,7 @@ export function Keys({ version }: { version?: unknown }) {
   const load = useCallback(() => void api<KeyRow[]>("/keys").then(setKeys).catch(() => undefined), []);
   useEffect(load, [load, version]);
   useEffect(() => subscribe((event) => event.type === "config.changed" && load()), [subscribe, load]);
+  useEffect(() => onResync(load), [onResync, load]);
 
   // While a restart is awaited the list is asked for again; a call that fails is only the daemon being down for it.
   const pollRestart = useCallback(async () => {
@@ -70,7 +72,7 @@ export function Keys({ version }: { version?: unknown }) {
     setKeys(next);
     return waitOf(next.find((k) => k.restart !== undefined));
   }, []);
-  const awaited = keys.find((k) => k.restart !== undefined);
+  const awaited = keys?.find((k) => k.restart !== undefined);
 
   const open = (next: NonNullable<typeof editing>) => (setEditing(next), setValue(""), setShow(false), setError(undefined));
   const save = async () => {
@@ -108,7 +110,9 @@ export function Keys({ version }: { version?: unknown }) {
           </Button>
         }
       >
-        {keys.length > 0 ? (
+        {keys === undefined ? (
+          <RowSkeletons />
+        ) : keys.length > 0 ? (
           <ListCard>
             {keys.map((key) => {
               const account = accountOf(key);
@@ -120,14 +124,12 @@ export function Keys({ version }: { version?: unknown }) {
                   data-key={key.name}
                   icon={<KeyIcon size={20} aria-hidden />}
                   label={
-                    account ? (
-                      <>
-                        <span className="block truncate">{key.name}</span>
-                        <span className="block truncate font-sans text-label font-normal text-muted-foreground">{account.what}</span>
-                      </>
-                    ) : (
-                      key.name
-                    )
+                    <>
+                      <span className="block truncate" title={key.name}>
+                        {key.name}
+                      </span>
+                      {account ? <span className="block truncate font-sans text-label font-normal text-muted-foreground">{account.what}</span> : null}
+                    </>
                   }
                   mono
                   meta={unset ? <span className="font-sans">Not set</span> : `•••• ${key.last4}`}
