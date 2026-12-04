@@ -14,7 +14,7 @@ const GIVE_UP_MS = 30 * 60_000;
 const LOOK_MS = 2000;
 const SAY_MS = 1000;
 
-/** Waits until nothing runs, then does `beforeExit` and exits. False, with nothing done, when something still ran after half an hour. */
+/** Waits until nothing runs, then does `beforeExit` and exits. False when something still ran after half an hour and nothing had been announced. */
 export async function restartWhenIdle(d: RestartDeps, beforeExit?: () => Promise<unknown>): Promise<boolean> {
   const now = d.now ?? Date.now;
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -26,8 +26,11 @@ export async function restartWhenIdle(d: RestartDeps, beforeExit?: () => Promise
   await beforeExit?.();
   // A moment for what was just said to reach the user.
   await sleep(SAY_MS);
-  // The restart has been announced, so it is made: what started meanwhile is waited for, however long it takes.
-  while (d.busy()) await sleep(LOOK_MS);
+  // What started meanwhile is waited for. An announced restart is made however long that takes.
+  while (d.busy()) {
+    if (beforeExit === undefined && now() > give) return false;
+    await sleep(LOOK_MS);
+  }
   // The service starts the daemon again after a few seconds.
   (d.exit ?? (() => process.exit(0)))();
   return true;

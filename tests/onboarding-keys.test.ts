@@ -181,6 +181,18 @@ describe("restartWhenIdle", () => {
     expect(order).toEqual(["before", "exit"]);
   });
 
+  it("still gives up on work that started in that second when nothing was announced", async () => {
+    let at = 0;
+    let busy = false;
+    let exited = false;
+    const sleep = async (ms: number) => {
+      busy ||= ms === 1000;
+      at += 60_000;
+    };
+    expect(await restartWhenIdle({ busy: () => busy, now: () => at, sleep, exit: () => void (exited = true) })).toBe(false);
+    expect(exited).toBe(false);
+  });
+
   it("gives up after half an hour", async () => {
     let at = 0;
     let exited = false;

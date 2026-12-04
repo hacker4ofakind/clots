@@ -486,7 +486,7 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 - Keeping the import card live after such a close until the file job ends: an accepted import counts as the card's answer (spec 5.4), and the close now asks first.
 
 **CodeRabbit round 2**
-- `restartWhenIdle`: once `beforeExit` has announced the restart there is no giving up; only the wait before it has the half hour.
+- `restartWhenIdle`: once `beforeExit` has announced the restart there is no giving up. Without one (the Composio key), the half hour holds for the wait after the grace second too (round 3).
 - `fillAddressInFile` leaves a file that is not a JSON object alone.
 - The webhook ordering test holds the first write before the address changes.
 
