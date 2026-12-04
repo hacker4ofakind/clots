@@ -147,7 +147,7 @@ Docs and design
 
 **Done when:** `pnpm exec vitest run tests/onboarding-script.test.ts` and `pnpm run typecheck` pass.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: The onboarding service, holds and locks in the daemon
 **Files:** `src/onboarding/chat.ts`, `snapshot.ts`, `holds.ts` (create), `src/conversation/store.ts`, `src/conversation/conversation.ts`, `src/clot.ts`, `src/ui-api/routes/onboarding.ts` (create), `src/ui-api/routes/clots.ts`, `src/ui-api/routes/settings.ts`, `src/import/service.ts` (summary callback), `src/daemon.ts`, `CLAUDE.md`, `tests/onboarding-chat.test.ts`, route tests beside the existing ones

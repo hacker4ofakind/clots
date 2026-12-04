@@ -1,10 +1,10 @@
+import { newClotIconSchema as iconSchema } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import type { ConfigStore } from "../../config-store.js";
 import type { ClotCreator } from "../../onboarding/create.js";
 import { bytesOfDataUrl, IconError, type IconStore } from "../../onboarding/icons.js";
 import { ApiError, ApiResult, parseBody, RawResult, type UiApi } from "../server.js";
 
-const iconSchema = z.union([z.object({ phosphor: z.string().regex(/^[A-Z][A-Za-z0-9]{0,40}$/), color: z.string().min(1).max(30) }), z.object({ upload: z.string().regex(/^[a-f0-9]{16}$/) })]);
 // The repository is optional: empty or absent makes a Clot with none.
 const validateSchema = z.object({ name: z.string().max(80), repo: z.string().max(200).optional() });
 // `toolJobs`: the connection jobs of services chosen in New Clot's Tools step; their entries are written with the Clot's own.
