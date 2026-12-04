@@ -387,24 +387,29 @@ files or the host. URL servers run nothing locally, and command servers written 
 ### 5.1 When it runs
 
 Onboarding runs when the daemon starts with no `onboarding:done` in `state` and the first Clot's chat is empty. A fresh install is
-the only case. It is kept as a state machine in `src/onboarding/script.ts`, whose step and answers are stored under `onboarding:*`
-in `state`. The machine resumes after a daemon restart at the step it was on, and re-posts that step's card if it was not answered.
+the only case. It is kept as a state machine in `src/onboarding/script.ts`, whose step and answers are stored as one snapshot
+(`onboarding:chat` in `state`), written whole with the messages it posts. The machine resumes after a daemon restart at the step it was on, and re-posts that step's card if it was not answered.
 
 ### 5.2 How the messages are made
 
-Each step is a message posted as the first Clot's own reply, written in advance, with no model call. Choices, names, the icon and
-the checklist are Claritee widgets (`Options`, `Input`, `Checkbox`, `Table`, `Button`), checked by the Claritee linter in the tests,
-and their answers come back through the existing widget-answer route, where the script, not a session, takes them. Three steps use
-app-native cards instead, because they carry secrets or need browser APIs: the Sign-in card (3.3), the folder picker card (4.1), and
-the key card (a password field that posts to the daemon's existing `.env` key route and is never shown in chat).
+Each step is a message posted as the first Clot's own reply, written in advance, with no model call. The time zone and the "what
+for" choice are Claritee widgets (`Options`, `Select`, `Button`), checked by the Claritee linter in the tests, and their answers come
+back through the existing widget-answer route, where the script, not a session, takes them. The other steps use app-native cards,
+because they carry secrets, need browser APIs or reuse a form the app already has: the Sign-in card (3.3); the key card (a password
+field that posts to the daemon's onboarding key route and is never shown in chat); the project card (New Clot's name, icon and
+repository fields); the import card (the folder picker card of 4.1, which opens the import dialog of 4.6, because the scan and the
+MCP values it holds stay in the browser); and the inbox card (which opens the existing inbox dialog). A card is answered through the
+daemon's onboarding answer route.
 
 ### 5.3 Locks during onboarding
 
 - The composer is disabled throughout, with "Answer above, or skip setup" as its placeholder (names and repositories use `Input`
   widgets). It is enabled again when onboarding ends.
+- The daemon refuses a message to the first Clot that is not an answer to the current card ("Answer above, or skip setup"), and a
+  rewind of its chat.
 - Deleting the first Clot is refused by the daemon ("Finish setup first") and disabled in Manage Clots and the rail's menu with that
-  tooltip.
-- The chat header shows "Skip setup". It asks for confirmation ("You can do all of this later in Settings"), then sets
+  reason shown as text beside it (a disabled menu item takes no hover, and a phone has none).
+- The chat header shows "Skip setup", at every width. It asks for confirmation ("You can do all of this later in Settings"), then sets
   `onboarding:done`, lifts the locks and posts "Setup skipped. Everything is in Settings when you want it."
 
 ### 5.4 The flow
@@ -416,11 +421,12 @@ The copy below is what the messages say.
    Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits.
    You can sign in later in Settings › General." A failed sign-in keeps the card.
 2. **Time zone.** "You're in {zone}, going by your browser. I'll use that for schedules and quiet hours." with `Options`: "That's
-   right" / "Change". "Change" shows a `Select` of time zones. `{zone}` is the browser's
-   (`Intl.DateTimeFormat().resolvedOptions().timeZone`), sent with the page's first request in the onboarding chat. The daemon
+   right" / "Change". "Change" shows a `Select` of time zones, each labelled by its city ("New York (America/New_York)"). `{zone}` is the
+   browser's (`Intl.DateTimeFormat().resolvedOptions().timeZone`), sent with the answer to the sign-in card. The daemon
    checks the answer is a known IANA zone and writes it to `timeZone` through the config store.
 3. **What for.** "What will you use Clots for? Pick one or both." with `Options` (multiple): "Organize my personal life" /
-   "Automate tech projects". Nothing picked keeps "Next" disabled.
+   "Automate tech projects", and "Next". "Next" with nothing picked is refused with "Pick one or both." and the widget stays open
+   (a Claritee flag cannot follow a value).
 4. **The reply.**
    - Personal: "Great! I'm your home Clot. I'm here to make your life easier, and if I start handling too much, you can always
      create another Clot."
@@ -430,9 +436,10 @@ The copy below is what the messages say.
    - If no GitHub token works (`repo-access.ts` check): "Your Clots need a GitHub account of their own to push branches and open pull
      requests. Create one, then a classic token with the repo and workflow scopes." with the steps as a list and the key card for
      `CLOT_GITHUB_TOKEN`. The step waits until the token reads the account.
-   - "What should we call it?": `Input` for the name (the same rules as New Clot, errors shown inline) and the icon picker.
-   - "Which repository? Invite {account} as a collaborator first.": `Input` for `owner/name` or URL, checked as New Clot does. An
-     uninvited account gets the invitation instructions and "Check again".
+   - "What should we call it? Which repository? Invite {account} as a collaborator first.": the project card, with New Clot's name
+     field (the same rules, errors shown inline), icon picker and repository field (`owner/name` or URL, checked as New Clot does).
+     An uninvited account gets the invitation instructions and "Check again". When the token's account owns the repository, the card
+     warns that this token is the user's own and Clots will ignore the user's pushes and comments, without blocking "Create".
    - The Clot is created by `ClotCreator.create` with no tools. Its build runs in the background, with the existing progress events,
      while the flow goes on. A failed build is posted with "Try again" and does not block the next steps. The import holds that Clot's
      memories until it starts (4.4). The script records the created Clot's name, so a restart after this point never asks again.
@@ -442,24 +449,26 @@ The copy below is what the messages say.
      `COMPOSIO_API_KEY`), which the general key route refuses. The daemon reads the new value at once (`config.githubToken` and each
      runner's `GH_TOKEN`), so the project Clot clones with it. The daemon starts without `CLOT_GITHUB_TOKEN` for this.
 6. **Import.** "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your
-   Claude configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. After
-   the scan, a `Table` of `Checkbox` rows, all checked by default except snapshot plugins, grouped by kind. Each row has its name, a
-   one-line description from its manifest or `SKILL.md`, and notes (doesn't update, hooks left out). With a project Clot, each
-   plugin, skill, agent and command row has a `Select`: "All Clots" (default) or the project Clot. Plugins installed for one
-   project default to that project's Clot. Rule rows say "All Clots" with no choice. The project memory row shows the matched
-   folder with a `Select` of the others and "None". Each group has "All" and "None", and the button counts what is checked
-   ("Import 14"). "Import" posts to `POST /import`. "Skip" goes on. On a phone, or in a browser without the folder picker, the
-   picker card says so and offers "Skip": the import is in Settings › Skills and plugins later.
-7. **Services.** Only when the scan found Services. Without a Composio key in `.env`, the key card for it comes first, with
-   "Skip". "These plugins connect to services. I'll set them up through Composio where it has the service, and as an MCP server
-   otherwise." with the rows of 4.7, each with a `Checkbox` and, with a project Clot, a `Select` ("All Clots" or that Clot), and
-   "Set them up". OAuth connections show connect buttons in the
-   chat. A failure is posted per row with the reason.
-8. **Inbox** (Personal or Both). "Want me to watch an email inbox? I can sort mail and draft replies." with `Options`: "Connect
-   one", which opens the existing inbox dialog, or "Not now".
+   Claude configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. Without
+   a Composio key in `.env`, the card first asks for one, with "Skip". Composio is set up when the daemon starts, so saving the key
+   restarts the daemon once no turn, worker or Clot build is running (when it runs as the systemd service; otherwise the card says how
+   to restart it), and the folder picker comes once it is back. The restart happens before the browser holds a scan. After
+   the scan, the import dialog of 4.6 opens, the same as in Settings: the checklist table by kind with master boxes, everything
+   checked by default except snapshot plugins, a scope per row ("All Clots" or a Clot; plugins installed for one project default
+   to that project's Clot; rules for all Clots) and the project memory rows. "Skip" on the card goes on. Closing the dialog without
+   importing leaves the card open. On a phone, or in a browser without the folder picker, the picker card says so and offers
+   "Skip": the import is in Settings › Skills and plugins later.
+7. **Services.** The dialog's services step, only when the scan found Services. "These plugins connect to services. I'll set them
+   up through Composio where it has the service, and as an MCP server otherwise." The rows of 4.7, each with its scope, and "Set them
+   up". Without Composio (the key was skipped) every row is an MCP row, as 4.7 says. OAuth connections show connect buttons in the
+   chat. A failure is shown per row with the reason.
+8. **Inbox** (Personal or Both). "Want me to watch an email inbox? I can sort mail and draft replies." with the inbox card's
+   buttons: "Connect one", which opens the existing inbox dialog (the card stays open until an inbox is saved), or "Not now".
 9. **Done.** Onboarding sets `onboarding:done` and lifts the locks.
    - Personal: "That's it. Ask me for anything, like replying to an email or filling in a form in my browser."
    - Projects: "Here you go: {project Clot} is ready to become a software factory. You can delete me in Manage Clots."
+     While the project Clot is still building, "{project Clot} is still being set up. It will be ready in a few minutes." takes the place
+     of its "ready" sentence, and "{project Clot} couldn't be set up. Try again from its card above." if its build failed.
    - Both: "You're done. You have me for your personal life, and {project Clot} for your project. Ask either of us to do anything."
 
 ### 5.5 Answers, restarts and other messages
@@ -469,6 +478,8 @@ The copy below is what the messages say.
 - A card posted again after a restart replaces the earlier one (the earlier one is shown as answered or withdrawn), so only one is
   live.
 - While onboarding runs, the daemon's notices and events routed to the first Clot wait in its queue and run after onboarding ends.
+  What answers what the user is doing right now is posted at once: the import's summary, sign-in links for services and
+  integration results.
 - The Clot's session never saw the scripted messages. The first turn after onboarding gets a short summary in its prompt: what the
   user picked, the time zone, the project Clot's name, what was imported, and which services were set up.
 
