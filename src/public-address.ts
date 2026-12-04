@@ -80,7 +80,8 @@ export async function fillAddressInFile(file: string, detect: (port: number) => 
   type File = { publicUrl?: unknown; intake?: { port?: unknown } };
   const read = (): File | undefined => {
     try {
-      return JSON.parse(fs.readFileSync(file, "utf8")) as File;
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : undefined;
     } catch {
       // The configuration's own loading says what is wrong with it.
       return undefined;

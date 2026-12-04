@@ -143,9 +143,11 @@ describe("the address in the configuration", () => {
     // One that is set stays, and a file that cannot be read is left to the configuration's own loading to report.
     await fillAddressInFile(file, async () => ({ url: "https://other.ts.net" }), () => undefined);
     expect(onDisk()).toBe(`https://${HOST}`);
-    fs.writeFileSync(file, "{ nonsense");
-    await fillAddressInFile(file, async () => found, () => undefined);
-    expect(fs.readFileSync(file, "utf8")).toBe("{ nonsense");
+    for (const broken of ["{ nonsense", "null", "[]"]) {
+      fs.writeFileSync(file, broken);
+      await fillAddressInFile(file, async () => found, () => undefined);
+      expect(fs.readFileSync(file, "utf8")).toBe(broken);
+    }
   });
 
   it("is asked for before a server that wants a sign-in is added, with nothing written", async () => {

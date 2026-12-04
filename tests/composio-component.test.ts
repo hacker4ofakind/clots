@@ -474,15 +474,23 @@ describe("start", () => {
     const real = api.setWebhook.bind(api);
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
+    const entered: string[] = [];
     api.setWebhook = async (url) => {
+      entered.push(new URL(url).hostname);
       if (url.startsWith("https://slow.")) await held;
       return real(url);
     };
+    const settle = async () => {
+      for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
     composio.setPublicUrl("https://slow.tail.ts.net");
     const first = composio.reconcileWebhook();
+    await settle();
     composio.setPublicUrl("https://new.tail.ts.net");
     const second = composio.reconcileWebhook();
-    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    await settle();
+    // The newer write waits for the one still under way.
+    expect(entered).toEqual(["slow.tail.ts.net"]);
     release();
     await Promise.all([first, second]);
     expect(api.subscription?.url).toBe("https://new.tail.ts.net/webhooks/composio");

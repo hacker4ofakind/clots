@@ -159,14 +159,26 @@ describe("restartWhenIdle", () => {
     expect(order).toEqual(["slept", "slept", "before", "slept", "exit"]);
   });
 
-  it("waits again for what started while it was saying so", async () => {
+  it("waits for what started while it was saying so, past the half hour too", async () => {
+    let at = 0;
     let busy = false;
+    let looks = 0;
     const order: string[] = [];
-    await restartWhenIdle(
-      { busy: () => busy, now: () => 0, sleep: async (ms) => void (order.push(`slept ${ms}`), (busy = ms === 1000)), exit: () => void order.push("exit") },
+    const restarted = await restartWhenIdle(
+      {
+        busy: () => busy,
+        now: () => at,
+        sleep: async (ms) => {
+          at += 20 * 60_000;
+          busy = ms === 1000 || ++looks < 3;
+        },
+        exit: () => void order.push("exit"),
+      },
       async () => void order.push("before"),
     );
-    expect(order).toEqual(["before", "slept 1000", "slept 2000", "exit"]);
+    expect(restarted).toBe(true);
+    expect(looks).toBe(3);
+    expect(order).toEqual(["before", "exit"]);
   });
 
   it("gives up after half an hour", async () => {

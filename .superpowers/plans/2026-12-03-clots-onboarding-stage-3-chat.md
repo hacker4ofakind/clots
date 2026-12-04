@@ -485,3 +485,14 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 - Counting a connection's status in "Already connected": setting a failed one up again would add a second entry beside it. It is reconnected under Settings, Integrations (as before this stage).
 - Keeping the import card live after such a close until the file job ends: an accepted import counts as the card's answer (spec 5.4), and the close now asks first.
 
+**CodeRabbit round 2**
+- `restartWhenIdle`: once `beforeExit` has announced the restart there is no giving up; only the wait before it has the half hour.
+- `fillAddressInFile` leaves a file that is not a JSON object alone.
+- The webhook ordering test holds the first write before the address changes.
+
+**Declined in round 2**
+- A Composio write that times out and still lands after a newer one: the SDK call cannot be cancelled, and the daily webhook job puts the address right.
+- A hand edit of the file inside the watcher's 300 ms debounce while an address is saved: every `ConfigStore` save works from what it last read.
+- A percent-encoded spelling of the example's placeholder as a typed address: not something anyone types.
+- Connection status in "Already connected": as in round 1.
+

@@ -546,7 +546,7 @@ no Clot tool or ask reaches them.
   account's login becomes the one by which events the Clots cause are recognised. Commits in containers that already run keep the
   earlier account's address until their next start.
 - A Composio key takes effect at a restart, also when it replaces a working one. Under systemd the daemon restarts itself once no
-  turn, worker or Clot build runs (one that starts while the restart is being announced is waited for too); otherwise the Keys section says how to restart by hand. The section shows the same lines as the
+  turn, worker or Clot build runs (one that starts while the restart is being announced is waited for too, however long it takes); otherwise the Keys section says how to restart by hand. The section shows the same lines as the
   import card (waiting for a build, restarting, by hand, unreachable) for as long as the saved key is not the one in force, also
   after a reload. Saving the key already in force asks for no restart.
 - A setup chat waiting at the matching card follows: a GitHub token set in Settings answers the key card, and a Composio key makes
