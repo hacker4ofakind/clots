@@ -97,17 +97,17 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
             </Button>
           ) : null}
           <div className="flex max-md:hidden">
-          <Button variant="ghost" size="icon" aria-label="Browser" aria-pressed={browserOpen} onClick={() => (browserOpen ? closePane() : showBrowser())} className={cn(browserOpen && "bg-muted")}>
-            <BrowserIcon size={20} />
-          </Button>
-          {Array.isArray(clapboards) && clapboards.length > 0 ? (
-            <Button variant="ghost" size="icon" aria-label="Clapboards" aria-pressed={listOpen} onClick={() => (listOpen ? closePane() : showClapboards())} className={cn(listOpen && "bg-muted")}>
-              <ClapboardIcon size={20} />
+            <Button variant="ghost" size="icon" aria-label="Browser" aria-pressed={browserOpen} onClick={() => (browserOpen ? closePane() : showBrowser())} className={cn(browserOpen && "bg-muted")}>
+              <BrowserIcon size={20} />
             </Button>
-          ) : null}
-          <Button variant="ghost" size="icon" aria-label="Info" aria-pressed={infoOpen} onClick={() => (infoOpen ? closePane() : showInfo())} className={cn(infoOpen && "bg-muted")}>
-            <InfoIcon size={20} />
-          </Button>
+            {Array.isArray(clapboards) && clapboards.length > 0 ? (
+              <Button variant="ghost" size="icon" aria-label="Clapboards" aria-pressed={listOpen} onClick={() => (listOpen ? closePane() : showClapboards())} className={cn(listOpen && "bg-muted")}>
+                <ClapboardIcon size={20} />
+              </Button>
+            ) : null}
+            <Button variant="ghost" size="icon" aria-label="Info" aria-pressed={infoOpen} onClick={() => (infoOpen ? closePane() : showInfo())} className={cn(infoOpen && "bg-muted")}>
+              <InfoIcon size={20} />
+            </Button>
           </div>
         </div>
       </header>

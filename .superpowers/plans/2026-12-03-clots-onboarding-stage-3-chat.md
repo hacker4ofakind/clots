@@ -237,7 +237,7 @@ Docs and design
 
 **Done when:** `pnpm --filter web run typecheck`, `pnpm --filter web run lint`, `pnpm --filter web run test`, `pnpm run test:e2e` pass.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Docs and the live run
 **Files:** `README.md`, `.env.example` (if present), `deploy/setup-pi.sh`, `CONTRIBUTING.md` (only if it describes the first start)
@@ -248,7 +248,7 @@ Docs and design
 
 **Done when:** the checklist items the executor can run pass and the others are handed to the user.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ## Manual Verification Checklist
 
