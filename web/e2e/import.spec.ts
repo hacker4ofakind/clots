@@ -1,53 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { control, expectNoSeriousViolations, gotoLive } from "./helpers";
+import { fixtureFiles, stubPicker } from "./picker";
 
 // Importing a Claude Code setup against the fake daemon: the folder picker is stubbed with the fixture folder, held in memory.
 
 const FIXTURE = path.join(__dirname, "fixtures", "claude-home");
-
-function fixtureFiles(dir = FIXTURE, prefix = ""): Record<string, string> {
-  const files: Record<string, string> = {};
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) Object.assign(files, fixtureFiles(path.join(dir, entry.name), `${prefix}${entry.name}/`));
-    else files[`${prefix}${entry.name}`] = fs.readFileSync(path.join(dir, entry.name), "utf8");
-  }
-  return files;
-}
-
-/** `showDirectoryPicker` answering the fixture folder, as the File System Access API shapes it. */
-async function stubPicker(page: Page): Promise<void> {
-  await page.addInitScript((files: Record<string, string>) => {
-    const entriesOf = (prefix: string) => {
-      const found = new Map<string, string>();
-      for (const file of Object.keys(files)) {
-        if (!file.startsWith(prefix)) continue;
-        const rest = file.slice(prefix.length);
-        const slash = rest.indexOf("/");
-        found.set(slash < 0 ? rest : rest.slice(0, slash), slash < 0 ? "file" : "directory");
-      }
-      return found;
-    };
-    const fileHandle = (full: string, name: string) => ({ kind: "file", name, getFile: async () => new File([files[full]!], name, { lastModified: 1 }) });
-    const dirHandle = (prefix: string, name: string): unknown => ({
-      kind: "directory",
-      name,
-      getDirectoryHandle: async (child: string) => {
-        if (entriesOf(prefix).get(child) !== "directory") throw new DOMException("not found", "NotFoundError");
-        return dirHandle(`${prefix}${child}/`, child);
-      },
-      getFileHandle: async (child: string) => {
-        if (entriesOf(prefix).get(child) !== "file") throw new DOMException("not found", "NotFoundError");
-        return fileHandle(`${prefix}${child}`, child);
-      },
-      async *entries() {
-        for (const [child, kind] of entriesOf(prefix)) yield [child, kind === "file" ? fileHandle(`${prefix}${child}`, child) : dirHandle(`${prefix}${child}/`, child)];
-      },
-    });
-    (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => dirHandle("", ".claude");
-  }, fixtureFiles());
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const posted = async (request: Parameters<typeof control>[0]) => (await control(request, "/import/posted")) as { path: string; body: any }[];
@@ -58,7 +16,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 async function openChecklist(page: Page) {
-  await stubPicker(page);
+  await stubPicker(page, fixtureFiles(FIXTURE));
   await gotoLive(page, "/settings/skills");
   // Where the folder is and what to expect are on the page itself; the dialog opens once one is picked.
   await expect(page.getByText("Linked files and folders don't show up here.")).toBeVisible();
@@ -107,7 +65,8 @@ test("lists what was found, and posts exactly what is checked, with where it goe
   const body = all.find((p) => p.path === "/import")!.body;
   expect(body.clot).toBe("home");
   const items = body.items as { kind: string; name?: string; path?: string; clot: string | null }[];
-  expect(items.filter((i) => i.kind === "git-plugin").map((i) => `${i.name}:${i.clot}`).sort()).toEqual(["private-notes:null", "pro-skills:null", "skill-creator:Truecast"]);
+  // A service plugin is ticked like any other; its skills come with it. One that would run a command is ticked by hand.
+  expect(items.filter((i) => i.kind === "git-plugin").map((i) => `${i.name}:${i.clot}`).sort()).toEqual(["private-notes:null", "pro-skills:null", "skill-creator:Truecast", "supabase:Truecast"]);
   expect(items.filter((i) => i.kind !== "git-plugin").map((i) => i.kind).sort()).toEqual(["agent", "command", "memory", "rule", "rule", "rule", "skill"]);
   const uploaded = all.filter((p) => p.path === "/import/files").flatMap((p) => p.body.files.map((f: { path: string }) => f.path));
   expect(uploaded).toContain("skills/tidy/.env.example");
@@ -133,25 +92,43 @@ test("a plugin that could not be fetched is uploaded instead, updating only its 
   await expect(dialog.getByRole("listitem").filter({ hasText: "pro-skills" })).toBeVisible();
 });
 
-test("services: an MCP server with a value, and a Composio one finished in its dialog", async ({ page, request }) => {
+test("services: only those ticked in the table, for the Clot chosen there, with no second choosing", async ({ page, request }) => {
   const dialog = await openChecklist(page);
+  const services = dialog.getByRole("rowgroup", { name: "Services" });
+  // Every service row has its box, also the one with nothing but servers, and shows what ticking it connects or runs.
+  await expect(services.getByRole("checkbox")).toHaveCount(3);
+  await expect(services).toContainText("Connects to https://docs.example.com/mcp");
+  await expect(services).toContainText("Runs in its own container on your Clots server: npx -y @modelcontextprotocol/server-everything stdio --verbose --name demo (environment: DEMO_MODE)");
+  const demo = services.getByRole("checkbox", { name: "demo-services" });
+  await expect(demo).not.toBeChecked();
+  await expect(services.getByRole("checkbox", { name: "supabase" })).toBeChecked();
+  await demo.click();
+  await dialog.getByRole("combobox", { name: "Where demo-services goes" }).click();
+  await page.getByRole("option", { name: "Truecast" }).click();
   await dialog.getByRole("button", { name: /^Import \d+$/ }).click();
   await dialog.getByRole("button", { name: "Next: services" }).click({ timeout: 15_000 });
-  await expect(dialog.getByText("Composio: Supabase")).toBeVisible();
-  await expect(dialog.getByText("MCP server: https://docs.example.com/mcp")).toBeVisible();
-  // A command server shows all it runs, starts unchecked and says where it runs.
-  await expect(dialog.getByText("MCP server: npx -y @modelcontextprotocol/server-everything stdio --verbose --name demo")).toBeVisible();
-  await expect(dialog.getByText("It sets NODE_OPTIONS, which changes what runs.")).toBeVisible();
+
+  const list = dialog.getByRole("list", { name: "Services" });
+  await expect(list).toContainText("Composio: Supabase");
+  await expect(list.getByRole("listitem").filter({ hasText: "MCP server: https://docs.example.com/mcp" })).toContainText("For Truecast");
+  // Supabase is imported already, for Truecast: its row in the table says so, and so does the service.
+  await expect(list.getByRole("listitem").filter({ hasText: "Composio: Supabase" })).toContainText("For Truecast");
+  await expect(list).toContainText("MCP server: npx -y @modelcontextprotocol/server-everything stdio --verbose --name demo");
+  await expect(list).toContainText("It sets NODE_OPTIONS, which changes what runs.");
   await expect(dialog.getByText("MCP servers from your plugins. What each value holds is only used once and never shown.")).toBeVisible();
+  // Nothing to choose here: the table did that.
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Done" })).toHaveCount(0);
   const go = dialog.getByRole("button", { name: "Set them up" });
   await expect(go).toBeDisabled();
   await dialog.getByLabel("DEMO_TOKEN").fill("abc123");
   await go.click();
-  await expect(dialog.getByText("Connected", { exact: true })).toBeVisible({ timeout: 15_000 });
-  const mcp = (await posted(request)).find((p) => p.path === "/import/services/mcp")!.body;
-  expect(mcp.secrets).toMatchObject({ DEMO_TOKEN: "abc123" });
-  expect(mcp.server.headers.Authorization).toBe("Bearer {{DEMO_TOKEN}}");
+  await expect(dialog.getByText("Connected", { exact: true })).toHaveCount(2, { timeout: 15_000 });
+  const mcp = (await posted(request)).filter((p) => p.path === "/import/services/mcp").map((p) => p.body);
+  expect(mcp.map((b) => [b.server.name, b.clot])).toEqual([["demo-docs", "Truecast"], ["demo-tool", "Truecast"]]);
+  expect(mcp[0].secrets).toMatchObject({ DEMO_TOKEN: "abc123" });
+  expect(mcp[0].server.headers.Authorization).toBe("Bearer {{DEMO_TOKEN}}");
   // What is left waits on its own button, so the primary one closes, after asking.
   await expect(dialog.getByRole("button", { name: "Done" })).toBeEnabled({ timeout: 15_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -164,6 +141,33 @@ test("services: an MCP server with a value, and a Composio one finished in its d
   await expect(dialog.getByRole("button", { name: "Finish connecting" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("alertdialog")).toContainText("Some services aren't connected yet. Close anyway?");
+});
+
+test("with nothing but servers ticked, there is nothing to import and the services come next", async ({ page, request }) => {
+  await stubPicker(page, {
+    "plugins/installed_plugins.json": JSON.stringify({ version: 2, plugins: { "docs@m": [{ scope: "user", installPath: "/home/sam/.claude/plugins/cache/m/docs/1.0.0", version: "1.0.0" }] } }),
+    "plugins/cache/m/docs/1.0.0/.claude-plugin/plugin.json": JSON.stringify({ name: "docs", description: "Docs." }),
+    "plugins/cache/m/docs/1.0.0/.mcp.json": JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://docs.example.com/mcp" } } }),
+  });
+  await gotoLive(page, "/settings/skills");
+  await page.getByRole("button", { name: "Choose folder" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("checkbox", { name: "docs" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Import 1" }).click();
+  await expect(dialog.getByRole("heading", { name: "Services" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Set them up" })).toBeEnabled();
+  expect((await posted(request)).map((p) => p.path)).not.toContain("/import");
+});
+
+test("a service plugin that is not ticked is neither imported nor offered", async ({ page, request }) => {
+  const dialog = await openChecklist(page);
+  await dialog.getByRole("checkbox", { name: "supabase" }).click();
+  await dialog.getByRole("button", { name: /^Import \d+$/ }).click();
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole("button", { name: "Next: services" })).toHaveCount(0);
+  const all = await posted(request);
+  expect(JSON.stringify(all.find((p) => p.path === "/import")!.body.items)).not.toContain("supabase");
+  expect(all.some((p) => p.path.startsWith("/import/services"))).toBe(false);
 });
 
 test("removes a plugin and a rule after saying what happens, and applies a held update", async ({ page, request }) => {

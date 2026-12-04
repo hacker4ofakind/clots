@@ -1,4 +1,4 @@
-import { mcpServerName, serviceProblem, type ServiceMcpBody, type ServiceMcpResult, type ServiceMatch, type ToolkitSummaryView } from "@clots/ui-api-schemas";
+import { mcpServerName, NEEDS_ADDRESS, serviceProblem, type ServiceMcpBody, type ServiceMcpResult, type ServiceMatch, type ToolkitSummaryView } from "@clots/ui-api-schemas";
 import type { ConfigStore } from "../config-store.js";
 import { ApiError } from "../ui-api/server.js";
 
@@ -55,6 +55,8 @@ export function matchServices(servers: { id: string; name: string; plugin: strin
 export interface ServiceDeps {
   config: ConfigStore;
   clots(): string[];
+  /** Whether the server has a public address, looked for first when none is set: a sign-in link comes back to it. */
+  hasAddress?(): Promise<boolean>;
   /** The server's state once its first connect ended, or "starting" when it has not yet. */
   status(name: string): Promise<{ status: ServiceMcpResult["status"]; reason?: string }>;
 }
@@ -105,6 +107,8 @@ export async function addMcpServer(d: ServiceDeps, body: ServiceMcpBody): Promis
   if (problem !== undefined) throw new ApiError(configured().includes(name) ? 409 : 400, problem);
   const values = server.url === undefined ? compose(server.env, secrets) : compose(server.headers, secrets);
   const oauth = server.url !== undefined && Object.keys(server.headers).length === 0 && (await needsLogin(server.url));
+  // Asked before the file is touched: the configuration takes no sign-in server without an address.
+  if (oauth && d.hasAddress && !(await d.hasAddress())) throw new ApiError(409, NEEDS_ADDRESS, { needsAddress: true });
 
   // One change of the file: the name is checked and the keys are named against it as it is when this request's turn comes.
   const done = await d.config.update<never>((raw) => {

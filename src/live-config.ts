@@ -23,6 +23,8 @@ export interface LiveTargets {
   hold(hold: Config["hold"]): void;
   /** The mail accounts: new ones connect, changed ones reconnect, removed ones disconnect. */
   email(accounts: Config["sources"]["email"]): Promise<void>;
+  /** The server's public address: the webhook subscription and the sign-in links follow it. */
+  publicUrl(url: string): void;
   /** The MCP servers: new ones connect, changed ones reconnect, removed ones are closed. */
   mcpServers(next: Config["mcpServers"], prev: Config["mcpServers"]): Promise<void>;
   /** `maxBrowsers` changed: browser starts that are waiting for a place are let in. */
@@ -44,6 +46,7 @@ export function registerLiveConfig(store: Pick<ConfigStore, "onChange">, t: Live
   store.onChange(["sweep"], (next) => t.sweep(next.sweep));
   store.onChange(["spend"], (next) => t.spend(next.spend));
   store.onChange(["hold"], (next) => t.hold(next.hold));
+  store.onChange(["publicUrl"], (next) => t.publicUrl(next.publicUrl));
   store.onChange(["mcpServers"], (next, prev) => t.mcpServers(next.mcpServers, prev.mcpServers));
   // `sources` is shared with the Composio handler: this part is the mail accounts.
   store.onChange(["sources"], (next, prev): Applied | Promise<Applied> => {

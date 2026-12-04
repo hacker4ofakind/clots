@@ -128,6 +128,15 @@ export function sdkOpener(o: { servers: Record<string, McpServer> | (() => Recor
 
 type Status = { status: "connected" | "starting" | "needs login" | "failing" | "not connected"; reason?: string };
 
+/**
+ * The note a Clot gets about a server new to the configuration. It is written before the server has connected, which may fail, so it
+ * says only that the server was added and where its state is.
+ */
+export function newServerNote(name: string, callable: boolean): string {
+  const use = callable ? " Run its tools with mcp_call when they help." : " It is watch only.";
+  return `A new MCP server was added to the daemon's configuration: ${name}. That does not mean it works: mcp_list gives its state and its tools.${use} If one of its read-only tools would show something worth hearing about, propose a watch recipe with rulebook_watch.`;
+}
+
 /** The daemon's MCP servers: one session each, opened when first needed and again after it fails. */
 export class McpHub {
   private sessions = new Map<string, McpSession>();

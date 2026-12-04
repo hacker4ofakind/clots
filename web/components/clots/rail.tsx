@@ -10,6 +10,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
 import { clotLabel, labelOfName } from "@/lib/clots";
+import { DELETE_LOCKED, useOnboarding } from "@/lib/use-onboarding";
 import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
 import { ClotIcon } from "./clot-icon";
@@ -34,7 +35,7 @@ function RailLink({ href, label, active, children, className }: { href: string; 
 }
 
 /** A Clot in the rail: a link with its icon, a right-click menu that moves, edits or deletes it, and a grip to drag it. */
-function ClotItem({ clot, active, onMove, onDelete, canUp, canDown, canDelete }: { clot: ClotSummary; active: boolean; onMove: (direction: -1 | 1) => void; onDelete: () => void; canUp: boolean; canDown: boolean; canDelete: boolean }) {
+function ClotItem({ clot, active, onMove, onDelete, canUp, canDown, canDelete, locked }: { clot: ClotSummary; active: boolean; onMove: (direction: -1 | 1) => void; onDelete: () => void; canUp: boolean; canDown: boolean; canDelete: boolean; /** Why it cannot be deleted for now, said under Delete. */ locked?: string }) {
   // The context menu opens with the Menu key or Shift+F10; Alt with an arrow key moves the Clot without opening it.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -63,9 +64,11 @@ function ClotItem({ clot, active, onMove, onDelete, canUp, canDown, canDelete }:
             <PencilSimpleIcon /> Edit Clot
           </Link>
         </ContextMenuItem>
-        <ContextMenuItem disabled={!canDelete} variant="destructive" onSelect={onDelete}>
+        <ContextMenuItem disabled={!canDelete || locked !== undefined} variant="destructive" onSelect={onDelete}>
           <TrashIcon /> Delete Clot
         </ContextMenuItem>
+        {/* Text, not a tooltip: a disabled item takes no pointer, and touch has no hover. */}
+        {locked ? <p className="px-2 pb-1 pl-8 text-caption text-muted-foreground">{locked}</p> : null}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -74,6 +77,7 @@ function ClotItem({ clot, active, onMove, onDelete, canUp, canDown, canDelete }:
 /** The desktop app's icon rail, on the background beside the page container. */
 export function Rail() {
   const { clots, asks, refresh } = useAppState();
+  const onboarding = useOnboarding();
   const pathname = usePathname();
   const names = clots.map((c) => c.name).join("|");
   const [order, setOrder] = useState(() => clots.map((c) => c.name));
@@ -121,7 +125,7 @@ export function Rail() {
         <Reorder.Group axis="y" values={order} onReorder={setOrder} className="flex flex-col items-center gap-1">
           {ordered.map((clot) => (
             <Reorder.Item key={clot.name} value={clot.name} onDragEnd={() => void save(order)} className="cursor-grab active:cursor-grabbing" whileDrag={{ scale: 1.05 }}>
-              <ClotItem clot={clot} active={active === clot.name} onMove={(d) => move(clot.name, d)} onDelete={() => setDeleting(clot.name)} canUp={order.indexOf(clot.name) > 0} canDown={order.indexOf(clot.name) < order.length - 1} canDelete={clots.length > 1} />
+              <ClotItem clot={clot} active={active === clot.name} onMove={(d) => move(clot.name, d)} onDelete={() => setDeleting(clot.name)} canUp={order.indexOf(clot.name) > 0} canDown={order.indexOf(clot.name) < order.length - 1} canDelete={clots.length > 1} locked={onboarding?.running && onboarding.clot === clot.name ? DELETE_LOCKED : undefined} />
             </Reorder.Item>
           ))}
         </Reorder.Group>

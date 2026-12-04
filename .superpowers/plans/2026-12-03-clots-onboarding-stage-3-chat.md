@@ -147,7 +147,7 @@ Docs and design
 
 **Done when:** `pnpm exec vitest run tests/onboarding-script.test.ts` and `pnpm run typecheck` pass.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: The onboarding service, holds and locks in the daemon
 **Files:** `src/onboarding/chat.ts`, `snapshot.ts`, `holds.ts` (create), `src/conversation/store.ts`, `src/conversation/conversation.ts`, `src/clot.ts`, `src/ui-api/routes/onboarding.ts` (create), `src/ui-api/routes/clots.ts`, `src/ui-api/routes/settings.ts`, `src/import/service.ts` (summary callback), `src/daemon.ts`, `CLAUDE.md`, `tests/onboarding-chat.test.ts`, route tests beside the existing ones
@@ -183,7 +183,7 @@ Docs and design
 
 **Done when:** `pnpm test`, `pnpm run typecheck` pass.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Keys in the daemon: the GitHub token and Composio
 **Files:** `src/onboarding/github-token.ts`, `keys.ts`, `src/restart.ts` (create), `src/github-api.ts`, `src/config.ts`, `src/config-store.ts`, `src/ui-api/routes/onboarding.ts`, `src/onboarding/create.ts` (the personal-token warning in validation), `src/daemon.ts`, `tests/github-token.test.ts`, `tests/onboarding-keys.test.ts`
@@ -204,7 +204,7 @@ Docs and design
 
 **Done when:** `pnpm test`, `pnpm run typecheck` pass.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: The web cards, locks and the fake daemon
 **Files:** `web/components/clots/setup/*`, `clot-fields.tsx`, `key-card.tsx` (create), `web/lib/use-onboarding.ts` (create), `new-clot.tsx`, `message-list.tsx`, `chat-view.tsx`, `composer.tsx`, `rail.tsx`, `settings/manage-clots.tsx`, `import/import-dialog.tsx`, `import/services-step.tsx`, `app-state.tsx`, `widget-block.tsx`, `build-progress.tsx`, `web/app/api/d/[...path]/route.ts`, `web/e2e/fake-daemon.mts`, `fake-onboarding.mts`, `web/e2e/onboarding.spec.ts` (create), web unit tests
@@ -237,7 +237,7 @@ Docs and design
 
 **Done when:** `pnpm --filter web run typecheck`, `pnpm --filter web run lint`, `pnpm --filter web run test`, `pnpm run test:e2e` pass.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Docs and the live run
 **Files:** `README.md`, `.env.example` (if present), `deploy/setup-pi.sh`, `CONTRIBUTING.md` (only if it describes the first start)
@@ -248,7 +248,7 @@ Docs and design
 
 **Done when:** the checklist items the executor can run pass and the others are handed to the user.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ## Manual Verification Checklist
 
@@ -371,3 +371,128 @@ Docs and design
 
 ## Implementation Notes
 _Filled in by the executor: deviations and why, changed names/interfaces, surprises, notes for the next stage's planner._
+
+## Differences in execution
+
+**Interfaces (Task 1)**
+- `start(clot)` and `cardFor(state, clot)` take the Clot's name: the sign-in card's data holds it.
+- `ScriptAnswer`: `sign-in` carries the resolved `zone` and the `email`; `what-for` carries `login`; `github-key` is `{ token, login? }`, since "Check again" can also find "missing" or "unreachable"; `inbox` carries `address`. A good result also returns `outcome`. Added `bubbleOf` and `signInOutcome`.
+- `Answers` also holds `account` (the GitHub login) and `github` ("missing" or "unreachable"), so a card can be posted again.
+- `onboardingAnswerSchema` also takes `{ step: "github-key", check: true }`; the `github-key` card data has `unreachable`; `OnboardingStatus` has `project` (named by the waiting line). New Clot's icon schema moved to the shared package as `newClotIconSchema`.
+
+**Daemon (Tasks 2 and 3)**
+- `answerWidget` is one method, `answerWidget({ clot, id, messageId, block, values, at })`, instead of `check` and `apply`: the check, the bubble and the next card are one job on the chain. `OnboardingChat` also has `setKey`, `imported` and `retryProject` (behind `POST /clots/:clot/retry`).
+- `Store.inTransaction` already existed and is used; no `Store.transaction` was added. `ConversationService.put` and `setData` return a function that tells the UI after the commit.
+- `onboarding:done` holds `{ project? }` as JSON, so a build card can still "Try again" after the end.
+- The build card is frozen `answered` once the project Clot comes up, so a Clot deleted later never reads as a failed build.
+- A restart between recording the project and posting the next card goes straight on.
+- The repository field takes a github.com address as well as `owner/name` (`repoName` in `github-api.ts`), in New Clot too: the spec says "`owner/name` or URL".
+- `githubCommentSender` and `inlineCommentReader` take a function for the token.
+- `deploy/setup-pi.sh` is unchanged: it never required `CLOT_GITHUB_TOKEN`.
+- With no token at all, the repository check now says to add `CLOT_GITHUB_TOKEN` to `.env`, instead of "Replace it under Keys", which refuses this key.
+- The Composio key is checked with `toolkitInfo("github")` (`checkComposioKey` in `keys.ts`).
+
+**Web (Task 4)**
+- A sign-in card whose Clot is already signed in shows "Continue" alone, without "Use the server's token for now".
+- Composio step, "Skip": on the key field, and on the restart-by-hand copy, it goes on to the folder picker. While a restart is coming by itself it skips the import, so the browser never holds a scan when the daemon restarts.
+- The phone has no rail and no delete control, so "Finish setup first" is tested at desktop width.
+- The fake daemon's reset deletes every message straight from its database.
+- `web/lib/import/current.ts` (`fetchImported`) is shared by Settings and the import card; `web/e2e/picker.ts` holds the stubbed folder picker for both specs.
+- The web components' unit tests were written after the components, not before.
+
+**Copy the plan does not give**
+- The build card's text "Setting up {name}.", the skip dialog's title "Skip setup?", "No inbox is connected yet.", "{n} earlier notices from during setup are not shown.", "Composio didn't accept this key.", "Composio could not be reached. Check the internet connection.", "That isn't a time zone, such as Europe/Zurich.", "What is imported already could not be read."
+- While the project Clot is building or failed, the "Both" done copy puts that sentence in place of "Ask either of us to do anything."
+
+**Left for later**
+- Settings has no way to set `CLOT_GITHUB_TOKEN`: a user who skips setup, or picks Personal only, adds it to `.env` by hand before making a repository Clot.
+- After setup, the scripted answer bubbles can be rewound like any message, which removes the chat from there on.
+
+## Differences after verification
+
+**The account keys in Settings** (spec 5.7; the owner's decision, part of this stage). This replaces "Left for later", item 1, and "protected in Settings" under Key Decisions.
+- `CLOT_GITHUB_TOKEN` and `COMPOSIO_API_KEY` are added or replaced under Settings, Integrations, Keys, never removed. `ConfigStore.setKey` and `removeKey` still refuse them.
+- `GET /keys` lists both first, set or not (`KeyRow` in the shared schemas: `account`, `restart`, `waitingFor`; `last4` is "" when unset). `PUT /keys/:name` sends them to `SettingsDeps.accountKeys` (`OnboardingChat.saveKey` and `keyRestart`), which uses the setup chat's `OnboardingKeys`, runs on its chain, answers a waiting `github-key` card and emits `onboarding.changed` for the import card.
+- `ComposioSetup.wired` is now `key` (the key Composio started with), so a replaced key also waits for a restart; `restartState()` is `pendingRestart()`. Saving the key in force asks for none, and a second save while a restart is awaited starts no second wait.
+- `onGithubToken(login)`: the daemon also takes the login as the Clots' GitHub account for self-caused events.
+- `ComposioRestart` takes `{ waiting, poll, onSkip? }` and is used by the import card and the Keys section.
+- The messages that said to add `CLOT_GITHUB_TOKEN` to `.env` name Settings, Integrations, Keys. `GITHUB_NEW_TOKEN_URL` is in the shared schemas.
+
+**Fixes from the verifier's other observations**
+- The what-for widget's source has `gap=2`: its buttons touched.
+- Skip marks the live card `skipped`, so it reads "Skipped", not "Replaced below".
+- A scripted answer's bubble is stored with `data: { setup: true }`: no rewind button, and the daemon refuses a rewind to it (409). This replaces "Left for later", item 2.
+- The `import` answer takes `keySkipped`, stored on the card, so a reload does not ask for the Composio key again.
+- `useChatScroll` leaves the end only when the view moves up: a scroll event handled after a card grew stopped the chat following it (the probable cause of a card left below the fold, which was seen once and not reproduced).
+- `readableBuildFailure` ignores the "Command failed:" line, whose `--network` read as a network failure (New Clot too).
+- A finished build card reads "{name} is set up."; a first Clot still starting shows "Starting {name}. This can take a minute."
+- The import summary during setup ends "Your Clots use them from their next session" (`ImportService`'s `settingUp`).
+- A service added but not working reaches the summary as "{name} (added, but it didn't start)", "(needs a sign-in)" or "(still starting)".
+- A lone "Skip" is outlined; the repository field is not spellchecked.
+
+**Manual checks that read differently now**
+- MV-10: `auto` and manual restarts are as before; a skipped key stays skipped over a reload.
+- MV-15: the withdrawn card reads "Skipped".
+- MV-18: only turns wait. Haiku routing and triage still run for events during setup (spec 5.5); the behaviour is unchanged.
+
+**After the second verification round**
+- The web app reads the Clots again on every `clot.build` event: a Clot whose retried build succeeded stayed out of the rail.
+- The build card says its own line (`CardProps` has `text`): none once the build failed, where "Setting up {name}." contradicted the failure.
+- The note about a new MCP server (`newServerNote` in `src/mcp/hub.ts`) says it was added and that this does not mean it works: during setup it read as a success beside the summary's "didn't start". Not stage 3 code, but what setup's import triggers.
+- A service that did not start says why through `readableText`, never the library's message.
+- Settings' Integrations and Keys lists show `RowSkeletons` (now in `list-card.tsx`) until loaded; the Keys list said "No key is stored." meanwhile. Key rows give the name the room: their meta column is narrow, and the name has a tooltip.
+- `useChatScroll` records where its own jump to the end put the view, so a scroll up before that event is handled still leaves the end.
+
+**From the user's live sitting: the table's ticks decide the services** (spec 4.2, 4.6, 4.7, 5.4; part of this predates the stage, in the importer)
+- Why a context7 row had no checkbox: a plugin with MCP servers and nothing else had no box, and the boxes of the other service plugins meant only "Import its skills too". No box governed the servers, so every service was offered, ticked, in the services step.
+- Every service plugin row now has a box for the whole plugin (servers and skills), with a line per server. `ImportRow.selectable` is gone, `ImportRows.services` too; `chosenServices` and `fileCount` are in `web/lib/import/rows.ts`; `ScannedService.pluginId` tells two plugins of one name apart.
+- `serviceRows(manifest, match, chosen, current)` lists only the chosen plugins' services, with the table's Clot. The services step has no checkboxes or scope selects (`ScopeSelect` is the table's alone).
+- The setup chat has no services step (this replaces the services intro, Key Decisions under Messages and cards, and "Services intro" in Global Constraints): `useServiceSetup` with `auto` sets them up under the import's rows, and `ImportDialog` closes itself through `onboarding.onFinished` when nothing is left to show.
+- Default ticks: a service plugin starts ticked like any other, except one that would run a command (or off, a name clash, or a snapshot with files).
+- MV-11 reads differently: in the setup chat there is no services step; only ticked plugins are set up.
+
+**From the user's live sitting: the public address** (spec 5.8; the owner's decision "Detect, else ask"; part of this predates the stage)
+- What failed: finishing a service on a fresh install threw "Set the public address under General settings…" (`src/config.ts`). `publicUrl` had no live handler, so after setting it in Settings the retry connected but Composio's webhook subscription waited for a restart.
+- `src/public-address.ts`: `funnelAddress`, `detectAddress`, `fillAddressInFile` (before the first `loadConfig`), `PublicAddress` (`find`, `set`; looks run one at a time) and `tailnetHost`. `GET` and `POST /public-address` (`AddressState`), the web proxy's `public-address` area.
+- Shared (`onboarding.ts` in the schemas): `isPlaceholderAddress`, `addressProblem`, `funnelSteps`, `NEEDS_ADDRESS`, the step and card `address` and its answer `{ step: "address", url? | check | skip }`. `ScriptAnswer`'s `what-for` and `github-key` carry `address`; `Answers` holds `address` and `funnel`.
+- A tool or sign-in server added with no address to be had is refused 409 with `details.needsAddress`; the services step (`useServiceSetup`: `address`, `giveAddress`) shows `AddressForm`, shared with the setup card.
+- Applied live: `LiveTargets.publicUrl` (`Composio.setPublicUrl`, unfinished OAuth logins made again), `webPushSender`'s `subject` is a function, `GET /clots/:clot/onboarding` returns `webhookUrl`. An emptied field in Settings, General is left out of the file.
+- `GET /identity` takes the web app's host from Tailscale (`ClotRouteDeps.tailnetHost`). It came from `publicUrl` alone, so with none every page was refused in production (the address card could never be seen), and an address under another name typed into the card would have locked the user out.
+- Settings, General reloads on a `config.changed` naming `publicUrl`, so a page left open cannot save the empty address over a found one.
+
+**To confirm with the owner**
+- The web app's allowed host now comes from Tailscale's name for the machine, with `publicUrl`'s host only when Tailscale cannot be asked.
+- A typed address is saved without a test that it reaches the server.
+- Settings, Integrations' connect dialog only says where to set the address; it has no form of its own.
+- A server that signed in under an earlier address keeps its tokens; if that sign-in later dies, it may need removing and adding again.
+
+**Not verified**
+- `tailscale status` and `tailscale funnel status` as the Pi's `clots` user (no sudo). Check at the next deploy.
+- The address card against a real Tailscale with Funnel off (the laptop's Tailscale settings are left alone).
+
+## Differences after review rounds
+
+**CodeRabbit round 1** (spec 4.7, 5.4, 5.5, 5.7, 5.8)
+- `fillAddressInFile` reads the file again after asking Tailscale, and `PublicAddress.find` saves through `ConfigStore.update`, so neither writes over an address set meanwhile.
+- A typed address with a user name, password, `?` or `#` is refused, and its origin is what is saved.
+- `Composio.reconcileWebhook` runs one at a time, each with the address in force at its turn.
+- `restartWhenIdle` looks again after the announcement's second, and exits at once from there.
+- `answerWidget` stores the bubble and the submission in `advance`'s transaction (`advance`'s `first`; `ConversationService.putUser`).
+- `serviceRows` counts a connection only for whom it serves; `Current.tools` carries `clot` and `shared`.
+- The setup chat's import asks before closing while files still come in and services are ticked.
+
+**Declined**
+- Counting a connection's status in "Already connected": setting a failed one up again would add a second entry beside it. It is reconnected under Settings, Integrations (as before this stage).
+- Keeping the import card live after such a close until the file job ends: an accepted import counts as the card's answer (spec 5.4), and the close now asks first.
+
+**CodeRabbit round 2**
+- `restartWhenIdle`: once `beforeExit` has announced the restart there is no giving up. Without one (the Composio key), the half hour holds for the wait after the grace second too (round 3).
+- `fillAddressInFile` leaves a file that is not a JSON object alone.
+- The webhook ordering test holds the first write before the address changes.
+
+**Declined in round 2**
+- A Composio write that times out and still lands after a newer one: the SDK call cannot be cancelled, and the daily webhook job puts the address right.
+- A hand edit of the file inside the watcher's 300 ms debounce while an address is saved: every `ConfigStore` save works from what it last read.
+- A percent-encoded spelling of the example's placeholder as a typed address: not something anyone types.
+- Connection status in "Already connected": as in round 1.
+

@@ -20,7 +20,7 @@ export function threadNumber(subject: string): string | undefined {
 }
 
 /** Posts a comment on the issue or pull request the event is about, as the Clots' own account. */
-export function githubCommentSender(token: string, fetchFn: typeof fetch = fetch): Sender {
+export function githubCommentSender(token: () => string, fetchFn: typeof fetch = fetch): Sender {
   return {
     reach: (event) => (threadNumber(event.subject) === undefined ? "this event is about a branch, not an issue or a pull request, so there is nowhere to send" : undefined),
 
@@ -31,7 +31,7 @@ export function githubCommentSender(token: string, fetchFn: typeof fetch = fetch
       let answer: { status: number; body: any };
       try {
         // GitHub takes comments on a pull request at the issues address too.
-        answer = await githubRequest(token, `/repos/${event.place}/issues/${number}/comments`, { method: "POST", body: { body: text } }, fetchFn);
+        answer = await githubRequest(token(), `/repos/${event.place}/issues/${number}/comments`, { method: "POST", body: { body: text } }, fetchFn);
       } catch (error) {
         return { ok: false, refused: false, reason: error instanceof Error ? error.message : String(error) };
       }

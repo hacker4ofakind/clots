@@ -4,9 +4,10 @@ import type { AskResult, FileRefView, WidgetBlock } from "@clots/ui-api-schemas"
 /**
  * What each row of a Clot's chat is. `user` and `clot` are the two sides of the conversation; `activity`
  * is a tool-activity line or the turn's summary; `note` is the daemon speaking (a rollover, the outcome of
- * an ask, a notice); `ask` points at an ask by its ID; `workers` points at a turn's workers.
+ * an ask, a notice); `ask` points at an ask by its ID; `workers` points at a turn's workers; `onboarding` is a
+ * Clot's setup checklist and `setup` a card of the scripted onboarding chat.
  */
-export type MessageKind = "user" | "clot" | "activity" | "note" | "ask" | "workers" | "teach" | "onboarding";
+export type MessageKind = "user" | "clot" | "activity" | "note" | "ask" | "workers" | "teach" | "onboarding" | "setup";
 
 export interface MessageRow {
   /** Rows are ordered by this. */
@@ -152,6 +153,16 @@ export class ConversationStore {
   get(id: string): MessageRow | undefined {
     const r = this.db.prepare(`${SELECT} WHERE id = ?`).get(id);
     return r ? toMessage(r) : undefined;
+  }
+
+  /** Whether any Clot's chat holds a message. */
+  hasAny(): boolean {
+    return this.db.prepare("SELECT 1 FROM messages LIMIT 1").get() !== undefined;
+  }
+
+  /** What the UI draws a message from, replaced: a card that is answered or withdrawn. */
+  setData(id: string, data: Record<string, unknown>): void {
+    this.db.prepare("UPDATE messages SET data = ? WHERE id = ?").run(JSON.stringify(data), id);
   }
 
   /** A Clot's messages, newest first, `limit` of them, starting before the message `before` (by ID). */

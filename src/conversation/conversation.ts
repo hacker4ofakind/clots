@@ -18,7 +18,7 @@ export const toView = (row: MessageRow, blocks?: WidgetBlock[]): MessageView => 
 };
 
 export interface PostOptions {
-  kind?: "clot" | "note" | "onboarding";
+  kind?: "clot" | "note" | "onboarding" | "setup";
   /** What the UI draws the message from, for a kind that is more than text. */
   data?: Record<string, unknown>;
   /** The text is a recap: the UI folds it. */
@@ -27,6 +27,8 @@ export interface PostOptions {
   id?: string;
   /** The text is a main session's reply: its ```claritee blocks are checked, and drawn only once they pass. */
   widgets?: boolean;
+  /** A notice about work that is queued: while onboarding holds this Clot's queue, it waits too. */
+  holdDuringSetup?: true;
 }
 
 /**
@@ -37,7 +39,7 @@ export interface Conversation {
   /** Posts the Clot's text or a daemon note. Returns the message's ID. Never rejects. */
   post(clot: string, text: string, o?: PostOptions): Promise<string>;
   /** A message the user sent. A repeated ID is not stored again (`created` is false). */
-  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number }): { message: MessageView; created: boolean };
+  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean };
   /** What a turn changed and ran, as one message after it. */
   postActivity(clot: string, activity: TurnActivity): Promise<void>;
   /** One tool call of a turn. */
@@ -77,6 +79,8 @@ export interface ConversationDeps {
   onState?: (clot: string, state: ClotState, reason?: string) => void;
   /** Checks the widgets of a text. Without it a reply's widgets are never drawn. */
   check?: Checker;
+  /** Keeps a notice for later instead of posting it; whether it did. */
+  holdNote?: (clot: string, text: string) => boolean;
 }
 
 /** The conversation store with the event stream. */
@@ -101,6 +105,8 @@ export class ConversationService implements Conversation {
   }
 
   async post(clot: string, text: string, o: PostOptions = {}): Promise<string> {
+    // A held notice has no message yet, so there is no ID to give.
+    if (o.holdDuringSetup && this.d.holdNote?.(clot, text)) return "";
     const kind = o.kind ?? "clot";
     const { row, created } = this.store(clot, kind, text, { id: o.id, data: o.recap ? { recap: true } : (o.data ?? null) });
     // A reply's widgets are checked before the UI is told of the message, so it never draws one the checker has not passed.
@@ -115,11 +121,43 @@ export class ConversationService implements Conversation {
     return row.id;
   }
 
-  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number }): { message: MessageView; created: boolean } {
-    const { row, created } = this.conv.add({ id: m.id, clot, sessionId: this.d.store.activeSession(clot)?.id ?? null, kind: "user", text: m.text, createdAt: m.at, images: m.images });
-    const message = toView(row);
-    if (created) this.d.bus.emit("message.created", { clot, message });
+  /**
+   * Stores a message without telling anyone, for a caller's transaction: the returned function tells the UI, once the transaction
+   * has committed. `blocks` are the state of its widgets, already checked.
+   */
+  put(clot: string, text: string, o: { id?: string; kind?: PostOptions["kind"]; data?: Record<string, unknown>; blocks?: BlockRow[] } = {}): () => void {
+    const kind = o.kind ?? "clot";
+    const { row, created } = this.store(clot, kind, text, { id: o.id, data: o.data ?? null });
+    if (created && o.blocks) this.conv.setBlocks(row.id, o.blocks);
+    return () => {
+      const now = this.conv.get(row.id);
+      if (!created || !now) return;
+      const view = this.view(now);
+      this.d.bus.emit("message.created", { clot, message: view });
+      if (kind === "clot") this.d.onReply?.(clot, view);
+    };
+  }
+
+  /** Replaces what a message is drawn from; like `put`, the returned function tells the UI. */
+  setData(clot: string, messageId: string, data: Record<string, unknown>): () => void {
+    this.conv.setData(messageId, data);
+    return () => {
+      const row = this.conv.get(messageId);
+      if (row) this.d.bus.emit("message.updated", { clot, message: this.view(row) });
+    };
+  }
+
+  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean } {
+    const { message, created, tell } = this.putUser(clot, m);
+    tell();
     return { message, created };
+  }
+
+  /** `addUser` for a caller's transaction: `tell` tells the UI, once it has committed. */
+  putUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean; tell: () => void } {
+    const { row, created } = this.conv.add({ id: m.id, clot, sessionId: this.d.store.activeSession(clot)?.id ?? null, kind: "user", text: m.text, data: m.data, createdAt: m.at, images: m.images });
+    const message = toView(row);
+    return { message, created, tell: () => void (created && this.d.bus.emit("message.created", { clot, message })) };
   }
 
   async postActivity(clot: string, activity: TurnActivity): Promise<void> {

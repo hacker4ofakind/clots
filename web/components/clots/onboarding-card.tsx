@@ -57,11 +57,15 @@ export function OnboardingCard({ message }: { message: MessageView }) {
   const { subscribe, onResync } = useAppState();
   const data = (message.data ?? {}) as { repo?: string; webhookUrl?: string };
   const [items, setSteps] = useState<Step[]>();
+  // Where the webhook is to point as the address is now: null while the server has none; undefined until the daemon has said.
+  const [address, setAddress] = useState<string | null>();
   // A card posted before the Clot had a repository keeps its two steps once one is added: the later card has the rest, with their instructions.
   const steps = data.repo === undefined ? items?.filter((s) => s.id === "claude" || s.id === "tools") : items;
   const load = useCallback(async () => {
     try {
-      setSteps((await api<{ items: Step[] }>(`/clots/${encodeURIComponent(message.clot)}/onboarding`)).items);
+      const next = await api<{ items: Step[]; webhookUrl?: string | null }>(`/clots/${encodeURIComponent(message.clot)}/onboarding`);
+      setSteps(next.items);
+      setAddress(next.webhookUrl);
     } catch {
       // The next tick or event tries again.
     }
@@ -75,6 +79,9 @@ export function OnboardingCard({ message }: { message: MessageView }) {
       toast("Could not redo the step. Try again.");
     }
   };
+
+  // A card posted with no address holds a bare path, which is no URL to paste.
+  const payloadUrl = address === undefined ? (data.webhookUrl?.startsWith("https://") ? data.webhookUrl : undefined) : (address ?? undefined);
 
   const allDone = steps?.every((s) => s.done) === true;
   useEffect(() => {
@@ -136,7 +143,15 @@ export function OnboardingCard({ message }: { message: MessageView }) {
                   <SignInCard clot={message.clot} onSignedIn={() => void load()} />
                 </div>
               ) : null}
-              {step.id === "webhook" && !step.done && data.webhookUrl ? (
+              {step.id === "webhook" && !step.done && data.webhookUrl && address === null ? (
+                <p className="ml-8 text-label font-normal text-muted-foreground">
+                  GitHub needs this server&apos;s public address first. Set it under{" "}
+                  <Link href="/settings/general" className="underline underline-offset-3">
+                    Settings, General
+                  </Link>
+                  .
+                </p>
+              ) : step.id === "webhook" && !step.done && payloadUrl ? (
                 <div className="ml-8 flex flex-col gap-3">
                   {data.repo ? (
                     <Button asChild variant="outline" size="sm" className="w-fit">
@@ -146,7 +161,7 @@ export function OnboardingCard({ message }: { message: MessageView }) {
                     </Button>
                   ) : null}
                   <p className="text-label font-normal text-muted-foreground">Set the content type to <strong className="font-semibold">application/json</strong> and <strong className="font-semibold">send everything</strong>.</p>
-                  <CopyField label="Payload URL" value={data.webhookUrl} />
+                  <CopyField label="Payload URL" value={payloadUrl} />
                   <CopyField label="Secret" masked load={async () => (await api<{ secret: string }>(`/clots/${encodeURIComponent(message.clot)}/webhook-secret`)).secret} />
                 </div>
               ) : null}

@@ -1,10 +1,10 @@
+import { newClotIconSchema as iconSchema } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import type { ConfigStore } from "../../config-store.js";
 import type { ClotCreator } from "../../onboarding/create.js";
 import { bytesOfDataUrl, IconError, type IconStore } from "../../onboarding/icons.js";
 import { ApiError, ApiResult, parseBody, RawResult, type UiApi } from "../server.js";
 
-const iconSchema = z.union([z.object({ phosphor: z.string().regex(/^[A-Z][A-Za-z0-9]{0,40}$/), color: z.string().min(1).max(30) }), z.object({ upload: z.string().regex(/^[a-f0-9]{16}$/) })]);
 // The repository is optional: empty or absent makes a Clot with none.
 const validateSchema = z.object({ name: z.string().max(80), repo: z.string().max(200).optional() });
 // `toolJobs`: the connection jobs of services chosen in New Clot's Tools step; their entries are written with the Clot's own.
@@ -38,10 +38,14 @@ export interface AdminDeps {
   config: ConfigStore;
   /** The secret GitHub signs webhooks with, for the checklist's copy button. */
   webhookSecret: () => string;
+  /** Where GitHub's webhook is to point, as the address is now; undefined while there is none. */
+  webhookUrl?: () => string | undefined;
   /** What the daemon can say of a Clot's onboarding. */
   onboarding: (name: string) => { id: string; done: boolean; detail: string }[];
   /** Opens a Clot's webhook step again: forgets GitHub's ping for its repository. */
   resetWebhook: (name: string) => void;
+  /** Makes the setup chat's project Clot again when a restart lost its failed build; whether it did. */
+  retryProject?: (name: string) => Promise<boolean>;
 }
 
 export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
@@ -59,7 +63,8 @@ export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
   });
 
   api.route("POST", "/clots/:clot/retry", async (req) => {
-    if (!(await d.creator.retry(req.params.clot!))) throw new ApiError(409, "Nothing to retry for this Clot.");
+    const name = req.params.clot!;
+    if (!(await d.creator.retry(name)) && !(await d.retryProject?.(name))) throw new ApiError(409, "Nothing to retry for this Clot.");
     return new ApiResult(202, { ok: true });
   });
 
@@ -120,11 +125,13 @@ export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
   // Read only when the user presses Copy: the secret is in no message and no list.
   api.route("GET", "/clots/:clot/webhook-secret", () => ({ secret: d.webhookSecret() }));
 
-  api.route("GET", "/clots/:clot/onboarding", (req) => ({ items: d.onboarding(req.params.clot!) }));
+  // The address can arrive or change after the card was posted, so the card asks for it with its steps.
+  const steps = (name: string) => ({ items: d.onboarding(name), ...(d.webhookUrl ? { webhookUrl: d.webhookUrl() ?? null } : {}) });
+  api.route("GET", "/clots/:clot/onboarding", (req) => steps(req.params.clot!));
 
   // The webhook step's redo: a deleted webhook (or a Clot remade on the same repository) leaves GitHub's old ping ticked, so the user can clear it.
   api.route("POST", "/clots/:clot/onboarding/webhook/reset", (req) => {
     d.resetWebhook(req.params.clot!);
-    return { items: d.onboarding(req.params.clot!) };
+    return steps(req.params.clot!);
   });
 }

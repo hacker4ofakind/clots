@@ -228,6 +228,9 @@ describe("the settings routes", () => {
     expect(await (await call("/settings/general")).json()).toMatchObject({ timeZone: "UTC", maxWorkers: 3, askTimeoutMinutes: 10 });
     const ok = await call("/settings/general", { method: "PUT", body: JSON.stringify({ maxWorkers: 2, askTimeoutMinutes: 2 }) });
     expect(await ok.json()).toMatchObject({ maxWorkers: 2, askTimeoutMinutes: 2, applied: ["maxWorkers", "askTimeoutMinutes"] });
+    // The page sends the address with everything else: an empty one is left out of the file, which takes no empty one.
+    expect((await call("/settings/general", { method: "PUT", body: JSON.stringify({ publicUrl: "", maxWorkers: 2 }) })).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(file_(), "utf8"))).not.toHaveProperty("publicUrl");
     const bad = await call("/settings/general", { method: "PUT", body: JSON.stringify({ rolloverPercent: 300 }) });
     expect(bad.status).toBe(400);
     expect(((await bad.json()) as { errors: Record<string, string> }).errors.rolloverPercent).toBeTruthy();

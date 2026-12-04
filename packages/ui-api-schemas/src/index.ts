@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./import";
+export * from "./onboarding";
 
 /**
  * Request and response shapes of the daemon's UI API (/api/v1), shared by the daemon and the web app.
@@ -34,6 +35,8 @@ export const UI_EVENT_TYPES = [
   /** A new phone frame of a tab is available (fetch it); carries { clot, tabId, at } only. */
   "browser.frame",
   "integration.status",
+  /** The onboarding chat moved on, began or ended; the event carries its OnboardingStatus. */
+  "onboarding.changed",
   "resync",
 ] as const;
 export type UiEventType = (typeof UI_EVENT_TYPES)[number];
@@ -81,7 +84,8 @@ export type ClotInfo = z.infer<typeof clotInfoSchema>;
 
 // ---------------------------------------------------------------- messages
 
-export const MESSAGE_KINDS = ["user", "clot", "activity", "note", "ask", "workers", "teach", "onboarding"] as const;
+/** `onboarding` is a Clot's setup checklist; `setup` is a card of the scripted onboarding chat. */
+export const MESSAGE_KINDS = ["user", "clot", "activity", "note", "ask", "workers", "teach", "onboarding", "setup"] as const;
 export type MessageKindName = (typeof MESSAGE_KINDS)[number];
 
 /** A diagnostic of the Claritee checker, as the UI shows it folded under a widget that could not be shown. */
@@ -469,7 +473,9 @@ export function readableText(text: unknown, fallback: string): string {
 
 /** What a failed build says above its log, by what the log shows. The log is for troubleshooting; this line says what to do. */
 export function readableBuildFailure(log: string | undefined): string {
-  const known = KNOWN.slice(0, 5).find(([pattern]) => pattern.test(log ?? ""));
+  // The command that failed is not why it failed: `docker run --network …` is no network trouble.
+  const said = (log ?? "").replace(/^.*Command failed:.*$/gm, "");
+  const known = KNOWN.slice(0, 5).find(([pattern]) => pattern.test(said));
   return known === undefined ? "The build did not finish. The log below shows where it stopped." : `${known[1]} The log below has the details.`;
 }
 

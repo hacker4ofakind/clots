@@ -73,6 +73,21 @@ describe("identity and Clots", () => {
     expect(await (await call("/identity")).json()).toEqual({ owner: "me@example.com", serveHost: "box.tail1.ts.net" });
   });
 
+  it("takes the host from Tailscale where it can, so a public address that is unset or elsewhere does not lock the user out", async () => {
+    let host: string | undefined = "machine.tail1.ts.net";
+    const other = new UiApi({ secret: () => SECRET, bus: new EventBus("b3") });
+    registerClotRoutes(other, { store, conv, asks, tailnetHost: async () => host, config: () => config, clots: () => new Map(), names: () => ["home"], now: () => now });
+    const server = await other.listen(0);
+    const identity = async () => (await fetch(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}/api/v1/identity`, { headers: { "x-clots-ui-secret": SECRET } })).json();
+    try {
+      expect(await identity()).toEqual({ owner: "me@example.com", serveHost: "machine.tail1.ts.net" });
+      host = undefined;
+      expect(await identity()).toEqual({ owner: "me@example.com", serveHost: "box.tail1.ts.net" });
+    } finally {
+      await other.close();
+    }
+  });
+
   it("lists the Clots in order with their state, unread replies and waiting asks", async () => {
     await conv.post("home", "hello");
     await asks.open(kind, "graphite", { what: "x" }, { summary: "s", dedupe: "x", max: 3 });

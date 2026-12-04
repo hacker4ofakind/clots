@@ -61,7 +61,7 @@ function FolderPlace({ path }: { path: string }) {
  * Picking the `.claude` folder: where it is, how to see hidden folders, and the button that opens the browser's picker. The
  * folder is scanned here and only the manifest is passed on; the folder's handle is not kept.
  */
-export function PickerCard({ onScanned, onSkip, disabled }: { onScanned: (manifest: Manifest) => void; onSkip?: () => void; disabled?: boolean }) {
+export function PickerCard({ onScanned, onSkip, disabled, skipping }: { onScanned: (manifest: Manifest) => void; onSkip?: () => void; disabled?: boolean; /** The skip is on its way. */ skipping?: boolean }) {
   const info = useSyncExternalStore(noChanges, readBrowser, () => undefined);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string>();
@@ -106,7 +106,9 @@ export function PickerCard({ onScanned, onSkip, disabled }: { onScanned: (manife
           </div>
         ) : null}
         {onSkip && !scanning ? (
-          <Button type="button" variant="ghost" onClick={onSkip}>
+          // Where there is no picker it stands alone, outlined, so its edge lines up with the words above.
+          <Button type="button" variant={info.supported ? "ghost" : "outline"} disabled={skipping} onClick={onSkip}>
+            {skipping ? <Spinner /> : null}
             Skip
           </Button>
         ) : null}

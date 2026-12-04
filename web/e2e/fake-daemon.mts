@@ -35,6 +35,10 @@ import { registerSettingsRoutes } from "../../src/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
+import { registerFakeOnboarding } from "./fake-onboarding.mts";
+import { holdNote } from "../../src/onboarding/holds.js";
+import { registerOnboardingRoutes } from "../../src/ui-api/routes/onboarding.js";
+import { registerPublicAddressRoutes } from "../../src/ui-api/routes/public-address.js";
 import { ConfigStore } from "../../src/config-store.js";
 import { LiveEnv } from "../../src/live-env.js";
 import { Push } from "../../src/push.js";
@@ -48,7 +52,7 @@ const NAMES = ["home", "Truecast", "Encryptify"];
 
 const store = new Store(":memory:");
 const bus = new EventBus();
-const conv = new ConversationService({ store, bus, now: () => Date.now(), newId: randomUUID, check: createChecker(inlineLint) });
+const conv = new ConversationService({ store, bus, now: () => Date.now(), newId: randomUUID, check: createChecker(inlineLint), holdNote: (clot, text) => holdNote(store, clot, text) });
 const sent: string[] = [];
 const emailAccount = { account: "tady", shared: true, address: "me@tady.ch", addresses: [], password: "p", imap: { host: "i", port: 993 }, smtp: { host: "s", port: 465 }, mailboxes: ["INBOX"], tellAddress: true };
 const email = emailKind({ store, accounts: () => [emailAccount as never], send: async (_a, mail) => (sent.push(mail.text), { ok: true }) });
@@ -111,8 +115,11 @@ const workersDep = {
 };
 
 const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: NAMES.map((name) => (name === "home" ? { name } : { name, repoUrl: `https://github.com/octo/${name}.git` })), sources: { email: [emailAccount], composio: [] } } as unknown as Config;
+// The setup chat is made further down; until then nothing is held. A box for it, since the Clots made first ask of it already.
+const late: { onboarding?: ReturnType<typeof registerFakeOnboarding> } = {};
+const heldBySetup = (name: string) => () => late.onboarding?.chat.running(name) === true;
 for (const name of NAMES) {
-  const clot = new Clot({ name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks });
+  const clot = new Clot({ name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name) });
   clots.set(name, clot);
   await clot.init();
 }
@@ -126,7 +133,7 @@ api.route = (method, route, handler, o) =>
     if (slowMs > 0 && method === "GET" && (route === "/clots" || route === "/clots/:clot/messages")) await new Promise((r) => setTimeout(r, slowMs));
     return heldOverlay(method, route, req, await handler(req));
   }, o);
-registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => Date.now() });
+registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => Date.now(), onboarding: { running: (clot) => late.onboarding!.chat.running(clot), answerWidget: (o) => late.onboarding!.chat.answerWidget(o) } });
 registerWorkerRoutes(api, { store, workers: workersDep });
 
 // Clapboards: the real service and routes over an in-memory stand-in for the Clots' containers. A test writes a file into a Clot's
@@ -153,19 +160,28 @@ fs.writeFileSync(path.join(dir, "clots.config.json"), JSON.stringify({ timeZone:
 const CONFIG_FILE = path.join(dir, "clots.config.json");
 const ORIGINAL_CONFIG = fs.readFileSync(CONFIG_FILE, "utf8");
 // The daemon's own announcement of a change (a save or a hand edit picked up), as the UI hears it; the keys the daemon applies live take no restart.
+const ENV_FILE = path.join(dir, ".env");
+const liveEnv = new LiveEnv(ENV_FILE, {});
 const configStore = new ConfigStore({
   file: CONFIG_FILE,
-  envFile: path.join(dir, ".env"),
-  env: new LiveEnv(path.join(dir, ".env"), {}),
+  envFile: ENV_FILE,
+  env: liveEnv,
   onChanged: (e) => void bus.emit("config.changed", { keys: e.keys.filter((k) => !e.needsRestart.includes(k)), needsRestart: e.needsRestart, fromFile: e.fromFile, ...(e.error === undefined ? {} : { error: e.error }) }),
 });
 configStore.onChange(["timeZone", "rolloverPercent", "maxWorkers", "maxProposals", "askTimeoutMinutes", "gates", "sweep", "spend", "hold"], () => undefined);
 configStore.watch();
-registerSettingsRoutes(api, { config: configStore, announce: () => undefined, reorder: () => undefined, removeClot: async () => undefined });
+registerSettingsRoutes(api, {
+  config: configStore,
+  announce: () => undefined,
+  reorder: () => undefined,
+  removeClot: async () => undefined,
+  locked: (name) => (late.onboarding?.chat.running(name) ? "Finish setup first" : undefined),
+  accountKeys: { save: (name, value) => late.onboarding!.chat.saveKey(name, value), restart: () => late.onboarding?.chat.keyRestart() },
+});
 // The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
 const integrations = registerFakeIntegrations(api, bus);
 // The importer and what it brought are fake too.
-const imports = registerFakeImport(api);
+const imports = registerFakeImport(api, async () => configStore.current.publicUrl !== "");
 // The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs a Clot in.
 const claudeLogin = registerFakeClaudeLogin(api, { names: () => NAMES, ready: (clot) => clots.has(clot) });
 
@@ -243,7 +259,7 @@ const creator = new ClotCreator({
       throw error;
     }
     if (!clots.has(def.name)) {
-      const clot = new Clot({ name: def.name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks });
+      const clot = new Clot({ name: def.name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(def.name) });
       clots.set(def.name, clot);
       await clot.init();
     }
@@ -268,14 +284,40 @@ const creator = new ClotCreator({
     if (entry) entry.repoUrl = def.repoUrl;
   },
   onReady: async (name, repo) => {
-    if (repo === undefined) {
-      await conv.post(name, noRepoReadyText(name), { kind: "onboarding", data: {} });
-      return;
+    if (repo === undefined) await conv.post(name, noRepoReadyText(name), { kind: "onboarding", data: {} });
+    else {
+      const { text, data } = onboardingMessage({ name, repo, webhookUrl: "https://box.example.ts.net/webhooks/github" });
+      await conv.post(name, text, { kind: "onboarding", data });
     }
-    const { text, data } = onboardingMessage({ name, repo, webhookUrl: "https://box.example.ts.net/webhooks/github" });
-    await conv.post(name, text, { kind: "onboarding", data });
+    await late.onboarding?.chat.onClotReady(name);
   },
 });
+const STARTING_CLOTS = [...NAMES];
+const onboarding = registerFakeOnboarding({
+  store,
+  conv,
+  bus,
+  config: configStore,
+  liveEnv,
+  creator: () => creator,
+  account: claudeLogin.account,
+  clots: () => NAMES,
+  isUp: (name) => clots.has(name),
+  kick: (name) => clots.get(name)?.kick(),
+  files: { config: CONFIG_FILE, env: ENV_FILE },
+  reset: () => {
+    claudeLogin.reset();
+    creator.building.clear();
+    failedOnce.clear();
+    for (const name of NAMES.filter((n) => !STARTING_CLOTS.includes(n))) {
+      clots.delete(name);
+      dropClot(name);
+    }
+  },
+});
+late.onboarding = onboarding;
+registerOnboardingRoutes(api, onboarding.chat);
+registerPublicAddressRoutes(api, onboarding.address);
 // Where a build is, for a page that was reloaded in the middle of it (the daemon's own route for this is still to come).
 api.route("GET", "/clots/:clot/build", (req) => {
   const state = creator.building.get(req.params.clot!);
@@ -289,6 +331,7 @@ registerClotAdminRoutes(api, {
   icons: new IconStore(path.join(dir, "icons")),
   config: configStore,
   webhookSecret: () => "whsec_fake_secret",
+  retryProject: (name) => onboarding.chat.retryProject(name),
   onboarding: (name) => {
     const claude = { id: "claude", done: claudeLogin.ownLogins.has(name), detail: claudeLogin.ownLogins.has(name) ? `Signed in as ${claudeLogin.cachedEmail(name) ?? "owner@example.com"}.` : "Uses the server's token until you sign in." };
     const tools = { id: "tools", done: onboardingDone.has("tools"), detail: "No tool is connected yet." };
@@ -400,6 +443,10 @@ const control = http.createServer(async (req, res) => {
   // Everyone signed out with no attempt under way; or one Clot signed in without the card.
   else if (url === "/claude-login/reset") claudeLogin.reset();
   else if (url === "/claude-login/signed-in") await claudeLogin.signedIn(data.clot ?? "Truecast");
+  else if (url === "/onboarding/fresh") await onboarding.fresh(data);
+  else if (url === "/onboarding/restart") await onboarding.restart();
+  else if (url === "/onboarding/funnel") onboarding.funnel(data.url);
+  else if (url === "/onboarding/end") await onboarding.end();
   else if (url === "/import/reset") imports.reset();
   else if (url === "/import/knobs") imports.knobs(data);
   else if (url === "/import/posted") out = imports.posted();

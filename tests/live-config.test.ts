@@ -38,6 +38,7 @@ const targets = (): LiveTargets => {
     sweep: record("sweep"),
     spend: record("spend"),
     hold: record("hold"),
+    publicUrl: record("publicUrl"),
     email: async (...args) => void record("email")(...args),
     mcpServers: async (...args) => void record("mcpServers")(...args),
   };
@@ -65,6 +66,7 @@ describe("every key of the configuration file is either live or reported as wait
       ["sweep", { enabled: false, everyMinutes: 60 }, "sweep"],
       ["spend", { weeklyWarnUsd: 5 }, "spend"],
       ["hold", { quietSeconds: 5, capSeconds: 10 }, "hold"],
+      ["publicUrl", "https://box.tail.ts.net/", "publicUrl"],
       ["mcpServers", { docs: { url: "https://mcp.example/sse" } }, "mcpServers"],
       ["askTimeoutMinutes", 3, undefined],
       ["maxProposals", 5, undefined],
@@ -75,6 +77,8 @@ describe("every key of the configuration file is either live or reported as wait
       if (target !== undefined) expect(calls[target], key).toHaveLength(1);
     }
     expect(calls.maxWorkers![0]).toEqual([2]);
+    // As the daemon reads it: no trailing slash, and nothing to restart for.
+    expect(calls.publicUrl![0]).toEqual(["https://box.tail.ts.net"]);
     expect(calls.timeZone![0]).toEqual(["Europe/Zurich"]);
     expect(calls.hold![0]![0]).toEqual({ quietMs: 5000, capMs: 10_000 });
     expect(calls.sweep![0]![0]).toEqual({ enabled: false, everyMinutes: 60 });
@@ -102,7 +106,7 @@ describe("every key of the configuration file is either live or reported as wait
   });
 
   it("reports the keys that are read once at startup, saves them, and leaves what runs as it is", async () => {
-    for (const [key, value] of [["intake", { port: 9999 }], ["image", "other:tag"], ["ui", { owner: "you@example.com" }], ["rulebookDir", "rules"], ["publicUrl", "https://x.ts.net"]] as const) {
+    for (const [key, value] of [["intake", { port: 9999 }], ["image", "other:tag"], ["ui", { owner: "you@example.com" }], ["rulebookDir", "rules"]] as const) {
       const result = await store.save({ [key]: value });
       expect(result, key).toEqual({ ok: true, applied: [], needsRestart: [key] });
     }

@@ -1,52 +1,84 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { GITHUB_NEW_TOKEN_URL, type KeyRow, type OnboardingKeyName } from "@clots/ui-api-schemas";
 import { EyeIcon, EyeSlashIcon, KeyIcon, PencilSimpleIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
-import { ListCard } from "../list-card";
+import { ListCard, RowSkeletons } from "../list-card";
+import { ComposioRestart, type RestartWait } from "../setup/composio-restart";
 import { ConnectionRow } from "./connection-row";
 import { Section } from "./section";
 
-interface KeyRow {
-  name: string;
-  last4: string;
-  protected: boolean;
-}
-
 /** The daemon's own keys cannot be changed from here: the buttons say so. */
 const OWN_KEY = "This key is the daemon's own. Change it in the .env file.";
+const ACCOUNT_KEPT = "Clots needs this key: it can be replaced, not removed.";
+
+/** The account keys, which are listed whether or not they are set: what each one is, and what to paste. */
+const ACCOUNT_KEYS: Record<OnboardingKeyName, { what: string; help: ReactNode }> = {
+  CLOT_GITHUB_TOKEN: {
+    what: "The Clots' GitHub account",
+    help: (
+      <>
+        A{" "}
+        <a href={GITHUB_NEW_TOKEN_URL} target="_blank" rel="noreferrer" className="underline underline-offset-3">
+          classic token
+        </a>{" "}
+        of a GitHub account of the Clots&rsquo; own, with the repo and workflow scopes. It is checked before it is saved.
+      </>
+    ),
+  },
+  COMPOSIO_API_KEY: { what: "Composio", help: "The API key that connects services through Composio. It is checked before it is saved, and takes effect when Clots restarts." },
+};
+
+const accountOf = (key: KeyRow) => (key.account ? ACCOUNT_KEYS[key.name as OnboardingKeyName] : undefined);
+
+const waitOf = (key: KeyRow | undefined): RestartWait => ({ restart: key?.restart, project: key?.waitingFor });
 
 /**
  * The keys in .env: their names and last four characters, each with Replace and Remove. A value is only ever sent, never shown. The
- * list loads again when `version` changes (a tool was added or removed, which writes or drops its key) and when the daemon says
- * its configuration changed.
+ * account keys come first, set or not, and are added or replaced but never removed. The list loads again when `version` changes (a
+ * tool was added or removed, which writes or drops its key) and when the daemon says its configuration changed.
  */
 export function Keys({ version }: { version?: unknown }) {
-  const { subscribe } = useAppState();
-  const [keys, setKeys] = useState<KeyRow[]>([]);
-  const [editing, setEditing] = useState<{ name: string; replace: boolean }>();
+  const { subscribe, onResync } = useAppState();
+  // Undefined until the daemon has said which there are.
+  const [keys, setKeys] = useState<KeyRow[]>();
+  // `help`: what to paste, for an account key's own row; its name is not asked for.
+  const [editing, setEditing] = useState<{ name: string; replace: boolean; help?: ReactNode }>();
   const [removing, setRemoving] = useState<string>();
   const [value, setValue] = useState("");
   const [show, setShow] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
   const load = useCallback(() => void api<KeyRow[]>("/keys").then(setKeys).catch(() => undefined), []);
   useEffect(load, [load, version]);
   useEffect(() => subscribe((event) => event.type === "config.changed" && load()), [subscribe, load]);
+  useEffect(() => onResync(load), [onResync, load]);
 
-  const open = (next: { name: string; replace: boolean }) => (setEditing(next), setValue(""), setShow(false), setError(undefined));
+  // While a restart is awaited the list is asked for again; a call that fails is only the daemon being down for it.
+  const pollRestart = useCallback(async () => {
+    const next = await api<KeyRow[]>("/keys");
+    setKeys(next);
+    return waitOf(next.find((k) => k.restart !== undefined));
+  }, []);
+  const awaited = keys?.find((k) => k.restart !== undefined);
+
+  const open = (next: NonNullable<typeof editing>) => (setEditing(next), setValue(""), setShow(false), setError(undefined));
   const save = async () => {
-    if (!editing) return;
+    if (!editing || saving) return;
     setError(undefined);
+    setSaving(true);
     try {
       await api(`/keys/${encodeURIComponent(editing.name)}`, { method: "PUT", body: { value } });
       toast(`Saved ${editing.name}`);
@@ -54,6 +86,8 @@ export function Keys({ version }: { version?: unknown }) {
       load();
     } catch (e) {
       setError(readableError(e, "That key could not be saved."));
+    } finally {
+      setSaving(false);
     }
   };
   const remove = async (name: string) => {
@@ -76,22 +110,44 @@ export function Keys({ version }: { version?: unknown }) {
           </Button>
         }
       >
-        {keys.length > 0 ? (
+        {keys === undefined ? (
+          <RowSkeletons />
+        ) : keys.length > 0 ? (
           <ListCard>
-            {keys.map((key) => (
-              <ConnectionRow key={key.name} data-key={key.name} icon={<KeyIcon size={20} aria-hidden />} label={key.name} mono meta={`•••• ${key.last4}`}>
-                <Button variant="ghost" size="icon-sm" aria-label={`Replace ${key.name}`} title={key.protected ? OWN_KEY : undefined} disabled={key.protected} onClick={() => open({ name: key.name, replace: true })}>
-                  <PencilSimpleIcon />
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} title={key.protected ? OWN_KEY : undefined} disabled={key.protected} onClick={() => setRemoving(key.name)}>
-                  <TrashIcon />
-                </Button>
-              </ConnectionRow>
-            ))}
+            {keys.map((key) => {
+              const account = accountOf(key);
+              const unset = key.account === true && key.last4 === "";
+              const locked = key.protected ? OWN_KEY : undefined;
+              return (
+                <ConnectionRow
+                  key={key.name}
+                  data-key={key.name}
+                  icon={<KeyIcon size={20} aria-hidden />}
+                  label={
+                    <>
+                      <span className="block truncate" title={key.name}>
+                        {key.name}
+                      </span>
+                      {account ? <span className="block truncate font-sans text-label font-normal text-muted-foreground">{account.what}</span> : null}
+                    </>
+                  }
+                  mono
+                  meta={unset ? <span className="font-sans">Not set</span> : `•••• ${key.last4}`}
+                >
+                  <Button variant="ghost" size="icon-sm" aria-label={`${unset ? "Add" : "Replace"} ${key.name}`} title={locked} disabled={key.protected} onClick={() => open({ name: key.name, replace: !unset, help: account?.help })}>
+                    {unset ? <PlusIcon /> : <PencilSimpleIcon />}
+                  </Button>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} title={account ? ACCOUNT_KEPT : locked} disabled={key.protected || key.account} onClick={() => setRemoving(key.name)}>
+                    <TrashIcon />
+                  </Button>
+                </ConnectionRow>
+              );
+            })}
           </ListCard>
         ) : (
           <p className="text-body text-muted-foreground">No key is stored.</p>
         )}
+        {awaited ? <ComposioRestart waiting={waitOf(awaited)} poll={pollRestart} /> : null}
       </Section>
       <Dialog open={editing !== undefined} onOpenChange={(next) => !next && setEditing(undefined)}>
         <DialogContent className="max-w-md">
@@ -103,20 +159,23 @@ export function Keys({ version }: { version?: unknown }) {
             className="contents"
           >
             <DialogHeader>
-              <DialogTitle>{editing?.replace ? `Replace ${editing.name}` : "Add a key"}</DialogTitle>
+              <DialogTitle>{editing?.replace ? `Replace ${editing.name}` : editing?.help ? `Add ${editing.name}` : "Add a key"}</DialogTitle>
+              {editing?.help ? <DialogDescription>{editing.help}</DialogDescription> : null}
             </DialogHeader>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="key-name" className="text-label text-foreground-soft">
-                Name
-              </Label>
-              <Input id="key-name" placeholder="NAME_OF_KEY" value={editing?.name ?? ""} disabled={editing?.replace} onChange={(e) => editing && setEditing({ ...editing, name: e.target.value.toUpperCase() })} className="font-mono text-code md:text-code" autoComplete="off" />
-            </div>
+            {editing?.help ? null : (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="key-name" className="text-label text-foreground-soft">
+                  Name
+                </Label>
+                <Input id="key-name" placeholder="NAME_OF_KEY" value={editing?.name ?? ""} disabled={editing?.replace} onChange={(e) => editing && setEditing({ ...editing, name: e.target.value.toUpperCase() })} className="font-mono text-code md:text-code" autoComplete="off" />
+              </div>
+            )}
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="key-value" className="text-label text-foreground-soft">
                 Value
               </Label>
               <InputGroup>
-                <InputGroupInput id="key-value" type={show ? "text" : "password"} value={value} onChange={(e) => setValue(e.target.value)} className="font-mono text-code md:text-code" autoComplete="off" />
+                <InputGroupInput id="key-value" type={show ? "text" : "password"} value={value} disabled={saving} onChange={(e) => setValue(e.target.value)} className="font-mono text-code md:text-code" autoComplete="off" spellCheck={false} />
                 <InputGroupAddon align="inline-end">
                   <InputGroupButton size="icon-xs" aria-label={show ? "Hide the value" : "Show the value"} onClick={() => setShow(!show)}>
                     {show ? <EyeSlashIcon /> : <EyeIcon />}
@@ -133,7 +192,8 @@ export function Keys({ version }: { version?: unknown }) {
               <Button type="button" variant="outline" onClick={() => setEditing(undefined)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={(editing?.name ?? "") === "" || value === ""}>
+              <Button type="submit" disabled={(editing?.name ?? "") === "" || value === "" || saving}>
+                {saving ? <Spinner /> : null}
                 Save
               </Button>
             </DialogFooter>
