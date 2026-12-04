@@ -25,7 +25,7 @@ import { doneRecord, isDone, newSnapshot, readSnapshot, writeDone, writeSnapshot
  */
 export interface OnboardingDeps {
   store: Store;
-  conv: Pick<ConversationService, "put" | "setData" | "addUser" | "widgetSubmitted">;
+  conv: Pick<ConversationService, "put" | "setData" | "putUser" | "widgetSubmitted">;
   config: Pick<ConfigStore, "current" | "save" | "setOnboardingKey">;
   /** The server's public address, asked for when a project Clot needs it and none is found. */
   address: Pick<PublicAddress, "find" | "set">;
@@ -223,8 +223,9 @@ export class OnboardingChat {
   }
 
   /**
-   * A scripted widget's submit. Everything that can refuse it happens before anything is stored, so a refused widget unlocks; then
-   * the user's bubble and the submission are stored, and then the next card, so the answer is above the reply.
+   * A scripted widget's submit. Everything that can refuse it happens before anything is stored, so a refused widget unlocks. The
+   * user's bubble, the submission and the next card are stored together, so the answer is above the reply and one that failed
+   * can be sent again.
    */
   answerWidget(o: { clot: string; id: string; messageId: string; block: number; values: Record<string, string>; at: number }): Promise<WidgetResult> {
     return this.serial(async () => {
@@ -248,11 +249,16 @@ export class OnboardingChat {
         const saved = await this.d.config.save({ timeZone: zone });
         if (!saved.ok) return { ok: false, status: 400, error: Object.values(saved.errors)[0] ?? "The time zone could not be saved." };
       }
-      // Marked as setup's: a rewind to it is refused, since setup cannot be gone through again.
-      const { message } = conv.addUser(o.clot, { id: o.id, text: bubbleOf(a), at: o.at, data: { setup: true } });
-      if (store.conversation.addSubmission(o.messageId, o.block, o.values, o.at)) conv.widgetSubmitted(o.clot, o.messageId, o.block);
-      await this.advance(snapshot, a);
-      return { ok: true, message };
+      let message: MessageView | undefined;
+      const went = await this.advance(snapshot, a, (later) => {
+        // Marked as setup's: a rewind to it is refused, since setup cannot be gone through again.
+        const bubble = conv.putUser(o.clot, { id: o.id, text: bubbleOf(a), at: o.at, data: { setup: true } });
+        message = bubble.message;
+        later.push(bubble.tell);
+        if (store.conversation.addSubmission(o.messageId, o.block, o.values, o.at)) later.push(() => conv.widgetSubmitted(o.clot, o.messageId, o.block));
+      });
+      if (!went.ok) return went;
+      return { ok: true, message: message! };
     });
   }
 
@@ -373,8 +379,8 @@ export class OnboardingChat {
     });
   }
 
-  /** Takes the script's next step from the card that is live. */
-  private async advance(from: Snapshot, a: ScriptAnswer): Promise<ChatResult> {
+  /** Takes the script's next step from the card that is live. `first` writes in the same transaction, above what the step posts. */
+  private async advance(from: Snapshot, a: ScriptAnswer, first?: (later: Later) => void): Promise<ChatResult> {
     const result = answer({ step: from.step, answers: readSnapshot(this.d.store)?.answers ?? from.answers }, a);
     if (!result.ok) return refused(result);
     const blocks = await Promise.all(result.posts.map((post) => this.blocksOf(post)));
@@ -383,6 +389,7 @@ export class OnboardingChat {
       const now = readSnapshot(this.d.store);
       if (now === undefined || now.card !== from.card) return;
       went = true;
+      first?.(later);
       const { step } = result.state;
       // The script's answers are from before the wait above: what an import recorded since is kept.
       const answers = { ...result.state.answers, ...(now.answers.imported === undefined ? {} : { imported: now.answers.imported }) };

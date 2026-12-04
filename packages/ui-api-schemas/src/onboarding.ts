@@ -40,10 +40,13 @@ export function addressProblem(value: string): string | undefined {
     return "Write the whole address, such as https://clots.your-tailnet.ts.net.";
   }
   if (url.protocol !== "https:") return "The address must start with https://.";
+  // Before anything repeats the address: it is written into chat and the log.
+  if (url.username !== "" || url.password !== "") return "Leave out the user name and password.";
   if (isPlaceholderAddress(value)) return "That is the example's address. Write this server's own.";
   // A name, not an IP address or this machine's own: nothing outside reaches those.
   if (/^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[") || !url.hostname.includes(".") || url.hostname.endsWith(".localhost")) return "Use the address's name, such as clots.your-tailnet.ts.net, not an IP address.";
-  if (url.pathname !== "/" || url.search !== "" || url.hash !== "") return "Leave out anything after the address itself.";
+  // A bare "?" or "#" reads as no query or fragment, and would swallow the paths added to the address.
+  if (url.pathname !== "/" || /[?#]/.test(value)) return "Leave out anything after the address itself.";
   return undefined;
 }
 

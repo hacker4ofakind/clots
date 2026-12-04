@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { Clot } from "../src/clot.js";
 import type { AgentRunner } from "../src/agent/runner.js";
@@ -65,6 +65,23 @@ describe("when it runs", () => {
     await h.chat().start();
     await h.chat().skip();
     expect(h.store.getState("onboarding:webhook:o/chess")).toBe("1");
+  });
+});
+
+describe("a widget answer that could not be taken", () => {
+  it("stores nothing, so the same answer can be sent again", async () => {
+    await h.walk("what-for");
+    const card = h.chat().status().card!;
+    const before = h.messages().length;
+    vi.spyOn(h.conv, "put").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    await expect(h.widgetAnswer({ use: "personal" })).rejects.toThrow("disk full");
+    expect(h.messages()).toHaveLength(before);
+    expect(h.store.conversation.hasSubmission(card, 0)).toBe(false);
+    expect(h.cardData(card)).toEqual({ setup: true, state: "live" });
+    expect(await h.widgetAnswer({ use: "personal" })).toMatchObject({ ok: true });
+    expect(h.chat().status().step).toBe("import");
   });
 });
 

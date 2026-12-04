@@ -156,7 +156,17 @@ describe("restartWhenIdle", () => {
       async () => void order.push("before"),
     );
     expect(await restarted).toBe(true);
-    expect(order).toEqual(["slept", "slept", "before", "exit"]);
+    expect(order).toEqual(["slept", "slept", "before", "slept", "exit"]);
+  });
+
+  it("waits again for what started while it was saying so", async () => {
+    let busy = false;
+    const order: string[] = [];
+    await restartWhenIdle(
+      { busy: () => busy, now: () => 0, sleep: async (ms) => void (order.push(`slept ${ms}`), (busy = ms === 1000)), exit: () => void order.push("exit") },
+      async () => void order.push("before"),
+    );
+    expect(order).toEqual(["before", "slept 1000", "slept 2000", "exit"]);
   });
 
   it("gives up after half an hour", async () => {

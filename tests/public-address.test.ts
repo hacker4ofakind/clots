@@ -61,7 +61,7 @@ describe("the address Funnel serves", () => {
   it("takes an address typed in only as an https address with a name", () => {
     expect(addressProblem(`https://${HOST}`)).toBeUndefined();
     expect(addressProblem("https://clots.example.org/")).toBeUndefined();
-    for (const bad of [HOST, `http://${HOST}`, "https://100.103.1.2", "https://[fd7a::1]", "https://localhost", "https://box", PLACEHOLDER, `https://${HOST}/webhooks`]) expect(addressProblem(bad), bad).toBeDefined();
+    for (const bad of [`https://me:secret@${HOST}`, `https://${HOST}/#`, `https://${HOST}?`, HOST, `http://${HOST}`, "https://100.103.1.2", "https://[fd7a::1]", "https://localhost", "https://box", PLACEHOLDER, `https://${HOST}/webhooks`]) expect(addressProblem(bad), bad).toBeDefined();
   });
 });
 
@@ -101,6 +101,20 @@ describe("the address in the configuration", () => {
       expect(store.current.publicUrl).toBe(`https://${HOST}`);
       store.close();
     }
+  });
+
+  it("leaves one saved while Tailscale was being asked, in the app or in the file", async () => {
+    open();
+    const mine = "https://mine.example.org";
+    let saving: Promise<unknown> | undefined;
+    const address = new PublicAddress({ config: store, detect: async () => ((saving = store.save({ publicUrl: mine })), found), log: () => undefined });
+    expect(await address.find()).toEqual({ url: mine, port: 8787 });
+    await saving;
+    expect(onDisk()).toBe(mine);
+
+    fs.writeFileSync(file, JSON.stringify({ timeZone: "UTC" }));
+    await fillAddressInFile(file, async () => (fs.writeFileSync(file, JSON.stringify({ timeZone: "UTC", publicUrl: mine })), found), () => undefined);
+    expect(onDisk()).toBe(mine);
   });
 
   it("never replaces one that was set, and does not even ask Tailscale", async () => {

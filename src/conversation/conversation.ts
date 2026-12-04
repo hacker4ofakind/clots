@@ -148,10 +148,16 @@ export class ConversationService implements Conversation {
   }
 
   addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean } {
+    const { message, created, tell } = this.putUser(clot, m);
+    tell();
+    return { message, created };
+  }
+
+  /** `addUser` for a caller's transaction: `tell` tells the UI, once it has committed. */
+  putUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean; tell: () => void } {
     const { row, created } = this.conv.add({ id: m.id, clot, sessionId: this.d.store.activeSession(clot)?.id ?? null, kind: "user", text: m.text, data: m.data, createdAt: m.at, images: m.images });
     const message = toView(row);
-    if (created) this.d.bus.emit("message.created", { clot, message });
-    return { message, created };
+    return { message, created, tell: () => void (created && this.d.bus.emit("message.created", { clot, message })) };
   }
 
   async postActivity(clot: string, activity: TurnActivity): Promise<void> {

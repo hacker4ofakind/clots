@@ -469,3 +469,19 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 **Not verified**
 - `tailscale status` and `tailscale funnel status` as the Pi's `clots` user (no sudo). Check at the next deploy.
 - The address card against a real Tailscale with Funnel off (the laptop's Tailscale settings are left alone).
+
+## Differences after review rounds
+
+**CodeRabbit round 1** (spec 4.7, 5.4, 5.5, 5.7, 5.8)
+- `fillAddressInFile` reads the file again after asking Tailscale, and `PublicAddress.find` saves through `ConfigStore.update`, so neither writes over an address set meanwhile.
+- A typed address with a user name, password, `?` or `#` is refused, and its origin is what is saved.
+- `Composio.reconcileWebhook` runs one at a time, each with the address in force at its turn.
+- `restartWhenIdle` looks again after the announcement's second, and exits at once from there.
+- `answerWidget` stores the bubble and the submission in `advance`'s transaction (`advance`'s `first`; `ConversationService.putUser`).
+- `serviceRows` counts a connection only for whom it serves; `Current.tools` carries `clot` and `shared`.
+- The setup chat's import asks before closing while files still come in and services are ticked.
+
+**Declined**
+- Counting a connection's status in "Already connected": setting a failed one up again would add a second entry beside it. It is reconnected under Settings, Integrations (as before this stage).
+- Keeping the import card live after such a close until the file job ends: an accepted import counts as the card's answer (spec 5.4), and the close now asks first.
+

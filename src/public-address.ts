@@ -77,16 +77,23 @@ const unset = (value: unknown): boolean => typeof value !== "string" || value.tr
  * gives one, so a file that names services needing it loads.
  */
 export async function fillAddressInFile(file: string, detect: (port: number) => Promise<Detection> = detectAddress, log: (text: string) => void = console.log): Promise<void> {
-  let raw: { publicUrl?: unknown; intake?: { port?: unknown } };
-  try {
-    raw = JSON.parse(fs.readFileSync(file, "utf8")) as typeof raw;
-  } catch {
-    // The configuration's own loading says what is wrong with it.
-    return;
-  }
-  if (!unset(raw.publicUrl)) return;
-  const found = await detect(typeof raw.intake?.port === "number" ? raw.intake.port : 8787);
+  type File = { publicUrl?: unknown; intake?: { port?: unknown } };
+  const read = (): File | undefined => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8")) as File;
+    } catch {
+      // The configuration's own loading says what is wrong with it.
+      return undefined;
+    }
+  };
+  const portOf = (config: File): number => (typeof config.intake?.port === "number" ? config.intake.port : 8787);
+  const before = read();
+  if (before === undefined || !unset(before.publicUrl)) return;
+  const found = await detect(portOf(before));
   if (found.url === undefined) return;
+  // Read again: the file may have been edited while Tailscale was asked.
+  const raw = read();
+  if (raw === undefined || !unset(raw.publicUrl) || portOf(raw) !== portOf(before)) return;
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...raw, publicUrl: found.url }, null, 2)}\n`);
   fs.renameSync(`${file}.tmp`, file);
   log(`[config] publicUrl set to ${found.url}, the address Tailscale Funnel serves`);
@@ -95,7 +102,7 @@ export async function fillAddressInFile(file: string, detect: (port: number) => 
 export class PublicAddress {
   constructor(
     private d: {
-      config: Pick<ConfigStore, "current" | "save">;
+      config: Pick<ConfigStore, "current" | "save" | "update">;
       detect?: (port: number) => Promise<Detection>;
       log?: (text: string) => void;
     },
@@ -111,9 +118,13 @@ export class PublicAddress {
       if (publicUrl !== "") return { url: publicUrl, port };
       const found = await (this.d.detect ?? detectAddress)(port);
       // Set while Tailscale was asked: what was set stands.
-      if (this.d.config.current.publicUrl !== "") return { url: this.d.config.current.publicUrl, port };
-      if (found.url === undefined) return { port, problem: found.problem };
-      const saved = await this.d.config.save({ publicUrl: found.url });
+      const set = (): AddressState => ({ url: this.d.config.current.publicUrl, port });
+      if (found.url === undefined) return this.d.config.current.publicUrl === "" ? { port, problem: found.problem } : set();
+      const url = found.url;
+      // Looked at in the save's own turn: a save already waiting for it is not written over.
+      const done = await this.d.config.update<true>((raw) => (unset(raw.publicUrl) ? { patch: { publicUrl: url } } : { refuse: true }));
+      if ("refused" in done) return set();
+      const { saved } = done;
       if (!saved.ok) {
         (this.d.log ?? console.error)(`[config] the address Tailscale serves could not be saved: ${Object.values(saved.errors)[0]}`);
         return { port, problem: "funnel-off" };
@@ -128,9 +139,10 @@ export class PublicAddress {
 
   /** Saves an address the user gave. */
   async set(value: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
-    const url = value.trim().replace(/\/+$/, "");
-    const problem = addressProblem(url);
+    const typed = value.trim();
+    const problem = addressProblem(typed);
     if (problem !== undefined) return { ok: false, error: problem };
+    const url = new URL(typed).origin;
     const saved = await this.d.config.save({ publicUrl: url });
     return saved.ok ? { ok: true, url } : { ok: false, error: Object.values(saved.errors)[0] ?? "The address could not be saved." };
   }

@@ -345,7 +345,8 @@ the setup chat there is no such step (5.4).
 
 - **A Composio row** goes to the configurer, which already sets up Composio toolkits, with the options team (so destructive actions
   are checked first), the user's own account and events off. Its sign-in or key is finished in the existing integration dialog, and a failure is shown on the row
-  with the reason.
+  with the reason. A row whose toolkit already has a connection that serves its Clot (a shared one, or that Clot's own; for
+  "All Clots" a shared one) reads "Already connected", and nothing is set up for it.
 - **An MCP row** is written to `mcpServers` by the daemon from the plugin's own configuration, with no model call, so what the
   row shows is what runs: a command row shows every argument and the names of its environment variables. After adding, the row
   says whether the server connected, needs a sign-in or did not start, with the reason in words for people. The note that tells a
@@ -498,7 +499,7 @@ While the first Clot's container is still starting, its chat says that it is sta
    for the user is only to finish: "Finish connecting" for a Composio sign-in or key, a field and "Set them up" for a value a
    server needs, and "Retry the failed ones". The dialog closes itself, and setup moves on, once everything is set up or only
    still starting; a failed import row or service, one that did not start, or one that needs a sign-in keeps it open with "Done".
-   Closing with something unfinished asks first. An MCP server's OAuth link is posted in the chat. A service that was added but does
+   Closing with something unfinished asks first, also while the files still come in and services wait to be set up. An MCP server's OAuth link is posted in the chat. A service that was added but does
    not work yet is passed on to the Clot's summary with that said ("added, but it didn't start", "needs a sign-in", "still
    starting").
 8. **Inbox** (Personal or Both). "Want me to watch an email inbox? I can sort mail and draft replies." with the inbox card's
@@ -516,6 +517,8 @@ While the first Clot's container is still starting, its chat says that it is sta
   them. An answer to a step that is no longer the current one is refused, and the card shows it is done.
 - A card posted again after a restart replaces the earlier one (the earlier one is shown as answered or withdrawn), so only one is
   live.
+- A scripted widget's answer is stored together with what it leads to: one that could not be taken stores nothing and can be sent
+  again.
 - While onboarding runs, the daemon's notices and events routed to the first Clot wait in its queue and run after onboarding ends.
   Only turns wait. Intake goes on as usual, so an event is still routed and triaged by the daemon's small model calls (an event
   triage drops during setup is dropped as at any other time); "no model call" is about the setup chat's own messages and answers.
@@ -543,7 +546,7 @@ no Clot tool or ask reaches them.
   account's login becomes the one by which events the Clots cause are recognised. Commits in containers that already run keep the
   earlier account's address until their next start.
 - A Composio key takes effect at a restart, also when it replaces a working one. Under systemd the daemon restarts itself once no
-  turn, worker or Clot build runs; otherwise the Keys section says how to restart by hand. The section shows the same lines as the
+  turn, worker or Clot build runs (one that starts while the restart is being announced is waited for too); otherwise the Keys section says how to restart by hand. The section shows the same lines as the
   import card (waiting for a build, restarting, by hand, unreachable) for as long as the saved key is not the one in force, also
   after a reload. Saving the key already in force asks for no restart.
 - A setup chat waiting at the matching card follows: a GitHub token set in Settings answers the key card, and a Composio key makes
@@ -563,8 +566,8 @@ no Clot tool or ask reaches them.
   sign-in server, a Clot proposing a change to `sources` or `mcpServers`, and a new project Clot's checklist. Nothing polls for it.
 - **Set means set.** An address in the file is never replaced by one read from Tailscale. The example file's placeholder counts as
   not set. Emptying the field in Settings takes the key out of the file, which is refused while a service needs it.
-- **Typed in.** An address given on a card must be `https://` with a name, not an IP address or `localhost`, and nothing after the
-  host. It is saved as typed, without a test that it reaches the server.
+- **Typed in.** An address given on a card must be `https://` with a name, not an IP address or `localhost`, with no user name or
+  password, and nothing after the host, not even a bare `?` or `#`. Its origin is saved, without a test that it reaches the server.
 - **Applied at once**, whether found, typed on a card, changed under Settings, General or edited in the file, with no restart:
   Composio's webhook subscription moves to it (or is made for the first time), sign-in links not yet used are replaced by new ones
   for the new address (a server already signed in keeps its tokens), and every message, checklist and push notification reads the

@@ -211,6 +211,21 @@ test("ticked services are set up at once, with no services step, and setup moves
   expect(posted.filter((p) => p.path === "/import/services/mcp").map((p) => p.body.server!.name)).toEqual(["docs"]);
 });
 
+test("closing while the files still come in asks first when services wait to be set up", async ({ page, request }) => {
+  // A skill beside the servers: with servers alone there is nothing to upload and nothing to wait for.
+  const skill = ["---", "name: tidy", "description: Tidies.", "---", "Tidy."].join("\n");
+  await stubPicker(page, { ...serverPlugin("docs", { docs: { type: "http", url: "https://docs.example.com/mcp" } }), "skills/tidy/SKILL.md": skill });
+  const dialog = await toPicker(page, request);
+  // The import stays under way for as long as this test looks.
+  await page.route(/\/api\/d\/import\/[0-9a-f-]+$/, (route) => route.fulfill({ json: { state: "running", rows: [] } }));
+  await dialog.getByRole("button", { name: "Import 2" }).click();
+  await expect(dialog.getByRole("heading", { name: "Importing" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toContainText("Close before your services are set up?");
+  await page.getByRole("button", { name: "Keep going" }).click();
+  await expect(dialog.getByRole("heading", { name: "Importing" })).toBeVisible();
+});
+
 test("a service that needs a value waits for it, in the import itself", async ({ page, request }) => {
   await stubPicker(page, serverPlugin("keyed", { keyed: { type: "http", url: "https://keyed.example.com/mcp", headers: { Authorization: "Bearer ${KEYED_TOKEN}" } } }));
   const dialog = await toPicker(page, request);

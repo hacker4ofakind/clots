@@ -12,7 +12,7 @@ export interface ImportClot {
 export interface Current {
   plugins: PluginView[];
   skills: SkillView[];
-  tools: Pick<ToolView, "toolkit">[];
+  tools: Pick<ToolView, "toolkit" | "clot" | "shared">[];
   rules: RuleView[];
 }
 
@@ -258,7 +258,8 @@ export function serviceRows(manifest: Manifest, match: ServiceMatchResponse, cho
         if (!row.plugins.includes(service.plugin)) row.plugins.push(service.plugin);
         return;
       }
-      const connected = current.tools.some((t) => t.toolkit === toolkit.slug);
+      // A connection another Clot has does not serve this one; "All Clots" needs a shared one.
+      const connected = current.tools.some((t) => t.toolkit === toolkit.slug && (t.shared || (scope !== null && t.clot === scope)));
       composio.set(key, { key, kind: "composio", title: `Composio: ${toolkit.name}`, slug: toolkit.slug, plugins: [service.plugin], notes: connected ? ["Already connected"] : [], ...(connected ? { connected: true as const } : {}), scope });
       return;
     }

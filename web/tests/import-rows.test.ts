@@ -28,7 +28,7 @@ const manifest: Manifest = {
   projects: [{ folder: "C--code-Web", path: "C:\\code\\web", newest: 2, files: [] }],
 };
 const clots = [{ name: "Home", repository: null }, { name: "Web", repository: "me/web" }];
-const current: Current = { plugins: [{ name: "pro", scope: "clot", clot: "Web", kind: "git", origin: "o/r", marketplace: "m" }], skills: [{ source: "imported", type: "skill", name: "tidy", scope: "all", description: "d" }], tools: [{ toolkit: "supabase" }], rules: [] };
+const current: Current = { plugins: [{ name: "pro", scope: "clot", clot: "Web", kind: "git", origin: "o/r", marketplace: "m" }], skills: [{ source: "imported", type: "skill", name: "tidy", scope: "all", description: "d" }], tools: [{ toolkit: "supabase", clot: null, shared: true }], rules: [] };
 const rows = importRows(manifest, clots, current);
 const row = (name: string) => rows.groups.flatMap((g) => g.rows).find((r) => r.name === name)!;
 
@@ -118,6 +118,15 @@ describe("serviceRows", () => {
     expect(list[0]).toMatchObject({ notes: ["Already connected"], connected: true, plugins: ["supabase"] });
     expect(list[1]).toMatchObject({ envNames: ["KEY"], command: ["npx", "-y", "ctx"], notes: ["Runs in its own container on your Clots server"] });
     expect(list[2]).toMatchObject({ disabled: "A server named taken is already configured." });
+  });
+
+  it("counts a connection only for whom it serves", () => {
+    const connected = (tools: Current["tools"], scope: string | null) => serviceRows(manifest, match, new Map([["supabase@m", scope]]), { ...current, tools }).map((r) => r.kind === "composio" && r.connected === true);
+    const web = { toolkit: "supabase", clot: "Web", shared: false };
+    expect(connected([web], "Web")).toEqual([true]);
+    expect(connected([web], "Home")).toEqual([false]);
+    expect(connected([web], null)).toEqual([false]);
+    expect(connected([{ toolkit: "supabase", clot: null, shared: true }], "Home")).toEqual([true]);
   });
 
   it("has no row for a plugin that is not ticked", () => {

@@ -243,6 +243,8 @@ function Loaded({
     if (step === "services" || (onboarding && finished)) return unfinishedServices.current ? unfinished : undefined;
     if (state?.phase === "uploading") return { title: "Close before the import starts?", description: "The import has not started." };
     if (state?.phase === "upload-failed") return { title: "Discard this import?", description: "The import has not started." };
+    // In the setup chat nothing else sets the services up, and setup moves on at the close.
+    if (state?.phase === "importing" && onboarding && hasServices) return { title: "Close before your services are set up?", description: "The import carries on. You can import again to set the services up." };
     if (state?.phase === "importing") return { say: `The import carries on. Its summary is posted in ${labelOfName(summaryClot)}'s chat.${hasServices ? " Its services are not set up yet." : ""}` };
     return hasServices && finished ? unfinished : undefined;
   };

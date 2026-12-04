@@ -469,6 +469,25 @@ describe("start", () => {
     expect(api.of("setWebhook").at(-1)).toBe("setWebhook:https://other.tail.ts.net/webhooks/composio");
   });
 
+  it("subscribes one address at a time, so a slow run for an earlier one cannot finish last", async () => {
+    make([linear]);
+    const real = api.setWebhook.bind(api);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    api.setWebhook = async (url) => {
+      if (url.startsWith("https://slow.")) await held;
+      return real(url);
+    };
+    composio.setPublicUrl("https://slow.tail.ts.net");
+    const first = composio.reconcileWebhook();
+    composio.setPublicUrl("https://new.tail.ts.net");
+    const second = composio.reconcileWebhook();
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    release();
+    await Promise.all([first, second]);
+    expect(api.subscription?.url).toBe("https://new.tail.ts.net/webhooks/composio");
+  });
+
   it("retries a failing account while the others carry on", async () => {
     make([linear, notion]);
     api.failNext.set("connectWithKey", new Error("down"));

@@ -270,8 +270,19 @@ export class Composio implements ToolkitHost {
     await this.reconcileAccount(a);
   }
 
-  /** Sets the project's webhook subscription to this daemon, and keeps its secret. */
-  async reconcileWebhook(): Promise<void> {
+  /**
+   * Sets the project's webhook subscription to this daemon, and keeps its secret. Runs go one at a time, each with the address in
+   * force when its turn comes, so one for an earlier address cannot finish last.
+   */
+  reconcileWebhook(): Promise<void> {
+    const run = this.webhookRun.then(() => this.subscribeWebhook());
+    this.webhookRun = run.catch(() => undefined);
+    return run;
+  }
+
+  private webhookRun: Promise<unknown> = Promise.resolve();
+
+  private async subscribeWebhook(): Promise<void> {
     if (this.d.publicUrl === "") {
       this.log("publicUrl is not set: no webhook subscription is made");
       return;
