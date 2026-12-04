@@ -124,9 +124,9 @@ test("Projects with no token: the key card, the project Clot and its build, one 
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "What to import" })).toBeVisible();
   await dialog.getByRole("button", { name: "Import 1" }).click();
-  await expect(dialog.getByRole("heading", { name: "Imported" })).toBeVisible({ timeout: 15_000 });
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(card(page, "import").getByText("Imported")).toBeVisible();
+  // A clean import with no service to set up has nothing to show: the dialog closes by itself.
+  await expect(card(page, "import").getByText("Imported")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("Here you go: Widgets is ready to become a software factory. You can delete me in Manage Clots.")).toBeVisible();
   await expect(card(page, "inbox")).toHaveCount(0);
   await expect(composer(page)).toBeEnabled();
@@ -178,6 +178,69 @@ test("Both, with the time zone changed: the pick is saved, and Connect one opens
   await expect(page.getByText(/You're done\. You have me for your personal life, and Gadgets/)).toBeVisible();
   await page.goto("/settings/general");
   await expect(page.getByLabel("Time zone")).toHaveText("America/New_York");
+});
+
+/** A `.claude` folder with one plugin that holds nothing but servers. */
+const serverPlugin = (name: string, servers: object) => ({
+  "plugins/installed_plugins.json": JSON.stringify({ version: 2, plugins: { [`${name}@m`]: [{ scope: "user", installPath: `/home/sam/.claude/plugins/cache/m/${name}/1.0.0`, version: "1.0.0" }] } }),
+  [`plugins/cache/m/${name}/1.0.0/.claude-plugin/plugin.json`]: JSON.stringify({ name, description: "Servers." }),
+  [`plugins/cache/m/${name}/1.0.0/.mcp.json`]: JSON.stringify({ mcpServers: servers }),
+});
+
+/** To the import card's picker, past the Composio key. */
+async function toPicker(page: Page, request: Parameters<typeof control>[0]) {
+  await control(request, "/import/reset");
+  await control(request, "/integrations/reset");
+  await toWhatFor(page, request, { composio: true });
+  await next(page, "Organize my personal life");
+  await live(page, "import").getByRole("button", { name: "Choose folder" }).click();
+  return page.getByRole("dialog");
+}
+
+test("ticked services are set up at once, with no services step, and setup moves on by itself", async ({ page, request }) => {
+  await stubPicker(page, serverPlugin("docs", { docs: { type: "http", url: "https://docs.example.com/mcp" } }));
+  const dialog = await toPicker(page, request);
+  await expect(dialog.getByRole("checkbox", { name: "docs" })).toBeChecked();
+  await dialog.getByRole("button", { name: "Import 1" }).click();
+  await expect(card(page, "import").getByText("Imported")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(live(page, "inbox")).toBeVisible();
+  const posted = (await control(request, "/import/posted")) as { path: string; body: { server?: { name: string } } }[];
+  expect(posted.filter((p) => p.path === "/import/services/mcp").map((p) => p.body.server!.name)).toEqual(["docs"]);
+});
+
+test("a service that needs a value waits for it, in the import itself", async ({ page, request }) => {
+  await stubPicker(page, serverPlugin("keyed", { keyed: { type: "http", url: "https://keyed.example.com/mcp", headers: { Authorization: "Bearer ${KEYED_TOKEN}" } } }));
+  const dialog = await toPicker(page, request);
+  await dialog.getByRole("button", { name: "Import 1" }).click();
+  await expect(dialog.getByRole("heading", { name: "Imported" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Services" })).toHaveCount(0);
+  const go = dialog.getByRole("button", { name: "Set them up" });
+  await expect(go).toBeDisabled();
+  await dialog.getByLabel("KEYED_TOKEN").fill("k-1");
+  await go.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15_000 });
+  await expect(card(page, "import").getByText("Imported")).toBeVisible();
+});
+
+test("a Composio service is left with its finishing step, and an unticked plugin is not touched", async ({ page, request }) => {
+  // The plugin has another name than the one the fake daemon already holds; its server's name is what Composio knows.
+  const supabase = serverPlugin("database", { supabase: { type: "http", url: "https://mcp.supabase.com/mcp" } });
+  const other = serverPlugin("other", { other: { type: "http", url: "https://other.example.com/mcp" } });
+  const installed = (files: Record<string, string>) => (JSON.parse(files["plugins/installed_plugins.json"]!) as { plugins: object }).plugins;
+  await stubPicker(page, { ...supabase, ...other, "plugins/installed_plugins.json": JSON.stringify({ version: 2, plugins: { ...installed(supabase), ...installed(other) } }) });
+  const dialog = await toPicker(page, request);
+  await dialog.getByRole("checkbox", { name: "other" }).click();
+  await dialog.getByRole("button", { name: "Import 1" }).click();
+  // Set up with no press of a button; what is left is Composio's sign-in.
+  await expect(dialog.getByRole("button", { name: "Finish connecting" })).toBeVisible({ timeout: 15_000 });
+  await expect(dialog.getByRole("button", { name: "Set them up" })).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog).not.toContainText("other.example.com");
+  const posted = (await control(request, "/import/posted")) as { path: string; body: unknown }[];
+  expect(JSON.stringify(posted)).not.toContain("/import/services/mcp");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Some services aren't connected yet. Close anyway?");
 });
 
 test("Next with nothing picked says so, and the widget stays usable", async ({ page, request }) => {

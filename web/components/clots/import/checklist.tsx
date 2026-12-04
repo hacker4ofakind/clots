@@ -15,7 +15,7 @@ import { ProjectPicker } from "./project-picker";
 const ALL = "__all__";
 
 /** A scope choice, with a value standing for "all" (a select cannot hold an empty value). */
-export function ScopeSelect({ label, value, clots, onChange, disabled }: { label: string; value: string | null; clots: string[]; onChange: (value: string | null) => void; disabled?: boolean }) {
+function ScopeSelect({ label, value, clots, onChange, disabled }: { label: string; value: string | null; clots: string[]; onChange: (value: string | null) => void; disabled?: boolean }) {
   return (
     <Select value={value ?? ALL} onValueChange={(v) => onChange(v === ALL ? null : v)} disabled={disabled}>
       <SelectTrigger size="sm" aria-label={label} className="w-36 shrink-0">
@@ -60,7 +60,7 @@ interface Meta {
 
 const NOTE = "text-label font-normal text-muted-foreground";
 const controlId = (id: string) => `import-${id}`;
-const canSelect = (line: Line) => line.item !== undefined && line.item.selectable && line.item.disabled === undefined;
+const canSelect = (line: Line) => line.item !== undefined && line.item.disabled === undefined;
 
 function NameCell({ line }: { line: Line }) {
   if (line.memory) {
@@ -72,19 +72,20 @@ function NameCell({ line }: { line: Line }) {
     );
   }
   const row = line.item;
-  // A service plugin's "Import its skills too" is the box's own label.
-  const [first, ...rest] = row.notes;
-  const skillsToo = row.group === "services" && first === "Import its skills too";
-  const notes = skillsToo ? rest : row.notes;
   return (
     <>
-      <label htmlFor={row.selectable ? controlId(line.id) : undefined} className="block truncate text-body">
+      <label htmlFor={controlId(line.id)} className="block truncate text-body">
         {row.name}
-        {skillsToo ? <span className="text-muted-foreground">: Import its skills too</span> : null}
       </label>
       {row.description ? <p className={cn("truncate", NOTE)}>{row.description}</p> : null}
       {row.disabled !== undefined ? <p className="text-label font-normal text-primary-ink">{row.disabled}</p> : null}
-      {notes.length > 0 ? <p className={cn("break-words", NOTE)}>{notes.join(" · ")}</p> : null}
+      {/* What the tick connects or runs: a command line is what runs, so it is never cut. */}
+      {row.servers?.map((server, i) => (
+        <p key={i} className={cn("break-all", NOTE)}>
+          {server}
+        </p>
+      ))}
+      {row.notes.length > 0 ? <p className={cn("break-words", NOTE)}>{row.notes.join(" · ")}</p> : null}
     </>
   );
 }
@@ -97,7 +98,6 @@ function ScopeCell({ line, meta }: { line: Line; meta: Meta }) {
   }
   const row = line.item;
   if (!row.scopeable) return <p className={cn("text-right", NOTE)}>All Clots</p>;
-  if (!row.selectable) return null;
   return (
     <div className="flex justify-end">
       <ScopeSelect label={`Where ${row.name} goes`} value={choices.scope[row.key] ?? null} clots={meta.clots} onChange={(scope) => change({ ...choices, scope: { ...choices.scope, [row.key]: scope } })} disabled={row.disabled !== undefined} />
@@ -109,8 +109,8 @@ function ScopeCell({ line, meta }: { line: Line; meta: Meta }) {
 const columns: LegacyColumnDef<Line, unknown>[] = [
   {
     id: "select",
-    cell: ({ row }) =>
-      row.original.item?.selectable ? <Checkbox id={controlId(row.id)} className="mt-0.5" checked={row.getIsSelected()} disabled={!row.getCanSelect()} onCheckedChange={(v) => row.toggleSelected(v === true)} /> : null,
+    // Every plugin, skill and rule has its box, so whether it is brought over is always to be seen. A project memory is chosen by its picker.
+    cell: ({ row }) => (row.original.item ? <Checkbox id={controlId(row.id)} className="mt-0.5" checked={row.getIsSelected()} disabled={!row.getCanSelect()} onCheckedChange={(v) => row.toggleSelected(v === true)} /> : null),
   },
   { id: "name", cell: ({ row }) => <NameCell line={row.original} /> },
   { id: "scope", cell: ({ row, table }) => <ScopeCell line={row.original} meta={table.options.meta as unknown as Meta} /> },
@@ -133,7 +133,7 @@ function Category({ id, title, rows, onAll }: { id: GroupId; title: string; rows
           <span id={heading} className="text-section">
             {title}
           </span>
-          {id === "services" ? <span className={cn("ml-2", NOTE)}>Their servers are set up after the import.</span> : null}
+          {id === "services" ? <span className={cn("ml-2", NOTE)}>Ticked ones are set up after the import.</span> : null}
         </th>
       </TableRow>
       {rows.map((row) => (

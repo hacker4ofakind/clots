@@ -224,9 +224,9 @@ What comes over:
 - **Skills, agents and commands** of your own.
 - **Rules**: `CLAUDE.md` and `rules/`, which every Clot follows from its next session. Together they can be at most 40 KB.
 - **Project memories**, into the memory of the Clot you choose, beside what it already has.
-- **MCP services**, offered as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A command server runs in a container of its own. A secret value is written to `.env` and never shown again.
+- **MCP services**: the services of the plugins you tick, as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A plugin's row shows what it connects to or runs; one that would run a command starts unticked. A command server runs in a container of its own. A secret value is written to `.env` and never shown again. In Settings they are set up on a second step; in the setup chat they are set up at once, leaving you only the sign-ins and keys to finish.
 
-Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
+Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Only what you tick comes over. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
 
 Git plugins are checked daily. An update is applied with a note in your first Clot's chat; one that adds hooks or MCP servers waits for your yes. Settings, Skills and plugins lists everything, with Remove.
 

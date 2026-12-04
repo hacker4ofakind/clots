@@ -13,8 +13,8 @@ in order, each with its own plan:
 2. **The importer.** Skills, plugins, rules and project memories come over from the user's `~/.claude`. Plugins with a git
    marketplace keep updating. Settings' Skills page becomes **Skills and plugins**.
 3. **The scripted onboarding chat.** On a fresh install the first Clot talks the user through setup with pre-written messages
-   and widgets: sign-in, time zone, what Clots are for, a project Clot, the import, services and an inbox. No model writes these
-   messages. The configurer at the services step is the only model call in the flow.
+   and widgets: sign-in, time zone, what Clots are for, a project Clot, the import with its services, and an inbox. No model
+   writes these messages. The configurer that sets up services is the only model call in the flow.
 
 Existing installs do not get the chat. They import from Settings (section 4.6) and sign in from General (section 3.4).
 
@@ -170,14 +170,15 @@ The scan produces a manifest. Each item is one of:
 |---|---|---|
 | Plugin (updating) | an installed plugin whose marketplace source is `github` or `git`, or `directory` with a git remote in `.git/config` (pro-skills) | fetched by the plugin CLI and copied into the containers (4.3); updates (4.5) |
 | Plugin (snapshot) | an installed plugin with no git source | its files uploaded; does not update, and its row says so |
-| Service | an installed plugin that declares MCP servers (`mcpServers` in `plugin.json`, or `.mcp.json`) | the services (4.7); never imported with its MCP servers |
+| Service | an installed plugin that declares MCP servers (`mcpServers` in `plugin.json`, or `.mcp.json`) | its servers to the services (4.7), its skills, agents and commands as a plugin; never imported with its MCP servers |
 | Skill | `skills/<name>/` | the daemon-made plugin of its scope (4.3) |
 | Agent, Command | `agents/*.md`, `commands/**/*.md` | the daemon-made plugin of its scope |
 | Rule | `CLAUDE.md`, `rules/**/*.md` | every Clot's system prompt (4.4) |
 | Project memory | `projects/<folder>/memory/*.md` of the matched project | the project Clot's memory folder (4.4) |
 
-A plugin with both MCP servers and skills is a Service. Its MCP servers go to the services (4.7), and its row in the checklist also
-offers "Import its skills too", which imports it as a plugin with the MCP servers left out. A plugin's hooks are always left out
+A plugin with MCP servers is a Service, with or without skills of its own. Its row in the checklist is one choice for the whole
+plugin: ticked, its MCP servers are set up as services (4.7) and any skills, agents and commands are imported as a plugin with the
+MCP servers left out; unticked, nothing of it is imported or set up. A plugin's hooks are always left out
 (4.3), and its row says "Its hooks are left out" when it has any. Plugins installed with `scope: "local"` or `"project"` are listed
 under their `projectPath`'s project, and default to that project's Clot when one is matched.
 
@@ -266,7 +267,7 @@ work in the background; the dialog follows each row with `GET /import/<id>`. The
   the Clot's, with an index line of its own. If the merged `MEMORY.md` passes what Claude
   Code reads at start (200 lines or 25 KB), the summary says so.
 - **A rule with `@` imports** says "Files it imports with @ are not brought over" on its row.
-- **Services** are not part of `POST /import`. They are set up as 4.7 says.
+- **Services** are not part of `POST /import`. They are set up as 4.7 says. A Service with nothing but servers sends no files.
 
 Each import posts a summary in the importing Clot's chat: what was imported, to which Clots, and what failed. Imported plugins,
 skills and rules take effect at each Clot's next session start. A resumed session keeps the plugin list and system prompt it
@@ -309,9 +310,15 @@ The Skills page becomes **Skills and plugins**, with four sections:
 - **Import from Claude Code.** The section itself shows the picker card (4.1); the import dialog opens once a folder is picked and
   scanned. It holds the checklist and the services (4.7). The checklist is a table with no column headers: one divider row per
   category (Plugins, Services, Skills, Agents, Commands, Rules, Project memories) with a master box, checked, unchecked or mixed,
-  and under it the rows, each with its box, name, description, notes and a scope offering "All Clots" and each Clot. A category
-  with nothing to check has no master box. Plugins with nothing to import come last, and a service with nothing to import as a
-  plugin says "Set up on the services step after the import". Project memories have one row per Clot, with a searchable picker
+  and under it the rows, each with its box, name, description, notes and a scope offering "All Clots" and each Clot. Every
+  plugin, skill, agent, command and rule row has a box, so whether it comes over is always to be seen; one that cannot be brought
+  over has its box off and says why. A category with nothing to check has no master box. Plugins with nothing to import come last.
+  A Service row shows a line per server: "Connects to {url}", "Runs in its own container on your Clots server: {command line}
+  (environment: {names})", or why a server cannot be set up; with skills of its own it says "Its skills come with it". It starts
+  ticked unless the plugin is off in Claude Code, would run a command, is already imported under its name by another marketplace,
+  or is a snapshot with files to copy; a Service with no skills and no server that can be set up cannot be ticked. The box and the
+  scope chosen here are the only choices made about a service. "Import {n}" counts the ticked rows and is off at none; with
+  services alone ticked, Settings goes straight to them. Project memories have one row per Clot, with a searchable picker
   of project folders (each by its folder's name, the parent path under it) or "None", preselected for a Clot whose repository's
   name matches a project folder. The summary is posted in the first Clot's chat, its lines drawn as a list. This is how an
   existing install imports. What is already imported or connected is marked so and keeps its current scope. A plugin counts as
@@ -323,11 +330,16 @@ What was imported for a Clot that has since been deleted stays listed, and appli
 
 ### 4.7 Services
 
-One row per MCP server of the Service plugins, under "MCP servers from your plugins. What each value holds is only used once and
-never shown." The one primary button is "Set them up", and "Done" once there is nothing left to set up. With a Composio key, every server is first looked up in Composio: a toolkit
-matching the server's name, the plugin's name or the service's domain in its URL (case, punctuation and the words `mcp`,
-`server` and `plugin` ignored) makes the row "Composio: {toolkit}". Only a server with no match is "MCP server: {url or
-command}". Each row is for "All Clots" (the default) or one Clot.
+The services are those of the Service plugins ticked in the checklist, each for the Clot chosen there: one row per Composio
+toolkit, then one per server with no match. With a Composio key, every server is first looked up in Composio: a toolkit matching
+the server's name, the plugin's name or the service's domain in its URL (case, punctuation and the words `mcp`, `server` and
+`plugin` ignored) makes the row "Composio: {toolkit}". Only a server with no match is "MCP server: {url or command}". One toolkit
+chosen for two different Clots stays two rows. A row says where it comes from and whom it is for; there is nothing to tick or
+pick again.
+
+In Settings the rows are the dialog's services step, "Next: services", under "MCP servers from your plugins. What each value holds
+is only used once and never shown." The one primary button is "Set them up", and "Done" once there is nothing left to set up. In
+the setup chat there is no such step (5.4).
 
 - **A Composio row** goes to the configurer, which already sets up Composio toolkits, with the options team (so destructive actions
   are checked first), the user's own account and events off. Its sign-in or key is finished in the existing integration dialog, and a failure is shown on the row
@@ -336,7 +348,7 @@ command}". Each row is for "All Clots" (the default) or one Clot.
   row shows is what runs: a command row shows every argument and the names of its environment variables. After adding, the row
   says whether the server connected, needs a sign-in or did not start, with the reason in words for people. The note that tells a
   Clot of a new server says it was added, not that it works, since it is written before the server has connected. A command server runs in a container of its own (4.9): its row says "Runs in its own container
-  on your Clots server" and starts unchecked. A URL server that answers 401 is written with `oauth: true`, and the daemon's existing login link
+  on your Clots server", and the checklist row of its plugin starts unticked. A URL server that answers 401 is written with `oauth: true`, and the daemon's existing login link
   is posted in chat.
 - **Secrets.** Every `env` and header value is a secret: it is never shown, never sent to a model and never written to
   `clots.config.json`. The scanner holds the values in the browser, and "Set them up" sends each one once to the daemon, which
@@ -468,11 +480,14 @@ While the first Clot's container is still starting, its chat says that it is sta
    to that project's Clot; rules for all Clots) and the project memory rows. "Skip" on the card goes on. Closing the dialog without
    importing leaves the card open. On a phone, or in a browser without the folder picker, the picker card says so and offers
    "Skip": the import is in Settings › Skills and plugins later.
-7. **Services.** The dialog's services step, only when the scan found Services. "These plugins connect to services. I'll set them
-   up through Composio where it has the service, and as an MCP server otherwise." The rows of 4.7, each with its scope, and "Set them
-   up". Without Composio (the key was skipped) every row is an MCP row, as 4.7 says. OAuth connections show connect buttons in the
-   chat. A failure is shown per row with the reason, and a service that was added but does not work yet is passed on to the Clot's
-   summary with that said ("added, but it didn't start", "needs a sign-in", "still starting").
+7. **Services.** There is no services step: the services of the ticked plugins (4.7) are set up as soon as the import is in,
+   under what was imported, with no button to press. Without Composio (the key was skipped) every row is an MCP row. What is left
+   for the user is only to finish: "Finish connecting" for a Composio sign-in or key, a field and "Set them up" for a value a
+   server needs, and "Retry the failed ones". The dialog closes itself, and setup moves on, once everything is set up or only
+   still starting; a failed import row or service, one that did not start, or one that needs a sign-in keeps it open with "Done".
+   Closing with something unfinished asks first. An MCP server's OAuth link is posted in the chat. A service that was added but does
+   not work yet is passed on to the Clot's summary with that said ("added, but it didn't start", "needs a sign-in", "still
+   starting").
 8. **Inbox** (Personal or Both). "Want me to watch an email inbox? I can sort mail and draft replies." with the inbox card's
    buttons: "Connect one", which opens the existing inbox dialog (the card stays open until an inbox is saved), or "Not now".
 9. **Done.** Onboarding sets `onboarding:done` and lifts the locks.

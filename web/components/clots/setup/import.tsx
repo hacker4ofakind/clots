@@ -77,6 +77,8 @@ function Picker({ clot, disabled, skipping, onSkip, onImported }: { clot: string
   const [scanned, setScanned] = useState<Manifest>();
   const importId = useRef<string>(undefined);
   const services = useRef(new Set<string>());
+  /** The dialog closed itself with everything in. */
+  const finished = useRef(false);
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -104,10 +106,11 @@ function Picker({ clot, disabled, skipping, onSkip, onImported }: { clot: string
         onboarding={{
           onImported: (id) => void (importId.current = id),
           onServices: (names) => names.forEach((name) => services.current.add(name)),
+          onFinished: () => void (finished.current = true),
         }}
         onClose={() => {
           setScanned(undefined);
-          if (importId.current !== undefined || services.current.size > 0) onImported(importId.current, [...services.current]);
+          if (finished.current || importId.current !== undefined || services.current.size > 0) onImported(importId.current, [...services.current]);
           else void load();
         }}
       />

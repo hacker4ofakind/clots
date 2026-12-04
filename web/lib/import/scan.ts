@@ -59,6 +59,8 @@ export interface ScannedPlugin {
 
 export interface ScannedService {
   plugin: string;
+  /** The plugin's `name@marketplace`, which tells two plugins of one name apart. */
+  pluginId: string;
   server: ServiceServer;
   /** Each `{{id}}` of the server's templates: a literal value, or a variable's default. */
   secrets: Record<string, string>;
@@ -353,7 +355,7 @@ function pick(installs: Install[]): { install: Install | undefined; projectPath?
 }
 
 /** One server of a plugin's MCP configuration, its values taken out into templates. */
-function serviceOf(plugin: string, name: string, config: Record<string, unknown>): ScannedService {
+function serviceOf({ name: plugin, id: pluginId }: Pick<ScannedPlugin, "id" | "name">, name: string, config: Record<string, unknown>): ScannedService {
   const secrets: Record<string, string> = {};
   const needs: string[] = [];
   let literals = 0;
@@ -383,7 +385,7 @@ function serviceOf(plugin: string, name: string, config: Record<string, unknown>
     env: record(config.env),
   };
   const problem = serviceProblem(server, [], secrets);
-  return { plugin, server, secrets, needs, ...(problem === undefined ? {} : { problem }) };
+  return { plugin, pluginId, server, secrets, needs, ...(problem === undefined ? {} : { problem }) };
 }
 
 /** The MCP servers of a plugin: inline in its manifest, in files it names, and in `.mcp.json` (wrapped or flat). */
@@ -433,7 +435,7 @@ async function scanPlugin(root: DirHandle, id: string, installs: Install[], mark
     plugin.description = oneLine(manifest?.description);
     plugin.hasHooks = features.hooks.length > 0;
     plugin.mcp = Object.keys(servers).length > 0;
-    for (const [server, config] of Object.entries(servers)) services.push(serviceOf(name, server, config));
+    for (const [server, config] of Object.entries(servers)) services.push(serviceOf({ id, name }, server, config));
 
     // The component files, from the default folders and those the manifest names.
     const roots = componentPaths(manifest, undefined);

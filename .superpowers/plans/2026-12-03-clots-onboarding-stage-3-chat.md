@@ -442,3 +442,11 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 - A service that did not start says why through `readableText`, never the library's message.
 - Settings' Integrations and Keys lists show `RowSkeletons` (now in `list-card.tsx`) until loaded; the Keys list said "No key is stored." meanwhile. Key rows give the name the room: their meta column is narrow, and the name has a tooltip.
 - `useChatScroll` records where its own jump to the end put the view, so a scroll up before that event is handled still leaves the end.
+
+**From the user's live sitting: the table's ticks decide the services** (spec 4.2, 4.6, 4.7, 5.4; part of this predates the stage, in the importer)
+- Why a context7 row had no checkbox: a plugin with MCP servers and nothing else had no box, and the boxes of the other service plugins meant only "Import its skills too". No box governed the servers, so every service was offered, ticked, in the services step.
+- Every service plugin row now has a box for the whole plugin (servers and skills), with a line per server. `ImportRow.selectable` is gone, `ImportRows.services` too; `chosenServices` and `fileCount` are in `web/lib/import/rows.ts`; `ScannedService.pluginId` tells two plugins of one name apart.
+- `serviceRows(manifest, match, chosen, current)` lists only the chosen plugins' services, with the table's Clot. The services step has no checkboxes or scope selects (`ScopeSelect` is the table's alone).
+- The setup chat has no services step (this replaces the services intro, Key Decisions under Messages and cards, and "Services intro" in Global Constraints): `useServiceSetup` with `auto` sets them up under the import's rows, and `ImportDialog` closes itself through `onboarding.onFinished` when nothing is left to show.
+- Default ticks: a service plugin starts ticked like any other, except one that would run a command (or off, a name clash, or a snapshot with files).
+- MV-11 reads differently: in the setup chat there is no services step; only ticked plugins are set up.

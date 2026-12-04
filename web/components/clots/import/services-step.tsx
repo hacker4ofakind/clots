@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ServiceMatchResponse, ServiceMcpResult } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -14,66 +13,58 @@ import type { Manifest } from "@/lib/import/scan";
 import type { Job } from "@/lib/integrations";
 import { readableError, readableText } from "@/lib/readable-error";
 import { IntegrationDialog } from "../integration-dialog";
-import { ScopeSelect } from "./checklist";
 
 /** `caveat`: it was added but does not work yet, said wherever its name is passed on. */
 type Outcome = { state: "running"; text: string } | { state: "done"; text: string; caveat?: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string };
 
 const POLL_MS = 1500;
+const STARTING = "still starting";
 
 /** What an added server's row says. */
 export function mcpOutcome(result: ServiceMcpResult, clot: string): Outcome {
   if (result.status === "connected") return { state: "done", text: "Connected" };
   if (result.status === "needs login") return { state: "done", caveat: "needs a sign-in", text: `Sign-in needed. Open the link in ${labelOfName(clot)}'s chat within 10 minutes` };
-  if (result.status === "starting") return { state: "done", caveat: "still starting", text: "Added. Still starting; check Integrations in a few minutes." };
+  if (result.status === "starting") return { state: "done", caveat: STARTING, text: "Added. Still starting; check Integrations in a few minutes." };
   return { state: "done", caveat: "added, but it didn't start", text: `Added, but it didn't start. ${readableText(result.reason, "Its state is under Settings, Integrations.")}` };
 }
 
-/**
- * The services of the imported plugins: each looked up in Composio first, the rest written as MCP servers. "Set them up" does
- * the checked rows one at a time; a Composio one that needs a sign-in or a key is finished in the integration dialog.
- */
-export function ServicesStep({
-  manifest,
-  clots,
-  current,
-  onDone,
-  onUnfinished,
-  intro,
-  onSetUp,
-}: {
+export interface ServiceSetupOptions {
   manifest: Manifest;
   clots: ImportClot[];
   current: Current;
-  /** "Done", once there is nothing left here to set up. */
-  onDone: () => void;
+  /** The ticked service plugins and the Clot chosen for each, from the table. */
+  chosen: Map<string, string | null>;
+  /** Set up at once, with no button to press (the setup chat). */
+  auto?: boolean;
   /** Whether something here is not done yet, so closing asks first. */
   onUnfinished: (unfinished: boolean) => void;
-  /** Words the setup chat puts above the rows. */
-  intro?: string;
   /** Told the names of the services that are set up, each with what is still wrong with it, if anything. */
   onSetUp?: (names: string[]) => void;
-}) {
-  const [match, setMatch] = useState<ServiceMatchResponse>();
+}
+
+/**
+ * Setting up the services of the ticked plugins: each looked up in Composio first, the rest written as MCP servers, one at a time.
+ * A Composio one that needs a sign-in or a key is finished in the integration dialog; a server that needs a value waits for it.
+ */
+export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfinished, onSetUp }: ServiceSetupOptions) {
+  const [found, setFound] = useState<{ match: ServiceMatchResponse; rows: ServiceRow[] }>();
   const [matchFailed, setMatchFailed] = useState(false);
-  const [rows, setRows] = useState<ServiceRow[]>([]);
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
   const [finishing, setFinishing] = useState<{ jobId: string; open: boolean }>();
   const live = useRef(true);
+  const started = useRef(false);
 
   const load = useCallback(async () => {
     setMatchFailed(false);
     try {
-      const found = await api<ServiceMatchResponse>("/import/services/match", { method: "POST", body: matchRequest(manifest) });
-      if (!live.current) return;
-      setMatch(found);
-      setRows(serviceRows(manifest, found, clots, current));
+      const match = await api<ServiceMatchResponse>("/import/services/match", { method: "POST", body: matchRequest(manifest) });
+      if (live.current) setFound({ match, rows: serviceRows(manifest, match, chosen, current) });
     } catch {
       if (live.current) setMatchFailed(true);
     }
-  }, [manifest, clots, current]);
+  }, [manifest, chosen, current]);
   useEffect(() => {
     live.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
@@ -85,12 +76,20 @@ export function ServicesStep({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manifest]);
 
+  const rows = found?.rows ?? [];
   const outcome = (key: string, next: Outcome) => setOutcomes((all) => ({ ...all, [key]: next }));
   const done = (row: ServiceRow) => outcomes[row.key]?.state === "done";
-  const waiting = (row: ServiceRow) => row.checked && !done(row);
+  /** Whether a row asks for anything to be done to it: one that cannot be set up, or is connected already, does not. */
+  const wanted = (row: ServiceRow) => (row.kind === "mcp" ? row.disabled === undefined : !row.connected);
+  const secretsOf = (row: McpServiceRow) => ({ ...row.service.secrets, ...values[row.key] });
+  const lacks = (row: ServiceRow) => row.kind === "mcp" && row.needs.some((need) => !secretsOf(row)[need]);
+  const waiting = rows.filter((row) => wanted(row) && !done(row));
+  const toSetUp = waiting.filter((row) => outcomes[row.key]?.state !== "connect");
   const typed = Object.values(values).some((fields) => Object.values(fields).some((v) => v !== ""));
-  const unfinished = rows.some((row) => waiting(row) || outcomes[row.key]?.state === "connect") || (typed && rows.some((row) => !done(row) && values[row.key]));
+  // Set up by themselves, they are unfinished from the start: closing while they are looked up would lose them too.
+  const unfinished = (auto === true && found === undefined) || waiting.length > 0 || (typed && rows.some((row) => !done(row) && values[row.key]));
   useEffect(() => onUnfinished(unfinished), [unfinished, onUnfinished]);
+
   const setUpNames = rows.filter(done).map((row) => {
     const name = row.kind === "composio" ? row.slug : row.service.server.name;
     const state = outcomes[row.key];
@@ -102,12 +101,6 @@ export function ServicesStep({
     // Told when the set changes, whatever the caller's function is by then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [told]);
-
-  const patch = (key: string, change: Partial<ServiceRow>) => setRows((all) => all.map((row) => (row.key === key ? ({ ...row, ...change } as ServiceRow) : row)));
-  const secretsOf = (row: McpServiceRow) => ({ ...row.service.secrets, ...values[row.key] });
-  const toSetUp = rows.some((row) => waiting(row) && outcomes[row.key]?.state !== "connect");
-  const nothingLeft = match !== undefined && !running && !toSetUp;
-  const missing = rows.some((row) => row.kind === "mcp" && waiting(row) && row.needs.some((need) => !secretsOf(row)[need]));
 
   /** Follows a Composio job until it needs the user, or ends. */
   const follow = async (row: ComposioServiceRow, jobId: string) => {
@@ -122,7 +115,7 @@ export function ServicesStep({
 
   const setUp = async () => {
     setRunning(true);
-    for (const row of rows.filter((r) => waiting(r) && outcomes[r.key]?.state !== "connect")) {
+    for (const row of toSetUp.filter((r) => !lacks(r))) {
       outcome(row.key, { state: "running", text: "Setting up" });
       try {
         if (row.kind === "composio") {
@@ -139,70 +132,101 @@ export function ServicesStep({
     setRunning(false);
   };
 
-  const recheck = async (key: string, jobId: string) => {
-    const row = rows.find((r) => r.key === key);
+  const loaded = found !== undefined;
+  useEffect(() => {
+    if (!auto || !loaded || started.current) return;
+    started.current = true;
+    void setUp();
+    // Once, as soon as the rows are known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, loaded]);
+
+  const recheck = async (jobId: string) => {
+    const row = rows.find((r) => {
+      const state = outcomes[r.key];
+      return state?.state === "connect" && state.jobId === jobId;
+    });
     if (row?.kind === "composio") await follow(row, jobId).catch(() => undefined);
   };
 
-  const clotNames = clots.map((c) => c.name);
-  const failedBefore = rows.some((row) => outcomes[row.key]?.state === "failed");
+  return {
+    found,
+    matchFailed,
+    load,
+    clots,
+    outcomes,
+    values,
+    setValues,
+    running,
+    finishing,
+    setFinishing,
+    recheck,
+    setUp,
+    done,
+    wanted,
+    toSetUp,
+    /** Rows that wait for a value the user has not given. */
+    lacking: toSetUp.filter(lacks),
+    failed: rows.filter((row) => outcomes[row.key]?.state === "failed"),
+    unfinished,
+    /** Everything chosen is set up and working, or only still starting: there is nothing to tell or to ask. */
+    allWell:
+      loaded &&
+      !running &&
+      rows.every((row) => {
+        if (row.kind === "composio" && row.connected) return true;
+        const state = outcomes[row.key];
+        return state?.state === "done" && (state.caveat === undefined || state.caveat === STARTING);
+      }),
+  };
+}
+export type ServiceSetup = ReturnType<typeof useServiceSetup>;
+
+/** The services being set up, a row each, with what each still needs and how it went. */
+export function ServiceRows({ setup }: { setup: ServiceSetup }) {
+  const { found, matchFailed, load, outcomes, running, finishing, setFinishing, recheck } = setup;
+  if (matchFailed) {
+    return (
+      <div className="flex flex-col items-start gap-3">
+        <p role="alert" className="text-body text-primary-ink">
+          The services could not be looked up.
+        </p>
+        <Button type="button" variant="outline" onClick={() => void load()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (found === undefined) {
+    return (
+      <div aria-busy className="flex flex-col gap-4 py-2">
+        {[0, 1].map((i) => (
+          <Skeleton key={i} className="h-10 w-full bg-muted-strong" />
+        ))}
+      </div>
+    );
+  }
   return (
     <>
-      {intro ? <p className="pb-2 text-body">{intro}</p> : null}
-      <p className="pb-2 text-label font-normal text-muted-foreground">MCP servers from your plugins. What each value holds is only used once and never shown.</p>
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-        {matchFailed ? (
-          <div className="flex flex-col items-start gap-3">
-            <p role="alert" className="text-body text-primary-ink">
-              The services could not be looked up.
-            </p>
-            <Button type="button" variant="outline" onClick={() => void load()}>
-              Try again
-            </Button>
-          </div>
-        ) : match === undefined ? (
-          <div aria-busy className="flex flex-col gap-4 py-2">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-10 w-full bg-muted-strong" />
-            ))}
-          </div>
-        ) : (
-          <>
-            {!match.composio ? <p className="pb-2 text-label font-normal text-muted-foreground">To connect these through Composio instead, add COMPOSIO_API_KEY under Settings, Integrations, Keys, restart Clots, and import again.</p> : null}
-            <ul aria-live="polite">
-              {rows.map((row) => (
-                <ServiceItem
-                  key={row.key}
-                  row={row}
-                  clots={clotNames}
-                  outcome={outcomes[row.key]}
-                  disabled={running || done(row)}
-                  values={values[row.key] ?? {}}
-                  onValues={(next) => setValues((all) => ({ ...all, [row.key]: next }))}
-                  onChange={(change) => patch(row.key, change)}
-                  onFinishConnecting={(jobId) => setFinishing({ jobId, open: true })}
-                />
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
-      <div className="flex shrink-0 justify-end py-3.5">
-        {nothingLeft ? (
-          <Button key="done" type="button" onClick={onDone}>
-            Done
-          </Button>
-        ) : (
-          <Button key="set-up" type="button" onClick={() => void setUp()} disabled={running || missing || !toSetUp}>
-            {failedBefore ? "Retry the failed ones" : "Set them up"}
-          </Button>
-        )}
-      </div>
+      <ul aria-live="polite" aria-label="Services">
+        {found.rows.map((row) => (
+          <ServiceItem
+            key={row.key}
+            row={row}
+            outcome={outcomes[row.key]}
+            disabled={running || setup.done(row)}
+            asks={setup.wanted(row) && !setup.done(row)}
+            values={setup.values[row.key] ?? {}}
+            onValues={(next) => setup.setValues((all) => ({ ...all, [row.key]: next }))}
+            onFinishConnecting={(jobId) => setFinishing({ jobId, open: true })}
+          />
+        ))}
+      </ul>
       <IntegrationDialog
         open={finishing?.open ?? false}
         onOpenChange={(open) => {
           setFinishing((f) => (f ? { ...f, open } : f));
-          if (!open && finishing) void recheck(rows.find((row) => outcomes[row.key]?.state === "connect" && (outcomes[row.key] as { jobId: string }).jobId === finishing.jobId)?.key ?? "", finishing.jobId);
+          if (!open && finishing) void recheck(finishing.jobId);
         }}
         resume={finishing?.jobId}
         connectOnly
@@ -212,59 +236,84 @@ export function ServicesStep({
   );
 }
 
+/**
+ * Settings' services step: the services of the ticked plugins, for the Clots chosen in the table, set up by one button. A closing
+ * "Done" takes its place once there is nothing left to set up.
+ */
+export function ServicesStep({ onDone, ...options }: ServiceSetupOptions & { onDone: () => void }) {
+  const setup = useServiceSetup(options);
+  const nothingLeft = setup.found !== undefined && !setup.running && setup.toSetUp.length === 0;
+  return (
+    <>
+      <p className="pb-2 text-label font-normal text-muted-foreground">MCP servers from your plugins. What each value holds is only used once and never shown.</p>
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+        {setup.found && !setup.found.match.composio ? <p className="pb-2 text-label font-normal text-muted-foreground">To connect these through Composio instead, add COMPOSIO_API_KEY under Settings, Integrations, Keys, restart Clots, and import again.</p> : null}
+        <ServiceRows setup={setup} />
+      </div>
+      <div className="flex shrink-0 justify-end py-3.5">
+        {nothingLeft ? (
+          <Button key="done" type="button" onClick={onDone}>
+            Done
+          </Button>
+        ) : (
+          <Button key="set-up" type="button" onClick={() => void setup.setUp()} disabled={setup.running || setup.lacking.length > 0 || setup.toSetUp.length === 0}>
+            {setup.failed.length > 0 ? "Retry the failed ones" : "Set them up"}
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
 function ServiceItem({
   row,
-  clots,
   outcome,
   disabled,
+  asks,
   values,
   onValues,
-  onChange,
   onFinishConnecting,
 }: {
   row: ServiceRow;
-  clots: string[];
   outcome?: Outcome;
   disabled: boolean;
+  /** Whether it is still to be set up, so its values are asked for. */
+  asks: boolean;
   values: Record<string, string>;
   onValues: (values: Record<string, string>) => void;
-  onChange: (change: Partial<ServiceRow>) => void;
   onFinishConnecting: (jobId: string) => void;
 }) {
   const id = useId();
   const problem = row.kind === "mcp" ? row.disabled : undefined;
+  const scope = row.scope === null ? "For All Clots" : `For ${labelOfName(row.scope)}`;
   return (
-    <li className="flex items-start gap-3 py-2.5 not-first:border-t">
-      <Checkbox id={id} className="mt-0.5" checked={row.checked && !problem} disabled={disabled || problem !== undefined} onCheckedChange={(v) => onChange({ checked: v === true })} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        {/* A command row's title is its whole command line: it is what runs, so it is never cut. */}
-        <label htmlFor={id} className="text-body break-all">
-          {row.title}
-        </label>
-        <p className="text-label font-normal text-muted-foreground">{[row.kind === "composio" ? `From ${row.plugins.join(", ")}` : `From ${row.plugin}`, ...row.notes].join(" · ")}</p>
-        {row.kind === "mcp" && row.envNames.length > 0 ? <p className="text-label font-normal text-muted-foreground">Environment: {row.envNames.join(", ")}</p> : null}
-        {problem ? <p className="text-label font-normal text-primary-ink">{problem}</p> : null}
-        {row.kind === "mcp" && !problem && row.checked
-          ? row.needs.map((need) => (
-              <label key={need} className="flex items-center gap-2 text-label">
-                <span className="w-40 shrink-0 truncate font-mono">{need}</span>
-                <Input type="password" autoComplete="off" disabled={disabled} value={values[need] ?? row.service.secrets[need] ?? ""} onChange={(e) => onValues({ ...values, [need]: e.target.value })} />
-              </label>
-            ))
-          : null}
-        {outcome ? (
-          <p className={outcome.state === "failed" ? "text-label font-normal text-primary-ink" : "flex items-center gap-1.5 text-label font-normal"}>
-            {outcome.state === "running" ? <Spinner className="size-3.5 shrink-0" aria-hidden /> : null}
-            {outcome.text}
-          </p>
-        ) : null}
-        {outcome?.state === "connect" ? (
-          <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => onFinishConnecting(outcome.jobId)}>
-            Finish connecting
-          </Button>
-        ) : null}
-      </div>
-      <ScopeSelect label={`Who may use ${row.title}`} value={row.scope} clots={clots} onChange={(scope) => onChange({ scope })} disabled={disabled} />
+    <li className="flex flex-col gap-1 py-2.5 not-first:border-t">
+      {/* A command row's title is its whole command line: it is what runs, so it is never cut. */}
+      <p id={id} className="text-body break-all">
+        {row.title}
+      </p>
+      <p className="text-label font-normal text-muted-foreground">{[row.kind === "composio" ? `From ${row.plugins.join(", ")}` : `From ${row.plugin}`, scope, ...row.notes].join(" · ")}</p>
+      {row.kind === "mcp" && row.envNames.length > 0 ? <p className="text-label font-normal text-muted-foreground">Environment: {row.envNames.join(", ")}</p> : null}
+      {problem ? <p className="text-label font-normal text-primary-ink">{problem}</p> : null}
+      {row.kind === "mcp" && asks
+        ? row.needs.map((need) => (
+            <label key={need} className="flex items-center gap-2 text-label">
+              <span className="w-40 shrink-0 truncate font-mono">{need}</span>
+              <Input type="password" autoComplete="off" aria-describedby={id} disabled={disabled} value={values[need] ?? row.service.secrets[need] ?? ""} onChange={(e) => onValues({ ...values, [need]: e.target.value })} />
+            </label>
+          ))
+        : null}
+      {outcome ? (
+        <p className={outcome.state === "failed" ? "text-label font-normal text-primary-ink" : "flex items-center gap-1.5 text-label font-normal"}>
+          {outcome.state === "running" ? <Spinner className="size-3.5 shrink-0" aria-hidden /> : null}
+          {outcome.text}
+        </p>
+      ) : null}
+      {outcome?.state === "connect" ? (
+        <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => onFinishConnecting(outcome.jobId)}>
+          Finish connecting
+        </Button>
+      ) : null}
     </li>
   );
 }
