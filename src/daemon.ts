@@ -19,6 +19,12 @@ import { registerIntegrationRoutes } from "./ui-api/routes/integrations.js";
 import { registerClaudeLoginRoutes } from "./ui-api/routes/claude-login.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
 import { ClotCreator, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
+import { OnboardingChat } from "./onboarding/chat.js";
+import { holdNote } from "./onboarding/holds.js";
+import { checkComposioKey } from "./onboarding/keys.js";
+import { DELETE_LOCKED } from "./onboarding/script.js";
+import { restartWhenIdle } from "./restart.js";
+import { registerOnboardingRoutes } from "./ui-api/routes/onboarding.js";
 import { IconStore } from "./onboarding/icons.js";
 import { createChecker } from "./claritee/check.js";
 import { ImgProxy } from "./clapboards/img-proxy.js";
@@ -135,6 +141,14 @@ const bus = new EventBus();
 const ENV_FILE = ".env";
 const uiSecret = ensureEnvKey(ENV_FILE, "CLOTS_UI_SECRET");
 const liveEnv = new LiveEnv(ENV_FILE);
+/** The Clots' GitHub token as `.env` has it now: the setup chat can write one while the daemon runs. "" without one. */
+const githubToken = (): string => liveEnv.get("CLOT_GITHUB_TOKEN") ?? "";
+/** The same for what takes an object with a `token`. */
+const githubAccount = {
+  get token() {
+    return githubToken();
+  },
+};
 const configFile: unknown = JSON.parse(fs.readFileSync("clots.config.json", "utf8"));
 for (const key of legacyKeysIn(configFile)) console.log(`[config] "${key}" in clots.config.json is not used any more and is ignored.`);
 for (const [old, now] of renamedKeysIn(configFile)) console.log(`[config] "${old}" in clots.config.json is now called "${now}"; its value is used as it is. Rename it when you next edit the file.`);
@@ -244,6 +258,7 @@ const conv = new ConversationService({
   now: () => Date.now(),
   newId: randomUUID,
   check: checkWidgets,
+  holdNote: (clot, text) => holdNote(store, clot, text),
 });
 /** Clapboards: published from a file in a Clot's container, versions kept, each save of the file checked. */
 const clapboards = new ClapboardService({ store, bus, lint: lintPool.lint, fs: dockerClapFs, snapshot: (clot, path) => snapshotFile({ clot, path, fs: dockerFs, store: store.files }) });
@@ -312,7 +327,7 @@ const postLive = async (clot: string, text: string): Promise<void> => {
 const accounts = new ClaudeAccounts({
   ownLogins,
   runnerOf: (clot) => runners.get(clot),
-  envFor: (ownLogin) => sessionEnv({ claudeToken: config.claudeToken, githubToken: config.githubToken, ownLogin }),
+  envFor: (ownLogin) => sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),
   authStatus: (clot) => authStatus(containerName(clot)),
   post: (clot, text) => void say(clot, text),
   log: (text) => console.log(text),
@@ -471,12 +486,12 @@ const workers = new Workers({
   runnerFor: (clot) => runners.get(clot)!,
   container: {
     defaultBranch: (clot) => defaultBranch(containerName(clot)),
-    addWorktree: (clot, o) => addWorktree(containerName(clot), { ...o, githubToken: config.githubToken }),
+    addWorktree: (clot, o) => addWorktree(containerName(clot), { ...o, githubToken: githubToken() }),
     removeWorktree: (clot, path) => removeWorktree(containerName(clot), path),
     worktreeExists: (clot, path) => worktreeExists(containerName(clot), path),
     sessionExists: (clot, id) => sessionExistsAsync(containerName(clot), id),
   },
-  prsForBranch: (clot, branch, repo) => prsForBranch(containerName(clot), { branch, repo, githubToken: config.githubToken }),
+  prsForBranch: (clot, branch, repo) => prsForBranch(containerName(clot), { branch, repo, githubToken: githubToken() }),
   knows: (clot) => runners.has(clot),
   // The worker's own turn is the one that counts: its calls are limited as a turn of the main session's are.
   mcp: (clot, o) => {
@@ -518,7 +533,7 @@ const ruleAsk = ruleKind({ writer, store });
 const emailAsk = emailKind({ store, accounts: () => config.sources.email, send: sendMail });
 let memory: GlobalMemory;
 const memoryAsk = memoryKind({ resolve: (clot, payload, answer) => memory.resolve(clot, payload, answer), restore: (clot, payload) => memory.restore(clot, payload), inForce: (payload) => memory.inForce(payload) });
-const mergeAsk = mergeKind({ token: config.githubToken });
+const mergeAsk = mergeKind(githubAccount);
 const choiceAsk = choiceKind();
 /** A checked browser action put to the user: Allow makes the daemon do it, and every way it ends resumes the worker that waits on it. */
 const browserAsk = browserKind({
@@ -563,6 +578,7 @@ const importer = createImporter({
   isBusy: (clot) => clots.get(clot)?.isBusy() ?? false,
   cwdOf: (clot) => (repoOf.get(clot) ? "/workspace/repo" : "/workspace"),
   say,
+  onImported: (e) => onboarding.imported(e.importId, e.summary),
   clots: () => names,
   image: () => config.image,
   firstClot,
@@ -580,19 +596,9 @@ const CONFIG_FILE = "clots.config.json";
 const configAsk = configKind({ apply: (key, value) => applyChangeLive(configStore, liveEnv.all(), key, value) });
 /** Whether any Clot has a turn running, or any worker is running. */
 const turnsRunning = (): boolean => [...clots.values()].some((c) => c.isBusy()) || [...clots.keys()].some((name) => store.workersOf(name).some((w) => w.status === "running"));
-const restartAsk = restartKind({
-  async restartWhenIdle(beforeExit) {
-    const give = Date.now() + 30 * 60_000;
-    while (turnsRunning()) {
-      if (Date.now() > give) return false;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-    }
-    await beforeExit();
-    // The service's Restart=always starts it again after a few seconds.
-    setTimeout(() => process.exit(0), 1000);
-    return true;
-  },
-});
+/** What a restart would cut off: a turn, a worker, or a Clot being built. */
+const restartBusy = (): boolean => turnsRunning() || [...creator.building.keys()].some((name) => creator.isBuilding(name));
+const restartAsk = restartKind({ restartWhenIdle: (beforeExit) => restartWhenIdle({ busy: restartBusy }, beforeExit) });
 const after = (ms: number, fn: () => void) => {
   const timer = setTimeout(fn, ms);
   return () => clearTimeout(timer);
@@ -730,11 +736,11 @@ const toolDeps: ToolDeps = {
     rule: (clot, scope, edit, outsider) => askRule(asks, ruleAsk, { writer, store, max: config.maxProposals }, clot, scope, edit, outsider),
     email: (clot: string, req: SendRequest, outsider: boolean) => askEmail(asks, emailAsk, config.maxProposals, clot, req, outsider),
     merge: (clot, a, outsider) =>
-      askMerge(asks, mergeAsk, { token: config.githubToken, repoOf: (name) => repoOf.get(name) ?? null, workerRepos: (name) => [...new Set(store.workersOf(name).flatMap((w) => (w.prRepo === null ? [] : [w.prRepo])))] }, clot, a, outsider),
+      askMerge(asks, mergeAsk, { token: githubToken(), repoOf: (name) => repoOf.get(name) ?? null, workerRepos: (name) => [...new Set(store.workersOf(name).flatMap((w) => (w.prRepo === null ? [] : [w.prRepo])))] }, clot, a, outsider),
     choice: (clot, a, outsider) => askChoice(asks, choiceAsk, clot, a, outsider),
   },
   store,
-  senders: { github_comment: githubCommentSender(config.githubToken) },
+  senders: { github_comment: githubCommentSender(githubToken) },
   say,
   handOver: (from, eventId, to, byRequest) => handOver({ store, clots, say }, from, eventId, to, byRequest),
   daemonConfig: daemonConfigTools(),
@@ -757,7 +763,33 @@ memory = new GlobalMemory({
 // The UI's API: loopback only, on a port of its own (8788), refusing every request without the shared secret.
 const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
-registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id) });
+/** The scripted setup chat of a fresh install: it holds its Clot's queue and posts every one of its messages itself, with no model call. */
+const onboarding = new OnboardingChat({
+  store,
+  conv,
+  config: configStore,
+  liveEnv,
+  // The creator is made below, and asked only once the UI's API listens.
+  creator: { create: (o) => creator.create(o), isBuilding: (name) => creator.isBuilding(name) },
+  accounts,
+  clots: () => names,
+  isUp: (name) => clots.has(name),
+  kick: (name) => clots.get(name)?.kick(),
+  emit: (status) => void bus.emit("onboarding.changed", status),
+  composio: {
+    wired: composioApi !== undefined,
+    automatic: process.env.INVOCATION_ID !== undefined,
+    check: (key) => checkComposioKey(key, sdkComposioApi),
+    restart: () => restartWhenIdle({ busy: restartBusy }),
+  },
+  // Sessions started from now on get the new token; a running one keeps what it started with.
+  onGithubToken: () => {
+    for (const [name, runner] of runners) runner.setEnv(sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin: ownLogins.has(name) }));
+  },
+  log: (text) => console.log(text),
+});
+registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
+registerOnboardingRoutes(ui, onboarding);
 registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
@@ -781,6 +813,7 @@ registerSettingsRoutes(ui, {
   },
   removeClot: (name) => removeClotLive(name),
   building: (name) => creator.isBuilding(name),
+  locked: (name) => (onboarding.running(name) ? DELETE_LOCKED : undefined),
 });
 /** Takes a Clot out of the running daemon: its container stops, what waits for it is dropped. Its volumes and its chat stay. */
 async function removeClotLive(name: string): Promise<void> {
@@ -855,7 +888,7 @@ const icons = new IconStore("data/icons");
 const creator: ClotCreator = new ClotCreator({
   config: configStore,
   ...(integrationJobs === undefined ? {} : { tools: integrationJobs }),
-  token: () => config.githubToken,
+  token: githubToken,
   start: async (def, step) => {
     if (!definitions.some((c) => c.name === def.name)) {
       definitions.push(def);
@@ -894,7 +927,7 @@ const creator: ClotCreator = new ClotCreator({
         clot: def.name,
         image: config.image,
         repoUrl: def.repoUrl,
-        githubToken: config.githubToken,
+        githubToken: githubToken(),
         // A Clot with no repository was working in /workspace: its memory folder, named for that, is copied to the one its turns will use in the clone.
         ...(def.adopt ? { adopt: { memoryFrom: memoryDir("/workspace"), memoryTo: memoryDir("/workspace/repo") } } : {}),
         // The files are copied and the clone has worked. A resumed session keeps its system prompt and working directory, so the Clot gets a new one
@@ -940,12 +973,13 @@ const creator: ClotCreator = new ClotCreator({
   },
   onReady: async (name, repo) => {
     // A Clot with no repository has no webhook to set up and no branch to push: its checklist is the Claude sign-in and its tools.
-    if (repo === undefined) {
-      await conv.post(name, noRepoReadyText(name), { kind: "onboarding", data: {} });
-      return;
+    if (repo === undefined) await conv.post(name, noRepoReadyText(name), { kind: "onboarding", data: {} });
+    else {
+      const { text, data } = onboardingMessage({ name, repo, webhookUrl: `${config.publicUrl}/webhooks/github` });
+      await conv.post(name, text, { kind: "onboarding", data });
     }
-    const { text, data } = onboardingMessage({ name, repo, webhookUrl: `${config.publicUrl}/webhooks/github` });
-    await conv.post(name, text, { kind: "onboarding", data });
+    // The setup chat's project Clot also gets its sign-in card in that chat.
+    await onboarding.onClotReady(name);
   },
 });
 registerClaudeLoginRoutes(ui, { names: () => names, ready: (clot) => clots.has(clot), containerOf: containerName, login: claudeLogin, accounts });
@@ -954,6 +988,7 @@ registerClotAdminRoutes(ui, {
   icons,
   config: configStore,
   webhookSecret: () => config.webhookSecret,
+  retryProject: (name) => onboarding.retryProject(name),
   resetWebhook: (name) => {
     const repo = repoOf.get(name);
     if (repo) resetWebhook(store, repo);
@@ -1013,6 +1048,8 @@ registerPrefsRoutes(ui, { store, emit: (prefs) => void bus.emit("config.changed"
 store.onWorkerChange((w) => {
   if (w.turnId !== null) bus.emit("workers.updated", { clot: w.clot, turnId: w.turnId });
 });
+// Whether the setup chat runs is decided before anything can reach the first Clot: a message typed while it starts must not end it.
+onboarding.decide();
 try {
   await ui.listen(UI_API_PORT);
   console.log(`[ui] the web app's API is listening on http://127.0.0.1:${UI_API_PORT}`);
@@ -1029,7 +1066,7 @@ const PLUGIN_SOURCE = fileURLToPath(new URL("../plugin", import.meta.url));
 
 async function startClot(c: (typeof definitions)[number]): Promise<void> {
   console.log(`[${c.name}] preparing container`);
-  const login = await ensureContainer({ clot: c.name, image: config.image, repoUrl: c.repoUrl, githubToken: config.githubToken });
+  const login = await ensureContainer({ clot: c.name, image: config.image, repoUrl: c.repoUrl, githubToken: githubToken() });
   if (login) clotLogin = login;
   // The daemon's own skills go into every container at every start, so they change with the daemon. A failed copy is logged: the Clot starts without them.
   await installPlugin(containerName(c.name), PLUGIN_SOURCE).catch((error) => console.warn(`[${c.name}] could not install the daemon's plugin; the Clot starts without its skills: ${error instanceof Error ? error.message : String(error)}`));
@@ -1043,7 +1080,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   console.log(`[${c.name}] signing in with ${ownLogin ? "the container's own login" : "the token from .env"}`);
   const runner = new SdkRunner({
     clot: c.name,
-    env: sessionEnv({ claudeToken: config.claudeToken, githubToken: config.githubToken, ownLogin }),
+    env: sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),
     testCommand: c.testCommand,
     pluginDirs: () => importer.pluginDirs(c.name),
     userRules: () => importer.userRules(),
@@ -1070,6 +1107,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     keepWarmLog: (name, text) => console.log(`[${name}] keep-warm: ${text}`),
     timeZone: config.timeZone,
     gate,
+    held: () => onboarding.running(c.name),
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
     widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
     reground: makeReground({ run: (name, req) => runners.get(name)!.runOneOff(req), workerLines: (name) => workers.lines(name), book: (a) => spend.book(a) }),
@@ -1092,7 +1130,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
       await taughtSkills.beforeTurn(name);
       await importer.beforeTurn(name);
       // The main session cannot pull, so the daemon keeps its clone on the latest default branch. Old code is better than none.
-      if (repoOf.get(name)) await refreshMainCheckout(containerName(name), config.githubToken).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
+      if (repoOf.get(name)) await refreshMainCheckout(containerName(name), githubToken()).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
     },
     memory: { list: () => memory.list(), undo: () => memory.undo() },
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
@@ -1112,7 +1150,13 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   await clot.init();
   console.log(`[${c.name}] ready`);
 }
-for (const c of [...definitions]) await startClot(c);
+for (const c of [...definitions]) {
+  await startClot(c);
+  // The setup chat posts its card, or posts it again after a restart, once its Clot runs.
+  if (c.name === onboarding.status().clot) await onboarding.start();
+}
+// A project Clot the setup chat made may have come up with no one to say so.
+for (const name of [...clots.keys()]) await onboarding.onClotReady(name);
 
 // Every Clot is ready: the workers' queue starts, after a check of their worktrees and pull requests.
 await workers.startUp();
@@ -1142,7 +1186,7 @@ if (clotLogin === "") console.warn("[events] could not read the Clots' GitHub lo
 else console.log(`[events] the Clots act on GitHub as ${clotLogin}`);
 
 // Sources. Each sets up its intake path, its enricher, its way of sending and its listeners here.
-const enrichers: Record<string, Enricher> = { github: inlineCommentReader(config.githubToken) };
+const enrichers: Record<string, Enricher> = { github: inlineCommentReader(githubToken) };
 const insertEvent = (event: ClotEvent) => store.insertEvent(event);
 
 // Email: one connection per watched mailbox, held open and reopened when it drops. They follow sources.email as it changes: a new account
@@ -1410,8 +1454,8 @@ const sweeper = new Sweeper({
   hasAccount: () => accountClot() !== undefined,
   clots: roster,
   skip: () => skipList(config),
-  // A gate, or the usage limit for any Clot or the workers: the sweep waits.
-  held: () => gate().holds !== null || workers.isPaused() || names.some((name) => (store.getClot(name)?.pausedUntil ?? 0) * 1000 > Date.now()),
+  // A gate, the usage limit for any Clot or the workers, or the setup chat (whose sign-in would otherwise start a session): the sweep waits.
+  held: () => onboarding.running() || gate().holds !== null || workers.isPaused() || names.some((name) => (store.getClot(name)?.pausedUntil ?? 0) * 1000 > Date.now()),
   deliver: (event) => pipeline.handle(event),
   tell: async (text) => {
     for (const name of firstOnly()) await say(name, text);

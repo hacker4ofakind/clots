@@ -75,7 +75,7 @@ export function withInline(event: ClotEvent, block: string): ClotEvent {
  * event. GitHub does not send them with the review, so they are fetched with
  * the Clots' token. A review whose comments cannot be fetched says so in its body.
  */
-export function inlineCommentReader(token: string, fetchFn: typeof fetch = fetch): (event: ClotEvent) => Promise<ClotEvent> {
+export function inlineCommentReader(token: () => string, fetchFn: typeof fetch = fetch): (event: ClotEvent) => Promise<ClotEvent> {
   return async (event) => {
     const id = reviewIdOf(event);
     if (event.kind !== "review" || id === undefined) return event;
@@ -85,7 +85,7 @@ export function inlineCommentReader(token: string, fetchFn: typeof fetch = fetch
     let complete = false;
     for (let page = 1; page <= MAX_PAGES && !complete; page += 1) {
       const batch: unknown = await fetchFn(`https://api.github.com/repos/${event.place}/pulls/${event.ref}/comments?sort=created&direction=desc&per_page=${PER_PAGE}&page=${page}`, {
-        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "clots" },
+        headers: { authorization: `Bearer ${token()}`, accept: "application/vnd.github+json", "user-agent": "clots" },
       })
         .then((response) => (response.ok ? response.json() : undefined))
         .catch(() => undefined);

@@ -2,8 +2,10 @@ import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSch
 import type { Asks } from "../../asks.js";
 import { RewindError, type Clot } from "../../clot.js";
 import type { Config } from "../../config.js";
-import type { ConversationService } from "../../conversation/conversation.js";
+import { toView, type ConversationService } from "../../conversation/conversation.js";
 import type { ImageRow } from "../../conversation/store.js";
+import type { OnboardingChat } from "../../onboarding/chat.js";
+import { COMPOSER_LOCKED, STALE } from "../../onboarding/script.js";
 import type { Store } from "../../store.js";
 import { COMMAND_LIST } from "../../commands.js";
 import { ApiError, ApiResult, parseBody, RawResult, type UiApi } from "../server.js";
@@ -21,6 +23,8 @@ export interface ClotRouteDeps {
   now: () => number;
   /** A Teach recording's card, for the chat's `teach` messages. */
   teachCard?: (id: string) => TeachCard | undefined;
+  /** The scripted setup chat: while it runs, its Clot takes nothing but answers to it. */
+  onboarding?: Pick<OnboardingChat, "running" | "answerWidget">;
 }
 
 const PAGE = 50;
@@ -143,6 +147,18 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const text = body.text;
       const images = body.images.map(decodeImage);
       if (text.trim() === "" && images.length === 0) throw new ApiError(400, "Write a message or add a picture first.");
+      // While setup runs, and for a scripted widget at any time, the script takes the message and no session ever does. This comes
+      // before the "not running" answer below: the container may still be starting.
+      const scripted = body.widget !== undefined && store.conversation.get(body.widget.messageId)?.data?.setup === true;
+      if (d.onboarding && (d.onboarding.running(name) || scripted)) {
+        const stored = store.conversation.get(body.id);
+        if (stored) return { message: toView(stored), duplicate: true };
+        if (!body.widget) throw new ApiError(409, COMPOSER_LOCKED);
+        if (!d.onboarding.running(name)) throw new ApiError(409, STALE);
+        const result = await d.onboarding.answerWidget({ clot: name, id: body.id, messageId: body.widget.messageId, block: body.widget.block, values: body.widget.values ?? submittedValues(text), at: d.now() });
+        if (!result.ok) throw new ApiError(result.status, "error" in result ? result.error : STALE);
+        return result.duplicate ? { message: result.message, duplicate: true } : new ApiResult(201, { message: result.message });
+      }
       // A widget is submitted once: another submit with a new message ID is refused. The same ID again is the same send retried.
       if (body.widget && !store.conversation.get(body.id)) {
         const target = store.conversation.get(body.widget.messageId);
@@ -202,6 +218,7 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
   /** The Clot a rewind is for. A rewind's own refusals keep their status; anything else means nothing was removed. */
   const rewinding = async <T>(req: { params: Record<string, string | undefined> }, run: (clot: Clot, messageId: string) => Promise<T>): Promise<T> => {
     known(req.params.clot!);
+    if (d.onboarding?.running(req.params.clot!)) throw new ApiError(409, COMPOSER_LOCKED);
     const clot = d.clots().get(req.params.clot!);
     if (!clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
     try {

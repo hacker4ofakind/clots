@@ -42,6 +42,8 @@ export interface AdminDeps {
   onboarding: (name: string) => { id: string; done: boolean; detail: string }[];
   /** Opens a Clot's webhook step again: forgets GitHub's ping for its repository. */
   resetWebhook: (name: string) => void;
+  /** Makes the setup chat's project Clot again when a restart lost its failed build; whether it did. */
+  retryProject?: (name: string) => Promise<boolean>;
 }
 
 export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
@@ -59,7 +61,8 @@ export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
   });
 
   api.route("POST", "/clots/:clot/retry", async (req) => {
-    if (!(await d.creator.retry(req.params.clot!))) throw new ApiError(409, "Nothing to retry for this Clot.");
+    const name = req.params.clot!;
+    if (!(await d.creator.retry(name)) && !(await d.retryProject?.(name))) throw new ApiError(409, "Nothing to retry for this Clot.");
     return new ApiResult(202, { ok: true });
   });
 

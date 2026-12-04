@@ -20,7 +20,6 @@ it("merges the config file and the environment", () => {
     hold: { quietMs: 60_000, capMs: 120_000 },
     clots: [{ name: "graphite", repoUrl: "https://github.com/o/r.git" }],
     claudeToken: "c",
-    githubToken: "gh",
     webhookSecret: "w",
     rolloverPercent: 65,
     maxProposals: 3,

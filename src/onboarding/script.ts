@@ -147,7 +147,7 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
   const answers = state.answers;
   switch (a.step) {
     case "sign-in":
-      return to("time-zone", { ...answers, signedIn: a.signedIn, zone: a.zone }, { outcome: !a.signedIn ? "Uses the server's token" : a.email ? `Signed in as ${a.email}` : "Signed in" });
+      return to("time-zone", { ...answers, signedIn: a.signedIn, zone: a.zone }, { outcome: signInOutcome(a.signedIn, a.email) });
     case "time-zone":
       if (a.choice !== "right" && a.choice !== "change") return invalid(PICK_ZONE);
       return to(a.choice === "right" ? "what-for" : "time-zone-pick", answers);
@@ -179,6 +179,9 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
       return to("done", { ...answers, inbox: a.connected }, { outcome: a.connected ? (a.address ? `Connected ${a.address}` : "Connected") : "Not now" });
   }
 }
+
+/** What a sign-in card says once answered. `email` is empty or absent when the CLI does not say whose the login is. */
+export const signInOutcome = (signedIn: boolean, email?: string): string => (!signedIn ? "Uses the server's token" : email ? `Signed in as ${email}` : "Signed in");
 
 /** What the user's bubble says for an answer given in a widget. */
 export function bubbleOf(a: Extract<ScriptAnswer, { step: "time-zone" | "time-zone-pick" | "what-for" }>): string {

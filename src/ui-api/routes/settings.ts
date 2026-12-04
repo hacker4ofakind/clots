@@ -1,4 +1,4 @@
-import { readableIssue } from "@clots/ui-api-schemas";
+import { isTimeZone, readableIssue } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import type { Windows } from "../../gates.js";
 import { WEEKDAYS } from "../../time.js";
@@ -8,7 +8,7 @@ import { ApiError, ApiResult, parseBody, type UiApi } from "../server.js";
 const seconds = (what: string) => z.number(`${what} is a number of seconds.`).int(`${what} is a whole number of seconds.`).min(0, `${what} cannot be negative.`).max(3600, `${what} is at most 3600 seconds.`);
 
 const generalSchema = z.object({
-  timeZone: z.string().min(1).max(60),
+  timeZone: z.string().min(1).max(60).refine(isTimeZone, "That isn't a time zone, such as Europe/Zurich."),
   rolloverPercent: z.number().min(1).max(100),
   maxWorkers: z.number().int().min(1).max(20),
   maxProposals: z.number().int().min(1).max(50),
@@ -66,6 +66,8 @@ export interface SettingsDeps {
   reorder: (names: string[]) => void;
   /** Whether a Clot is being made or moved to another repository right now: it cannot be deleted until that ends. */
   building?: (name: string) => boolean;
+  /** Why a Clot may not be deleted for now (the one setting the user up), or undefined. */
+  locked?: (name: string) => string | undefined;
   /** What the rest of the daemon wants said when the configuration changes. */
   announce: (e: { applied: string[]; needsRestart: string[]; fromFile: boolean; error?: string }) => void;
 }
@@ -161,6 +163,8 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     if (req.query.get("confirm") !== name) throw new ApiError(400, "Type the Clot's name to delete it.");
     const config = d.config.current;
     if (!config.clots.some((c) => c.name === name)) throw new ApiError(404, "That Clot could not be found.");
+    const locked = d.locked?.(name);
+    if (locked !== undefined) throw new ApiError(409, locked);
     if (config.clots.length === 1) throw new ApiError(409, "This is the only Clot. Make another one before deleting it.");
     // These sentences start with "The Clot", not the name: a name can be lower case, and the web app only shows a sentence that opens with a capital.
     if (d.building?.(name)) throw new ApiError(409, `The Clot ${name} is being set up right now. Wait for that to finish.`);

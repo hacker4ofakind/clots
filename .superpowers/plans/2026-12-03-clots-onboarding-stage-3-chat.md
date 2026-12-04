@@ -183,7 +183,7 @@ Docs and design
 
 **Done when:** `pnpm test`, `pnpm run typecheck` pass.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Keys in the daemon: the GitHub token and Composio
 **Files:** `src/onboarding/github-token.ts`, `keys.ts`, `src/restart.ts` (create), `src/github-api.ts`, `src/config.ts`, `src/config-store.ts`, `src/ui-api/routes/onboarding.ts`, `src/onboarding/create.ts` (the personal-token warning in validation), `src/daemon.ts`, `tests/github-token.test.ts`, `tests/onboarding-keys.test.ts`
@@ -204,7 +204,7 @@ Docs and design
 
 **Done when:** `pnpm test`, `pnpm run typecheck` pass.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: The web cards, locks and the fake daemon
 **Files:** `web/components/clots/setup/*`, `clot-fields.tsx`, `key-card.tsx` (create), `web/lib/use-onboarding.ts` (create), `new-clot.tsx`, `message-list.tsx`, `chat-view.tsx`, `composer.tsx`, `rail.tsx`, `settings/manage-clots.tsx`, `import/import-dialog.tsx`, `import/services-step.tsx`, `app-state.tsx`, `widget-block.tsx`, `build-progress.tsx`, `web/app/api/d/[...path]/route.ts`, `web/e2e/fake-daemon.mts`, `fake-onboarding.mts`, `web/e2e/onboarding.spec.ts` (create), web unit tests

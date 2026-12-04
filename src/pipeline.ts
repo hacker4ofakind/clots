@@ -158,7 +158,7 @@ export class Pipeline {
 
     // Checked before "no action": triage usually says both of an injection attempt, and the user must still hear of it.
     if (verdict.suspicious) {
-      await conv.post(clotName, `Suspicious event, not acted on: ${verdict.message}${linkTo(event.url)}`, { kind: "note" }).catch(() => undefined);
+      await conv.post(clotName, `Suspicious event, not acted on: ${verdict.message}${linkTo(event.url)}`, { kind: "note", holdDuringSetup: true }).catch(() => undefined);
       return drop("triage: suspicious");
     }
 

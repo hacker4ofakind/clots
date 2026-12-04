@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { readableIssue, readableText } from "@clots/ui-api-schemas";
+import { ONBOARDING_KEY_MAX, ONBOARDING_KEYS, readableIssue, readableText } from "@clots/ui-api-schemas";
 import { ZodError } from "zod";
 import { loadConfigLeaving, migrateHome, migrateLegacy, type Config, type SkippedAccount } from "./config.js";
 import { readEnvFile, removeEnvKey, setEnvKey } from "./env-file.js";
@@ -273,6 +273,17 @@ export class ConfigStore {
   setKey(name: string, value: string): { ok: true } | { ok: false; error: string } {
     if (!ENV_KEY_NAME.test(name)) return { ok: false, error: "A key name is capital letters, digits and underscores, starting with a letter." };
     if (PROTECTED_ENV_KEYS.includes(name)) return { ok: false, error: `${name} is used by Clots itself and cannot be changed here.` };
+    return this.writeKey(name, value);
+  }
+
+  /** The two protected keys the setup chat asks for, and no others: Settings' key route keeps refusing them. */
+  setOnboardingKey(name: string, value: string): { ok: true } | { ok: false; error: string } {
+    if (!(ONBOARDING_KEYS as readonly string[]).includes(name)) return { ok: false, error: `${name} cannot be set here.` };
+    if (value.length > ONBOARDING_KEY_MAX) return { ok: false, error: "That value is too long to be a key." };
+    return this.writeKey(name, value);
+  }
+
+  private writeKey(name: string, value: string): { ok: true } | { ok: false; error: string } {
     if (/[\r\n]/.test(value)) return { ok: false, error: "A value cannot contain a line break." };
     if (value === "") return { ok: false, error: "A value is needed." };
     setEnvKey(this.d.envFile, name, value);

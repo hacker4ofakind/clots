@@ -27,7 +27,7 @@ describe("threadNumber", () => {
 describe("githubCommentSender", () => {
   it("posts the text on the event's own issue with the Clots' token, and returns the comment's link", async () => {
     const { calls, fetchFn } = fakeFetch({ status: 201, body: { html_url: "https://github.com/octo/widgets/issues/7#issuecomment-1" } });
-    const sent = await githubCommentSender("tok", fetchFn).send(event, "Thanks, @alice.");
+    const sent = await githubCommentSender(() => "tok", fetchFn).send(event, "Thanks, @alice.");
     expect(sent).toEqual({ ok: true, url: "https://github.com/octo/widgets/issues/7#issuecomment-1" });
     expect(calls[0].url).toBe("https://api.github.com/repos/octo/widgets/issues/7/comments");
     expect(calls[0].init.method).toBe("POST");
@@ -37,29 +37,29 @@ describe("githubCommentSender", () => {
 
   it("posts on a pull request through the same address", async () => {
     const { calls, fetchFn } = fakeFetch({ status: 201, body: {} });
-    const sent = await githubCommentSender("tok", fetchFn).send({ ...event, subject: "pr:14", ref: "14" }, "x");
+    const sent = await githubCommentSender(() => "tok", fetchFn).send({ ...event, subject: "pr:14", ref: "14" }, "x");
     expect(calls[0].url).toBe("https://api.github.com/repos/octo/widgets/issues/14/comments");
     expect(sent).toEqual({ ok: true, url: event.url });
   });
 
   it("never asks GitHub about an event that has no thread", async () => {
     const { calls, fetchFn } = fakeFetch({ status: 201 });
-    expect(await githubCommentSender("tok", fetchFn).send({ ...event, subject: "branch:main" }, "x")).toMatchObject({ ok: false, refused: true });
+    expect(await githubCommentSender(() => "tok", fetchFn).send({ ...event, subject: "branch:main" }, "x")).toMatchObject({ ok: false, refused: true });
     expect(calls).toEqual([]);
   });
 
   it("tells a definite refusal from an uncertain failure", async () => {
     const refused = fakeFetch({ status: 403 });
-    expect(await githubCommentSender("tok", refused.fetchFn).send(event, "x")).toEqual({ ok: false, refused: true, reason: "GitHub answered 403" });
+    expect(await githubCommentSender(() => "tok", refused.fetchFn).send(event, "x")).toEqual({ ok: false, refused: true, reason: "GitHub answered 403" });
     const broken = fakeFetch({ status: 502 });
-    expect(await githubCommentSender("tok", broken.fetchFn).send(event, "x")).toEqual({ ok: false, refused: false, reason: "GitHub answered 502" });
+    expect(await githubCommentSender(() => "tok", broken.fetchFn).send(event, "x")).toEqual({ ok: false, refused: false, reason: "GitHub answered 502" });
     const down = fakeFetch(new Error("socket hang up"));
-    expect(await githubCommentSender("tok", down.fetchFn).send(event, "x")).toEqual({ ok: false, refused: false, reason: "GitHub could not be reached (socket hang up)" });
+    expect(await githubCommentSender(() => "tok", down.fetchFn).send(event, "x")).toEqual({ ok: false, refused: false, reason: "GitHub could not be reached (socket hang up)" });
   });
 });
 
 it("knows it cannot answer an event about a branch", () => {
-  const sender = githubCommentSender("t", async () => new Response("{}"));
+  const sender = githubCommentSender(() => "t", async () => new Response("{}"));
   expect(sender.reach(event)).toBeUndefined();
   expect(sender.reach({ ...event, subject: "branch:main" })).toContain("branch");
 });

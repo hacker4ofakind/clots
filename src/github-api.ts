@@ -6,6 +6,8 @@ const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const SHA = /^[0-9a-f]{40}$/i;
 
 export const isRepo = (repo: string) => REPO.test(repo);
+/** What a repository field holds, as owner/name: that as typed, or the repository's address on github.com. */
+export const repoName = (input: string): string => /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(input.trim())?.[1] ?? input.trim();
 export const isSha = (sha: string) => SHA.test(sha);
 export const isNumber = (n: number) => Number.isInteger(n) && n > 0;
 
@@ -14,10 +16,10 @@ export class GithubUnreachable extends Error {}
 
 /**
  * One call to GitHub's REST API with the Clots' token: the token, accept and API-version headers,
- * and a 15-second timeout. Answers with the status and the JSON body; throws GithubUnreachable
- * when there is no answer.
+ * and a 15-second timeout. Answers with the status, the response's headers and the JSON body; throws
+ * GithubUnreachable when there is no answer.
  */
-export async function githubRequest(token: string, path: string, init: { method?: string; body?: unknown } = {}, fetchFn: typeof fetch = fetch): Promise<{ status: number; body: any }> {
+export async function githubRequest(token: string, path: string, init: { method?: string; body?: unknown } = {}, fetchFn: typeof fetch = fetch): Promise<{ status: number; headers: Headers; body: any }> {
   let response: Response;
   try {
     response = await fetchFn(`https://api.github.com${path}`, {
@@ -36,7 +38,7 @@ export async function githubRequest(token: string, path: string, init: { method?
     const reason = error instanceof Error ? (error.name === "TimeoutError" ? "no answer within 15 seconds" : error.message) : String(error);
     throw new GithubUnreachable(`GitHub could not be reached (${reason.split(token).join("***")})`);
   }
-  return { status: response.status, body: await response.json().catch(() => ({})) };
+  return { status: response.status, headers: response.headers, body: await response.json().catch(() => ({})) };
 }
 
 export interface PullRequest {

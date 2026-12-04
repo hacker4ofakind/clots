@@ -28,6 +28,8 @@ export interface ImportServiceDeps {
   /** Keeps project memories for a Clot, writing them now when it is between turns; how many are past what is read of MEMORY.md. */
   holdMemories(clot: string, files: IncomingMemory[], index?: string): Promise<number>;
   say(clot: string, text: string): Promise<void>;
+  /** What an import brought over, as it posts its summary: only names, made safe to put in a prompt. */
+  onSummary?(e: { importId: string; summary: string }): void;
   /** `data/import/staging`. */
   stagingDir: string;
   /** A plugin was installed again or removed: what was waiting to be asked about it no longer is. */
@@ -253,6 +255,7 @@ export class ImportService {
     job.status.state = "done";
     job.endedAt = this.now();
     this.dropStaging(body.importId);
+    this.d.onSummary?.({ importId: body.importId, summary: importedSummary(imported) });
     await this.d.say(body.clot, summaryText(imported, job.status.rows, beyond)).catch((error) => (this.d.log ?? console.error)(`[import] posting the summary failed: ${error instanceof Error ? error.message : String(error)}`));
   }
 
@@ -358,6 +361,17 @@ export class ImportService {
 }
 
 const SECTIONS = ["Plugins", "Skills", "Agents", "Commands", "Rules", "Project memories"];
+
+/** What came over, by section. Names come from the user's files: each is cut to plain characters and a length. */
+export function importedSummary(imported: [string, string][]): string {
+  const safe = (entry: string) => entry.replace(/[^\p{L}\p{N} ._()/:+-]/gu, "").slice(0, 80);
+  return SECTIONS.flatMap((section) => {
+    const entries = imported.filter(([s]) => s === section).map(([, entry]) => safe(entry));
+    return entries.length === 0 ? [] : [`- ${section}: ${list(entries)}`];
+  })
+    .join("\n")
+    .slice(0, 2000);
+}
 
 /** The note posted in the importing Clot's chat. */
 export function summaryText(imported: [string, string][], rows: ImportRowState[], beyond: number): string {

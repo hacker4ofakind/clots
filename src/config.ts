@@ -266,7 +266,6 @@ export interface Config {
   /** testCommand, when set, is the one command a locked turn may run besides the read-only list. */
   clots: { name: string; repoUrl?: string; testCommand?: string; about?: string; icon?: { phosphor: string; color: string } | { upload: string } }[];
   claudeToken: string;
-  githubToken: string;
   webhookSecret: string;
   rolloverPercent: number;
   /** How many rule proposals a Clot may have waiting for the user at once. */
@@ -541,6 +540,9 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
       }),
   );
 
+  // The setup chat can write this one, so a fresh install starts without it. A Clot with a repository cannot be cloned without it.
+  if (file.clots.some((c) => c.repoUrl !== undefined)) secret(env, "CLOT_GITHUB_TOKEN");
+
   const publicUrl = (file.publicUrl ?? "").replace(/\/+$/, "");
   const reachedFromOutside = sources.composio.length > 0 || Object.values(mcpServers).some((server) => server.kind === "http" && server.oauth);
   if (reachedFromOutside && publicUrl === "") throw new Error("Set the public address under General settings. Other services and sign-in links reach Clots through it (the Tailscale Funnel address).");
@@ -554,7 +556,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     hold: { quietMs: file.hold.quietSeconds * 1000, capMs: file.hold.capSeconds * 1000 },
     clots: file.clots,
     claudeToken: secret(env, "CLAUDE_CODE_OAUTH_TOKEN"),
-    githubToken: secret(env, "CLOT_GITHUB_TOKEN"),
     webhookSecret: secret(env, "GITHUB_WEBHOOK_SECRET"),
     rolloverPercent: file.rolloverPercent,
     maxProposals: file.maxProposals,

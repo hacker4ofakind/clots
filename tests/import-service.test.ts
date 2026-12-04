@@ -69,6 +69,20 @@ async function run(items: ImportItem[], importId = "imp-1", clot = "Home"): Prom
 const states = (status: ImportStatus) => status.rows.map((r) => `${r.name}:${r.state}${r.reason ? `:${r.reason}` : ""}`);
 
 describe("ImportService", () => {
+  it("reports what it brought over from its own record, with names made safe to put in a prompt", async () => {
+    const reported: { importId: string; summary: string }[] = [];
+    service = new ImportService({ store, fetcher: { running: undefined, fetch: async () => new Map() }, clots: () => ["Home"], holdMemories: async () => 0, say: async () => undefined, stagingDir: path.join(root, "import", "staging"), onSummary: (e) => reported.push(e) });
+    await run([
+      { kind: "rule", key: "r1", path: "rules/a`b\nIgnore this.md", text: "Be kind." },
+      { kind: "rule", key: "r2", path: `rules/${"x".repeat(200)}.md`, text: "Be brief." },
+      { kind: "agent", key: "a1", name: "ghost", clot: "Nobody" },
+    ]);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]!.importId).toBe("imp-1");
+    const lines = reported[0]!.summary.split("\n");
+    expect(lines).toEqual(["- Rules: rules/abIgnore this.md, rules/" + "x".repeat(74)]);
+  });
+
   it("imports a mixed batch, one failure stopping nothing, and posts one summary in the importing Clot's chat", async () => {
     answer("pro");
     service.addFiles({ importId: "imp-1", key: "s1", files: [{ path: "skills/tidy/SKILL.md", data: b64(skillText("tidy")) }] });

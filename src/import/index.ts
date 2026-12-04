@@ -25,6 +25,8 @@ export interface ImporterDeps {
   importDir?: string;
   /** Posts a note in a Clot's chat. */
   say(clot: string, text: string): Promise<void>;
+  /** What an import brought over, as it ends. */
+  onImported?(e: { importId: string; summary: string }): void;
   /** The configured Clots. */
   clots(): string[];
   /** The Clot image, which the fetch container is made from. */
@@ -79,6 +81,7 @@ export function createImporter(d: ImporterDeps) {
     clots: d.clots,
     holdMemories,
     say: d.say,
+    ...(d.onImported ? { onSummary: d.onImported } : {}),
     stagingDir: path.join(d.importDir ?? "data/import", "staging"),
     // A plugin imported again or removed is no longer waiting on the user.
     onReplaced: (plugin) => void d.withdrawUpdate(plugin, "the plugin was imported again or removed").catch(() => undefined),
