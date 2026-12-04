@@ -155,7 +155,8 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
         if (stored) return { message: toView(stored), duplicate: true };
         if (!body.widget) throw new ApiError(409, COMPOSER_LOCKED);
         if (!d.onboarding.running(name)) throw new ApiError(409, STALE);
-        const result = await d.onboarding.answerWidget({ clot: name, id: body.id, messageId: body.widget.messageId, block: body.widget.block, values: body.widget.values ?? submittedValues(text), at: d.now() });
+        // The script reads the inputs' values alone, never the text lines made from them.
+        const result = await d.onboarding.answerWidget({ clot: name, id: body.id, messageId: body.widget.messageId, block: body.widget.block, values: body.widget.values ?? {}, at: d.now() });
         if (!result.ok) throw new ApiError(result.status, "error" in result ? result.error : STALE);
         return result.duplicate ? { message: result.message, duplicate: true } : new ApiResult(201, { message: result.message });
       }

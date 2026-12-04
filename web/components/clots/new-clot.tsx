@@ -4,21 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
-import { ArrowCounterClockwiseIcon, ArrowLeftIcon, ArrowRightIcon, GithubLogoIcon } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon, ArrowLeftIcon, ArrowRightIcon } from "@phosphor-icons/react";
 import type { ClotIcon as ClotIconValue, MessagePage } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { api, ApiFailure } from "@/lib/api-client";
 import { DEFAULT_OPTIONS } from "@/lib/integrations";
 import { readableError, readableReason } from "@/lib/readable-error";
 import { useAppState } from "./app-state";
 import { BuildProgress } from "./build-progress";
+import { checkClot, ClotFields, FieldLabel } from "./clot-fields";
 import { ClotIcon } from "./clot-icon";
 import { GiveRepositoryDialog } from "./give-repository-dialog";
-import { IconPicker } from "./icon-picker";
 import { IconTile } from "./icon-tile";
 import { DEFAULT_ICON, STEPS, iconFromParam, iconToParam, recalledHeld, rememberHeld, sameName, type Build, type HeldTool, type Step } from "./new-clot-state";
 import { ToolsStep } from "./new-clot-tools";
@@ -28,15 +26,6 @@ type Invite = { login?: string };
 
 const parseStep = (value: string | null): Step => (STEPS.includes(value as Step) ? (value as Step) : "details");
 const enc = encodeURIComponent;
-
-/** A field's label in the label type style (the shadcn label's own size and weight would win without the marks). */
-function FieldLabel({ htmlFor, children }: { htmlFor?: string; children: string }) {
-  return (
-    <Label htmlFor={htmlFor} className="text-label! leading-normal! font-semibold! text-foreground-soft">
-      {children}
-    </Label>
-  );
-}
 
 /** The errors a failed create or edit carried, as the form's fields. */
 function fieldErrors(e: unknown): { errors: Errors & { toolJobs?: string }; text?: string } {
@@ -202,7 +191,7 @@ export function NewClot() {
     }
     setChecking(true);
     try {
-      const res = await api<{ ok: boolean; errors: Errors; invite?: Invite }>("/clots/validate", { method: "POST", body: { name, repo } });
+      const res = await checkClot(name, repo);
       if (!res.ok) {
         setErrors(res.errors);
         setInvite(res.invite);
@@ -331,72 +320,40 @@ export function NewClot() {
                   void next();
                 }}
               >
-                <div className="flex flex-col gap-2">
-                  <FieldLabel>Icon</FieldLabel>
-                  <IconPicker value={icon} onChange={setIcon} />
-                </div>
-                <div className="flex max-w-130 flex-col gap-2">
-                  <FieldLabel htmlFor="clot-name">Name</FieldLabel>
-                  <Input
-                    id="clot-name"
-                    value={name}
-                    disabled={edit !== undefined}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      setErrors((x) => ({ ...x, name: undefined }));
-                    }}
-                    autoComplete="off"
-                    aria-invalid={errors.name !== undefined}
-                    aria-describedby={errors.name ? "clot-name-error" : undefined}
-                  />
-                  {errors.name ? (
-                    <p id="clot-name-error" role="alert" className="text-caption text-primary-ink">
-                      {errors.name}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="flex max-w-130 flex-col gap-2">
-                  <FieldLabel htmlFor="clot-repo">GitHub repository</FieldLabel>
-                  <InputGroup aria-invalid={errors.repo !== undefined}>
-                    <InputGroupAddon>
-                      <GithubLogoIcon />
-                    </InputGroupAddon>
-                    <InputGroupInput
-                      id="clot-repo"
-                      value={repo}
-                      placeholder="owner/name"
-                      onChange={(e) => {
-                        setRepo(e.target.value.trim());
-                        setErrors((x) => ({ ...x, repo: undefined }));
-                        setInvite(undefined);
-                      }}
-                      autoComplete="off"
-                      aria-invalid={errors.repo !== undefined}
-                      aria-describedby={[errors.repo ? "clot-repo-error" : "", edit === undefined || !hasRepo ? "clot-repo-help" : "", emptied ? "clot-repo-removal" : ""].filter(Boolean).join(" ") || undefined}
-                    />
-                  </InputGroup>
-                  {edit === undefined ? (
-                    <p id="clot-repo-help" className="text-caption text-muted-foreground">
-                      Generally recommended for project-based Clots. Without one, {name === "" ? "the Clot" : name} works outside any project. A repository can be added later from Edit, but only one way: it cannot be taken away again.
-                    </p>
-                  ) : !hasRepo ? (
-                    <p id="clot-repo-help" className="text-caption text-muted-foreground">
-                      {name} has none. Leave this empty to keep it that way, or give it a project to work on.
-                    </p>
-                  ) : null}
-                  {errors.repo ? (
-                    <p id="clot-repo-error" role="alert" className="text-caption text-primary-ink">
-                      {errors.repo}
-                    </p>
-                  ) : null}
-                  {emptied ? (
-                    <p id="clot-repo-removal" className="text-caption text-muted-foreground">
-                      A repository can&apos;t be removed.
-                    </p>
-                  ) : repoChanged && !adopting ? (
-                    <p className="text-caption text-muted-foreground">Saving clones this repository into a fresh workspace and moves {name} onto it. The old workspace is kept.</p>
-                  ) : null}
-                </div>
+                <ClotFields
+                  name={name}
+                  nameDisabled={edit !== undefined}
+                  onName={(next) => {
+                    setName(next);
+                    setErrors((x) => ({ ...x, name: undefined }));
+                  }}
+                  icon={icon}
+                  onIcon={setIcon}
+                  repo={repo}
+                  onRepo={(next) => {
+                    setRepo(next);
+                    setErrors((x) => ({ ...x, repo: undefined }));
+                    setInvite(undefined);
+                  }}
+                  errors={errors}
+                  repoHelp={
+                    edit === undefined
+                      ? `Generally recommended for project-based Clots. Without one, ${name === "" ? "the Clot" : name} works outside any project. A repository can be added later from Edit, but only one way: it cannot be taken away again.`
+                      : !hasRepo
+                        ? `${name} has none. Leave this empty to keep it that way, or give it a project to work on.`
+                        : undefined
+                  }
+                  repoDescribedBy={emptied ? ["clot-repo-removal"] : []}
+                  repoNote={
+                    emptied ? (
+                      <p id="clot-repo-removal" className="text-caption text-muted-foreground">
+                        A repository can&apos;t be removed.
+                      </p>
+                    ) : repoChanged && !adopting ? (
+                      <p className="text-caption text-muted-foreground">Saving clones this repository into a fresh workspace and moves {name} onto it. The old workspace is kept.</p>
+                    ) : null
+                  }
+                />
                 {hasEntry || repo === "" ? (
                   <>
                     <div className="flex max-w-130 flex-col gap-2">

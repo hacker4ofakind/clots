@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
-import { uiPrefsSchema, type AnswerResponse, type AskAnswerBody, type AskSnapshot, type ClotSummary, type UiPrefs } from "@clots/ui-api-schemas";
+import { uiPrefsSchema, type AnswerResponse, type AskAnswerBody, type AskSnapshot, type ClotSummary, type OnboardingStatus, type UiPrefs } from "@clots/ui-api-schemas";
 import { api, ApiFailure } from "@/lib/api-client";
 import { CONFIG_FILE_PROBLEM, readableError, readableText } from "@/lib/readable-error";
 import { useStream, type StreamEvent, type StreamStatus } from "@/lib/stream";
@@ -14,6 +14,8 @@ export interface AppStateValue {
   clots: ClotSummary[];
   asks: AskSnapshot[];
   prefs: UiPrefs;
+  /** Where the setup chat stands (see use-onboarding); undefined until the daemon has said. */
+  onboarding?: OnboardingStatus;
   /** "down" while the daemon cannot be reached: the banner shows, and actions are off. */
   connection: StreamStatus;
   /** Fetches the clots, the asks and the preferences again. */
@@ -37,8 +39,11 @@ export function useAppState(): AppStateValue {
   return value;
 }
 
-export function AppStateProvider({ initial, children }: { initial: { clots: ClotSummary[]; asks: AskSnapshot[]; prefs: UiPrefs | undefined }; children: ReactNode }) {
+export function AppStateProvider({ initial, children }: { initial: { clots: ClotSummary[]; asks: AskSnapshot[]; prefs: UiPrefs | undefined; onboarding?: OnboardingStatus }; children: ReactNode }) {
   const [clots, setClots] = useState(initial.clots);
+  const [onboarding, setOnboarding] = useState(initial.onboarding);
+  /** Counts the setup chat's events: a fetch that began before one is older than it. */
+  const onboardingEvents = useRef(0);
   const [asks, setAsks] = useState(initial.asks);
   // Until the daemon has said what the preferences are, the defaults stand in for them on screen but are never applied: a daemon that was
   // down at load must not turn the saved theme into "system".
@@ -62,6 +67,11 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
   const refresh = useCallback(async () => {
     const seen = meanwhile.current;
     seen.running += 1;
+    const eventsBefore = onboardingEvents.current;
+    void api<OnboardingStatus>("/onboarding").then(
+      (next) => onboardingEvents.current === eventsBefore && setOnboarding(next),
+      () => undefined,
+    );
     const [nextClots, nextAsks, nextPrefs] = await Promise.all([api<ClotSummary[]>("/clots"), api<AskSnapshot[]>("/asks"), api<UiPrefs>("/settings/ui")]).catch(() => [undefined, undefined, undefined] as const);
     if (nextClots) setClots(nextClots.map((c) => (c.name === active.current ? { ...c, unread: 0 } : c)));
     // An ask the stream opened while the fetch was out stays, and one it closed stays closed, whatever the (older) answer says.
@@ -79,6 +89,12 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
 
   const onEvent = useCallback((event: StreamEvent) => {
     switch (event.type) {
+      case "onboarding.changed":
+        onboardingEvents.current += 1;
+        setOnboarding(event.data);
+        // A Clot made by the setup chat shows in the lists at once.
+        void api<ClotSummary[]>("/clots").then(setClots, () => undefined);
+        break;
       case "clot.state":
         setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, state: event.data.state, reason: event.data.reason } : c)));
         break;
@@ -168,7 +184,7 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
     }
   }, []);
 
-  const value = useMemo<AppStateValue>(() => ({ clots, asks, prefs, connection, refresh, subscribe, onResync, setActiveClot, updatePrefs, answer }), [clots, asks, prefs, connection, refresh, subscribe, onResync, setActiveClot, updatePrefs, answer]);
+  const value = useMemo<AppStateValue>(() => ({ clots, asks, prefs, onboarding, connection, refresh, subscribe, onResync, setActiveClot, updatePrefs, answer }), [clots, asks, prefs, onboarding, connection, refresh, subscribe, onResync, setActiveClot, updatePrefs, answer]);
 
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

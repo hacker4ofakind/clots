@@ -30,7 +30,11 @@ export interface ImportDialogProps {
   current: Current;
   /** The daemon took an import: the page follows it, even after the dialog closes. */
   onAccepted: (importId: string) => void;
+  /** Set in the setup chat, which is told what came over and which services were set up. */
+  onboarding?: { onImported: (importId: string) => void; onServices: (names: string[]) => void };
 }
+
+const SERVICES_INTRO = "These plugins connect to services. I'll set them up through Composio where it has the service, and as an MCP server otherwise.";
 
 const newId = () => crypto.randomUUID().toLowerCase();
 
@@ -82,7 +86,7 @@ export function ImportDialog(props: ImportDialogProps) {
   );
 }
 
-function Flow({ open, manifest: scanned, clots, current, onAccepted, onGuard, close }: ImportDialogProps & { open: boolean; onGuard: (guard: Guard) => void; close: () => void }) {
+function Flow({ open, manifest: scanned, clots, current, onAccepted, onboarding, onGuard, close }: ImportDialogProps & { open: boolean; onGuard: (guard: Guard) => void; close: () => void }) {
   // Held from the opening: the dialog still shows it while it animates out.
   const [manifest] = useState(scanned);
   const [step, setStep] = useState<Step>("checklist");
@@ -107,6 +111,7 @@ function Flow({ open, manifest: scanned, clots, current, onAccepted, onGuard, cl
       onGuard={onGuard}
       close={close}
       onAccepted={onAccepted}
+      onboarding={onboarding}
       unfinishedServices={unfinishedServices}
       onUnfinished={onUnfinished}
     />
@@ -128,6 +133,7 @@ function Loaded({
   onGuard,
   close,
   onAccepted,
+  onboarding,
   unfinishedServices,
   onUnfinished,
 }: {
@@ -142,6 +148,7 @@ function Loaded({
   onGuard: (guard: Guard) => void;
   close: () => void;
   onAccepted: (importId: string) => void;
+  onboarding: ImportDialogProps["onboarding"];
   unfinishedServices: React.RefObject<boolean>;
   onUnfinished: (unfinished: boolean) => void;
 }) {
@@ -174,7 +181,10 @@ function Loaded({
   );
 
   const follow = (next: RunState, id: string) => {
-    if (next.phase === "importing") onAccepted(id);
+    if (next.phase === "importing") {
+      onAccepted(id);
+      onboarding?.onImported(id);
+    }
     setState(next);
     if (next.phase === "importing" || next.phase === "done" || next.phase === "interrupted") setRows((before) => mergeRows(before, next.rows));
   };
@@ -238,7 +248,7 @@ function Loaded({
   if (step === "services") {
     return (
       <StepFrame title="Services" closable>
-        <ServicesStep manifest={manifest} clots={clots} current={current} onUnfinished={onUnfinished} onDone={close} />
+        <ServicesStep manifest={manifest} clots={clots} current={current} onUnfinished={onUnfinished} onDone={close} intro={onboarding ? SERVICES_INTRO : undefined} onSetUp={onboarding?.onServices} />
       </StepFrame>
     );
   }

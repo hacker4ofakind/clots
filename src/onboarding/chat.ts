@@ -110,7 +110,8 @@ export class OnboardingChat {
     const composio = this.d.composio.wired;
     if (snapshot === undefined) return { running: false, composio };
     const restart = this.keys.restartState();
-    return { running: true, clot: snapshot.clot, step: snapshot.step, card: snapshot.card, composio, ...(restart === undefined ? {} : { restart }) };
+    const project = snapshot.answers.project?.name;
+    return { running: true, clot: snapshot.clot, step: snapshot.step, card: snapshot.card, composio, ...(restart === undefined ? {} : { restart }), ...(project === undefined ? {} : { project }) };
   }
 
   holdNote(clot: string, text: string): boolean {

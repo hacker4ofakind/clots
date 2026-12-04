@@ -371,3 +371,39 @@ Docs and design
 
 ## Implementation Notes
 _Filled in by the executor: deviations and why, changed names/interfaces, surprises, notes for the next stage's planner._
+
+## Differences in execution
+
+**Interfaces (Task 1)**
+- `start(clot)` and `cardFor(state, clot)` take the Clot's name: the sign-in card's data holds it.
+- `ScriptAnswer`: `sign-in` carries the resolved `zone` and the `email`; `what-for` carries `login`; `github-key` is `{ token, login? }`, since "Check again" can also find "missing" or "unreachable"; `inbox` carries `address`. A good result also returns `outcome`. Added `bubbleOf` and `signInOutcome`.
+- `Answers` also holds `account` (the GitHub login) and `github` ("missing" or "unreachable"), so a card can be posted again.
+- `onboardingAnswerSchema` also takes `{ step: "github-key", check: true }`; the `github-key` card data has `unreachable`; `OnboardingStatus` has `project` (named by the waiting line). New Clot's icon schema moved to the shared package as `newClotIconSchema`.
+
+**Daemon (Tasks 2 and 3)**
+- `answerWidget` is one method, `answerWidget({ clot, id, messageId, block, values, at })`, instead of `check` and `apply`: the check, the bubble and the next card are one job on the chain. `OnboardingChat` also has `setKey`, `imported` and `retryProject` (behind `POST /clots/:clot/retry`).
+- `Store.inTransaction` already existed and is used; no `Store.transaction` was added. `ConversationService.put` and `setData` return a function that tells the UI after the commit.
+- `onboarding:done` holds `{ project? }` as JSON, so a build card can still "Try again" after the end.
+- The build card is frozen `answered` once the project Clot comes up, so a Clot deleted later never reads as a failed build.
+- A restart between recording the project and posting the next card goes straight on.
+- The repository field takes a github.com address as well as `owner/name` (`repoName` in `github-api.ts`), in New Clot too: the spec says "`owner/name` or URL".
+- `githubCommentSender` and `inlineCommentReader` take a function for the token.
+- `deploy/setup-pi.sh` is unchanged: it never required `CLOT_GITHUB_TOKEN`.
+- With no token at all, the repository check now says to add `CLOT_GITHUB_TOKEN` to `.env`, instead of "Replace it under Keys", which refuses this key.
+- The Composio key is checked with `toolkitInfo("github")` (`checkComposioKey` in `keys.ts`).
+
+**Web (Task 4)**
+- A sign-in card whose Clot is already signed in shows "Continue" alone, without "Use the server's token for now".
+- Composio step, "Skip": on the key field, and on the restart-by-hand copy, it goes on to the folder picker. While a restart is coming by itself it skips the import, so the browser never holds a scan when the daemon restarts.
+- The phone has no rail and no delete control, so "Finish setup first" is tested at desktop width.
+- The fake daemon's reset deletes every message straight from its database.
+- `web/lib/import/current.ts` (`fetchImported`) is shared by Settings and the import card; `web/e2e/picker.ts` holds the stubbed folder picker for both specs.
+- The web components' unit tests were written after the components, not before.
+
+**Copy the plan does not give**
+- The build card's text "Setting up {name}.", the skip dialog's title "Skip setup?", "No inbox is connected yet.", "{n} earlier notices from during setup are not shown.", "Composio didn't accept this key.", "Composio could not be reached. Check the internet connection.", "That isn't a time zone, such as Europe/Zurich.", "What is imported already could not be read."
+- While the project Clot is building or failed, the "Both" done copy puts that sentence in place of "Ask either of us to do anything."
+
+**Left for later**
+- Settings has no way to set `CLOT_GITHUB_TOKEN`: a user who skips setup, or picks Personal only, adds it to `.env` by hand before making a repository Clot.
+- After setup, the scripted answer bubbles can be rewound like any message, which removes the chat from there on.

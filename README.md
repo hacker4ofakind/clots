@@ -38,7 +38,7 @@ Clots is inspired by Grok Bot and OpenAI dots, and runs on your own Claude subsc
 
 - A machine that stays on. Any Ubuntu Server box works (arm64 or x64); the project's own server is a Raspberry Pi 5 with 8 GB. You can also run it on your own computer to try it.
 - A Claude subscription.
-- A GitHub account for the Clots (a separate account is best) with a classic personal access token, invited to each repository you want a Clot for.
+- A GitHub account for the Clots (a separate account is best) with a classic personal access token (`repo` and `workflow` scopes), invited to each repository you want a Clot for. On a fresh install the setup chat walks you through making them.
 - [Tailscale](https://tailscale.com). Funnel lets GitHub and Composio deliver webhooks; `tailscale serve` puts the web app on your tailnet, so only your devices can reach it.
 - Optional: a [Composio](https://composio.dev) account for services other than GitHub and email.
 
@@ -63,13 +63,15 @@ sudo tailscale set --hostname=clots
 
    This installs Docker, Node.js and pnpm, builds the Clot image, installs the `clots` and `clots-web` systemd services, turns on Funnel for webhooks (port 8787) and `tailscale serve` for the web app (port 8443), and tells you which config files are still missing.
 
-2. Create `~/clots/.env` (`chmod 600`) with three values:
+2. Create `~/clots/.env` (`chmod 600`):
 
    ```bash
    CLAUDE_CODE_OAUTH_TOKEN=   # run `claude setup-token` on any machine with Claude Code
-   CLOT_GITHUB_TOKEN=         # the Clots' GitHub account's classic token
    GITHUB_WEBHOOK_SECRET=     # any long random string
+   CLOT_GITHUB_TOKEN=         # optional: the Clots' GitHub account's classic token
    ```
+
+   `CLOT_GITHUB_TOKEN` may be left out while no Clot has a repository: the setup chat asks for it when you want a project Clot. Once a Clot has a `repoUrl`, the daemon needs it to start.
 
 3. Copy the example config and fill it in:
 
@@ -77,11 +79,13 @@ sudo tailscale set --hostname=clots
    cp clots.config.example.json clots.config.json
    ```
 
-   The parts that matter on day one: `timeZone`, `publicUrl` (your Funnel address, `https://clots.<tailnet>.ts.net`), `ui.owner` (your Tailscale login, the only person the web app lets in) and `clots`, the list of Clots. Give a project Clot a `repoUrl`; leave it off for a Clot that handles everything else. You can delete the `sources` and `mcpServers` examples for now.
+   The parts that matter on day one: `publicUrl` (your Funnel address, `https://clots.<tailnet>.ts.net`), `ui.owner` (your Tailscale login, the only person the web app lets in) and `clots`, the list of Clots. For a fresh install, leave one Clot with no `repoUrl` (the example's `home`) and delete the other, with the `sources` and `mcpServers` examples: the setup chat asks for your time zone and creates a project Clot with you. To set Clots up yourself, give a project Clot a `repoUrl` and leave it off for a Clot that handles everything else.
 
 4. Run `sudo ./deploy/setup-pi.sh` again. Once both files exist, it starts the services.
 
-5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet and sign each Clot in to Claude from Settings, General (a Clot you create in the app also has the sign-in in its setup checklist). A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
+5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet. On a fresh install your first Clot walks you through the rest (see [Setup chat](#setup-chat)).
+
+   An install that already has chats gets no setup chat: sign each Clot in to Claude from Settings, General (a Clot you create in the app also has the sign-in in its setup checklist). A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
 
 ### Connect GitHub
 
@@ -116,9 +120,24 @@ pnpm run daemon       # in one terminal
 pnpm run web          # in another, on http://localhost:3000
 ```
 
+A fresh install (no chat holds a message yet) opens with the [setup chat](#setup-chat) in your first Clot.
+
 Without `tailscale serve` in front, the web app doesn't know who you are and refuses you. Add `CLOTS_UI_DEV_OWNER=<your ui.owner>` and `CLOTS_UI_DEV_HOST=localhost` to `.env` to let yourself in on localhost; both are ignored in production. For webhooks, run `tailscale funnel --bg 8787`.
 
 ## Using Clots
+
+### Setup chat
+
+On a fresh install your first Clot takes you through setup with messages and cards in its chat. No model writes them. It asks, in order:
+
+1. To sign it in to Claude, or to use the server's token for now.
+2. Your time zone, starting from your browser's.
+3. What you'll use Clots for: your personal life, tech projects or both.
+4. For projects: a GitHub token for the Clots' account when none works, then a name, icon and repository for a project Clot, which is built while you carry on. Its own Claude sign-in follows once it runs.
+5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so).
+6. For your personal life: an email inbox to watch.
+
+The chat's own Clot takes no messages until setup ends, and it cannot be deleted meanwhile; the other Clots work as usual. Events for it wait and run afterwards. **Skip setup** in the chat header ends it at any time. Everything it does is also in Settings (Claude sign-in under General, Skills and plugins, Integrations, Manage Clots), and it never runs again on that install.
 
 ### Talking to a Clot
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowDownIcon, BrowserIcon, CaretLeftIcon, InfoIcon } from "@phosphor-icons/react";
@@ -13,8 +13,10 @@ import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { useEdgeSwipeBack } from "@/lib/edge-swipe";
 import { readableText } from "@/lib/readable-error";
+import { COMPOSER_LOCKED, useOnboarding } from "@/lib/use-onboarding";
 import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
+import { ChatRefetch } from "./chat-refetch";
 import { ClapboardIcon } from "./clapboard-icon";
 import { ClapboardList } from "./clapboard-list";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -27,6 +29,7 @@ import { useChatSend } from "./use-chat-send";
 import { useChatStream } from "./use-chat-stream";
 import { useClapboards } from "./use-clapboards";
 import { useRewind } from "./use-rewind";
+import { useSetupFocus } from "./use-setup-focus";
 
 /** One Clot's chat: the messages, the activity between them, ask cards and worker cards, and the composer. */
 export function ChatView({ clot, initial, info }: { clot: string; initial: MessagePage; info: ClotInfo }) {
@@ -37,7 +40,7 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   const router = useRouter();
   useEdgeSwipeBack(() => router.push("/clots"));
 
-  const { items, setItems, hasMore, setHasMore, outcomes } = useChatStream(clot, initial);
+  const { refetch, items, setItems, hasMore, setHasMore, outcomes } = useChatStream(clot, initial);
   const { scroller, content, onScroll, newBelow, loadingOlder, followEnd, jumpToEnd } = useChatScroll({ clot, items, setItems, hasMore, setHasMore, focusAsk });
   const { send, retry } = useChatSend(clot, setItems, followEnd);
   // A rewound message goes back into the box to be edited and sent again.
@@ -63,6 +66,15 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   const showBrowser = useOpenBrowser(clot, label);
   const browserOpen = pane?.id === BROWSER_PANE_ID && pane.clot === clot;
 
+  // The setup chat holds its Clot: the box is off, and "Skip setup" is the way out. Until the daemon has said where setup stands,
+  // the first Clot's box waits too.
+  const onboarding = useOnboarding();
+  const settingUp = onboarding?.running === true && onboarding.clot === clot;
+  const locked = settingUp || (onboarding === undefined && clots[0]?.name === clot);
+  const [skipping, setSkipping] = useState(false);
+  const skip = () => void api("/onboarding/skip", { method: "POST", body: {} }).then(refetch, () => toast("Could not skip setup. Try again."));
+  useSetupFocus({ settingUp, card: settingUp ? onboarding.card : undefined, scroller, composer });
+
   const state = clots.find((c) => c.name === clot);
   const stop = useCallback(() => void api(`/clots/${encodeURIComponent(clot)}/stop`, { method: "POST", body: {} }).catch(() => toast("Could not stop. Try again.")), [clot]);
   const lastIsStreaming = items.at(-1)?.streaming === true;
@@ -77,7 +89,14 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
         </Button>
         <span className="max-md:hidden" />
         <h1 className="text-chat leading-normal font-[650] max-md:text-section">{label}</h1>
-        <div className="flex justify-self-end max-md:hidden">
+        <div className="flex items-center gap-1 justify-self-end">
+          {/* Outside the group a phone does not show: with the box locked, this is the only way out. */}
+          {settingUp ? (
+            <Button variant="ghost" size="sm" onClick={() => setSkipping(true)}>
+              Skip setup
+            </Button>
+          ) : null}
+          <div className="flex max-md:hidden">
           <Button variant="ghost" size="icon" aria-label="Browser" aria-pressed={browserOpen} onClick={() => (browserOpen ? closePane() : showBrowser())} className={cn(browserOpen && "bg-muted")}>
             <BrowserIcon size={20} />
           </Button>
@@ -89,12 +108,15 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
           <Button variant="ghost" size="icon" aria-label="Info" aria-pressed={infoOpen} onClick={() => (infoOpen ? closePane() : showInfo())} className={cn(infoOpen && "bg-muted")}>
             <InfoIcon size={20} />
           </Button>
+          </div>
         </div>
       </header>
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages" role="region" className="h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" data-chat-scroller>
           <div ref={content} className="content-width chat-gutter flex min-h-full flex-col gap-4 px-4 pt-2 pb-4">
-            <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} onRewind={(id) => void rewind.rewind(id)} rewinding={rewind.busy} />
+            <ChatRefetch value={refetch}>
+              <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} onRewind={locked ? undefined : (id) => void rewind.rewind(id)} rewinding={rewind.busy} />
+            </ChatRefetch>
             {state?.state === "working" && !lastIsStreaming ? (
               <p className="flex items-center gap-2 text-caption text-muted-foreground" role="status">
                 <span className="size-1.5 animate-pulse rounded-full bg-highlight" aria-hidden />
@@ -114,9 +136,10 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
       </div>
       <div className="shrink-0 pt-1">
         <div className="content-width">
-          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} working={state?.state === "working"} onStop={stop} />
+          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} locked={locked} placeholder={settingUp ? COMPOSER_LOCKED : undefined} working={state?.state === "working"} onStop={stop} />
         </div>
       </div>
+      <ConfirmDialog open={skipping} onOpenChange={setSkipping} title="Skip setup?" description="You can do all of this later in Settings" confirmLabel="Skip setup" cancelLabel="Keep going" onConfirm={skip} />
       <ConfirmDialog
         open={rewind.confirming !== undefined}
         onOpenChange={(open) => !open && rewind.cancel()}

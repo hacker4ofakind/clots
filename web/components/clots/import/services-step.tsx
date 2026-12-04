@@ -38,6 +38,8 @@ export function ServicesStep({
   current,
   onDone,
   onUnfinished,
+  intro,
+  onSetUp,
 }: {
   manifest: Manifest;
   clots: ImportClot[];
@@ -46,6 +48,10 @@ export function ServicesStep({
   onDone: () => void;
   /** Whether something here is not done yet, so closing asks first. */
   onUnfinished: (unfinished: boolean) => void;
+  /** Words the setup chat puts above the rows. */
+  intro?: string;
+  /** Told the names of the services that are set up. */
+  onSetUp?: (names: string[]) => void;
 }) {
   const [match, setMatch] = useState<ServiceMatchResponse>();
   const [matchFailed, setMatchFailed] = useState(false);
@@ -84,6 +90,13 @@ export function ServicesStep({
   const typed = Object.values(values).some((fields) => Object.values(fields).some((v) => v !== ""));
   const unfinished = rows.some((row) => waiting(row) || outcomes[row.key]?.state === "connect") || (typed && rows.some((row) => !done(row) && values[row.key]));
   useEffect(() => onUnfinished(unfinished), [unfinished, onUnfinished]);
+  const setUpNames = rows.filter(done).map((row) => (row.kind === "composio" ? row.slug : row.service.server.name));
+  const told = JSON.stringify(setUpNames);
+  useEffect(() => {
+    if (setUpNames.length > 0) onSetUp?.(setUpNames);
+    // Told when the set changes, whatever the caller's function is by then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [told]);
 
   const patch = (key: string, change: Partial<ServiceRow>) => setRows((all) => all.map((row) => (row.key === key ? ({ ...row, ...change } as ServiceRow) : row)));
   const secretsOf = (row: McpServiceRow) => ({ ...row.service.secrets, ...values[row.key] });
@@ -130,6 +143,7 @@ export function ServicesStep({
   const failedBefore = rows.some((row) => outcomes[row.key]?.state === "failed");
   return (
     <>
+      {intro ? <p className="pb-2 text-body">{intro}</p> : null}
       <p className="pb-2 text-label font-normal text-muted-foreground">MCP servers from your plugins. What each value holds is only used once and never shown.</p>
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         {matchFailed ? (

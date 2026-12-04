@@ -41,6 +41,8 @@ export const onboardingStatusSchema = z.object({
   /** Composio is wired in the daemon as it runs now (not just that `.env` has the key). */
   composio: z.boolean(),
   restart: z.enum(RESTART_STATES).optional(),
+  /** The project Clot, once one was asked for: what a waiting restart names. */
+  project: z.string().optional(),
 });
 export type OnboardingStatus = z.infer<typeof onboardingStatusSchema>;
 

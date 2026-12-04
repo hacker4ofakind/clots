@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { TrashIcon } from "@phosphor-icons/react";
-import type { ImportStatus, PluginsResponse, PluginView, RulesResponse, RuleView, SkillsResponse, SkillView } from "@clots/ui-api-schemas";
+import type { ImportStatus, PluginView, RuleView, SkillView } from "@clots/ui-api-schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
+import { fetchImported } from "@/lib/import/current";
 import type { Current, ImportClot } from "@/lib/import/rows";
 import type { Manifest } from "@/lib/import/scan";
 import type { Overview } from "@/lib/integrations";
@@ -84,8 +85,7 @@ export function SkillSettings() {
 
   const load = useCallback(async () => {
     try {
-      const [plugins, skills, rules, overview] = await Promise.all([api<PluginsResponse>("/plugins"), api<SkillsResponse>("/skills"), api<RulesResponse>("/rules"), api<Overview>("/integrations").catch(() => undefined)]);
-      setData({ plugins: plugins.plugins, skills: skills.skills, rules: rules.rules, tools: overview?.tools ?? [] });
+      setData(await fetchImported());
       setFailed(false);
     } catch {
       setFailed(true);

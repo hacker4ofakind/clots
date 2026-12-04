@@ -1,0 +1,244 @@
+import { expect, test, type Page } from "@playwright/test";
+import { control, expectNoSeriousViolations, gotoLive } from "./helpers";
+import { stubPicker } from "./picker";
+
+// The scripted setup chat of a fresh install, against the fake daemon: the real OnboardingChat, creator and Claude sign-in over a
+// fake GitHub, Docker and CLI. Every test starts a fresh chat and the last one leaves setup done for the other specs.
+
+test.use({ timezoneId: "Europe/Zurich" });
+
+const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account.";
+const LOCKED = "Answer above, or skip setup";
+const SKIP_LINE = "Setup skipped. Everything is in Settings when you want it.";
+const PERSONAL_DONE = "That's it. Ask me for anything, like replying to an email or filling in a form in my browser.";
+const ONE_SKILL = { "skills/tidy/SKILL.md": "---\nname: tidy\ndescription: Tidy up a messy file.\n---\nTidy it." };
+
+test.afterAll(async ({ request }) => {
+  await control(request, "/onboarding/end");
+});
+
+const composer = (page: Page) => page.getByRole("textbox", { name: "Message Home" });
+const card = (page: Page, name: string) => page.locator(`[data-card="${name}"]`);
+const live = (page: Page, name: string) => page.locator(`[data-card="${name}"][data-state="live"]`);
+const widget = (page: Page) => page.locator('[data-setup-message][data-state="live"]').filter({ has: page.locator("[data-claritee]") });
+
+async function begin(page: Page, request: Parameters<typeof control>[0], o: { token?: boolean; composio?: boolean } = {}) {
+  await control(request, "/onboarding/fresh", o);
+  await gotoLive(page, "/c/home");
+  await expect(page.getByText(WELCOME)).toBeVisible();
+}
+
+const withServersToken = (page: Page) => page.getByRole("button", { name: "Use the server's token for now" }).first().click();
+
+async function next(page: Page, choose?: string) {
+  if (choose) await widget(page).getByText(choose, { exact: true }).click();
+  await widget(page).getByRole("button", { name: /^(Next|Save)$/ }).click();
+}
+
+/** Past the welcome card and the time zone, to a choice of uses. */
+async function toWhatFor(page: Page, request: Parameters<typeof control>[0], o: { token?: boolean; composio?: boolean } = {}) {
+  await begin(page, request, o);
+  await withServersToken(page);
+  await expect(widget(page).getByText("That's right")).toBeVisible();
+  await next(page);
+  await expect(widget(page).getByText("Automate tech projects")).toBeVisible();
+}
+
+/** The import card without importing: past the Composio key first, then the picker's Skip. */
+async function skipImport(page: Page) {
+  const importCard = live(page, "import");
+  await expect(importCard.getByText("First, a Composio API key lets me connect the services your plugins use.")).toBeVisible();
+  await importCard.getByRole("button", { name: "Skip" }).click();
+  await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await importCard.getByRole("button", { name: "Skip" }).click();
+  await expect(card(page, "import").getByText("Skipped")).toBeVisible();
+}
+
+test("Personal: sign in, the time zone, no import and no inbox, then the box works again", async ({ page, request }) => {
+  await stubPicker(page, ONE_SKILL);
+  await begin(page, request);
+  await expect(composer(page)).toBeDisabled();
+  await expect(composer(page)).toHaveAttribute("placeholder", LOCKED);
+  await expect(page.getByRole("button", { name: "Skip setup" })).toBeVisible();
+  await expect(page.getByText("Signing in is recommended.")).toBeVisible();
+  await expectNoSeriousViolations(page);
+
+  await live(page, "sign-in").getByRole("button", { name: "Sign in with Claude" }).click();
+  await page.getByLabel("Paste the code").fill("good-code#state");
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await expect(card(page, "sign-in").getByText("Signed in as owner@example.com")).toBeVisible();
+
+  await expect(page.getByText("You're in Europe/Zurich, going by your browser. I'll use that for schedules and quiet hours.")).toBeVisible();
+  await next(page);
+  await expect(page.getByText("That's right").last()).toBeVisible();
+  await next(page, "Organize my personal life");
+  await expect(page.getByText("Great! I'm your home Clot.")).toBeVisible();
+  await skipImport(page);
+  await expect(live(page, "inbox")).toContainText("Want me to watch an email inbox? I can sort mail and draft replies.");
+  await live(page, "inbox").getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByText(PERSONAL_DONE)).toBeVisible();
+  await expect(card(page, "inbox").getByText("Not now")).toBeVisible();
+  await expect(composer(page)).toBeEnabled();
+  await expect(composer(page)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Skip setup" })).toHaveCount(0);
+});
+
+test("Projects with no token: the key card, the project Clot and its build, one imported skill, and no inbox", async ({ page, request }) => {
+  await stubPicker(page, ONE_SKILL);
+  await toWhatFor(page, request);
+  await next(page, "Automate tech projects");
+  await expect(page.getByText("Splendid. I'm only here to get a project Clot set up, and you can delete me after.")).toBeVisible();
+
+  const key = live(page, "github-key");
+  await expect(key.getByRole("listitem")).toHaveCount(3);
+  await expect(key.getByRole("link", { name: "Generate new token (classic)" })).toHaveAttribute("href", "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Clots");
+  await key.getByLabel("GitHub token").fill("ghp_bad");
+  await key.getByRole("button", { name: "Save" }).click();
+  await expect(key.getByRole("alert")).toHaveText("GitHub didn't accept this token.");
+  await key.getByLabel("GitHub token").fill("ghp_good_e2e");
+  await key.getByRole("button", { name: "Save" }).click();
+  await expect(card(page, "github-key").getByText("Connected as clots-dot-dev")).toBeVisible();
+  await expect(page.getByText("ghp_good_e2e")).toHaveCount(0);
+
+  const project = live(page, "project");
+  await expect(project).toContainText("Invite clots-dot-dev as a collaborator first.");
+  await project.getByLabel("Name").fill("home");
+  await project.getByLabel("GitHub repository").fill("octo/widgets");
+  await project.getByRole("button", { name: "Create" }).click();
+  await expect(project.getByRole("alert")).toHaveText("There is a Clot named home already.");
+  await project.getByLabel("Name").fill("Widgets");
+  await project.getByRole("button", { name: "Create" }).click();
+  await expect(card(page, "project").getByText("Created Widgets")).toBeVisible();
+  await expect(card(page, "project-build").locator('[data-build-step="starting"][data-state="done"]')).toBeVisible({ timeout: 15_000 });
+  await expect(live(page, "sign-in")).toContainText("Sign Widgets in to Claude too. Each Clot signs in on its own.");
+
+  const importCard = live(page, "import");
+  await importCard.getByRole("button", { name: "Skip" }).click();
+  await importCard.getByRole("button", { name: "Choose folder" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "What to import" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Import 1" }).click();
+  await expect(dialog.getByRole("heading", { name: "Imported" })).toBeVisible({ timeout: 15_000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(card(page, "import").getByText("Imported")).toBeVisible();
+  await expect(page.getByText("Here you go: Widgets is ready to become a software factory. You can delete me in Manage Clots.")).toBeVisible();
+  await expect(card(page, "inbox")).toHaveCount(0);
+  await expect(composer(page)).toBeEnabled();
+});
+
+test("Both, with the time zone changed: the pick is saved, and Connect one opens the inbox dialog", async ({ page, request }) => {
+  await stubPicker(page, ONE_SKILL);
+  await begin(page, request, { token: true, composio: true });
+  await withServersToken(page);
+  await next(page, "Change");
+  await expect(page.getByText("Which time zone are you in?")).toBeVisible();
+  await widget(page).getByRole("combobox").click();
+  await page.getByRole("option", { name: "New York (America/New_York)" }).click();
+  await next(page);
+  await widget(page).getByText("Organize my personal life", { exact: true }).click();
+  await next(page, "Automate tech projects");
+  await expect(page.getByText("Both it is.")).toBeVisible();
+  await live(page, "project").getByLabel("Name").fill("Gadgets");
+  await live(page, "project").getByLabel("GitHub repository").fill("octo/gadgets");
+  await live(page, "project").getByRole("button", { name: "Create" }).click();
+  // Composio is there already: the picker shows with no key step.
+  await expect(live(page, "import").getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await live(page, "import").getByRole("button", { name: "Skip" }).click();
+  await live(page, "inbox").getByRole("button", { name: "Connect one" }).click();
+  await expect(page.getByRole("dialog", { name: /inbox/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(live(page, "inbox")).toBeVisible();
+  await live(page, "inbox").getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByText(/You're done\. You have me for your personal life, and Gadgets/)).toBeVisible();
+  await page.goto("/settings/general");
+  await expect(page.getByLabel("Time zone")).toHaveText("America/New_York");
+});
+
+test("Next with nothing picked says so, and the widget stays usable", async ({ page, request }) => {
+  await toWhatFor(page, request);
+  await next(page);
+  await expect(page.getByRole("alert").filter({ hasText: "Pick one or both." })).toBeVisible();
+  await next(page, "Organize my personal life");
+  await expect(page.getByText("Great! I'm your home Clot.")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Pick one or both." })).toHaveCount(0);
+});
+
+test("Skip setup asks first, then everything works", async ({ page, request }) => {
+  await begin(page, request);
+  await withServersToken(page);
+  await expect(widget(page)).toBeVisible();
+  await page.getByRole("button", { name: "Skip setup" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("You can do all of this later in Settings");
+  await confirm.getByRole("button", { name: "Keep going" }).click();
+  await expect(composer(page)).toBeDisabled();
+  await page.getByRole("button", { name: "Skip setup" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Skip setup" }).click();
+  await expect(page.getByText(SKIP_LINE)).toBeVisible();
+  await expect(page.getByText("Replaced below")).toBeVisible();
+  await expect(composer(page)).toBeEnabled();
+  await page.locator('[data-rail-clot="home"]').click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Delete Clot" })).not.toHaveAttribute("data-disabled");
+});
+
+test("a reload keeps the current card live and the earlier ones as they ended", async ({ page, request }) => {
+  await toWhatFor(page, request);
+  await page.reload();
+  await expect(card(page, "sign-in").getByText("Uses the server's token")).toBeVisible();
+  await expect(widget(page).getByText("Automate tech projects")).toBeVisible();
+  await expect(widget(page)).toHaveCount(1);
+  await expect(page.getByRole("radio", { name: "That's right" })).toBeDisabled();
+  await expect(composer(page)).toBeDisabled();
+});
+
+test("a reload after the sign-in finished and before it was answered gets Continue", async ({ page, request }) => {
+  await control(request, "/onboarding/fresh");
+  await control(request, "/claude-login/signed-in", { clot: "home" });
+  await gotoLive(page, "/c/home");
+  await expect(live(page, "sign-in").getByText("Signed in as owner@example.com")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use the server's token for now" })).toHaveCount(0);
+  await live(page, "sign-in").getByRole("button", { name: "Continue" }).click();
+  await expect(widget(page).getByText("That's right")).toBeVisible();
+});
+
+test("a card posted again after a restart replaces the old one, which says so and not Skipped", async ({ page, request }) => {
+  await toWhatFor(page, request);
+  const old = await widget(page).getAttribute("data-setup-message");
+  await control(request, "/onboarding/restart");
+  const replaced = page.locator(`[data-setup-message="${old}"]`);
+  await expect(replaced).toContainText("Replaced below");
+  await expect(replaced).not.toContainText("Skipped");
+  await expect(replaced.getByRole("button", { name: "Next" })).toBeDisabled();
+  await expect(widget(page)).toHaveCount(1);
+  await next(page, "Organize my personal life");
+  await expect(live(page, "import")).toBeVisible();
+  const importCard = await live(page, "import").getAttribute("data-setup-message");
+  await control(request, "/onboarding/restart");
+  await expect(page.locator(`[data-setup-message="${importCard}"]`)).toContainText("Replaced below");
+});
+
+test("the setup chat's Clot cannot be deleted, and says why beside the disabled controls", async ({ page, request }) => {
+  await begin(page, request);
+  await page.locator('[data-rail-clot="home"]').click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: "Delete Clot" })).toHaveAttribute("data-disabled", "");
+  await expect(menu.getByText("Finish setup first")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.goto("/settings/clots");
+  await expect(page.getByRole("button", { name: "Delete Home" })).toBeDisabled();
+  await expect(page.getByText("Finish setup first")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete Truecast" })).toBeEnabled();
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  test("Skip setup is in the header and asks first", async ({ page, request }) => {
+    await begin(page, request);
+    await expect(page.getByRole("button", { name: "Skip setup" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+    await page.getByRole("button", { name: "Skip setup" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Skip setup" }).click();
+    await expect(page.getByText(SKIP_LINE)).toBeVisible();
+  });
+});

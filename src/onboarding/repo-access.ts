@@ -10,6 +10,8 @@ export async function checkRepoAccess(o: { token: string; repo: string; fetchFn?
   const { token, repo } = o;
   const doFetch = o.fetchFn ?? fetch;
   if (!isRepo(repo)) return { ok: false, invite: false, message: "A repository is written owner/name." };
+  // The daemon starts without one while no Clot has a repository.
+  if (token === "") return { ok: false, invite: false, again: true, message: "Clots has no GitHub token yet. Add CLOT_GITHUB_TOKEN to the .env file on the server." };
   const call = (path: string, init: RequestInit = {}) => doFetch(`https://api.github.com${path}`, { ...init, headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "clots" } });
   try {
     const res = await call(`/repos/${repo}`);

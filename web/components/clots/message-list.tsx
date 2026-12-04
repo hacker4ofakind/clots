@@ -10,6 +10,8 @@ import { endedOutcomes, stampedIds, time, type Ended, type Item } from "./chat-i
 import { Activity, CopyReply, Note, UserBubble } from "./chat-parts";
 import { Markdown } from "./markdown";
 import { OnboardingCard } from "./onboarding-card";
+import { SetupCard } from "./setup";
+import { Replaced } from "./setup/frame";
 import { WorkerCard } from "./worker-card";
 
 /**
@@ -49,10 +51,14 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
           case "user":
             // A message of an earlier session has nothing to be rewound into, and one not sent yet is not in the session.
             return <UserBubble key={message.id} item={item} dimmed={older(message)} onRetry={() => onRetry(message.id)} onRewind={onRewind && !older(message) && item.status === undefined ? () => onRewind(message.id) : undefined} rewinding={rewinding} />;
-          case "clot":
+          case "clot": {
+            // A scripted widget of the setup chat that was posted again says so, and is not used.
+            const scripted = message.data?.setup === true;
+            const withdrawn = scripted && message.data?.state === "withdrawn";
             return (
-              <div key={message.id} className={cn("flex flex-col gap-2.5", older(message) && "opacity-55")} data-message-kind="clot" data-streaming={item.streaming ? "true" : undefined}>
-                <Markdown text={message.text} widgets={{ clot: message.clot, messageId: message.id, blocks: message.blocks, streaming: item.streaming === true }} />
+              <div key={message.id} className={cn("flex flex-col gap-2.5", (older(message) || withdrawn) && "opacity-55")} data-message-kind="clot" data-streaming={item.streaming ? "true" : undefined} data-setup-message={scripted ? message.id : undefined} data-state={scripted ? String(message.data?.state) : undefined}>
+                <Markdown text={message.text} widgets={{ clot: message.clot, messageId: message.id, blocks: message.blocks, streaming: item.streaming === true, withdrawn }} />
+                {withdrawn ? <Replaced /> : null}
                 {stamped.has(message.id) ? (
                   <div className="flex items-center gap-1">
                     <CopyReply text={stamped.get(message.id)!} />
@@ -61,6 +67,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
                 ) : null}
               </div>
             );
+          }
           case "activity":
             return <Activity key={message.id} message={message} />;
           case "note":
@@ -71,6 +78,8 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
             return item.teach ? <TeachCard key={message.id} clot={message.clot} card={item.teach} /> : null;
           case "onboarding":
             return <OnboardingCard key={message.id} message={message} />;
+          case "setup":
+            return <SetupCard key={message.id} message={message} />;
           case "ask": {
             const id = Number(message.ref);
             const open = openAsks.find((a) => a.id === id);

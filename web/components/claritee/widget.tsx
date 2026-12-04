@@ -14,6 +14,8 @@ export interface ClariteeWidgetProps {
   onSubmit?: (lines: string, values: Record<string, string>) => Promise<void> | void;
   /** What was submitted, when it already was (on this or another device): the inputs show it and stay locked. */
   submitted?: Record<string, string>;
+  /** The widget was replaced by another: it is locked, with nothing in its inputs. */
+  withdrawn?: boolean;
   /** The stored copy of each `File` path the widget names. */
   files?: Record<string, FileRef>;
   /** The Clot a `ClapboardLink` without `clot=` belongs to. */
@@ -25,6 +27,9 @@ export interface ClariteeWidgetProps {
   /** Errors in the script or in drawing a part, for the Clot to be told. */
   onError?: (error: unknown) => void;
 }
+
+/** Every input blank, whatever its name. */
+const BLANK: Record<string, string> = new Proxy({}, { get: () => "" });
 
 /** What a runtime keeps of a version, for the next one: the `reactful` and `stored` values by name. */
 function carryOf(runtime: Runtime | undefined): Record<string, unknown> | undefined {
@@ -82,14 +87,14 @@ export function ClariteeWidget(props: ClariteeWidgetProps) {
   return <WidgetBody {...props} parsed={parsed} runtime={made.runtime} />;
 }
 
-function WidgetBody({ scope, onSubmit, submitted, files = {}, clot, onOpenClapboard, onError, parsed, runtime }: ClariteeWidgetProps & { parsed: ReturnType<typeof parse>; runtime: Runtime }) {
+function WidgetBody({ scope, onSubmit, submitted, withdrawn, files = {}, clot, onOpenClapboard, onError, parsed, runtime }: ClariteeWidgetProps & { parsed: ReturnType<typeof parse>; runtime: Runtime }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const version = useSyncExternalStore(runtime.subscribe, () => runtime.version, () => runtime.version);
   void version;
 
   const form = useRef(newForm());
   const [local, setLocal] = useState<Record<string, string>>();
-  const frozen = submitted ?? local;
+  const frozen = withdrawn ? BLANK : (submitted ?? local);
   const latest = useRef({ onSubmit, frozen, scope });
   useEffect(() => {
     latest.current = { onSubmit, frozen, scope };

@@ -1,53 +1,11 @@
-import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { control, expectNoSeriousViolations, gotoLive } from "./helpers";
+import { fixtureFiles, stubPicker } from "./picker";
 
 // Importing a Claude Code setup against the fake daemon: the folder picker is stubbed with the fixture folder, held in memory.
 
 const FIXTURE = path.join(__dirname, "fixtures", "claude-home");
-
-function fixtureFiles(dir = FIXTURE, prefix = ""): Record<string, string> {
-  const files: Record<string, string> = {};
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) Object.assign(files, fixtureFiles(path.join(dir, entry.name), `${prefix}${entry.name}/`));
-    else files[`${prefix}${entry.name}`] = fs.readFileSync(path.join(dir, entry.name), "utf8");
-  }
-  return files;
-}
-
-/** `showDirectoryPicker` answering the fixture folder, as the File System Access API shapes it. */
-async function stubPicker(page: Page): Promise<void> {
-  await page.addInitScript((files: Record<string, string>) => {
-    const entriesOf = (prefix: string) => {
-      const found = new Map<string, string>();
-      for (const file of Object.keys(files)) {
-        if (!file.startsWith(prefix)) continue;
-        const rest = file.slice(prefix.length);
-        const slash = rest.indexOf("/");
-        found.set(slash < 0 ? rest : rest.slice(0, slash), slash < 0 ? "file" : "directory");
-      }
-      return found;
-    };
-    const fileHandle = (full: string, name: string) => ({ kind: "file", name, getFile: async () => new File([files[full]!], name, { lastModified: 1 }) });
-    const dirHandle = (prefix: string, name: string): unknown => ({
-      kind: "directory",
-      name,
-      getDirectoryHandle: async (child: string) => {
-        if (entriesOf(prefix).get(child) !== "directory") throw new DOMException("not found", "NotFoundError");
-        return dirHandle(`${prefix}${child}/`, child);
-      },
-      getFileHandle: async (child: string) => {
-        if (entriesOf(prefix).get(child) !== "file") throw new DOMException("not found", "NotFoundError");
-        return fileHandle(`${prefix}${child}`, child);
-      },
-      async *entries() {
-        for (const [child, kind] of entriesOf(prefix)) yield [child, kind === "file" ? fileHandle(`${prefix}${child}`, child) : dirHandle(`${prefix}${child}/`, child)];
-      },
-    });
-    (window as unknown as { showDirectoryPicker: () => Promise<unknown> }).showDirectoryPicker = async () => dirHandle("", ".claude");
-  }, fixtureFiles());
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const posted = async (request: Parameters<typeof control>[0]) => (await control(request, "/import/posted")) as { path: string; body: any }[];
@@ -58,7 +16,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 async function openChecklist(page: Page) {
-  await stubPicker(page);
+  await stubPicker(page, fixtureFiles(FIXTURE));
   await gotoLive(page, "/settings/skills");
   // Where the folder is and what to expect are on the page itself; the dialog opens once one is picked.
   await expect(page.getByText("Linked files and folders don't show up here.")).toBeVisible();
