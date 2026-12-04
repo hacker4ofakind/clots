@@ -386,8 +386,8 @@ files or the host. URL servers run nothing locally, and command servers written 
 
 ### 5.1 When it runs
 
-Onboarding runs when the daemon starts with no `onboarding:done` in `state` and the first Clot's chat is empty. A fresh install is
-the only case. It is kept as a state machine in `src/onboarding/script.ts`, whose step and answers are stored as one snapshot
+Onboarding runs when the daemon starts with no `onboarding:done` in `state` and no chat holds any message. A fresh install is
+the only case, whatever order the Clots are in. It is kept as a state machine in `src/onboarding/script.ts`, whose step and answers are stored as one snapshot
 (`onboarding:chat` in `state`), written whole with the messages it posts. The machine resumes after a daemon restart at the step it was on, and re-posts that step's card if it was not answered.
 
 ### 5.2 How the messages are made
