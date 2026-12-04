@@ -54,7 +54,7 @@ describe("repository access", () => {
     const { fetchFn, calls } = github({});
     expect(await checkRepoAccess({ token: "t", repo: "../../x", fetchFn })).toMatchObject({ ok: false });
     // An install with no token yet is told where it goes: Settings cannot set this one.
-    expect(await checkRepoAccess({ token: "", repo: "o/r", fetchFn })).toMatchObject({ ok: false, invite: false, again: true, message: "Clots has no GitHub token yet. Add CLOT_GITHUB_TOKEN to the .env file on the server." });
+    expect(await checkRepoAccess({ token: "", repo: "o/r", fetchFn })).toMatchObject({ ok: false, invite: false, again: true, message: "Clots has no GitHub token yet. Add CLOT_GITHUB_TOKEN under Settings, Integrations, Keys." });
     expect(calls).toEqual([]);
   });
 });

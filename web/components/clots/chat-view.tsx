@@ -9,6 +9,7 @@ import type { ClotInfo, MessagePage } from "@clots/ui-api-schemas";
 import { BROWSER_PANE_ID, useOpenBrowser } from "@/components/browser/live-view";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { useEdgeSwipeBack } from "@/lib/edge-swipe";
@@ -114,6 +115,13 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages" role="region" className="h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" data-chat-scroller>
           <div ref={content} className="content-width chat-gutter flex min-h-full flex-col gap-4 px-4 pt-2 pb-4">
+            {/* The welcome card is posted once the first Clot's container is up, which can take a while on a first start. */}
+            {settingUp && items.length === 0 ? (
+              <p className="flex items-center gap-2 text-body text-muted-foreground" role="status">
+                <Spinner />
+                Starting {label}. This can take a minute.
+              </p>
+            ) : null}
             <ChatRefetch value={refetch}>
               <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} onRewind={locked ? undefined : (id) => void rewind.rewind(id)} rewinding={rewind.busy} />
             </ChatRefetch>

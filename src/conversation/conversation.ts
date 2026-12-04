@@ -39,7 +39,7 @@ export interface Conversation {
   /** Posts the Clot's text or a daemon note. Returns the message's ID. Never rejects. */
   post(clot: string, text: string, o?: PostOptions): Promise<string>;
   /** A message the user sent. A repeated ID is not stored again (`created` is false). */
-  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number }): { message: MessageView; created: boolean };
+  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean };
   /** What a turn changed and ran, as one message after it. */
   postActivity(clot: string, activity: TurnActivity): Promise<void>;
   /** One tool call of a turn. */
@@ -147,8 +147,8 @@ export class ConversationService implements Conversation {
     };
   }
 
-  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number }): { message: MessageView; created: boolean } {
-    const { row, created } = this.conv.add({ id: m.id, clot, sessionId: this.d.store.activeSession(clot)?.id ?? null, kind: "user", text: m.text, createdAt: m.at, images: m.images });
+  addUser(clot: string, m: { id: string; text: string; images?: ImageRow[]; at: number; data?: Record<string, unknown> }): { message: MessageView; created: boolean } {
+    const { row, created } = this.conv.add({ id: m.id, clot, sessionId: this.d.store.activeSession(clot)?.id ?? null, kind: "user", text: m.text, data: m.data, createdAt: m.at, images: m.images });
     const message = toView(row);
     if (created) this.d.bus.emit("message.created", { clot, message });
     return { message, created };

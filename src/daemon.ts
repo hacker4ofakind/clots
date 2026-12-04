@@ -579,6 +579,7 @@ const importer = createImporter({
   cwdOf: (clot) => (repoOf.get(clot) ? "/workspace/repo" : "/workspace"),
   say,
   onImported: (e) => onboarding.imported(e.importId, e.summary),
+  settingUp: (clot) => onboarding.running(clot),
   clots: () => names,
   image: () => config.image,
   firstClot,
@@ -619,7 +620,9 @@ const tellFirst = (text: string): Promise<void> => say(names[0]!, text);
 const tellComposio = (account: { clot?: string }) => (text: string): Promise<void> => (account.clot === undefined ? tellFirst(text) : say(account.clot, text));
 const composioMeter = new Meter({ store, now: () => Date.now(), tellFirst });
 // Made whenever the Composio key exists, so the web app can list toolkits and connect the first one without a restart.
-const composioApi = config.composioApiKey === undefined ? undefined : sdkComposioApi(config.composioApiKey);
+/** The key Composio is wired with in this process: one saved later takes effect at the next start. */
+const composioKey = config.composioApiKey;
+const composioApi = composioKey === undefined ? undefined : sdkComposioApi(composioKey);
 const composio =
   composioApi === undefined
     ? undefined
@@ -777,13 +780,14 @@ const onboarding = new OnboardingChat({
   kick: (name) => clots.get(name)?.kick(),
   emit: (status) => void bus.emit("onboarding.changed", status),
   composio: {
-    wired: composioApi !== undefined,
+    key: composioKey,
     automatic: process.env.INVOCATION_ID !== undefined,
     check: (key) => checkComposioKey(key, sdkComposioApi),
     restart: () => restartWhenIdle({ busy: restartBusy }),
   },
   // Sessions started from now on get the new token; a running one keeps what it started with.
-  onGithubToken: () => {
+  onGithubToken: (login) => {
+    clotLogin = login;
     for (const [name, runner] of runners) runner.setEnv(sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin: ownLogins.has(name) }));
   },
   log: (text) => console.log(text),
@@ -814,6 +818,7 @@ registerSettingsRoutes(ui, {
   removeClot: (name) => removeClotLive(name),
   building: (name) => creator.isBuilding(name),
   locked: (name) => (onboarding.running(name) ? DELETE_LOCKED : undefined),
+  accountKeys: { save: (name, value) => onboarding.saveKey(name, value), restart: () => onboarding.keyRestart() },
 });
 /** Takes a Clot out of the running daemon: its container stops, what waits for it is dropped. Its volumes and its chat stay. */
 async function removeClotLive(name: string): Promise<void> {

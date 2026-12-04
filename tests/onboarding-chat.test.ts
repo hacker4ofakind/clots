@@ -344,13 +344,33 @@ describe("what waits while it runs", () => {
   });
 });
 
+describe("the Composio key left out", () => {
+  it("is remembered on the card, which stays the live one, until the card is posted again", async () => {
+    await h.walk("import");
+    const card = h.chat().status().card!;
+    expect(await h.answer({ step: "import", services: [], keySkipped: true })).toEqual({ ok: true });
+    expect(h.chat().status()).toMatchObject({ step: "import", card });
+    expect(h.cardData(card)).toMatchObject({ card: "import", state: "live", keySkipped: true });
+    await h.fresh().start();
+    expect(h.cardData(h.chat().status().card!)).not.toHaveProperty("keySkipped");
+  });
+});
+
+describe("a scripted answer's bubble", () => {
+  it("is marked as setup's", async () => {
+    await h.walk("what-for");
+    expect(h.messages().find((m) => m.kind === "user")!.data).toEqual({ setup: true });
+  });
+});
+
 describe("skip", () => {
   it("withdraws the live card, ends onboarding at once and says so", async () => {
     await h.walk("time-zone");
     const live = h.chat().status().card!;
     h.events.length = 0;
     await h.chat().skip();
-    expect(h.cardData(live)).toEqual({ setup: true, state: "withdrawn" });
+    // Marked as skipped: nothing replaces it, so it must not say that something does.
+    expect(h.cardData(live)).toEqual({ setup: true, state: "withdrawn", skipped: true });
     expect(h.store.getState("onboarding:done")).toBeDefined();
     expect(h.store.getState("onboarding:chat")).toBeUndefined();
     expect(texts().at(-1)).toBe(SKIP_LINE);

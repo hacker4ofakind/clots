@@ -41,7 +41,7 @@ export function registerFakeOnboarding(d: {
   /** Puts the fake daemon back as it started: its Clots, builds and sign-ins. */
   reset: () => void;
 }) {
-  const composio: ComposioSetup = { wired: false, automatic: false, check: async (key) => (key.startsWith("ak_") ? undefined : REFUSED), restart: async () => true };
+  const composio: ComposioSetup = { key: undefined, automatic: false, check: async (key) => (key.startsWith("ak_") ? undefined : REFUSED), restart: async () => true };
   const chat = new OnboardingChat({
     store: d.store,
     conv: d.conv,
@@ -79,7 +79,7 @@ export function registerFakeOnboarding(d: {
     }
     d.store.deleteState("onboarding:chat");
     d.store.deleteState("onboarding:done");
-    composio.wired = false;
+    composio.key = undefined;
   };
 
   return {
@@ -88,7 +88,7 @@ export function registerFakeOnboarding(d: {
     async fresh(o: { token?: boolean; composio?: boolean } = {}) {
       await clean();
       if (o.token) d.config.setOnboardingKey("CLOT_GITHUB_TOKEN", "ghp_good");
-      composio.wired = o.composio === true;
+      composio.key = o.composio === true ? "ak_wired" : undefined;
       chat.decide();
       await chat.start();
     },

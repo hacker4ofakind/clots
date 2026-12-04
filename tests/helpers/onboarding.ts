@@ -81,7 +81,8 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
   const accounts = { account: async (clot: string): Promise<ClaudeAccountState> => (signedIn.has(clot) ? { state: "signed-in", email: "me@tady.ch" } : { state: "signed-out" }) };
   const kicked: string[] = [];
   const tokens: string[] = [];
-  const composio: ComposioSetup = { wired: false, automatic: false, check: async () => undefined, restart: async () => true, ...o.composio };
+  const logins: string[] = [];
+  const composio: ComposioSetup = { key: undefined, automatic: false, check: async () => undefined, restart: async () => true, ...o.composio };
 
   const deps: OnboardingDeps = {
     store,
@@ -95,7 +96,10 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     kick: (name) => void kicked.push(name),
     emit: (status: OnboardingStatus) => void bus.emit("onboarding.changed", status),
     composio,
-    onGithubToken: () => void tokens.push(liveEnv.get("CLOT_GITHUB_TOKEN") ?? ""),
+    onGithubToken: (login) => {
+      tokens.push(liveEnv.get("CLOT_GITHUB_TOKEN") ?? "");
+      logins.push(login);
+    },
     fetchFn,
     log: () => undefined,
   };
@@ -141,6 +145,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     signedIn,
     kicked,
     tokens,
+    logins,
     created,
     up,
     composio,

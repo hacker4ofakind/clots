@@ -110,10 +110,16 @@ test("Projects with no token: the key card, the project Clot and its build, one 
   await project.getByRole("button", { name: "Create" }).click();
   await expect(card(page, "project").getByText("Created Widgets")).toBeVisible();
   await expect(card(page, "project-build").locator('[data-build-step="starting"][data-state="done"]')).toBeVisible({ timeout: 15_000 });
+  await expect(card(page, "project-build")).toContainText("Widgets is set up.");
   await expect(live(page, "sign-in")).toContainText("Sign Widgets in to Claude too. Each Clot signs in on its own.");
 
   const importCard = live(page, "import");
   await importCard.getByRole("button", { name: "Skip" }).click();
+  await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  // The skipped Composio key stays skipped after a reload.
+  await page.reload();
+  await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
+  await expect(importCard.getByLabel("Composio API key")).toHaveCount(0);
   await importCard.getByRole("button", { name: "Choose folder" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "What to import" })).toBeVisible();
@@ -175,8 +181,12 @@ test("Skip setup asks first, then everything works", async ({ page, request }) =
   await page.getByRole("button", { name: "Skip setup" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Skip setup" }).click();
   await expect(page.getByText(SKIP_LINE)).toBeVisible();
-  await expect(page.getByText("Replaced below")).toBeVisible();
+  // Nothing replaces the card that was left: it says it was skipped.
+  await expect(page.locator('[data-setup-message][data-state="withdrawn"]')).toContainText("Skipped");
+  await expect(page.getByText("Replaced below")).toHaveCount(0);
   await expect(composer(page)).toBeEnabled();
+  // A setup answer cannot be rewound to.
+  await expect(page.getByRole("button", { name: "Rewind to here" })).toHaveCount(0);
   await page.locator('[data-rail-clot="home"]').click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Delete Clot" })).not.toHaveAttribute("data-disabled");
 });

@@ -28,6 +28,8 @@ export interface ImportServiceDeps {
   /** Keeps project memories for a Clot, writing them now when it is between turns; how many are past what is read of MEMORY.md. */
   holdMemories(clot: string, files: IncomingMemory[], index?: string): Promise<number>;
   say(clot: string, text: string): Promise<void>;
+  /** Whether the Clot is setting the user up, which words the summary's last line differently. */
+  settingUp?(clot: string): boolean;
   /** What an import brought over, as it posts its summary: only names, made safe to put in a prompt. */
   onSummary?(e: { importId: string; summary: string }): void;
   /** `data/import/staging`. */
@@ -256,7 +258,7 @@ export class ImportService {
     job.endedAt = this.now();
     this.dropStaging(body.importId);
     this.d.onSummary?.({ importId: body.importId, summary: importedSummary(imported) });
-    await this.d.say(body.clot, summaryText(imported, job.status.rows, beyond)).catch((error) => (this.d.log ?? console.error)(`[import] posting the summary failed: ${error instanceof Error ? error.message : String(error)}`));
+    await this.d.say(body.clot, summaryText(imported, job.status.rows, beyond, this.d.settingUp?.(body.clot))).catch((error) => (this.d.log ?? console.error)(`[import] posting the summary failed: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   private built(plugin: FetchedPlugin): BuiltPlugin {
@@ -374,7 +376,7 @@ export function importedSummary(imported: [string, string][]): string {
 }
 
 /** The note posted in the importing Clot's chat. */
-export function summaryText(imported: [string, string][], rows: ImportRowState[], beyond: number): string {
+export function summaryText(imported: [string, string][], rows: ImportRowState[], beyond: number, settingUp = false): string {
   const lines: string[] = [];
   if (imported.length > 0) {
     lines.push("Imported from your Claude Code setup:");
@@ -393,6 +395,7 @@ export function summaryText(imported: [string, string][], rows: ImportRowState[]
     }
   }
   if (beyond > 0) lines.push(beyondNote(beyond));
-  if (imported.some(([section]) => section !== "Project memories")) lines.push("Send /close in a Clot's chat to use them now");
+  // During setup the importing Clot's box is locked, and nothing has run yet that would need closing.
+  if (imported.some(([section]) => section !== "Project memories")) lines.push(settingUp ? "Your Clots use them from their next session" : "Send /close in a Clot's chat to use them now");
   return lines.join("\n");
 }

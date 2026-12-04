@@ -106,7 +106,8 @@ export function PickerCard({ onScanned, onSkip, disabled, skipping }: { onScanne
           </div>
         ) : null}
         {onSkip && !scanning ? (
-          <Button type="button" variant="ghost" disabled={skipping} onClick={onSkip}>
+          // Where there is no picker it stands alone, outlined, so its edge lines up with the words above.
+          <Button type="button" variant={info.supported ? "ghost" : "outline"} disabled={skipping} onClick={onSkip}>
             {skipping ? <Spinner /> : null}
             Skip
           </Button>

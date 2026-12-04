@@ -55,6 +55,8 @@ const cardState = {
   state: z.enum(CARD_STATES),
   /** What a frozen, answered card says ("Skipped", "Signed in as …"). */
   outcome: z.string().optional(),
+  /** Withdrawn because setup was skipped, not because it was posted again: it says "Skipped". */
+  skipped: z.literal(true).optional(),
 };
 
 /** The `data` of a `setup` message: which card it draws, and where that card stands. Its words are the message's text. */
@@ -66,14 +68,15 @@ export const setupCardSchema = z.discriminatedUnion("card", [
   /** `account`: the GitHub login the Clots act as. */
   z.object({ card: z.literal("project"), account: z.string(), ...cardState }),
   z.object({ card: z.literal("project-build"), clot: z.string(), ...cardState }),
-  z.object({ card: z.literal("import"), ...cardState }),
+  /** `keySkipped`: the user went past the Composio key, so the card holds the folder picker. */
+  z.object({ card: z.literal("import"), keySkipped: z.literal(true).optional(), ...cardState }),
   z.object({ card: z.literal("inbox"), ...cardState }),
 ]);
 export type SetupCard = z.infer<typeof setupCardSchema>;
 export type SetupCardName = SetupCard["card"];
 
 /** The `data` of a scripted Claritee message: a `clot` message the script posted. */
-export const setupWidgetSchema = z.object({ setup: z.literal(true), state: z.enum(CARD_STATES) });
+export const setupWidgetSchema = z.object({ setup: z.literal(true), state: z.enum(CARD_STATES), skipped: z.literal(true).optional() });
 export type SetupWidgetData = z.infer<typeof setupWidgetSchema>;
 
 // ---------------------------------------------------------------- answers and keys
@@ -87,7 +90,8 @@ export const onboardingAnswerSchema = z.discriminatedUnion("step", [
   /** "Check again" on the GitHub card that could not reach GitHub. */
   z.object({ step: z.literal("github-key"), check: z.literal(true) }),
   z.object({ step: z.literal("project"), name: z.string().max(80), repo: z.string().trim().min(1).max(200), icon: newClotIconSchema.optional() }),
-  z.object({ step: z.literal("import"), importId: z.string().max(64).optional(), services: z.array(z.string().max(200)).max(100), skipped: z.boolean().optional() }),
+  /** `keySkipped`: past the Composio key only; the card stays live. */
+  z.object({ step: z.literal("import"), importId: z.string().max(64).optional(), services: z.array(z.string().max(200)).max(100), skipped: z.boolean().optional(), keySkipped: z.literal(true).optional() }),
   z.object({ step: z.literal("inbox"), connected: z.boolean() }),
 ]);
 export type OnboardingAnswer = z.infer<typeof onboardingAnswerSchema>;
@@ -96,13 +100,33 @@ export type OnboardingAnswer = z.infer<typeof onboardingAnswerSchema>;
 export const onboardingAnswerRequestSchema = z.object({ messageId: z.string().min(1).max(64) }).and(onboardingAnswerSchema);
 export type OnboardingAnswerRequest = z.infer<typeof onboardingAnswerRequestSchema>;
 
-/** The `.env` keys onboarding may write; Settings' general key route refuses them. */
+/**
+ * The account keys: `.env` keys written only after their own check, by the setup chat's key cards and by Settings, Integrations, Keys.
+ * The general writing and removing of keys refuses them.
+ */
 export const ONBOARDING_KEYS = ["CLOT_GITHUB_TOKEN", "COMPOSIO_API_KEY"] as const;
 export type OnboardingKeyName = (typeof ONBOARDING_KEYS)[number];
 
 export const ONBOARDING_KEY_MAX = 512;
+
+/** GitHub's page for a new classic token, with the scopes the Clots need already ticked. */
+export const GITHUB_NEW_TOKEN_URL = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Clots";
 export const onboardingKeySchema = z.object({ name: z.enum(ONBOARDING_KEYS), value: z.string().max(10_000) });
 export type OnboardingKey = z.infer<typeof onboardingKeySchema>;
+
+/** A row of `GET /keys`: a key's name and last characters, never its value. */
+export interface KeyRow {
+  name: string;
+  /** "" for an account key that is not set. */
+  last4: string;
+  protected: boolean;
+  /** One of `ONBOARDING_KEYS`: listed whether or not it is set, added or replaced from Settings, never removed. */
+  account?: true;
+  /** On the Composio key: it is saved but not in force, and what the restart that puts it in force waits for. */
+  restart?: OnboardingStatus["restart"];
+  /** The Clot being built, which that restart waits for. */
+  waitingFor?: string;
+}
 
 /** What `PUT /onboarding/keys/:name` answers. `restart`: Composio is wired at the next start, which comes by itself or by hand. */
 export type OnboardingKeyResult = { ok: true; restart?: "auto" | "manual"; login?: string } | { ok: false; error: string };

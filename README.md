@@ -71,7 +71,7 @@ sudo tailscale set --hostname=clots
    CLOT_GITHUB_TOKEN=         # optional: the Clots' GitHub account's classic token
    ```
 
-   `CLOT_GITHUB_TOKEN` may be left out while no Clot has a repository: the setup chat asks for it when you want a project Clot. Once a Clot has a `repoUrl`, the daemon needs it to start.
+   `CLOT_GITHUB_TOKEN` may be left out while no Clot has a repository: the setup chat asks for it when you want a project Clot, and you can add it later in the web app under Settings, Integrations, [Keys](#keys). Once a Clot has a `repoUrl`, the daemon needs it to start.
 
 3. Copy the example config and fill it in:
 
@@ -137,7 +137,7 @@ On a fresh install your first Clot takes you through setup with messages and car
 5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so).
 6. For your personal life: an email inbox to watch.
 
-The chat's own Clot takes no messages until setup ends, and it cannot be deleted meanwhile; the other Clots work as usual. Events for it wait and run afterwards. **Skip setup** in the chat header ends it at any time. Everything it does is also in Settings (Claude sign-in under General, Skills and plugins, Integrations, Manage Clots), and it never runs again on that install.
+The chat's own Clot takes no messages until setup ends, and it cannot be deleted meanwhile; the other Clots work as usual. Events for it wait and run afterwards. **Skip setup** in the chat header ends it at any time. Everything it does is also in Settings (Claude sign-in under General, Skills and plugins, Integrations with its [Keys](#keys), Manage Clots), and it never runs again on that install.
 
 ### Talking to a Clot
 
@@ -157,7 +157,7 @@ A Clot without a repository can be given one later from Settings, Manage Clots, 
 
 **Rewind** takes the conversation back to one of your messages. Hover a message of yours (it's always visible on a phone) and press the arrow under it. The message and everything after it disappear, from the chat and from the Clot's own memory of the session, so a typo or a wrong turn costs nothing. Your message, pictures included, comes back in the message box to edit and send again; whatever was typed or attached there before is replaced by it. Rewinding also stops the Clot if it is working, and stops the workers the removed turns started. Workers from earlier turns keep running.
 
-Rewind removes what the Clot said and did in the conversation. It cannot take back what the Clot did in the world: an email that was sent, a pull request that was opened or merged, a change in a browser or a connected service. When something like that happened after the message, Clots lists it and asks you to confirm first. Messages from a session you closed with `/close` can't be rewound.
+Rewind removes what the Clot said and did in the conversation. It cannot take back what the Clot did in the world: an email that was sent, a pull request that was opened or merged, a change in a browser or a connected service. When something like that happened after the message, Clots lists it and asks you to confirm first. Messages from a session you closed with `/close` can't be rewound, and neither can the answers you gave the [setup chat](#setup-chat).
 
 ### Asks and Waiting for you
 
@@ -274,6 +274,17 @@ Most settings can be changed in the web app (Settings: General, Manage Clots, In
 General also has a Claude section with one row per Clot: who it is signed in as, or "Not signed in (uses the server's token)", with a button to sign in or sign in again. When a sign-in stops working, the Clot falls back to the `.env` token and says so in its chat.
 
 `clots.config.example.json` shows every key.
+
+### Keys
+
+Settings, Integrations lists the keys in `.env` by name and last four characters; a value is never shown. You can add your own, and replace or remove them there.
+
+Two of them are always listed, set or not, because Clots needs them for GitHub and Composio. You can add or replace them, not remove them, and each is checked before it is saved:
+
+- `CLOT_GITHUB_TOKEN`: the classic token (`repo` and `workflow` scopes) of the Clots' own GitHub account. It is used at once. Commits from Clots that were already running keep the earlier account's address until Clots restarts.
+- `COMPOSIO_API_KEY`: it takes effect when Clots restarts. As a systemd service (the Pi) Clots restarts itself once nothing is running; otherwise stop the daemon and run `pnpm run daemon` again.
+
+The daemon's own keys (the Claude token, the webhook secret, the UI secret and the push keys) can only be changed in the file.
 
 ## Running it
 

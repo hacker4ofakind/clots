@@ -169,7 +169,14 @@ const configStore = new ConfigStore({
 });
 configStore.onChange(["timeZone", "rolloverPercent", "maxWorkers", "maxProposals", "askTimeoutMinutes", "gates", "sweep", "spend", "hold"], () => undefined);
 configStore.watch();
-registerSettingsRoutes(api, { config: configStore, announce: () => undefined, reorder: () => undefined, removeClot: async () => undefined, locked: (name) => (late.onboarding?.chat.running(name) ? "Finish setup first" : undefined) });
+registerSettingsRoutes(api, {
+  config: configStore,
+  announce: () => undefined,
+  reorder: () => undefined,
+  removeClot: async () => undefined,
+  locked: (name) => (late.onboarding?.chat.running(name) ? "Finish setup first" : undefined),
+  accountKeys: { save: (name, value) => late.onboarding!.chat.saveKey(name, value), restart: () => late.onboarding?.chat.keyRestart() },
+});
 // The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
 const integrations = registerFakeIntegrations(api, bus);
 // The importer and what it brought are fake too.

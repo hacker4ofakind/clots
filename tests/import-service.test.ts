@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ImportItem, ImportStatus } from "@clots/ui-api-schemas";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fetchKey, type FetchedPlugin, type FetchRequest, type FetchResult } from "../src/import/fetcher.js";
-import { ImportError, ImportService } from "../src/import/service.js";
+import { ImportError, ImportService, summaryText } from "../src/import/service.js";
 import { Store } from "../src/store.js";
 
 let root: string;
@@ -125,6 +125,11 @@ describe("ImportService", () => {
         ].join("\n"),
       },
     ]);
+  });
+
+  it("asks for no command during setup, when the importing Clot's box is locked", async () => {
+    expect(summaryText([["Skills", "tidy (Test)"]], [], 0, true)).toMatch(/Your Clots use them from their next session$/);
+    expect(summaryText([["Skills", "tidy (Test)"]], [], 0)).toMatch(/Send \/close in a Clot's chat to use them now$/);
   });
 
   it("does not ask for /close when only memories came over", async () => {

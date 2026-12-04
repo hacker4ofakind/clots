@@ -1,8 +1,10 @@
-import { isTimeZone, readableIssue } from "@clots/ui-api-schemas";
+import { isTimeZone, ONBOARDING_KEYS, readableIssue, type KeyRow, type OnboardingKeyName } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import type { Windows } from "../../gates.js";
 import { WEEKDAYS } from "../../time.js";
 import type { ConfigStore } from "../../config-store.js";
+import type { KeyResult } from "../../onboarding/chat.js";
+import type { PendingRestart } from "../../onboarding/keys.js";
 import { ApiError, ApiResult, parseBody, type UiApi } from "../server.js";
 
 const seconds = (what: string) => z.number(`${what} is a number of seconds.`).int(`${what} is a whole number of seconds.`).min(0, `${what} cannot be negative.`).max(3600, `${what} is at most 3600 seconds.`);
@@ -68,6 +70,15 @@ export interface SettingsDeps {
   building?: (name: string) => boolean;
   /** Why a Clot may not be deleted for now (the one setting the user up), or undefined. */
   locked?: (name: string) => string | undefined;
+  /**
+   * The account keys (`ONBOARDING_KEYS`): listed whether or not they are set, and set here after their own checks. Only this route
+   * and the setup chat's write them; the general writing of keys refuses them.
+   */
+  accountKeys?: {
+    save: (name: OnboardingKeyName, value: string) => Promise<KeyResult>;
+    /** What a saved Composio key that is not in force waits for. */
+    restart: () => PendingRestart | undefined;
+  };
   /** What the rest of the daemon wants said when the configuration changes. */
   announce: (e: { applied: string[]; needsRestart: string[]; fromFile: boolean; error?: string }) => void;
 }
@@ -128,15 +139,38 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     return { ...scheduleOf(d.config), applied: result.applied, needsRestart: result.needsRestart };
   });
 
-  api.route("GET", "/keys", () => d.config.keys());
+  const accountKey = (name: string): OnboardingKeyName | undefined => (d.accountKeys === undefined ? undefined : ONBOARDING_KEYS.find((key) => key === name));
+
+  /** The keys of `.env`, the account keys first. */
+  const keyRows = (): KeyRow[] => {
+    const stored = d.config.keys();
+    if (d.accountKeys === undefined) return stored;
+    const accounts = ONBOARDING_KEYS.map((name): KeyRow => ({
+      name,
+      last4: stored.find((k) => k.name === name)?.last4 ?? "",
+      protected: false,
+      account: true,
+      ...(name === "COMPOSIO_API_KEY" ? d.accountKeys!.restart() : {}),
+    }));
+    return [...accounts, ...stored.filter((k) => accountKey(k.name) === undefined)];
+  };
+
+  api.route("GET", "/keys", () => keyRows());
 
   api.route("PUT", "/keys/:name", async (req) => {
     const { value } = parseBody(valueSchema, req.body);
-    const res = d.config.setKey(req.params.name!, value);
-    if (!res.ok) throw new ApiError(400, res.error);
+    const name = req.params.name!;
+    const account = accountKey(name);
+    if (account !== undefined) {
+      const saved = await d.accountKeys!.save(account, value);
+      if (!saved.ok) throw new ApiError(400, saved.error);
+    } else {
+      const res = d.config.setKey(name, value);
+      if (!res.ok) throw new ApiError(400, res.error);
+    }
     // An entry that waited for this key loads now; an account that uses it reconnects with the new value.
     await d.config.reapply();
-    return d.config.keys().find((k) => k.name === req.params.name);
+    return keyRows().find((k) => k.name === name);
   });
 
   api.route("DELETE", "/keys/:name", async (req) => {

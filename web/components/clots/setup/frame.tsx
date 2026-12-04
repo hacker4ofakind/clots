@@ -9,9 +9,9 @@ export interface CardProps<K extends SetupCardName = SetupCardName> {
   data: Extract<SetupCard, { card: K }>;
 }
 
-/** A card posted again after a restart replaces the earlier one, which says so. */
-export function Replaced() {
-  return <p className="text-label font-normal text-muted-foreground">Replaced below</p>;
+/** A card that is not to be used: posted again after a restart, so replaced below, or left by "Skip setup". */
+export function Withdrawn({ skipped }: { skipped?: boolean }) {
+  return skipped ? <Outcome text="Skipped" /> : <p className="text-label font-normal text-muted-foreground">Replaced below</p>;
 }
 
 /** Answers that left something undone are not shown as finished. */

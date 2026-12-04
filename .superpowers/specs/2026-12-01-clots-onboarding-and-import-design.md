@@ -22,7 +22,8 @@ Existing installs do not get the chat. They import from Settings (section 4.6) a
 
 The web app is reachable only once the server runs, Tailscale is up and `.env` and `clots.config.json` exist, so those steps stay in
 the README and `deploy/setup-pi.sh`. `.env` keeps `CLAUDE_CODE_OAUTH_TOKEN` (the daemon's own model calls on the host use it) and
-`GITHUB_WEBHOOK_SECRET`. `CLOT_GITHUB_TOKEN` becomes optional in `.env`, because the chat can write it. `clots.config.json` may be the
+`GITHUB_WEBHOOK_SECRET`. `CLOT_GITHUB_TOKEN` becomes optional in `.env`, because the chat and Settings can write it (5.7).
+`clots.config.json` may be the
 example's minimal form with one Clot and no repository, which is the first Clot.
 
 Signing in needs no terminal. Until there is an onboarding chat, the README's step is to open the web app and sign each Clot in from
@@ -270,7 +271,8 @@ work in the background; the dialog follows each row with `GET /import/<id>`. The
 Each import posts a summary in the importing Clot's chat: what was imported, to which Clots, and what failed. Imported plugins,
 skills and rules take effect at each Clot's next session start. A resumed session keeps the plugin list and system prompt it
 started with, so the summary says
-"Send /close in a Clot's chat to use them now".
+"Send /close in a Clot's chat to use them now" (during the setup chat, whose Clot takes no commands: "Your Clots use them from
+their next session").
 
 ### 4.5 Updates
 
@@ -406,15 +408,19 @@ daemon's onboarding answer route.
 - The composer is disabled throughout, with "Answer above, or skip setup" as its placeholder (names and repositories use `Input`
   widgets). It is enabled again when onboarding ends.
 - The daemon refuses a message to the first Clot that is not an answer to the current card ("Answer above, or skip setup"), and a
-  rewind of its chat.
+  rewind of its chat. An answer given to a scripted widget stays out of rewind's reach after setup too: it offers no rewind and
+  the daemon refuses one, since removing it would not bring the question back.
 - Deleting the first Clot is refused by the daemon ("Finish setup first") and disabled in Manage Clots and the rail's menu with that
   reason shown as text beside it (a disabled menu item takes no hover, and a phone has none).
 - The chat header shows "Skip setup", at every width. It asks for confirmation ("You can do all of this later in Settings"), then sets
-  `onboarding:done`, lifts the locks and posts "Setup skipped. Everything is in Settings when you want it."
+  `onboarding:done`, lifts the locks and posts "Setup skipped. Everything is in Settings when you want it." The card that was live
+  is locked and reads "Skipped".
 
 ### 5.4 The flow
 
 The copy below is what the messages say.
+
+While the first Clot's container is still starting, its chat says that it is starting, where the first card will be.
 
 1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account." followed by
    the first Clot's Sign-in card and, under it, "Use the server's token for now". That option says: "Signing in is recommended.
@@ -441,16 +447,18 @@ The copy below is what the messages say.
      An uninvited account gets the invitation instructions and "Check again". When the token's account owns the repository, the card
      warns that this token is the user's own and Clots will ignore the user's pushes and comments, without blocking "Create".
    - The Clot is created by `ClotCreator.create` with no tools. Its build runs in the background, with the existing progress events,
-     while the flow goes on. A failed build is posted with "Try again" and does not block the next steps. The import holds that Clot's
+     while the flow goes on. Its build card reads "Setting up {project Clot}." and, once the Clot runs, "{project Clot} is set up."
+     A failed build is posted with "Try again" and does not block the next steps. The import holds that Clot's
      memories until it starts (4.4). The script records the created Clot's name, so a restart after this point never asks again.
    - Once its container runs, the project Clot's own Sign-in card is posted here: "Sign {project Clot} in to Claude too. Each Clot
      signs in on its own." with the same "Use the server's token for now" option. It does not hold up the next steps.
-   - The key card writes `CLOT_GITHUB_TOKEN` through a daemon route for the onboarding's own keys (`CLOT_GITHUB_TOKEN`,
-     `COMPOSIO_API_KEY`), which the general key route refuses. The daemon reads the new value at once (`config.githubToken` and each
-     runner's `GH_TOKEN`), so the project Clot clones with it. The daemon starts without `CLOT_GITHUB_TOKEN` for this.
+   - The key card writes `CLOT_GITHUB_TOKEN` through a daemon route for the account keys (`CLOT_GITHUB_TOKEN`,
+     `COMPOSIO_API_KEY`), which the general writing of keys refuses; Settings sets the same two with the same checks (5.7). The
+     daemon reads the new value at once (`githubToken()` and each runner's `GH_TOKEN`), so the project Clot clones with it. The
+     daemon starts without `CLOT_GITHUB_TOKEN` for this.
 6. **Import.** "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your
    Claude configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. Without
-   a Composio key in `.env`, the card first asks for one, with "Skip". Composio is set up when the daemon starts, so saving the key
+   a Composio key in `.env`, the card first asks for one, with "Skip", which the card remembers over a reload. Composio is set up when the daemon starts, so saving the key
    restarts the daemon once no turn, worker or Clot build is running (when it runs as the systemd service; otherwise the card says how
    to restart it), and the folder picker comes once it is back. The restart happens before the browser holds a scan. After
    the scan, the import dialog of 4.6 opens, the same as in Settings: the checklist table by kind with master boxes, everything
@@ -461,7 +469,8 @@ The copy below is what the messages say.
 7. **Services.** The dialog's services step, only when the scan found Services. "These plugins connect to services. I'll set them
    up through Composio where it has the service, and as an MCP server otherwise." The rows of 4.7, each with its scope, and "Set them
    up". Without Composio (the key was skipped) every row is an MCP row, as 4.7 says. OAuth connections show connect buttons in the
-   chat. A failure is shown per row with the reason.
+   chat. A failure is shown per row with the reason, and a service that was added but does not work yet is passed on to the Clot's
+   summary with that said ("added, but it didn't start", "needs a sign-in", "still starting").
 8. **Inbox** (Personal or Both). "Want me to watch an email inbox? I can sort mail and draft replies." with the inbox card's
    buttons: "Connect one", which opens the existing inbox dialog (the card stays open until an inbox is saved), or "Not now".
 9. **Done.** Onboarding sets `onboarding:done` and lifts the locks.
@@ -478,6 +487,8 @@ The copy below is what the messages say.
 - A card posted again after a restart replaces the earlier one (the earlier one is shown as answered or withdrawn), so only one is
   live.
 - While onboarding runs, the daemon's notices and events routed to the first Clot wait in its queue and run after onboarding ends.
+  Only turns wait. Intake goes on as usual, so an event is still routed and triaged by the daemon's small model calls (an event
+  triage drops during setup is dropped as at any other time); "no model call" is about the setup chat's own messages and answers.
   What answers what the user is doing right now is posted at once: the import's summary, sign-in links for services and
   integration results.
 - The Clot's session never saw the scripted messages. The first turn after onboarding gets a short summary in its prompt: what the
@@ -486,8 +497,27 @@ The copy below is what the messages say.
 ### 5.6 After onboarding
 
 A project Clot made in step 5 gets the existing onboarding checklist in its own chat (sign in, webhook, tools, push branch). Onboarding never
-runs again on that install. Settings covers everything it did: Claude in General, Skills and plugins, Integrations, Manage Clots and
-the inbox.
+runs again on that install. Settings covers everything it did: Claude in General, Skills and plugins, Integrations (the inbox, the
+tools and the two account keys), and Manage Clots.
+
+### 5.7 The account keys in Settings
+
+`CLOT_GITHUB_TOKEN` and `COMPOSIO_API_KEY` are set in Settings, Integrations, Keys, on a fresh install and on an existing one. Both
+are listed first, set or not ("Not set"), each with what it is, so nobody needs to know a key's name. Each can be added or replaced,
+never removed. Only the user's Settings page and the setup chat's cards write them: the general writing of keys refuses them, and
+no Clot tool or ask reaches them.
+
+- A value is checked before it is written, with the same checks and refusal messages as the setup chat's cards, and a refusal
+  writes nothing.
+- The GitHub token takes effect at once, as the key card's does: the daemon reads it, every runner gets it as `GH_TOKEN`, and its
+  account's login becomes the one by which events the Clots cause are recognised. Commits in containers that already run keep the
+  earlier account's address until their next start.
+- A Composio key takes effect at a restart, also when it replaces a working one. Under systemd the daemon restarts itself once no
+  turn, worker or Clot build runs; otherwise the Keys section says how to restart by hand. The section shows the same lines as the
+  import card (waiting for a build, restarting, by hand, unreachable) for as long as the saved key is not the one in force, also
+  after a reload. Saving the key already in force asks for no restart.
+- A setup chat waiting at the matching card follows: a GitHub token set in Settings answers the key card, and a Composio key makes
+  the import card wait for the restart.
 
 ## 6. Testing
 

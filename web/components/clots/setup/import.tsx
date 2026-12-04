@@ -3,42 +3,50 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { fetchImported } from "@/lib/import/current";
 import type { Current, ImportClot } from "@/lib/import/rows";
 import type { Manifest } from "@/lib/import/scan";
+import type { OnboardingStatus } from "@clots/ui-api-schemas";
+import { api } from "@/lib/api-client";
 import { useOnboarding } from "@/lib/use-onboarding";
 import { useAppState } from "../app-state";
 import { useChatRefetch } from "../chat-refetch";
 import { ImportDialog } from "../import/import-dialog";
 import { PickerCard } from "../import/picker-card";
 import { KeyCard } from "../key-card";
-import { ComposioRestart } from "./composio-restart";
+import { ComposioRestart, type RestartWait } from "./composio-restart";
 import { AnswerError, type CardProps } from "./frame";
 import { useSetupAnswer } from "./use-setup-answer";
 
 const COMPOSIO = "First, a Composio API key lets me connect the services your plugins use.";
 const NOTHING: Current = { plugins: [], skills: [], tools: [], rules: [] };
 
+const waitOf = ({ restart, project }: OnboardingStatus): RestartWait => ({ restart, project });
+
 /**
  * The import in the setup chat: a Composio key first when there is none (the restart it needs comes before the browser holds a
  * scan), then the folder picker and the same dialog Settings opens. The card is answered when the dialog closes after something
  * was imported or set up; closed without, it stays.
  */
-export function ImportSetup({ messageId }: CardProps<"import">) {
+export function ImportSetup({ messageId, data }: CardProps<"import">) {
   const status = useOnboarding();
   const refetch = useChatRefetch();
   const { send, retry, pending, error } = useSetupAnswer(messageId);
-  const [keySkipped, setKeySkipped] = useState(false);
   const [saved, setSaved] = useState<"auto" | "manual">();
 
   const skip = () => void send({ step: "import", services: [], skipped: true }, "skip");
+  // Told to the daemon, so a reload does not ask for the key again.
+  const skipKey = () => void send({ step: "import", services: [], keySkipped: true }, "skip-key");
+  // The daemon is asked while its restart is awaited; the card moves on when the status the app holds says Composio is there.
+  const poll = useCallback(async () => waitOf(await api<OnboardingStatus>("/onboarding")), []);
 
   if (status === undefined) return <Skeleton className="h-9 w-64" role="status" aria-label="Loading" />;
-  const wanted = !status.composio && !keySkipped;
+  const wanted = !status.composio && !data.keySkipped;
   return (
     <div className="flex flex-col gap-3">
       {wanted && (status.restart !== undefined || saved !== undefined) ? (
-        <ComposioRestart status={saved === "manual" && status.restart === undefined ? { ...status, restart: "gave-up" } : status} skipping={pending === "skip"} onSkip={(byHand) => (byHand ? setKeySkipped(true) : skip())} />
+        <ComposioRestart waiting={saved === "manual" && status.restart === undefined ? { ...waitOf(status), restart: "gave-up" } : waitOf(status)} poll={poll} skipping={pending !== undefined} onSkip={(byHand) => (byHand ? skipKey() : skip())} />
       ) : wanted ? (
         <>
           <p className="text-body">{COMPOSIO}</p>
@@ -47,7 +55,8 @@ export function ImportSetup({ messageId }: CardProps<"import">) {
             onSaved={(result) => setSaved(result.restart)}
             onStale={() => void refetch()}
           >
-            <Button type="button" variant="ghost" onClick={() => setKeySkipped(true)}>
+            <Button type="button" variant="ghost" disabled={pending !== undefined} onClick={skipKey}>
+              {pending === "skip-key" ? <Spinner /> : null}
               Skip
             </Button>
           </KeyCard>

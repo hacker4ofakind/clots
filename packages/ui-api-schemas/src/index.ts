@@ -473,7 +473,9 @@ export function readableText(text: unknown, fallback: string): string {
 
 /** What a failed build says above its log, by what the log shows. The log is for troubleshooting; this line says what to do. */
 export function readableBuildFailure(log: string | undefined): string {
-  const known = KNOWN.slice(0, 5).find(([pattern]) => pattern.test(log ?? ""));
+  // The command that failed is not why it failed: `docker run --network …` is no network trouble.
+  const said = (log ?? "").replace(/^.*Command failed:.*$/gm, "");
+  const known = KNOWN.slice(0, 5).find(([pattern]) => pattern.test(said));
   return known === undefined ? "The build did not finish. The log below shows where it stopped." : `${known[1]} The log below has the details.`;
 }
 

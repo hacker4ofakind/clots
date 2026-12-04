@@ -179,6 +179,11 @@ describe("the rewind button on bubbles", () => {
     expect(cls).toContain("pointer-coarse:opacity-100");
   });
 
+  it("is not on an answer given to the setup chat", () => {
+    list([{ message: { ...message("s1", "user", "That's right", 1), data: { setup: true } } }, { message: message("m1", "user", "one", 2) }]);
+    expect(screen.getAllByRole("button", { name: "Rewind to here" })).toHaveLength(1);
+  });
+
   it("has no button when no handler is given", () => {
     list([{ message: message("m1", "user", "one", 1) }], {});
     expect(screen.queryByRole("button", { name: "Rewind to here" })).toBeNull();

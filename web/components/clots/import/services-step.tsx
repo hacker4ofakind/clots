@@ -16,16 +16,17 @@ import { readableError, readableText } from "@/lib/readable-error";
 import { IntegrationDialog } from "../integration-dialog";
 import { ScopeSelect } from "./checklist";
 
-type Outcome = { state: "running"; text: string } | { state: "done"; text: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string };
+/** `caveat`: it was added but does not work yet, said wherever its name is passed on. */
+type Outcome = { state: "running"; text: string } | { state: "done"; text: string; caveat?: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string };
 
 const POLL_MS = 1500;
 
 /** What an added server's row says. */
 function mcpOutcome(result: ServiceMcpResult, clot: string): Outcome {
   if (result.status === "connected") return { state: "done", text: "Connected" };
-  if (result.status === "needs login") return { state: "done", text: `Sign-in needed. Open the link in ${labelOfName(clot)}'s chat within 10 minutes` };
-  if (result.status === "starting") return { state: "done", text: "Added. Still starting; check Integrations in a few minutes." };
-  return { state: "done", text: `Added, but it didn't start: ${result.reason ?? "no reason was given"}` };
+  if (result.status === "needs login") return { state: "done", caveat: "needs a sign-in", text: `Sign-in needed. Open the link in ${labelOfName(clot)}'s chat within 10 minutes` };
+  if (result.status === "starting") return { state: "done", caveat: "still starting", text: "Added. Still starting; check Integrations in a few minutes." };
+  return { state: "done", caveat: "added, but it didn't start", text: `Added, but it didn't start: ${result.reason ?? "no reason was given"}` };
 }
 
 /**
@@ -50,7 +51,7 @@ export function ServicesStep({
   onUnfinished: (unfinished: boolean) => void;
   /** Words the setup chat puts above the rows. */
   intro?: string;
-  /** Told the names of the services that are set up. */
+  /** Told the names of the services that are set up, each with what is still wrong with it, if anything. */
   onSetUp?: (names: string[]) => void;
 }) {
   const [match, setMatch] = useState<ServiceMatchResponse>();
@@ -90,7 +91,11 @@ export function ServicesStep({
   const typed = Object.values(values).some((fields) => Object.values(fields).some((v) => v !== ""));
   const unfinished = rows.some((row) => waiting(row) || outcomes[row.key]?.state === "connect") || (typed && rows.some((row) => !done(row) && values[row.key]));
   useEffect(() => onUnfinished(unfinished), [unfinished, onUnfinished]);
-  const setUpNames = rows.filter(done).map((row) => (row.kind === "composio" ? row.slug : row.service.server.name));
+  const setUpNames = rows.filter(done).map((row) => {
+    const name = row.kind === "composio" ? row.slug : row.service.server.name;
+    const state = outcomes[row.key];
+    return state?.state === "done" && state.caveat ? `${name} (${state.caveat})` : name;
+  });
   const told = JSON.stringify(setUpNames);
   useEffect(() => {
     if (setUpNames.length > 0) onSetUp?.(setUpNames);

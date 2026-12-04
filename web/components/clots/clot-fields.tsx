@@ -92,7 +92,7 @@ export function ClotFields({
           <InputGroupAddon>
             <GithubLogoIcon />
           </InputGroupAddon>
-          <InputGroupInput id={`${id}-repo`} value={repo} placeholder="owner/name" onChange={(e) => onRepo(e.target.value.trim())} onBlur={onLeave} autoComplete="off" aria-invalid={errors.repo !== undefined} aria-describedby={described || undefined} />
+          <InputGroupInput id={`${id}-repo`} value={repo} placeholder="owner/name" onChange={(e) => onRepo(e.target.value.trim())} onBlur={onLeave} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={errors.repo !== undefined} aria-describedby={described || undefined} />
         </InputGroup>
         {repoHelp ? (
           <p id={`${id}-repo-help`} className="text-caption text-muted-foreground">

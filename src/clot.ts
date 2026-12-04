@@ -320,6 +320,8 @@ export class Clot {
     const { store, name } = this.d;
     const row = store.conversation.get(messageId);
     if (!row || row.clot !== name || row.kind !== "user") throw new RewindError(404, "That message could not be found.");
+    // An answer given to the setup chat: removing it would not bring the question back.
+    if (row.data?.setup === true) throw new RewindError(409, "An answer given during setup can't be rewound.");
     const session = store.activeSession(name)!;
     if (row.sessionId !== session.id) throw new RewindError(409, "That message belongs to a session that was closed.");
     return { row, session };

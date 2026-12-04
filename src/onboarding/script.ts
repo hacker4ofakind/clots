@@ -1,4 +1,4 @@
-import { isTimeZone, USES, type ClotIcon, type SetupCard, type Step, type Use } from "@clots/ui-api-schemas";
+import { GITHUB_NEW_TOKEN_URL, isTimeZone, USES, type ClotIcon, type SetupCard, type Step, type Use } from "@clots/ui-api-schemas";
 import { zoneItems } from "./time-zones.js";
 
 /**
@@ -65,12 +65,11 @@ const zoneText = (zone: string) => `You're in ${zone}, going by your browser. I'
 const ZONE_PICK = "Which time zone are you in?";
 const WHAT_FOR = "What will you use Clots for? Pick one or both.";
 const USE_LABELS: Record<Use, string> = { personal: "Organize my personal life", projects: "Automate tech projects" };
-const TOKEN_PAGE = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Clots";
 const GITHUB_KEY = [
   "Your Clots need a GitHub account of their own to push branches and open pull requests. Create one, then a classic token with the repo and workflow scopes.",
   "",
   "1. Sign up for a new GitHub account at github.com/signup, with an email address of its own.",
-  `2. Signed in as that account, open Settings › Developer settings › Personal access tokens › Tokens (classic) › [Generate new token (classic)](${TOKEN_PAGE}).`,
+  `2. Signed in as that account, open Settings › Developer settings › Personal access tokens › Tokens (classic) › [Generate new token (classic)](${GITHUB_NEW_TOKEN_URL}).`,
   "3. Tick repo and workflow, generate the token and paste it here.",
 ].join("\n");
 const projectText = (account: string) => `What should we call it? Which repository? Invite ${account} as a collaborator first.`;
@@ -109,7 +108,8 @@ export function cardFor(state: ScriptState, clot: string): Post | undefined {
       return widget(ZONE_PICK, [`Select name=zone value="${items[0]!.value}" {`, ...items.map((z) => `  Item value="${z.value}" { ${z.label} }`), "}", "Button submit { Save }"]);
     }
     case "what-for":
-      return widget(WHAT_FOR, ["Options check name=use {", ...USES.map((use) => `  Item value=${use} { ${USE_LABELS[use]} }`), "}", "Button submit { Next }"]);
+      // `gap`: without it the two buttons touch, side by side and wrapped.
+      return widget(WHAT_FOR, ["Options check name=use gap=2 {", ...USES.map((use) => `  Item value=${use} { ${USE_LABELS[use]} }`), "}", "Button submit { Next }"]);
     case "github-key":
       return answers.github === "unreachable" ? setup(GITHUB_UNREACHABLE, { card: "github-key", unreachable: true, state: "live" }) : setup(GITHUB_KEY, { card: "github-key", state: "live" });
     case "project":

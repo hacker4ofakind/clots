@@ -13,7 +13,7 @@ import type { Store } from "../store.js";
 import type { ClotCreator } from "./create.js";
 import { checkGithubToken } from "./github-token.js";
 import { holdNote, releasedNotes } from "./holds.js";
-import { OnboardingKeys, type ComposioSetup } from "./keys.js";
+import { OnboardingKeys, type ComposioSetup, type PendingRestart } from "./keys.js";
 import { answer, bubbleOf, buildCard, cardFor, doneText, NOT_SIGNED_IN, projectSignInCard, signInOutcome, SKIP_LINE, STALE, start, summaryNote, type Answers, type Post, type ProjectBuild, type ScriptAnswer, type ScriptResult, type TokenFound } from "./script.js";
 import { doneRecord, isDone, newSnapshot, readSnapshot, writeDone, writeSnapshot, type Snapshot } from "./snapshot.js";
 
@@ -37,7 +37,7 @@ export interface OnboardingDeps {
   /** Tells the UI where onboarding stands. */
   emit: (status: OnboardingStatus) => void;
   composio: ComposioSetup;
-  onGithubToken: () => void;
+  onGithubToken: (login: string) => void;
   fetchFn?: typeof fetch;
   log?: (text: string) => void;
 }
@@ -70,7 +70,7 @@ export class OnboardingChat {
       config: d.config,
       liveEnv: d.liveEnv,
       composio: d.composio,
-      building: () => d.clots().some((name) => d.creator.isBuilding(name)),
+      building: () => d.clots().find((name) => d.creator.isBuilding(name)),
       onGithubToken: d.onGithubToken,
       ...(d.fetchFn ? { fetchFn: d.fetchFn } : {}),
       ...(d.log ? { log: d.log } : {}),
@@ -107,9 +107,9 @@ export class OnboardingChat {
 
   status(): OnboardingStatus {
     const snapshot = readSnapshot(this.d.store);
-    const composio = this.d.composio.wired;
+    const composio = this.d.composio.key !== undefined;
     if (snapshot === undefined) return { running: false, composio };
-    const restart = this.keys.restartState();
+    const restart = this.keys.pendingRestart()?.restart;
     const project = snapshot.answers.project?.name;
     return { running: true, clot: snapshot.clot, step: snapshot.step, card: snapshot.card, composio, ...(restart === undefined ? {} : { restart }), ...(project === undefined ? {} : { project }) };
   }
@@ -150,7 +150,7 @@ export class OnboardingChat {
       this.commit((later) => {
         const snapshot = readSnapshot(this.d.store);
         if (snapshot === undefined) return;
-        later.push(this.freeze(snapshot.clot, snapshot.card, "withdrawn"));
+        later.push(this.freeze(snapshot.clot, snapshot.card, "withdrawn", { skipped: true }));
         this.end(later, snapshot, snapshot.answers, { skipped: true });
       });
     });
@@ -193,6 +193,11 @@ export class OnboardingChat {
           return this.advance(snapshot, { step: "project", ...project });
         }
         case "import":
+          if (a.keySkipped) {
+            // The step stays: the card only remembers that it now holds the folder picker.
+            this.commit((later) => void later.push(this.d.conv.setData(snapshot.clot, messageId, { ...message!.data, keySkipped: true })));
+            return { ok: true };
+          }
           return this.advance(snapshot, { step: "import", services: a.services, ...(a.importId === undefined ? {} : { importId: a.importId }), ...(a.skipped ? { skipped: true } : {}) });
         case "inbox": {
           const inbox = a.connected ? this.d.config.current.sources.email.at(-1) : undefined;
@@ -229,7 +234,8 @@ export class OnboardingChat {
         const saved = await this.d.config.save({ timeZone: zone });
         if (!saved.ok) return { ok: false, status: 400, error: Object.values(saved.errors)[0] ?? "The time zone could not be saved." };
       }
-      const { message } = conv.addUser(o.clot, { id: o.id, text: bubbleOf(a), at: o.at });
+      // Marked as setup's: a rewind to it is refused, since setup cannot be gone through again.
+      const { message } = conv.addUser(o.clot, { id: o.id, text: bubbleOf(a), at: o.at, data: { setup: true } });
       if (store.conversation.addSubmission(o.messageId, o.block, o.values, o.at)) conv.widgetSubmitted(o.clot, o.messageId, o.block);
       await this.advance(snapshot, a);
       return { ok: true, message };
@@ -253,6 +259,31 @@ export class OnboardingChat {
       this.changed();
       return saved;
     });
+  }
+
+  /**
+   * The same keys from Settings, Integrations, Keys: at any time, set or replaced, with the same checks as the setup chat's key
+   * cards. A card that was waiting for the key is answered by it.
+   */
+  saveKey(name: OnboardingKeyName, value: string): Promise<KeyResult> {
+    return this.serial(async () => {
+      if (name === "CLOT_GITHUB_TOKEN") {
+        const saved = await this.keys.setGithubToken(value);
+        if (!saved.ok) return { ok: false, status: 400, error: saved.error };
+        const snapshot = readSnapshot(this.d.store);
+        if (snapshot?.step === "github-key") await this.advance(snapshot, { step: "github-key", token: "works", login: saved.login });
+        return { ok: true, login: saved.login };
+      }
+      const saved = await this.keys.setComposioKey(value);
+      if (!saved.ok) return { ok: false, status: 400, error: saved.error };
+      this.changed();
+      return saved;
+    });
+  }
+
+  /** What a saved Composio key that is not in force waits for. */
+  keyRestart(): PendingRestart | undefined {
+    return this.keys.pendingRestart();
   }
 
   /** "Try again" on a build card whose failed build was lost with a restart: the project Clot is made again from the stored answer. */
@@ -303,11 +334,12 @@ export class OnboardingChat {
   }
 
   /** Marks a card answered or withdrawn. Every card is withdrawn this way: no values are submitted for it. */
-  private freeze(clot: string, messageId: string, state: "answered" | "withdrawn", outcome?: string): () => void {
+  private freeze(clot: string, messageId: string, state: "answered" | "withdrawn", o: { outcome?: string; skipped?: true } = {}): () => void {
     const data = this.d.store.conversation.get(messageId)?.data;
     if (!data) return () => undefined;
     // A widget shows what was submitted in it, and needs no words of its own.
-    return this.d.conv.setData(clot, messageId, { ...data, state, ...(outcome === undefined || "setup" in data ? {} : { outcome }) });
+    const outcome = o.outcome === undefined || "setup" in data ? {} : { outcome: o.outcome };
+    return this.d.conv.setData(clot, messageId, { ...data, state, ...outcome, ...(o.skipped ? { skipped: true } : {}) });
   }
 
   private async repost(snapshot: Snapshot): Promise<void> {
@@ -342,7 +374,7 @@ export class OnboardingChat {
       const answers = { ...result.state.answers, ...(now.answers.imported === undefined ? {} : { imported: now.answers.imported }) };
       const gen = now.gen + 1;
       // A step that stays where it is posts its card anew (the GitHub card that learned more): the old one was replaced, not answered.
-      later.push(step === now.step ? this.freeze(now.clot, now.card, "withdrawn") : this.freeze(now.clot, now.card, "answered", result.outcome));
+      later.push(step === now.step ? this.freeze(now.clot, now.card, "withdrawn") : this.freeze(now.clot, now.card, "answered", { outcome: result.outcome }));
       let card = now.card;
       result.posts.forEach((post, i) => {
         const isCard = i === result.posts.length - 1 && step !== "done";
@@ -396,7 +428,7 @@ export class OnboardingChat {
     if (a.step !== "sign-in" || data.state !== "live") return stale();
     const signedIn = a.signedIn ? await this.signedIn(data.clot) : undefined;
     if (a.signedIn && signedIn === undefined) return { ok: false, status: 400, error: NOT_SIGNED_IN };
-    this.commit((later) => void later.push(this.freeze(clot, messageId, "answered", signInOutcome(a.signedIn, signedIn?.email))));
+    this.commit((later) => void later.push(this.freeze(clot, messageId, "answered", { outcome: signInOutcome(a.signedIn, signedIn?.email) })));
     return { ok: true };
   }
 

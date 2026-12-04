@@ -90,6 +90,10 @@ describe("readableBuildFailure", () => {
     expect(readableBuildFailure("Cannot connect to the Docker daemon at npipe:////./pipe/docker_engine")).toMatch(/Docker Desktop.*log below/);
     expect(readableBuildFailure("fatal: Authentication failed for 'https://github.com/o/r.git/'")).toMatch(/repository could not be downloaded/);
     expect(readableBuildFailure("npm ERR! code E404")).toBe("The build did not finish. The log below shows where it stopped.");
+    // The failed command names a `--network`; that is not a network failure.
+    const run = (reason: string) => ["Command failed: docker run -d --network clot-test-net clots-clot:dev", reason].join("\n");
+    expect(readableBuildFailure(run("Unable to find image 'clots-clot:dev' locally"))).toBe("The build did not finish. The log below shows where it stopped.");
+    expect(readableBuildFailure(run("getaddrinfo ENOTFOUND registry-1.docker.io"))).toMatch(/connection failed/);
     expect(readableBuildFailure(undefined)).toBe("The build did not finish. The log below shows where it stopped.");
   });
 });

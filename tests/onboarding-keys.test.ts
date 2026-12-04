@@ -118,7 +118,7 @@ describe("the Composio key", () => {
   });
 
   it("is wired only after a restart", async () => {
-    h.composio.wired = true;
+    h.composio.key = "ak_wired";
     await atImport();
     expect(h.chat().status()).toMatchObject({ composio: true });
     expect(await key("COMPOSIO_API_KEY", "ak")).toMatchObject({ status: 409 });

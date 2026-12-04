@@ -31,6 +31,8 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   const content = useRef<HTMLDivElement>(null);
   /** Whether the view is at the end of the chat, and so follows what arrives. */
   const stick = useRef(true);
+  /** Where the view was at the last scroll, to tell the user scrolling up from the chat growing below. */
+  const lastTop = useRef(0);
   /** Set while older messages are being added above: where the view was, so it can be put back. */
   const anchor = useRef<{ height: number; top: number }>(undefined);
   const known = useRef(items.length);
@@ -119,7 +121,11 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    // The end is left only by scrolling up. A scroll event can be handled after a card below has grown (it drew its controls a
+    // moment late), and the distance alone would then read as the user having gone away from the end.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM) stick.current = true;
+    else if (el.scrollTop < lastTop.current) stick.current = false;
+    lastTop.current = el.scrollTop;
     if (stick.current) setNewBelow(false);
     if (el.scrollTop < NEAR_TOP) void loadOlder();
   };

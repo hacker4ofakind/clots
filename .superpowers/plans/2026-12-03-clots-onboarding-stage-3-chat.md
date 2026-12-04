@@ -407,3 +407,30 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 **Left for later**
 - Settings has no way to set `CLOT_GITHUB_TOKEN`: a user who skips setup, or picks Personal only, adds it to `.env` by hand before making a repository Clot.
 - After setup, the scripted answer bubbles can be rewound like any message, which removes the chat from there on.
+
+## Differences after verification
+
+**The account keys in Settings** (spec 5.7; the owner's decision, part of this stage). This replaces "Left for later", item 1, and "protected in Settings" under Key Decisions.
+- `CLOT_GITHUB_TOKEN` and `COMPOSIO_API_KEY` are added or replaced under Settings, Integrations, Keys, never removed. `ConfigStore.setKey` and `removeKey` still refuse them.
+- `GET /keys` lists both first, set or not (`KeyRow` in the shared schemas: `account`, `restart`, `waitingFor`; `last4` is "" when unset). `PUT /keys/:name` sends them to `SettingsDeps.accountKeys` (`OnboardingChat.saveKey` and `keyRestart`), which uses the setup chat's `OnboardingKeys`, runs on its chain, answers a waiting `github-key` card and emits `onboarding.changed` for the import card.
+- `ComposioSetup.wired` is now `key` (the key Composio started with), so a replaced key also waits for a restart; `restartState()` is `pendingRestart()`. Saving the key in force asks for none, and a second save while a restart is awaited starts no second wait.
+- `onGithubToken(login)`: the daemon also takes the login as the Clots' GitHub account for self-caused events.
+- `ComposioRestart` takes `{ waiting, poll, onSkip? }` and is used by the import card and the Keys section.
+- The messages that said to add `CLOT_GITHUB_TOKEN` to `.env` name Settings, Integrations, Keys. `GITHUB_NEW_TOKEN_URL` is in the shared schemas.
+
+**Fixes from the verifier's other observations**
+- The what-for widget's source has `gap=2`: its buttons touched.
+- Skip marks the live card `skipped`, so it reads "Skipped", not "Replaced below".
+- A scripted answer's bubble is stored with `data: { setup: true }`: no rewind button, and the daemon refuses a rewind to it (409). This replaces "Left for later", item 2.
+- The `import` answer takes `keySkipped`, stored on the card, so a reload does not ask for the Composio key again.
+- `useChatScroll` leaves the end only when the view moves up: a scroll event handled after a card grew stopped the chat following it (the probable cause of a card left below the fold, which was seen once and not reproduced).
+- `readableBuildFailure` ignores the "Command failed:" line, whose `--network` read as a network failure (New Clot too).
+- A finished build card reads "{name} is set up."; a first Clot still starting shows "Starting {name}. This can take a minute."
+- The import summary during setup ends "Your Clots use them from their next session" (`ImportService`'s `settingUp`).
+- A service added but not working reaches the summary as "{name} (added, but it didn't start)", "(needs a sign-in)" or "(still starting)".
+- A lone "Skip" is outlined; the repository field is not spellchecked.
+
+**Manual checks that read differently now**
+- MV-10: `auto` and manual restarts are as before; a skipped key stays skipped over a reload.
+- MV-15: the withdrawn card reads "Skipped".
+- MV-18: only turns wait. Haiku routing and triage still run for events during setup (spec 5.5); the behaviour is unchanged.
