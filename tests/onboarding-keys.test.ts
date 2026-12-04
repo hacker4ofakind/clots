@@ -188,6 +188,8 @@ describe("restartWhenIdle", () => {
     const sleep = async (ms: number) => {
       busy ||= ms === 1000;
       at += 60_000;
+      // These sleeps resolve at once, so a lost deadline would spin past the test's own timeout.
+      if (at > 40 * 60_000) throw new Error("still waiting after the half hour");
     };
     expect(await restartWhenIdle({ busy: () => busy, now: () => at, sleep, exit: () => void (exited = true) })).toBe(false);
     expect(exited).toBe(false);
