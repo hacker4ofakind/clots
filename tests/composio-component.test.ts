@@ -454,6 +454,21 @@ describe("start", () => {
     expect(store.composio.account("notion:main")?.connectionId).toBeDefined();
   });
 
+  it("moves the webhook subscription when the public address changes, also from none", async () => {
+    make([linear]);
+    // As on an install that has no address yet.
+    composio.setPublicUrl("");
+    composio.start();
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(api.of("setWebhook")).toEqual([]);
+    composio.setPublicUrl("https://box.tail.ts.net");
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(api.of("setWebhook")).toEqual(["setWebhook:https://box.tail.ts.net/webhooks/composio"]);
+    composio.setPublicUrl("https://other.tail.ts.net");
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(api.of("setWebhook").at(-1)).toBe("setWebhook:https://other.tail.ts.net/webhooks/composio");
+  });
+
   it("retries a failing account while the others carry on", async () => {
     make([linear, notion]);
     api.failNext.set("connectWithKey", new Error("down"));

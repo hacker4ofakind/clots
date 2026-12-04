@@ -38,6 +38,8 @@ export interface AdminDeps {
   config: ConfigStore;
   /** The secret GitHub signs webhooks with, for the checklist's copy button. */
   webhookSecret: () => string;
+  /** Where GitHub's webhook is to point, as the address is now; undefined while there is none. */
+  webhookUrl?: () => string | undefined;
   /** What the daemon can say of a Clot's onboarding. */
   onboarding: (name: string) => { id: string; done: boolean; detail: string }[];
   /** Opens a Clot's webhook step again: forgets GitHub's ping for its repository. */
@@ -123,11 +125,13 @@ export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
   // Read only when the user presses Copy: the secret is in no message and no list.
   api.route("GET", "/clots/:clot/webhook-secret", () => ({ secret: d.webhookSecret() }));
 
-  api.route("GET", "/clots/:clot/onboarding", (req) => ({ items: d.onboarding(req.params.clot!) }));
+  // The address can arrive or change after the card was posted, so the card asks for it with its steps.
+  const steps = (name: string) => ({ items: d.onboarding(name), ...(d.webhookUrl ? { webhookUrl: d.webhookUrl() ?? null } : {}) });
+  api.route("GET", "/clots/:clot/onboarding", (req) => steps(req.params.clot!));
 
   // The webhook step's redo: a deleted webhook (or a Clot remade on the same repository) leaves GitHub's old ping ticked, so the user can clear it.
   api.route("POST", "/clots/:clot/onboarding/webhook/reset", (req) => {
     d.resetWebhook(req.params.clot!);
-    return { items: d.onboarding(req.params.clot!) };
+    return steps(req.params.clot!);
   });
 }

@@ -5,7 +5,7 @@ import { z } from "zod";
  * what answers a card or gives one of onboarding's keys.
  */
 
-export const ONBOARDING_STEPS = ["sign-in", "time-zone", "time-zone-pick", "what-for", "github-key", "project", "import", "inbox", "done"] as const;
+export const ONBOARDING_STEPS = ["sign-in", "time-zone", "time-zone-pick", "what-for", "github-key", "address", "project", "import", "inbox", "done"] as const;
 export type Step = (typeof ONBOARDING_STEPS)[number];
 
 export const USES = ["personal", "projects"] as const;
@@ -25,6 +25,48 @@ export function canonicalTimeZone(zone: string): string | undefined {
 }
 
 export const isTimeZone = (zone: string): boolean => canonicalTimeZone(zone) !== undefined;
+
+// ---------------------------------------------------------------- the public address
+
+/** The example configuration's address, which names no machine: it counts as not set. */
+export const isPlaceholderAddress = (url: string): boolean => /YOUR-MACHINE|YOUR-TAILNET/i.test(url);
+
+/** Why an address cannot be the server's public one, or undefined when it can. */
+export function addressProblem(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "Write the whole address, such as https://clots.your-tailnet.ts.net.";
+  }
+  if (url.protocol !== "https:") return "The address must start with https://.";
+  if (isPlaceholderAddress(value)) return "That is the example's address. Write this server's own.";
+  // A name, not an IP address or this machine's own: nothing outside reaches those.
+  if (/^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[") || !url.hostname.includes(".") || url.hostname.endsWith(".localhost")) return "Use the address's name, such as clots.your-tailnet.ts.net, not an IP address.";
+  if (url.pathname !== "/" || url.search !== "" || url.hash !== "") return "Leave out anything after the address itself.";
+  return undefined;
+}
+
+/** What keeps Tailscale from giving an address. */
+export const FUNNEL_PROBLEMS = ["no-tailscale", "signed-out", "funnel-off"] as const;
+export type FunnelProblem = (typeof FUNNEL_PROBLEMS)[number];
+
+/** `GET /public-address`: the address in force (one not set is looked for first), or what keeps there from being one. */
+export const addressStateSchema = z.object({ url: z.string().optional(), problem: z.enum(FUNNEL_PROBLEMS).optional(), port: z.number() });
+export type AddressState = z.infer<typeof addressStateSchema>;
+
+export const setAddressSchema = z.object({ url: z.string().max(300) });
+
+/** What a person does on the server to get an address, by what is missing. */
+export function funnelSteps(problem: FunnelProblem | undefined, port: number): string {
+  const funnel = `\`sudo tailscale funnel --bg ${port}\``;
+  if (problem === "no-tailscale") return `Install Tailscale on the server and sign it in, then run ${funnel} there.`;
+  if (problem === "signed-out") return `Sign Tailscale in on the server with \`sudo tailscale up\`, then run ${funnel} there.`;
+  return `On the server, run ${funnel}. If it prints a link, open it to allow Funnel, then run it again.`;
+}
+
+/** A service is refused with this, and `needsAddress`, while there is no address. */
+export const NEEDS_ADDRESS = "This needs the server's public address first. Set it under Settings, General.";
 
 // ---------------------------------------------------------------- status
 
@@ -67,6 +109,8 @@ export const setupCardSchema = z.discriminatedUnion("card", [
   z.object({ card: z.literal("github-key"), unreachable: z.literal(true).optional(), ...cardState }),
   /** `account`: the GitHub login the Clots act as. */
   z.object({ card: z.literal("project"), account: z.string(), ...cardState }),
+  /** Asked only when something needs the public address and Tailscale gives none. */
+  z.object({ card: z.literal("address"), ...cardState }),
   z.object({ card: z.literal("project-build"), clot: z.string(), ...cardState }),
   /** `keySkipped`: the user went past the Composio key, so the card holds the folder picker. */
   z.object({ card: z.literal("import"), keySkipped: z.literal(true).optional(), ...cardState }),
@@ -89,6 +133,8 @@ export const onboardingAnswerSchema = z.discriminatedUnion("step", [
   z.object({ step: z.literal("sign-in"), signedIn: z.boolean(), zone: z.string().max(100).optional() }),
   /** "Check again" on the GitHub card that could not reach GitHub. */
   z.object({ step: z.literal("github-key"), check: z.literal(true) }),
+  /** The address card: an address typed in, "Check again", or "Skip". */
+  z.object({ step: z.literal("address"), url: z.string().max(300).optional(), check: z.literal(true).optional(), skip: z.literal(true).optional() }),
   z.object({ step: z.literal("project"), name: z.string().max(80), repo: z.string().trim().min(1).max(200), icon: newClotIconSchema.optional() }),
   /** `keySkipped`: past the Composio key only; the card stays live. */
   z.object({ step: z.literal("import"), importId: z.string().max(64).optional(), services: z.array(z.string().max(200)).max(100), skipped: z.boolean().optional(), keySkipped: z.literal(true).optional() }),

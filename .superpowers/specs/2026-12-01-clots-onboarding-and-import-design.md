@@ -113,6 +113,8 @@ sign-in is about the user's account.
 A Clot's onboarding checklist starts with **Sign in to Claude**. The step is done when the Clot has its own login, shows the Sign-in
 card until then, and reads "Signed in as {email}." or "Uses the server's token until you sign in." A Clot with a repository has four
 steps: sign in, webhook, tools and push branch. A Clot without a repository has two, sign in and tools, and gets the checklist too.
+The webhook step's Payload URL is the public address (5.8) as it is when the card is read, not as it was when the card was posted;
+while there is none, the step says to set it under Settings, General.
 
 The checklist is posted when New Clot creates a Clot, and again when a Clot without a repository is first given one from Edit. The
 earlier card keeps its two steps. A Clot added through `clots.config.json` gets no checklist and signs in from Settings, General.
@@ -350,6 +352,10 @@ the setup chat there is no such step (5.4).
   Clot of a new server says it was added, not that it works, since it is written before the server has connected. A command server runs in a container of its own (4.9): its row says "Runs in its own container
   on your Clots server", and the checklist row of its plugin starts unticked. A URL server that answers 401 is written with `oauth: true`, and the daemon's existing login link
   is posted in chat.
+- **A row that needs the public address** (a Composio row, or a URL server that answers 401) and finds none (5.8) reads "Waits for
+  the public address". Above the rows: "Some of these need this server's public address, where other services reach it." with how to
+  get one, the "Public address" field with "Save", and "Check again". Once there is an address, those rows are set up at once.
+  Nothing is written for a row while it waits.
 - **Secrets.** Every `env` and header value is a secret: it is never shown, never sent to a model and never written to
   `clots.config.json`. The scanner holds the values in the browser, and "Set them up" sends each one once to the daemon, which
   writes it to a new `.env` key named `MCP_<SERVER>_<NAME>` and names that key in the configuration. A value that holds
@@ -455,6 +461,13 @@ While the first Clot's container is still starting, its chat says that it is sta
    - If no GitHub token works (`repo-access.ts` check): "Your Clots need a GitHub account of their own to push branches and open pull
      requests. Create one, then a classic token with the repo and workflow scopes." with the steps as a list and the key card for
      `CLOT_GITHUB_TOKEN`. The step waits until the token reads the account.
+   - If there is no public address and none can be read from Tailscale (5.8), the address card comes before the project card: "To
+     hear from GitHub, I need this server's public address: the web address under which other services reach it. Tailscale Funnel
+     gives it one.", then how to get one, and "Then press Check again. If you already have an address that reaches this server, paste
+     it instead." The card has a "Public address" field with "Save", "Check again" and "Skip". A check that finds nothing new keeps
+     the card with "Tailscale still gives no address."; one that finds something else missing posts a new card for it. The answered
+     card reads "Using {address}" or "Skipped". A restart with an address now there goes on by itself. Someone who picked only
+     their personal life is never shown this card.
    - "What should we call it? Which repository? Invite {account} as a collaborator first.": the project card, with New Clot's name
      field (the same rules, errors shown inline), icon picker and repository field (`owner/name` or URL, checked as New Clot does).
      An uninvited account gets the invitation instructions and "Check again". When the token's account owns the repository, the card
@@ -536,6 +549,32 @@ no Clot tool or ask reaches them.
 - A setup chat waiting at the matching card follows: a GitHub token set in Settings answers the key card, and a Composio key makes
   the import card wait for the restart.
 
+### 5.8 The public address
+
+`publicUrl` is where GitHub, Composio and sign-in links reach the intake. Nobody has to fill it in by hand.
+
+- **Read from Tailscale.** The address is the one under which Funnel serves the intake's port to the internet: Tailscale is running
+  (`tailscale status --json`), and `tailscale funnel status --json` lists a host that is open to the internet and forwards `/` to
+  that port on this machine. It is `https://` and that name, with the port when it is not 443, never an IP address. Otherwise one of
+  three things is missing: Tailscale, its sign-in, or Funnel, and the words for getting an address say which: install and sign in,
+  `sudo tailscale up`, or `sudo tailscale funnel --bg {port}`.
+- **When.** At the daemon's start, before the configuration is first checked, so that a file naming services that need an address
+  loads. Afterwards only when something needs one and none is set: the setup chat's project steps, connecting a tool, adding a
+  sign-in server, a Clot proposing a change to `sources` or `mcpServers`, and a new project Clot's checklist. Nothing polls for it.
+- **Set means set.** An address in the file is never replaced by one read from Tailscale. The example file's placeholder counts as
+  not set. Emptying the field in Settings takes the key out of the file, which is refused while a service needs it.
+- **Typed in.** An address given on a card must be `https://` with a name, not an IP address or `localhost`, and nothing after the
+  host. It is saved as typed, without a test that it reaches the server.
+- **Applied at once**, whether found, typed on a card, changed under Settings, General or edited in the file, with no restart:
+  Composio's webhook subscription moves to it (or is made for the first time), sign-in links not yet used are replaced by new ones
+  for the new address (a server already signed in keeps its tokens), and every message, checklist and push notification reads the
+  address in force. Settings, General follows a found address while it is open, unless the field holds an edit of the user's.
+- **The web app's own host** is the machine's name on the tailnet, read from `tailscale status`: `tailscale serve` is the only way
+  in, so an unset address, or one under another name, does not lock the user out. Without Tailscale to ask, the public address's
+  host is used.
+- **Without a form.** Settings, Integrations' connect dialog refuses with "This needs the server's public address first. Set it under
+  Settings, General." when there is none to be had.
+
 ## 6. Testing
 
 - **Unit (daemon):** the login's URL capture, code write, rejected code and timeouts against a fake login process; a failed re-sign-in
@@ -543,7 +582,8 @@ no Clot tool or ask reaches them.
   found in `.git/config`, MCP servers, hooks, duplicates); the allow-list copy (links and escapes skipped); path and URL checks in
   `POST /import`; rules in the system prompt; `mcp_call`'s rating, asks and per-Clot scope; a command server's container; held project memories merged at the Clot's start; bringing a container to the
   wanted plugin set; held and applied updates; the script's transitions for each branch, a restart mid-step, skip, and the delete
-  refusal.
+  refusal;
+  reading the address from Tailscale's answers, and its live application.
 - **Unit (web):** the scanner against an in-memory directory handle (bounded transcript read, size limits, links skipped).
 - **e2e (fake daemon):** the whole chat for each branch, with `showDirectoryPicker` stubbed by an in-memory folder; Skills and
   plugins and its import dialog; the Claude rows in General; the checklist's sign-in step.

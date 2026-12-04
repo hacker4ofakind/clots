@@ -115,9 +115,10 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     // A value the page's own limits refuse is answered as the store's refusals are: the error beside the field, under `errors`.
     const parsed = generalSchema.partial().safeParse(req.body);
     if (!parsed.success) return refused(parsed.error);
-    const { spend, ...rest } = parsed.data;
+    const { spend, publicUrl, ...rest } = parsed.data;
     // No warning is an explicit empty `spend` (an absent one means the default of 50 dollars).
-    const patch = { ...rest, ...(spend === undefined ? {} : { spend: spend.weeklyWarnUsd === null ? {} : { weeklyWarnUsd: spend.weeklyWarnUsd } }) };
+    // An emptied address is left out of the file, which takes no empty one.
+    const patch = { ...rest, ...(publicUrl === undefined ? {} : { publicUrl: publicUrl === "" ? undefined : publicUrl }), ...(spend === undefined ? {} : { spend: spend.weeklyWarnUsd === null ? {} : { weeklyWarnUsd: spend.weeklyWarnUsd } }) };
     const result = await d.config.save(patch);
     if (!result.ok) return new ApiResult(400, { errors: result.errors });
     d.announce({ applied: result.applied, needsRestart: result.needsRestart, fromFile: false });

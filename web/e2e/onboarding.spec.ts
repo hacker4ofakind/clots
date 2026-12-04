@@ -22,7 +22,9 @@ const card = (page: Page, name: string) => page.locator(`[data-card="${name}"]`)
 const live = (page: Page, name: string) => page.locator(`[data-card="${name}"][data-state="live"]`);
 const widget = (page: Page) => page.locator('[data-setup-message][data-state="live"]').filter({ has: page.locator("[data-claritee]") });
 
-async function begin(page: Page, request: Parameters<typeof control>[0], o: { token?: boolean; composio?: boolean } = {}) {
+type Fresh = { token?: boolean; composio?: boolean; noAddress?: boolean };
+
+async function begin(page: Page, request: Parameters<typeof control>[0], o: Fresh = {}) {
   await control(request, "/onboarding/fresh", o);
   await gotoLive(page, "/c/home");
   await expect(page.getByText(WELCOME)).toBeVisible();
@@ -36,7 +38,7 @@ async function next(page: Page, choose?: string) {
 }
 
 /** Past the welcome card and the time zone, to a choice of uses. */
-async function toWhatFor(page: Page, request: Parameters<typeof control>[0], o: { token?: boolean; composio?: boolean } = {}) {
+async function toWhatFor(page: Page, request: Parameters<typeof control>[0], o: Fresh = {}) {
   await begin(page, request, o);
   await withServersToken(page);
   await expect(widget(page).getByText("That's right")).toBeVisible();
@@ -188,10 +190,10 @@ const serverPlugin = (name: string, servers: object) => ({
 });
 
 /** To the import card's picker, past the Composio key. */
-async function toPicker(page: Page, request: Parameters<typeof control>[0]) {
+async function toPicker(page: Page, request: Parameters<typeof control>[0], o: Fresh = {}) {
   await control(request, "/import/reset");
   await control(request, "/integrations/reset");
-  await toWhatFor(page, request, { composio: true });
+  await toWhatFor(page, request, { composio: true, ...o });
   await next(page, "Organize my personal life");
   await live(page, "import").getByRole("button", { name: "Choose folder" }).click();
   return page.getByRole("dialog");
@@ -241,6 +243,40 @@ test("a Composio service is left with its finishing step, and an unticked plugin
   expect(JSON.stringify(posted)).not.toContain("/import/services/mcp");
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("alertdialog")).toContainText("Some services aren't connected yet. Close anyway?");
+});
+
+test("with no public address, a project asks for it first, and Check again goes on once Funnel is on", async ({ page, request }) => {
+  await toWhatFor(page, request, { token: true, noAddress: true });
+  await next(page, "Automate tech projects");
+  const address = live(page, "address");
+  await expect(address).toContainText("I need this server's public address");
+  await expect(address).toContainText("sudo tailscale funnel --bg 8787");
+  await expectNoSeriousViolations(page);
+  await address.getByRole("button", { name: "Check again" }).click();
+  await expect(address.getByRole("alert")).toHaveText("Tailscale still gives no address.");
+  await address.getByLabel("Public address").fill("https://100.64.0.1");
+  await address.getByRole("button", { name: "Save" }).click();
+  await expect(address.getByRole("alert")).toContainText("not an IP address");
+  await control(request, "/onboarding/funnel", { url: "https://box.tail.ts.net" });
+  await address.getByRole("button", { name: "Check again" }).click();
+  await expect(card(page, "address").getByText("Using https://box.tail.ts.net")).toBeVisible();
+  await expect(live(page, "project")).toBeVisible();
+  await page.goto("/settings/general");
+  await expect(page.getByLabel("Public URL")).toHaveValue("https://box.tail.ts.net");
+});
+
+test("a service that needs the public address asks for it in the import, then is set up", async ({ page, request }) => {
+  await stubPicker(page, serverPlugin("signin", { signin: { type: "http", url: "https://signin.example.com/mcp" } }));
+  // Someone who only organizes their life is not asked in the chat.
+  const dialog = await toPicker(page, request, { noAddress: true });
+  await expect(card(page, "address")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Import 1" }).click();
+  await expect(dialog).toContainText("Some of these need this server's public address");
+  await expect(dialog).toContainText("Waits for the public address");
+  await dialog.getByLabel("Public address").fill("https://mine.example.org");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15_000 });
+  await expect(card(page, "import").getByText("Imported")).toBeVisible();
 });
 
 test("Next with nothing picked says so, and the widget stays usable", async ({ page, request }) => {

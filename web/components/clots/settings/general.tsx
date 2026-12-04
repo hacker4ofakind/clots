@@ -61,21 +61,28 @@ export function GeneralSettings() {
   }, []);
 
   const dirty = form !== undefined && saved !== undefined && JSON.stringify({ ...form, error: undefined }) !== JSON.stringify({ ...saved, error: undefined });
-  // A hand edit of the file was picked up (or refused): the page shows what is in force now, unless there are edits of its own to keep.
+  // A hand edit of the file was picked up (or refused), or Clots found the public address: the page shows what is in force now,
+  // unless there are edits of its own to keep. An address field the user left alone follows even then, so Save cannot undo a found one.
   const dirtyNow = useRef(false);
+  const savedUrl = useRef("");
   useEffect(
     () =>
       subscribe((e) => {
-        if (e.type !== "config.changed" || !(e.data as { fromFile?: boolean } | undefined)?.fromFile) return;
+        const data = e.type === "config.changed" ? (e.data as { fromFile?: boolean; keys?: string[] }) : undefined;
+        if (!data?.fromFile && !data?.keys?.includes("publicUrl")) return;
         void api<General>("/settings/general")
           .then((g) => {
+            const before = savedUrl.current;
             setSaved(g);
-            if (!dirtyNow.current) setForm(g);
+            setForm((f) => (!dirtyNow.current || !f ? g : { ...f, publicUrl: f.publicUrl === before ? g.publicUrl : f.publicUrl }));
           })
           .catch(() => undefined);
       }),
     [subscribe],
   );
+  useEffect(() => {
+    savedUrl.current = saved?.publicUrl ?? "";
+  }, [saved]);
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);
@@ -145,7 +152,7 @@ export function GeneralSettings() {
         <FieldRow label="Content width" help="For chats and setup screens">
           <Segmented label="Content width" value={prefs.contentWidth} options={WIDTH_OPTIONS} onValueChange={(contentWidth) => void updatePrefs({ contentWidth })} />
         </FieldRow>
-        <FieldRow label="Public URL" htmlFor="url" error={errors.publicUrl}>
+        <FieldRow label="Public URL" help="Where GitHub and your services reach this server. Clots reads it from Tailscale Funnel when it can." htmlFor="url" error={errors.publicUrl}>
           <Input id="url" value={form.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} className="w-75 text-label font-normal md:text-label" />
         </FieldRow>
       </div>

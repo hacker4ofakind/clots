@@ -450,3 +450,22 @@ _Filled in by the executor: deviations and why, changed names/interfaces, surpri
 - The setup chat has no services step (this replaces the services intro, Key Decisions under Messages and cards, and "Services intro" in Global Constraints): `useServiceSetup` with `auto` sets them up under the import's rows, and `ImportDialog` closes itself through `onboarding.onFinished` when nothing is left to show.
 - Default ticks: a service plugin starts ticked like any other, except one that would run a command (or off, a name clash, or a snapshot with files).
 - MV-11 reads differently: in the setup chat there is no services step; only ticked plugins are set up.
+
+**From the user's live sitting: the public address** (spec 5.8; the owner's decision "Detect, else ask"; part of this predates the stage)
+- What failed: finishing a service on a fresh install threw "Set the public address under General settings…" (`src/config.ts`). `publicUrl` had no live handler, so after setting it in Settings the retry connected but Composio's webhook subscription waited for a restart.
+- `src/public-address.ts`: `funnelAddress`, `detectAddress`, `fillAddressInFile` (before the first `loadConfig`), `PublicAddress` (`find`, `set`; looks run one at a time) and `tailnetHost`. `GET` and `POST /public-address` (`AddressState`), the web proxy's `public-address` area.
+- Shared (`onboarding.ts` in the schemas): `isPlaceholderAddress`, `addressProblem`, `funnelSteps`, `NEEDS_ADDRESS`, the step and card `address` and its answer `{ step: "address", url? | check | skip }`. `ScriptAnswer`'s `what-for` and `github-key` carry `address`; `Answers` holds `address` and `funnel`.
+- A tool or sign-in server added with no address to be had is refused 409 with `details.needsAddress`; the services step (`useServiceSetup`: `address`, `giveAddress`) shows `AddressForm`, shared with the setup card.
+- Applied live: `LiveTargets.publicUrl` (`Composio.setPublicUrl`, unfinished OAuth logins made again), `webPushSender`'s `subject` is a function, `GET /clots/:clot/onboarding` returns `webhookUrl`. An emptied field in Settings, General is left out of the file.
+- `GET /identity` takes the web app's host from Tailscale (`ClotRouteDeps.tailnetHost`). It came from `publicUrl` alone, so with none every page was refused in production (the address card could never be seen), and an address under another name typed into the card would have locked the user out.
+- Settings, General reloads on a `config.changed` naming `publicUrl`, so a page left open cannot save the empty address over a found one.
+
+**To confirm with the owner**
+- The web app's allowed host now comes from Tailscale's name for the machine, with `publicUrl`'s host only when Tailscale cannot be asked.
+- A typed address is saved without a test that it reaches the server.
+- Settings, Integrations' connect dialog only says where to set the address; it has no form of its own.
+- A server that signed in under an earlier address keeps its tokens; if that sign-in later dies, it may need removing and adding again.
+
+**Not verified**
+- `tailscale status` and `tailscale funnel status` as the Pi's `clots` user (no sudo). Check at the next deploy.
+- The address card against a real Tailscale with Funnel off (the laptop's Tailscale settings are left alone).

@@ -12,6 +12,8 @@ import { ApiError, ApiResult, parseBody, RawResult, type UiApi } from "../server
 import { workerView } from "./workers.js";
 
 export interface ClotRouteDeps {
+  /** The machine's name on the tailnet, or undefined without Tailscale. */
+  tailnetHost?: () => Promise<string | undefined>;
   store: Store;
   conv: ConversationService;
   asks: Asks;
@@ -68,11 +70,13 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
   };
   const waitingFor = (name: string) => store.openAsks(name).length;
 
-  api.route("GET", "/identity", () => {
+  // The web app is served under the machine's tailnet name, whatever the public address is. Without Tailscale to ask, the address's host stands in.
+  api.route("GET", "/identity", async () => {
+    const tailnet = await d.tailnetHost?.();
     const config = d.config();
     let serveHost: string | undefined;
     try {
-      serveHost = config.publicUrl === "" ? undefined : new URL(config.publicUrl).hostname.toLowerCase();
+      serveHost = tailnet ?? (config.publicUrl === "" ? undefined : new URL(config.publicUrl).hostname.toLowerCase());
     } catch {
       serveHost = undefined;
     }

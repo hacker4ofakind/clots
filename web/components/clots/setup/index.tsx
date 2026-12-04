@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 import { setupCardSchema, type MessageView, type SetupCardName } from "@clots/ui-api-schemas";
 import { cn } from "@/lib/utils";
 import { Markdown } from "../markdown";
+import { AddressSetup } from "./address";
 import { Outcome, Withdrawn, type CardProps } from "./frame";
 import { GithubKeySetup } from "./github-key";
 import { ImportSetup } from "./import";
@@ -15,6 +16,7 @@ import { SignInSetup } from "./sign-in";
 const CARDS: { [K in SetupCardName]: ComponentType<CardProps<K>> } = {
   "sign-in": SignInSetup,
   "github-key": GithubKeySetup,
+  address: AddressSetup,
   project: ProjectSetup,
   "project-build": ProjectBuildSetup,
   import: ImportSetup,

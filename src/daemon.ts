@@ -41,6 +41,8 @@ import { registerClotRoutes } from "./ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "./ui-api/routes/prefs.js";
 import { registerPushRoutes } from "./ui-api/routes/push.js";
 import { newVapidKeys, Push, webPushSender } from "./push.js";
+import { fillAddressInFile, PublicAddress, tailnetHost } from "./public-address.js";
+import { registerPublicAddressRoutes } from "./ui-api/routes/public-address.js";
 import { setEnvKey } from "./env-file.js";
 import { registerWorkerRoutes } from "./ui-api/routes/workers.js";
 import { ensureEnvKey } from "./ui-api/secrets.js";
@@ -149,6 +151,8 @@ const githubAccount = {
     return githubToken();
   },
 };
+// An address left for Clots to find is read from Tailscale before the configuration is first checked.
+await fillAddressInFile("clots.config.json");
 const configFile: unknown = JSON.parse(fs.readFileSync("clots.config.json", "utf8"));
 for (const key of legacyKeysIn(configFile)) console.log(`[config] "${key}" in clots.config.json is not used any more and is ignored.`);
 for (const [old, now] of renamedKeysIn(configFile)) console.log(`[config] "${old}" in clots.config.json is now called "${now}"; its value is used as it is. Rename it when you next edit the file.`);
@@ -168,6 +172,8 @@ const configStore = new ConfigStore({
   },
 });
 let config = configStore.current;
+/** The server's public address, looked for in Tailscale when something needs one and none is set. */
+const address = new PublicAddress({ config: configStore });
 const skippedAccounts = configStore.skipped;
 /** Tells the UI what changed in the configuration, and whether a hand edit was picked up or refused. */
 function announceConfig(e: { applied: string[]; needsRestart: string[]; fromFile: boolean; error?: string }): void {
@@ -247,7 +253,7 @@ if (!readEnvFile(ENV_FILE).VAPID_PUBLIC_KEY || !readEnvFile(ENV_FILE).VAPID_PRIV
 const push = new Push({
   store: store.push,
   now: () => Date.now(),
-  send: webPushSender({ publicKey: liveEnv.get("VAPID_PUBLIC_KEY")!, privateKey: liveEnv.get("VAPID_PRIVATE_KEY")!, subject: config.publicUrl === "" ? "https://localhost" : config.publicUrl }),
+  send: webPushSender({ publicKey: liveEnv.get("VAPID_PUBLIC_KEY")!, privateKey: liveEnv.get("VAPID_PRIVATE_KEY")!, subject: () => (config.publicUrl === "" ? "https://localhost" : config.publicUrl) }),
 });
 /** The Claritee checker, run in a thread of its own with half a second per widget. */
 const lintPool = new LintPool();
@@ -714,6 +720,8 @@ function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
     async set(clot, key, value) {
       const path = parseKey(key);
       if (typeof path === "string") return `Not changed: ${path}`;
+      // A service needs the public address: one not set yet is looked for before the change is checked.
+      if (path[0] === "sources" || path[0] === "mcpServers") await address.find().catch(() => undefined);
       // Checked before the user is asked: they are never shown a change that cannot be saved.
       const file = readFile();
       const checked = check(file, key, value);
@@ -771,6 +779,7 @@ const onboarding = new OnboardingChat({
   store,
   conv,
   config: configStore,
+  address,
   liveEnv,
   // The creator is made below, and asked only once the UI's API listens.
   creator: { create: (o) => creator.create(o), isBuilding: (name) => creator.isBuilding(name) },
@@ -792,7 +801,7 @@ const onboarding = new OnboardingChat({
   },
   log: (text) => console.log(text),
 });
-registerClotRoutes(ui, { store, conv, asks, config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
+registerClotRoutes(ui, { store, conv, asks, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
 registerOnboardingRoutes(ui, onboarding);
 registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
@@ -870,11 +879,15 @@ const integrationJobs =
       });
 // Sign-ins are watched, and an abandoned one is removed after an hour.
 if (integrationJobs !== undefined) setInterval(() => void integrationJobs.tick().catch((error) => console.error("[integrations] the check failed:", error)), 3_000);
-registerIntegrationRoutes(ui, { config: configStore, jobs: integrationJobs, statusOf: (id) => composio?.statusOf(id) ?? "unknown", restartNeeded: (id) => restartNeeded.has(id), mcpStatus: (name) => mcp.status(name) });
+/** Whether something that needs the server to be reached from outside can be set up. */
+const hasAddress = async () => (await address.find()).url !== undefined;
+registerPublicAddressRoutes(ui, address);
+registerIntegrationRoutes(ui, { config: configStore, hasAddress, jobs: integrationJobs, statusOf: (id) => composio?.statusOf(id) ?? "unknown", restartNeeded: (id) => restartNeeded.has(id), mcpStatus: (name) => mcp.status(name) });
 registerImportRoutes(ui, {
   services: {
     config: configStore,
     clots: () => names,
+    hasAddress,
     // A contained server's first start can take minutes: the answer waits only briefly.
     status: (name) => mcp.settle(name, 15_000),
     ...(integrationJobs === undefined ? {} : { catalogue: () => integrationJobs.catalogue() }),
@@ -978,6 +991,8 @@ const creator: ClotCreator = new ClotCreator({
   },
   onReady: async (name, repo) => {
     // A Clot with no repository has no webhook to set up and no branch to push: its checklist is the Claude sign-in and its tools.
+    // A project Clot hears from GitHub only at a public address: one not set yet is looked for before its checklist names it.
+    if (repo !== undefined) await address.find().catch((error) => console.warn(`[config] the public address could not be looked for: ${error instanceof Error ? error.message : String(error)}`));
     if (repo === undefined) await conv.post(name, noRepoReadyText(name), { kind: "onboarding", data: {} });
     else {
       const { text, data } = onboardingMessage({ name, repo, webhookUrl: `${config.publicUrl}/webhooks/github` });
@@ -993,6 +1008,7 @@ registerClotAdminRoutes(ui, {
   icons,
   config: configStore,
   webhookSecret: () => config.webhookSecret,
+  webhookUrl: () => (config.publicUrl === "" ? undefined : `${config.publicUrl}/webhooks/github`),
   retryProject: (name) => onboarding.retryProject(name),
   resetWebhook: (name) => {
     const repo = repoOf.get(name);
@@ -1045,6 +1061,21 @@ registerLiveConfig(configStore, {
   spend: (s) => spend.configure({ weeklyWarnUsd: s.weeklyWarnUsd }),
   hold: (hold) => late.pipeline?.setHold(hold),
   email: async (accounts) => void (await late.email?.(accounts)),
+  publicUrl: (url) => {
+    composio?.setPublicUrl(url);
+    // A sign-in link made for the old address would come back to nowhere. A server already signed in keeps its tokens.
+    const unfinished: string[] = [];
+    for (const [name, server] of Object.entries(config.mcpServers)) {
+      if (server.kind !== "http" || !server.oauth) continue;
+      oauthLogins.delete(name);
+      lastLink.delete(name);
+      if (store.getState(`oauth:${name}:tokens`) !== undefined) continue;
+      forgetOAuth(store, name);
+      unfinished.push(name);
+    }
+    if (unfinished.length > 0) mcp.setServers(Object.keys(config.mcpServers), unfinished);
+    console.log(`[events] public at ${url === "" ? "no address" : url}`);
+  },
   mcpServers: async (next, prev) => late.mcp?.(next, prev),
 });
 registerPushRoutes(ui, { push, subscriptions: store.push, publicKey: () => liveEnv.get("VAPID_PUBLIC_KEY") ?? "", now: () => Date.now() });

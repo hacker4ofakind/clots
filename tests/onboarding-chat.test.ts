@@ -344,6 +344,81 @@ describe("what waits while it runs", () => {
   });
 });
 
+describe("the public address", () => {
+  const NONE = { problem: "funnel-off" as const };
+  const atWhatFor = async () => {
+    await h.walk("what-for");
+    h.tailscale.found = NONE;
+  };
+
+  it("is not asked for when Tailscale gives it: it is saved and the project card comes", async () => {
+    await atWhatFor();
+    h.tailscale.found = { url: "https://box.tail.ts.net" };
+    await h.widgetAnswer({ use: "projects" });
+    expect(h.chat().status().step).toBe("project");
+    expect(h.configJson().publicUrl).toBe("https://box.tail.ts.net");
+  });
+
+  it("is never asked of someone who only organizes their life", async () => {
+    await atWhatFor();
+    await h.widgetAnswer({ use: "personal" });
+    expect(h.chat().status().step).toBe("import");
+    expect(h.configJson()).not.toHaveProperty("publicUrl");
+  });
+
+  it("is asked for before the project card, in plain words with how to get one", async () => {
+    await atWhatFor();
+    await h.widgetAnswer({ use: "projects" });
+    expect(h.chat().status().step).toBe("address");
+    const card = h.card();
+    expect(card.data).toMatchObject({ card: "address", state: "live" });
+    expect(card.text).toContain("I need this server's public address");
+    expect(card.text).toContain("`sudo tailscale funnel --bg 8787`");
+    // Nothing new: the card stays.
+    expect(await h.answer({ step: "address", check: true })).toEqual({ ok: false, status: 400, error: "Tailscale still gives no address." });
+    // Funnel turned on.
+    h.tailscale.found = { url: "https://box.tail.ts.net" };
+    expect(await h.answer({ step: "address", check: true })).toEqual({ ok: true });
+    expect(h.cardData(card.id)).toMatchObject({ state: "answered", outcome: "Using https://box.tail.ts.net" });
+    expect(h.chat().status().step).toBe("project");
+  });
+
+  it("takes one typed in, refusing what cannot be one", async () => {
+    await atWhatFor();
+    await h.widgetAnswer({ use: "projects" });
+    expect(await h.answer({ step: "address", url: "https://100.1.2.3" })).toMatchObject({ ok: false, status: 400 });
+    expect(await h.answer({ step: "address", url: "https://mine.example.org" })).toEqual({ ok: true });
+    expect(h.configJson().publicUrl).toBe("https://mine.example.org");
+    expect(h.chat().status().step).toBe("project");
+  });
+
+  it("can be skipped, and the Clot is told there is none", async () => {
+    await atWhatFor();
+    await h.widgetAnswer({ use: "projects" });
+    const card = h.chat().status().card!;
+    expect(await h.answer({ step: "address", skip: true })).toEqual({ ok: true });
+    expect(h.cardData(card)).toMatchObject({ outcome: "Skipped" });
+    expect(h.chat().status().step).toBe("project");
+    await h.chat().skip();
+    expect(h.store.notes("home").at(-1)!.text).toContain("Public address: none yet");
+  });
+
+  it("comes after the GitHub token, and a restart with Funnel on goes past it", async () => {
+    h.close();
+    h = onboardingHarness({ env: { CLOT_GITHUB_TOKEN: "" } });
+    h.tailscale.found = NONE;
+    await h.walk("project", "projects");
+    expect(h.chat().status().step).toBe("github-key");
+    await h.chat().setKey("CLOT_GITHUB_TOKEN", "ghp_good");
+    expect(h.chat().status().step).toBe("address");
+    h.tailscale.found = { url: "https://box.tail.ts.net" };
+    const restarted = h.fresh();
+    restarted.decide();
+    await restarted.start();
+    expect(restarted.status().step).toBe("project");
+  });
+});
+
 describe("the Composio key left out", () => {
   it("is remembered on the card, which stays the live one, until the card is posted again", async () => {
     await h.walk("import");

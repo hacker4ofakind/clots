@@ -1,3 +1,4 @@
+import { isPlaceholderAddress } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import { CLOT_NAME, CLOT_NAME_RULE, slugOf } from "./clot-name.js";
 import { repoSlug } from "./events/github.js";
@@ -543,9 +544,10 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
   // The setup chat can write this one, so a fresh install starts without it. A Clot with a repository cannot be cloned without it.
   if (file.clots.some((c) => c.repoUrl !== undefined)) secret(env, "CLOT_GITHUB_TOKEN");
 
-  const publicUrl = (file.publicUrl ?? "").replace(/\/+$/, "");
+  // The example's address names no machine, so it is no address. A file that still has it loads as it did.
+  const publicUrl = isPlaceholderAddress(file.publicUrl ?? "") ? "" : (file.publicUrl ?? "").replace(/\/+$/, "");
   const reachedFromOutside = sources.composio.length > 0 || Object.values(mcpServers).some((server) => server.kind === "http" && server.oauth);
-  if (reachedFromOutside && publicUrl === "") throw new Error("Set the public address under General settings. Other services and sign-in links reach Clots through it (the Tailscale Funnel address).");
+  if (reachedFromOutside && (file.publicUrl ?? "") === "") throw new Error("Set the public address under General settings. Other services and sign-in links reach Clots through it (the Tailscale Funnel address).");
 
   return {
     timeZone: file.timeZone,

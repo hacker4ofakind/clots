@@ -1,4 +1,4 @@
-import { canonicalTimeZone, type MessageView, type OnboardingAnswer, type OnboardingKeyName, type OnboardingStatus, type SetupCard, type SetupWidgetData, type Use } from "@clots/ui-api-schemas";
+import { canonicalTimeZone, type AddressState, type MessageView, type OnboardingAnswer, type OnboardingKeyName, type OnboardingStatus, type SetupCard, type SetupWidgetData, type Use } from "@clots/ui-api-schemas";
 import type { ClaudeAccounts } from "../agent/claude-account.js";
 import { createChecker } from "../claritee/check.js";
 import { inlineLint } from "../claritee/lint-pool.js";
@@ -9,6 +9,7 @@ import { toView, type ConversationService } from "../conversation/conversation.j
 import type { BlockRow } from "../conversation/store.js";
 import { repoName } from "../github-api.js";
 import type { LiveEnv } from "../live-env.js";
+import type { PublicAddress } from "../public-address.js";
 import type { Store } from "../store.js";
 import type { ClotCreator } from "./create.js";
 import { checkGithubToken } from "./github-token.js";
@@ -26,6 +27,8 @@ export interface OnboardingDeps {
   store: Store;
   conv: Pick<ConversationService, "put" | "setData" | "addUser" | "widgetSubmitted">;
   config: Pick<ConfigStore, "current" | "save" | "setOnboardingKey">;
+  /** The server's public address, asked for when a project Clot needs it and none is found. */
+  address: Pick<PublicAddress, "find" | "set">;
   liveEnv: Pick<LiveEnv, "get">;
   creator: Pick<ClotCreator, "create" | "isBuilding">;
   accounts: Pick<ClaudeAccounts, "account">;
@@ -130,8 +133,11 @@ export class OnboardingChat {
     return this.serial(async () => {
       const snapshot = readSnapshot(this.d.store);
       if (snapshot === undefined) return;
+      // The address may have come since the card was posted: a restart is often how Funnel gets turned on.
+      const address = snapshot.step === "address" ? await this.d.address.find() : undefined;
+      if (address?.url !== undefined) await this.advance(snapshot, { step: "address", address });
       // Stopped right after the project Clot was made: it is not asked for again.
-      if (snapshot.step === "project" && snapshot.answers.project !== undefined) await this.advance(snapshot, { step: "project", ...snapshot.answers.project });
+      else if (snapshot.step === "project" && snapshot.answers.project !== undefined) await this.advance(snapshot, { step: "project", ...snapshot.answers.project });
       else await this.repost(snapshot);
       this.changed();
       const project = readSnapshot(this.d.store)?.answers.project;
@@ -179,7 +185,15 @@ export class OnboardingChat {
           return this.advance(snapshot, { step: "sign-in", signedIn: a.signedIn, zone, ...(signedIn?.email ? { email: signedIn.email } : {}) });
         }
         case "github-key":
-          return this.advance(snapshot, { step: "github-key", ...(await this.github()) });
+          return this.advance(snapshot, { step: "github-key", ...(await this.project()) });
+        case "address": {
+          if (a.skip) return this.advance(snapshot, { step: "address", skip: true });
+          if (a.url !== undefined) {
+            const saved = await this.d.address.set(a.url);
+            if (!saved.ok) return { ok: false, status: 400, error: saved.error };
+          }
+          return this.advance(snapshot, { step: "address", address: await this.d.address.find() });
+        }
         case "project": {
           const name = a.name.trim();
           const repo = repoName(a.repo);
@@ -225,7 +239,7 @@ export class OnboardingChat {
       else if (snapshot.step === "what-for") {
         const use = (o.values.use ?? "").split(", ").filter((v) => v !== "") as Use[];
         // Asked now, not when the daemon started: the network may not have been up then.
-        a = { step: "what-for", use, ...(use.includes("projects") ? await this.github() : { token: "missing" as const }) };
+        a = { step: "what-for", use, ...(use.includes("projects") ? await this.project() : { token: "missing" as const }) };
       } else return stale();
       const result = answer({ step: snapshot.step, answers: snapshot.answers }, a);
       if (!result.ok) return refused(result);
@@ -251,7 +265,7 @@ export class OnboardingChat {
       if (name === "CLOT_GITHUB_TOKEN") {
         const saved = await this.keys.setGithubToken(value);
         if (!saved.ok) return { ok: false, status: 400, error: saved.error };
-        await this.advance(snapshot, { step: "github-key", token: "works", login: saved.login });
+        await this.advance(snapshot, { step: "github-key", token: "works", login: saved.login, address: await this.d.address.find() });
         return { ok: true, login: saved.login };
       }
       const saved = await this.keys.setComposioKey(value);
@@ -271,7 +285,7 @@ export class OnboardingChat {
         const saved = await this.keys.setGithubToken(value);
         if (!saved.ok) return { ok: false, status: 400, error: saved.error };
         const snapshot = readSnapshot(this.d.store);
-        if (snapshot?.step === "github-key") await this.advance(snapshot, { step: "github-key", token: "works", login: saved.login });
+        if (snapshot?.step === "github-key") await this.advance(snapshot, { step: "github-key", token: "works", login: saved.login, address: await this.d.address.find() });
         return { ok: true, login: saved.login };
       }
       const saved = await this.keys.setComposioKey(value);
@@ -436,6 +450,12 @@ export class OnboardingChat {
   private async signedIn(clot: string): Promise<{ email: string } | undefined> {
     const account = await this.d.accounts.account(clot);
     return account.state === "signed-in" ? { email: account.email } : undefined;
+  }
+
+  /** What a project Clot needs: a GitHub token that works, and then the public address GitHub is to reach. */
+  private async project(): Promise<{ token: TokenFound; login?: string; address?: AddressState }> {
+    const github = await this.github();
+    return github.token === "works" ? { ...github, address: await this.d.address.find() } : github;
   }
 
   /** Whether the GitHub token there is works. */

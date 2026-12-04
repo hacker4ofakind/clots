@@ -358,7 +358,8 @@ function SetupServices({ options, title, imported, settled, onFinished, onDone }
   useFinish(settled && setup.allWell, onFinished);
   const failed = setup.failed.length > 0;
   // A button for what still waits: values the user is asked for, or another try at what failed.
-  const again = !setup.running && setup.toSetUp.length > 0;
+  // The address's own buttons do that while it is waited for.
+  const again = !setup.running && setup.toSetUp.length > 0 && setup.address === undefined;
   return (
     <StepFrame
       title={title}
@@ -371,7 +372,7 @@ function SetupServices({ options, title, imported, settled, onFinished, onDone }
                 {failed ? "Retry the failed ones" : "Set them up"}
               </Button>
             ) : null}
-            <Button type="button" disabled={setup.running} onClick={onDone}>
+            <Button type="button" variant={setup.address ? "outline" : "default"} disabled={setup.running} onClick={onDone}>
               Done
             </Button>
           </div>

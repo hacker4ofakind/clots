@@ -11,6 +11,7 @@ import { OnboardingChat, type OnboardingDeps } from "../../src/onboarding/chat.j
 import { ClotCreator } from "../../src/onboarding/create.js";
 import { holdNote } from "../../src/onboarding/holds.js";
 import type { ComposioSetup } from "../../src/onboarding/keys.js";
+import { PublicAddress, type Detection } from "../../src/public-address.js";
 import { Store } from "../../src/store.js";
 import { EventBus } from "../../src/ui-api/events.js";
 
@@ -84,10 +85,15 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
   const logins: string[] = [];
   const composio: ComposioSetup = { key: undefined, automatic: false, check: async () => undefined, restart: async () => true, ...o.composio };
 
+  /** What Tailscale gives: an address, or what is missing. */
+  const tailscale: { found: Detection } = { found: { url: "https://box.tail.ts.net" } };
+  const address = new PublicAddress({ config, detect: async () => tailscale.found, log: () => undefined });
+
   const deps: OnboardingDeps = {
     store,
     conv,
     config,
+    address,
     liveEnv,
     creator,
     accounts,
@@ -149,6 +155,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     created,
     up,
     composio,
+    tailscale,
     deps,
     fresh,
     chat: () => chat,

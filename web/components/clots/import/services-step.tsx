@@ -1,21 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ServiceMatchResponse, ServiceMcpResult } from "@clots/ui-api-schemas";
+import { funnelSteps, type AddressState, type ServiceMatchResponse, type ServiceMcpResult } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { api } from "@/lib/api-client";
+import { api, ApiFailure } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { matchRequest, serviceRows, type ComposioServiceRow, type Current, type ImportClot, type McpServiceRow, type ServiceRow } from "@/lib/import/rows";
 import type { Manifest } from "@/lib/import/scan";
 import type { Job } from "@/lib/integrations";
 import { readableError, readableText } from "@/lib/readable-error";
+import { AddressForm } from "../address-form";
+import { InlineCode } from "../inline-code";
 import { IntegrationDialog } from "../integration-dialog";
 
-/** `caveat`: it was added but does not work yet, said wherever its name is passed on. */
-type Outcome = { state: "running"; text: string } | { state: "done"; text: string; caveat?: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string };
+/** `caveat`: it was added but does not work yet, said wherever its name is passed on. `address`: it waits for the public address. */
+type Outcome = { state: "running"; text: string } | { state: "done"; text: string; caveat?: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string } | { state: "address"; text: string };
+
+/** Whether the daemon refused a service for want of the server's public address. */
+const needsAddress = (error: unknown): boolean => error instanceof ApiFailure && (error.body as { details?: { needsAddress?: boolean } } | null)?.details?.needsAddress === true;
 
 const POLL_MS = 1500;
 const STARTING = "still starting";
@@ -53,6 +58,8 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
   const [finishing, setFinishing] = useState<{ jobId: string; open: boolean }>();
+  /** What the daemon says of the public address, once a service was refused without one. */
+  const [address, setAddress] = useState<AddressState & { pending?: "check" | "save"; error?: string }>();
   const live = useRef(true);
   const started = useRef(false);
 
@@ -67,7 +74,6 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
   }, [manifest, chosen, current]);
   useEffect(() => {
     live.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a fetch on mount: the state is set after the await, not in the effect's own run
     void load();
     return () => {
       live.current = false;
@@ -113,9 +119,9 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
     }
   };
 
-  const setUp = async () => {
+  const setUp = async (only: ServiceRow[] = toSetUp) => {
     setRunning(true);
-    for (const row of toSetUp.filter((r) => !lacks(r))) {
+    for (const row of only.filter((r) => !lacks(r))) {
       outcome(row.key, { state: "running", text: "Setting up" });
       try {
         if (row.kind === "composio") {
@@ -126,10 +132,30 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
           outcome(row.key, mcpOutcome(result, row.scope ?? clots[0]?.name ?? ""));
         }
       } catch (e) {
-        outcome(row.key, { state: "failed", text: readableError(e, "It could not be set up.") });
+        if (!needsAddress(e)) outcome(row.key, { state: "failed", text: readableError(e, "It could not be set up.") });
+        else {
+          outcome(row.key, { state: "address", text: "Waits for the public address" });
+          setAddress(await api<AddressState>("/public-address").catch(() => ({ port: 8787 })));
+        }
       }
     }
     setRunning(false);
+  };
+
+  /** Rows that wait for the public address. */
+  const unaddressed = rows.filter((row) => outcomes[row.key]?.state === "address");
+
+  /** Saves a typed address, or looks again; once there is one, what waited for it is set up. */
+  const giveAddress = async (url?: string) => {
+    setAddress((a) => a && { ...a, error: undefined, pending: url === undefined ? "check" : "save" });
+    try {
+      const next = url === undefined ? await api<AddressState>("/public-address") : await api<AddressState>("/public-address", { method: "POST", body: { url } });
+      if (next.url === undefined) return setAddress({ ...next, error: "Tailscale still gives no address." });
+      setAddress(undefined);
+      await setUp(unaddressed);
+    } catch (e) {
+      setAddress((a) => a && { ...a, pending: undefined, error: readableError(e, "The address could not be saved.") });
+    }
   };
 
   const loaded = found !== undefined;
@@ -162,6 +188,9 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
     setFinishing,
     recheck,
     setUp,
+    /** Set while a row waits for the public address. */
+    address: unaddressed.length > 0 ? address : undefined,
+    giveAddress,
     done,
     wanted,
     toSetUp,
@@ -184,7 +213,7 @@ export type ServiceSetup = ReturnType<typeof useServiceSetup>;
 
 /** The services being set up, a row each, with what each still needs and how it went. */
 export function ServiceRows({ setup }: { setup: ServiceSetup }) {
-  const { found, matchFailed, load, outcomes, running, finishing, setFinishing, recheck } = setup;
+  const { found, matchFailed, load, outcomes, running, finishing, setFinishing, recheck, address } = setup;
   if (matchFailed) {
     return (
       <div className="flex flex-col items-start gap-3">
@@ -208,6 +237,19 @@ export function ServiceRows({ setup }: { setup: ServiceSetup }) {
   }
   return (
     <>
+      {address ? (
+        <div className="flex flex-col gap-2 py-2" data-public-address>
+          <p className="text-body">
+            <InlineCode text={`Some of these need this server's public address, where other services reach it. ${funnelSteps(address.problem, address.port)}`} />
+          </p>
+          <AddressForm pending={address.pending} onCheck={() => void setup.giveAddress()} onSave={(url) => void setup.giveAddress(url)} />
+          {address.error ? (
+            <p role="alert" className="text-label font-normal text-primary-ink">
+              {address.error}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <ul aria-live="polite" aria-label="Services">
         {found.rows.map((row) => (
           <ServiceItem
@@ -251,8 +293,9 @@ export function ServicesStep({ onDone, ...options }: ServiceSetupOptions & { onD
         <ServiceRows setup={setup} />
       </div>
       <div className="flex shrink-0 justify-end py-3.5">
-        {nothingLeft ? (
-          <Button key="done" type="button" onClick={onDone}>
+        {nothingLeft || setup.address ? (
+          // While an address is waited for, its own buttons are the ones to press.
+          <Button key="done" type="button" variant={setup.address ? "outline" : "default"} onClick={onDone}>
             Done
           </Button>
         ) : (

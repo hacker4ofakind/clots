@@ -1,4 +1,4 @@
-import { GITHUB_NEW_TOKEN_URL, isTimeZone, USES, type ClotIcon, type SetupCard, type Step, type Use } from "@clots/ui-api-schemas";
+import { funnelSteps, GITHUB_NEW_TOKEN_URL, isTimeZone, USES, type AddressState, type ClotIcon, type FunnelProblem, type SetupCard, type Step, type Use } from "@clots/ui-api-schemas";
 import { zoneItems } from "./time-zones.js";
 
 /**
@@ -16,6 +16,10 @@ export interface Answers {
   account?: string;
   /** Why the GitHub card is shown: no token that works, or GitHub could not be asked about the one there is. */
   github?: "missing" | "unreachable";
+  /** The server's public address, once there is one. */
+  address?: string;
+  /** Why the address card is shown, and the port Funnel is to serve. */
+  funnel?: { problem?: FunnelProblem; port: number };
   project?: { name: string; repo: string; icon?: ClotIcon };
   /** From the import's own record, once it has posted its summary. */
   imported?: { importId: string; summary: string };
@@ -38,8 +42,11 @@ export type ScriptAnswer =
   | { step: "sign-in"; signedIn: boolean; zone: string; email?: string }
   | { step: "time-zone"; choice: "right" | "change" }
   | { step: "time-zone-pick"; zone: string }
-  | { step: "what-for"; use: Use[]; token: TokenFound; login?: string }
-  | { step: "github-key"; token: TokenFound; login?: string }
+  /** `address`: what was found of the public address, which a project Clot needs to hear from GitHub. */
+  | { step: "what-for"; use: Use[]; token: TokenFound; login?: string; address?: AddressState }
+  | { step: "github-key"; token: TokenFound; login?: string; address?: AddressState }
+  /** `address` is what there is now: typed in and saved, or looked for again. */
+  | { step: "address"; skip?: true; address?: AddressState }
   | { step: "project"; name: string; repo: string; icon?: ClotIcon }
   | { step: "import"; importId?: string; services: string[]; skipped?: boolean }
   | { step: "inbox"; connected: boolean; address?: string };
@@ -59,6 +66,7 @@ export const SKIP_LINE = "Setup skipped. Everything is in Settings when you want
 export const NOT_SIGNED_IN = "Sign-in didn't finish. Try again.";
 
 export const GITHUB_UNREACHABLE = "GitHub could not be reached. Check the internet connection.";
+export const NO_ADDRESS_YET = "Tailscale still gives no address.";
 
 const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account.";
 const zoneText = (zone: string) => `You're in ${zone}, going by your browser. I'll use that for schedules and quiet hours.`;
@@ -72,6 +80,14 @@ const GITHUB_KEY = [
   `2. Signed in as that account, open Settings › Developer settings › Personal access tokens › Tokens (classic) › [Generate new token (classic)](${GITHUB_NEW_TOKEN_URL}).`,
   "3. Tick repo and workflow, generate the token and paste it here.",
 ].join("\n");
+const addressText = ({ problem, port }: { problem?: FunnelProblem; port: number }) =>
+  [
+    "To hear from GitHub, I need this server's public address: the web address under which other services reach it. Tailscale Funnel gives it one.",
+    "",
+    funnelSteps(problem, port),
+    "",
+    "Then press Check again. If you already have an address that reaches this server, paste it instead.",
+  ].join("\n");
 const projectText = (account: string) => `What should we call it? Which repository? Invite ${account} as a collaborator first.`;
 const buildText = (name: string) => `Setting up ${name}.`;
 export const projectSignInText = (name: string) => `Sign ${name} in to Claude too. Each Clot signs in on its own.`;
@@ -112,6 +128,8 @@ export function cardFor(state: ScriptState, clot: string): Post | undefined {
       return widget(WHAT_FOR, ["Options check name=use gap=2 {", ...USES.map((use) => `  Item value=${use} { ${USE_LABELS[use]} }`), "}", "Button submit { Next }"]);
     case "github-key":
       return answers.github === "unreachable" ? setup(GITHUB_UNREACHABLE, { card: "github-key", unreachable: true, state: "live" }) : setup(GITHUB_KEY, { card: "github-key", state: "live" });
+    case "address":
+      return setup(addressText(answers.funnel ?? { port: 8787 }), { card: "address", state: "live" });
     case "project":
       return setup(projectText(answers.account ?? "the Clots' account"), { card: "project", account: answers.account ?? "", state: "live" });
     case "import":
@@ -142,6 +160,12 @@ function to(step: Step, answers: Answers, o: { before?: Post[]; outcome?: string
 
 const uses = (answers: Answers, use: Use) => answers.use?.includes(use) === true;
 
+/** On to the project card, by way of the address card when there is no public address. */
+function toProject(answers: Answers, address: AddressState | undefined, o: { before?: Post[]; outcome?: string } = {}): ScriptResult {
+  if (address !== undefined && address.url === undefined) return to("address", { ...answers, funnel: { problem: address.problem, port: address.port } }, o);
+  return to("project", { ...answers, ...(address?.url === undefined ? {} : { address: address.url }) }, o);
+}
+
 export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
   if (a.step !== state.step) return { ok: false, reason: "stale", error: STALE };
   const answers = state.answers;
@@ -158,14 +182,22 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
       if (use.length === 0 || a.use.some((u) => !USES.includes(u))) return invalid(PICK_ONE);
       const reply: Post = { kind: "clot", text: replyTo(use) };
       if (!use.includes("projects")) return to("import", { ...answers, use }, { before: [reply] });
-      if (a.token === "works") return to("project", { ...answers, use, account: a.login }, { before: [reply] });
+      if (a.token === "works") return toProject({ ...answers, use, account: a.login }, a.address, { before: [reply] });
       return to("github-key", { ...answers, use, github: a.token }, { before: [reply] });
     }
     case "github-key": {
-      if (a.token === "works") return to("project", { ...answers, account: a.login, github: undefined }, { outcome: `Connected as ${a.login}` });
+      if (a.token === "works") return toProject({ ...answers, account: a.login, github: undefined }, a.address, { outcome: `Connected as ${a.login}` });
       // Nothing new was found out: the card that is there stays.
       if (a.token === answers.github) return invalid(a.token === "unreachable" ? GITHUB_UNREACHABLE : "GitHub didn't accept this token.");
       return to("github-key", { ...answers, github: a.token });
+    }
+    case "address": {
+      if (a.skip) return to("project", answers, { outcome: "Skipped" });
+      const found = a.address;
+      if (found?.url !== undefined) return to("project", { ...answers, address: found.url }, { outcome: `Using ${found.url}` });
+      // Nothing new was found out: the card that is there stays.
+      if (found === undefined || found.problem === answers.funnel?.problem) return invalid(NO_ADDRESS_YET);
+      return to("address", { ...answers, funnel: { problem: found.problem, port: found.port } });
     }
     case "project": {
       const project = { name: a.name, repo: a.repo, ...(a.icon === undefined ? {} : { icon: a.icon }) };
@@ -209,6 +241,8 @@ export function summaryNote(answers: Answers, o: { skipped?: boolean } = {}): st
   if (answers.use !== undefined) lines.push(`- Uses Clots for: ${answers.use.map((use) => (use === "personal" ? "organizing their personal life" : "automating tech projects")).join(" and ")}`);
   if (answers.signedIn !== undefined) lines.push(`- Claude sign-in: ${answers.signedIn ? "you are signed in to their account" : "you run on the server's token"}`);
   if (answers.zone !== undefined) lines.push(`- Time zone: ${answers.zone}`);
+  if (answers.address !== undefined) lines.push(`- Public address: ${answers.address}`);
+  else if (answers.funnel !== undefined) lines.push("- Public address: none yet, so GitHub's webhooks cannot reach this server (Settings, General)");
   if (answers.project !== undefined) lines.push(`- Project Clot: ${answers.project.name} (${answers.project.repo})`);
   if (answers.imported !== undefined) lines.push(`- Imported from Claude Code:\n${answers.imported.summary}`);
   if (answers.services !== undefined && answers.services.length > 0) lines.push(`- Services set up: ${answers.services.join(", ")}`);

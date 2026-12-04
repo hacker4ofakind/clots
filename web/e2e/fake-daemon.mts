@@ -38,6 +38,7 @@ import { registerFakeImport } from "./fake-import.mts";
 import { registerFakeOnboarding } from "./fake-onboarding.mts";
 import { holdNote } from "../../src/onboarding/holds.js";
 import { registerOnboardingRoutes } from "../../src/ui-api/routes/onboarding.js";
+import { registerPublicAddressRoutes } from "../../src/ui-api/routes/public-address.js";
 import { ConfigStore } from "../../src/config-store.js";
 import { LiveEnv } from "../../src/live-env.js";
 import { Push } from "../../src/push.js";
@@ -180,7 +181,7 @@ registerSettingsRoutes(api, {
 // The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
 const integrations = registerFakeIntegrations(api, bus);
 // The importer and what it brought are fake too.
-const imports = registerFakeImport(api);
+const imports = registerFakeImport(api, async () => configStore.current.publicUrl !== "");
 // The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs a Clot in.
 const claudeLogin = registerFakeClaudeLogin(api, { names: () => NAMES, ready: (clot) => clots.has(clot) });
 
@@ -316,6 +317,7 @@ const onboarding = registerFakeOnboarding({
 });
 late.onboarding = onboarding;
 registerOnboardingRoutes(api, onboarding.chat);
+registerPublicAddressRoutes(api, onboarding.address);
 // Where a build is, for a page that was reloaded in the middle of it (the daemon's own route for this is still to come).
 api.route("GET", "/clots/:clot/build", (req) => {
   const state = creator.building.get(req.params.clot!);
@@ -443,6 +445,7 @@ const control = http.createServer(async (req, res) => {
   else if (url === "/claude-login/signed-in") await claudeLogin.signedIn(data.clot ?? "Truecast");
   else if (url === "/onboarding/fresh") await onboarding.fresh(data);
   else if (url === "/onboarding/restart") await onboarding.restart();
+  else if (url === "/onboarding/funnel") onboarding.funnel(data.url);
   else if (url === "/onboarding/end") await onboarding.end();
   else if (url === "/import/reset") imports.reset();
   else if (url === "/import/knobs") imports.knobs(data);

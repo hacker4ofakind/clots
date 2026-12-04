@@ -14,6 +14,7 @@ import { OnboardingChat } from "../../src/onboarding/chat.js";
 import type { ClotCreator } from "../../src/onboarding/create.js";
 import type { ComposioSetup } from "../../src/onboarding/keys.js";
 import { writeDone } from "../../src/onboarding/snapshot.js";
+import { PublicAddress } from "../../src/public-address.js";
 import type { Store } from "../../src/store.js";
 import type { EventBus } from "../../src/ui-api/events.js";
 
@@ -41,11 +42,15 @@ export function registerFakeOnboarding(d: {
   /** Puts the fake daemon back as it started: its Clots, builds and sign-ins. */
   reset: () => void;
 }) {
+  // Tailscale, as a test sets it: an address Funnel serves, or Funnel off.
+  const funnel: { url?: string } = {};
+  const address = new PublicAddress({ config: d.config, detect: async () => (funnel.url === undefined ? { problem: "funnel-off" } : { url: funnel.url }), log: () => undefined });
   const composio: ComposioSetup = { key: undefined, automatic: false, check: async (key) => (key.startsWith("ak_") ? undefined : REFUSED), restart: async () => true };
   const chat = new OnboardingChat({
     store: d.store,
     conv: d.conv,
     config: d.config,
+    address,
     liveEnv: d.liveEnv,
     creator: { create: (o) => d.creator().create(o), isBuilding: (name) => d.creator().isBuilding(name) },
     accounts: { account: d.account },
@@ -80,13 +85,21 @@ export function registerFakeOnboarding(d: {
     d.store.deleteState("onboarding:chat");
     d.store.deleteState("onboarding:done");
     composio.key = undefined;
+    funnel.url = undefined;
   };
 
   return {
     chat,
+    address,
+    /** Turns the fake Funnel on, serving `url`. */
+    funnel(url: string) {
+      funnel.url = url;
+    },
     /** A fresh install: setup begins. `token`: the GitHub token there works. `composio`: Composio is already wired. */
-    async fresh(o: { token?: boolean; composio?: boolean } = {}) {
+    async fresh(o: { token?: boolean; composio?: boolean; noAddress?: boolean } = {}) {
       await clean();
+      // As on a server that has no public address yet.
+      if (o.noAddress) await d.config.save({ publicUrl: undefined });
       if (o.token) d.config.setOnboardingKey("CLOT_GITHUB_TOKEN", "ghp_good");
       composio.key = o.composio === true ? "ak_wired" : undefined;
       chat.decide();
