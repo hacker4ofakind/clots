@@ -127,7 +127,8 @@ The web app runs on the server and the browser on the user's computer, so the br
 `showDirectoryPicker()`. The user picks the folder, and the browser asks "Let this site view files?". The picker exists in Chrome
 and Edge on desktop. Other browsers, and any phone, get "Open Clots on a computer in Chrome or Edge to import." and the step can be
 skipped. The card gives the folder's place as the picker takes it (`%USERPROFILE%\.claude` on Windows, `~/.claude` elsewhere,
-by the browser's operating system) in one row with an icon button that copies it and "Choose folder", all one height. Under the
+by the browser's operating system) in one row with an icon button that copies it and "Choose folder", all one height. Above the
+row: "Copy this path, press 'Choose folder', and paste the path. Your browser will ask to let this site view those files." Under the
 row it says "Linked files and folders don't show up here.", and on macOS and Linux how to show hidden folders (Cmd+Shift+.,
 Ctrl+H). Chrome hides links from a page, so a linked skill (as skills.sh installs them) or rule file is not imported.
 
@@ -323,7 +324,8 @@ The Skills page becomes **Skills and plugins**, with four sections:
   services alone ticked, Settings goes straight to them. Project memories have one row per Clot, with a searchable picker
   of project folders (each by its folder's name, the parent path under it) or "None", preselected for a Clot whose repository's
   name matches a project folder. The summary is posted in the first Clot's chat, its lines drawn as a list. This is how an
-  existing install imports. What is already imported or connected is marked so and keeps its current scope. A plugin counts as
+  existing install imports. What is already imported or connected is marked so and keeps its current scope; a plugin that is only services counts once its
+  servers are all set up for the row's Clot. The rows of the import's progress and results have no dividers between them. A plugin counts as
   already imported when its name and marketplace match; another plugin of an imported name says so ("A plugin named {name} is
   already imported") and starts unchecked. The dialog has no footer button that only closes it: the X does. A click outside does
   nothing, and leaving unfinished choices or services asks first. Closing during the upload cancels it, so nothing is imported.
@@ -344,7 +346,7 @@ is only used once and never shown." The one primary button is "Set them up", and
 the setup chat there is no such step (5.4).
 
 - **A Composio row** goes to the configurer, which already sets up Composio toolkits, with the options team (so destructive actions
-  are checked first), the user's own account and events off. Its sign-in or key is finished in the existing integration dialog, and a failure is shown on the row
+  are checked first), the user's own account and events off. Its sign-in or key is finished in the existing integration dialog ("Finish connecting", at the right of its row), and a failure is shown on the row
   with the reason. A row whose toolkit already has a connection that serves its Clot (a shared one, or that Clot's own; for
   "All Clots" a shared one) reads "Already connected", and nothing is set up for it. This holds for a connection that is failing
   too, which is reconnected under Settings, Integrations: a second entry beside it would not mend it.
@@ -353,7 +355,7 @@ the setup chat there is no such step (5.4).
   says whether the server connected, needs a sign-in or did not start, with the reason in words for people. The note that tells a
   Clot of a new server says it was added, not that it works, since it is written before the server has connected. A command server runs in a container of its own (4.9): its row says "Runs in its own container
   on your Clots server", and the checklist row of its plugin starts unticked. A URL server that answers 401 is written with `oauth: true`, and the daemon's existing login link
-  is posted in chat.
+  is posted in chat, where it is a link.
 - **A row that needs the public address** (a Composio row, or a URL server that answers 401) and finds none (5.8) reads "Waits for
   the public address". Above the rows: "Some of these need this server's public address, where other services reach it." with how to
   get one, the "Public address" field with "Save", and "Check again". Once there is an address, those rows are set up at once.
@@ -444,12 +446,13 @@ The copy below is what the messages say.
 While the first Clot's container is still starting, its chat says that it is starting, where the first card will be.
 
 1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account." followed by
-   the first Clot's Sign-in card and, under it, "Use the server's token for now". That option says: "Signing in is recommended.
+   the first Clot's Sign-in card and, beside it in the same row, "Use the server's token for now". The caption under them says: "I recommend signing in.
    Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits.
    You can sign in later in Settings › General." A failed sign-in keeps the card. A card whose Clot is already signed in (a reload
    after the code, a sign-in from Settings) shows "Continue" instead.
 2. **Time zone.** "You're in {zone}, going by your browser. I'll use that for schedules and quiet hours." with `Options`: "That's
-   right" / "Change". "Change" shows a `Select` of time zones, each labelled by its city ("New York (America/New_York)"). `{zone}` is the
+   right" / "Change", side by side. "Change" shows a `Select` of time zones. Everywhere the chat speaks of a zone it names the city
+   alone ("Johannesburg"; the region too where two share a city), and the list is in that order after the browser's. `{zone}` is the
    browser's (`Intl.DateTimeFormat().resolvedOptions().timeZone`), sent with the answer to the sign-in card. The daemon
    checks the answer is a known IANA zone and writes it to `timeZone` through the config store.
 3. **What for.** "What will you use Clots for? Pick one or both." with `Options` (multiple): "Organize my personal life" /
@@ -473,7 +476,7 @@ While the first Clot's container is still starting, its chat says that it is sta
      the card with "Tailscale still gives no address."; one that finds something else missing posts a new card for it. The answered
      card reads "Using {address}" or "Skipped". A restart with an address now there goes on by itself. Someone who picked only
      their personal life is never shown this card.
-   - "What should we call it? Which repository? Invite {account} as a collaborator first.": the project card, with New Clot's name
+   - "What do we call your project Clot? Whichever repository you pick, add {account} as a collaborator first.": the project card, with New Clot's name
      field (the same rules, errors shown inline), icon picker and repository field (`owner/name` or URL, checked as New Clot does).
      An uninvited account gets the invitation instructions and "Check again". When the token's account owns the repository, the card
      warns that this token is the user's own and Clots will ignore the user's pushes and comments, without blocking "Create".
@@ -482,25 +485,29 @@ While the first Clot's container is still starting, its chat says that it is sta
      A failed build is posted with "Try again" and does not block the next steps: its card says "{project Clot} couldn't be set
      up." in place of "Setting up". The rail and the lists follow the build, so a Clot tried again is in them. The import holds that Clot's
      memories until it starts (4.4). The script records the created Clot's name, so a restart after this point never asks again.
-   - Once its container runs, the project Clot's own Sign-in card is posted here: "Sign {project Clot} in to Claude too. Each Clot
-     signs in on its own." with the same "Use the server's token for now" option. It does not hold up the next steps.
+   - Once its container runs, the project Clot's own Sign-in card is posted here: "{project Clot} has to be signed in to Claude as well.
+     Each Clot signs in on its own." with the same "Use the server's token for now" option. Only the import waits for it (step 6).
    - The key card writes `CLOT_GITHUB_TOKEN` through a daemon route for the account keys (`CLOT_GITHUB_TOKEN`,
      `COMPOSIO_API_KEY`), which the general writing of keys refuses; Settings sets the same two with the same checks (5.7). The
      daemon reads the new value at once (`githubToken()` and each runner's `GH_TOKEN`), so the project Clot clones with it. The
      daemon starts without `CLOT_GITHUB_TOKEN` for this.
-6. **Import.** "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your
-   Claude configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. Without
-   a Composio key in `.env`, the card first asks for one, with "Skip", which the card remembers over a reload. Composio is set up when the daemon starts, so saving the key
-   restarts the daemon once no turn, worker or Clot build is running (when it runs as the systemd service; otherwise the card says how
-   to restart it), and the folder picker comes once it is back. The restart happens before the browser holds a scan: while
-   a restart is coming by itself, "Skip" skips the import rather than going to the picker. After
-   the scan, the import dialog of 4.6 opens, the same as in Settings: the checklist table by kind with master boxes, everything
-   checked by default except snapshot plugins, a scope per row ("All Clots" or a Clot; plugins installed for one project default
-   to that project's Clot; rules for all Clots) and the project memory rows. "Skip" on the card goes on. Closing the dialog without
-   importing leaves the card open; once an import is accepted, closing it answers the card. On a phone, or in a browser without the folder picker, the picker card says so and offers
-   "Skip": the import is in Settings › Skills and plugins later.
+6. **Composio, then the import.** While Composio is not set up, a card of its own comes first: "A Composio API key lets me connect
+   the services your plugins use." with the key field and "Skip". Composio is set up when the daemon starts, so saving the key
+   restarts the daemon once no turn, worker or Clot build is running (when it runs as the systemd service; otherwise the card says
+   how to restart it, "on your server" or by stopping and starting the daemon). Under that wait is "Skip restart", which calls the
+   restart off: the key stays saved and takes effect at the next restart, and setup goes on without Composio. The restart happens
+   before the browser holds a scan.
+   Then "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your Claude
+   configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. It is posted
+   only once the Composio card is settled **and** the project Clot's sign-in card is answered, so it stands below both, also after a
+   restart. With no project Clot, or one whose build failed, nothing waits for a sign-in. After the scan, the import dialog of 4.6
+   opens, the same as in Settings: the checklist table by kind with master boxes, everything checked by default except snapshot
+   plugins, a scope per row ("All Clots" or a Clot; plugins installed for one project default to that project's Clot; rules for all
+   Clots) and the project memory rows. "Skip" on the card goes on. Closing the dialog without importing leaves the card open; once
+   an import is accepted, closing it answers the card. On a phone, or in a browser without the folder picker, the picker card says so
+   and offers "Skip": the import is in Settings › Skills and plugins later.
 7. **Services.** There is no services step: the services of the ticked plugins (4.7) are set up as soon as the import is in,
-   under what was imported, with no button to press. Without Composio (the key was skipped) every row is an MCP row. What is left
+   under what was imported, with no button to press. Without Composio (the key or its restart was skipped) every row is an MCP row. What is left
    for the user is only to finish: "Finish connecting" for a Composio sign-in or key, a field and "Set them up" for a value a
    server needs, and "Retry the failed ones". The dialog closes itself, and setup moves on, once everything is set up or only
    still starting; a failed import row or service, one that did not start, or one that needs a sign-in keeps it open with "Done".
@@ -514,7 +521,8 @@ While the first Clot's container is still starting, its chat says that it is sta
    - Projects: "Here you go: {project Clot} is ready to become a software factory. You can delete me in Manage Clots."
      While the project Clot is still building, "{project Clot} is still being set up. It will be ready in a few minutes." takes the place
      of its "ready" sentence, and "{project Clot} couldn't be set up. Try again from its card above." if its build failed. In the
-     "Both" message the same sentences take the place of "Ask either of us to do anything."
+     "Both" message the same sentences take the place of "Ask either of us to do anything." Since the import waits for the project
+     Clot's sign-in, it is still building here only after a failed build was tried again.
    - Both: "You're done. You have me for your personal life, and {project Clot} for your project. Ask either of us to do anything."
 
 ### 5.5 Answers, restarts and other messages
@@ -554,10 +562,10 @@ no Clot tool or ask reaches them.
 - A Composio key takes effect at a restart, also when it replaces a working one. Under systemd the daemon restarts itself once no
   turn, worker or Clot build runs (one that starts just before the exit is waited for too); otherwise the Keys section says how to restart by hand. A wait that finds something still running after
   half an hour gives up, and the section says the same. The section shows the same lines as the
-  import card (waiting for a build, restarting, by hand, unreachable) for as long as the saved key is not the one in force, also
+  setup chat's Composio card (waiting for a build, restarting, by hand, unreachable) for as long as the saved key is not the one in force, also
   after a reload. Saving the key already in force asks for no restart.
 - A setup chat waiting at the matching card follows: a GitHub token set in Settings answers the key card, and a Composio key makes
-  the import card wait for the restart.
+  the Composio card wait for the restart.
 
 ### 5.8 The public address
 
@@ -574,7 +582,13 @@ no Clot tool or ask reaches them.
 - **Set means set.** An address in the file is never replaced by one read from Tailscale. The example file's placeholder counts as
   not set. Emptying the field in Settings takes the key out of the file, which is refused while a service needs it.
 - **Typed in.** An address given on a card must be `https://` with a name, not an IP address or `localhost`, with no user name or
-  password, and nothing after the host, not even a bare `?` or `#`. Its origin is saved, without a test that it reaches the server.
+  password, and nothing after the host, not even a bare `?` or `#`. Its origin is saved.
+- **Tried first.** Every address a person types (the setup card, the import's form, the connect dialog and Settings, General) is
+  tried before it is saved: the daemon asks it for a value only it holds, with a time limit, no redirect followed and nothing of
+  the answer shown. One that does not reach this server saves nothing and says "That address didn't reach this server." with
+  "Save anyway", since some networks cannot reach their own address. In Settings, General nothing of the form is saved then. The
+  address in force, an emptied field, one read from Tailscale, a hand edit and a Clot's proposal are not tried. For a `*.ts.net`
+  name the try shows that Tailscale serves it, not that Funnel opens it to the internet.
 - **Applied at once**, whether found, typed on a card, changed under Settings, General or edited in the file, with no restart:
   Composio's webhook subscription moves to it (or is made for the first time), sign-in links not yet used are replaced by new ones
   for the new address (a server already signed in keeps its tokens, and may need removing and adding again if that sign-in later
@@ -583,8 +597,10 @@ no Clot tool or ask reaches them.
 - **The web app's own host** is the machine's name on the tailnet, read from `tailscale status`: `tailscale serve` is the only way
   in, so an unset address, or one under another name, does not lock the user out. Without Tailscale to ask, the public address's
   host is used.
-- **Without a form.** Settings, Integrations' connect dialog refuses with "This needs the server's public address first. Set it under
-  Settings, General." when there is none to be had.
+- **In a dialog.** Where connecting a service finds no address to be had, the import's services and Settings, Integrations' connect
+  dialog ask for it in place ("This needs the server's public address first…", how to get one, "Then press Check again. If you
+  already have an address that reaches this server, paste it instead.", the field, "Save" and "Check again") and go on once there is
+  one.
 
 ## 6. Testing
 
