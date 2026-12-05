@@ -48,6 +48,18 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     lastTop.current = el.scrollTop;
   }, []);
 
+  /**
+   * Whether to move to the end now. A scroll up whose event has not been handled yet counts as leaving: what arrives, or is drawn,
+   * in the moment between must not pull the user back down. A view moved up by less than that is the browser's own doing (a line
+   * that was taken out) and still follows.
+   */
+  const follows = useCallback(() => {
+    const el = scroller.current;
+    if (!el || anchor.current) return false;
+    if (el.scrollTop < lastTop.current && el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_BOTTOM) stick.current = false;
+    return stick.current;
+  }, []);
+
   // After every change of the messages: put the view back where it was when older ones came in above it, follow the end when
   // the user is at it, and otherwise say there is something new below.
   useLayoutEffect(() => {
@@ -73,12 +85,12 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     if (anchor.current) {
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
       anchor.current = undefined;
-    } else if (stick.current) {
+    } else if (follows()) {
       toEnd();
     } else if (added > 0 && items.slice(-added).some((i) => i.message.kind !== "user" && i.message.kind !== "activity")) {
       setNewBelow(true);
     }
-  }, [items, toEnd, clot]);
+  }, [items, toEnd, follows, clot]);
 
   // What changes the height without changing the messages (a picture arriving, the composer growing, the keyboard opening)
   // keeps the end in view too, when that is where the user is.
@@ -87,21 +99,21 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     const inner = content.current;
     if (!el || !inner || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(() => {
-      if (stick.current && !anchor.current) toEnd();
+      if (follows()) toEnd();
     });
     watch.observe(el);
     watch.observe(inner);
     // A line that goes and comes back within one frame (a card's error, cleared and said again) leaves the height as it was, so
     // no resize is seen, while the browser has already moved the view up by what was gone. What was put in is seen here.
     const added = new MutationObserver(() => {
-      if (stick.current && !anchor.current) toEnd();
+      if (follows()) toEnd();
     });
     added.observe(inner, { childList: true, subtree: true });
     return () => {
       watch.disconnect();
       added.disconnect();
     };
-  }, [toEnd]);
+  }, [toEnd, follows]);
 
   useEffect(() => {
     if (focusAsk === undefined) return;
@@ -145,6 +157,7 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   /** Sending a message follows the end, wherever the view was. */
   const followEnd = useCallback(() => {
     stick.current = true;
+    lastTop.current = scroller.current?.scrollTop ?? 0;
   }, []);
   const jumpToEnd = useCallback(() => {
     stick.current = true;

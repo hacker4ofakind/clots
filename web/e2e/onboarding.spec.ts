@@ -34,7 +34,8 @@ const withServersToken = (page: Page) => page.getByRole("button", { name: "Use t
 
 async function next(page: Page, choose?: string) {
   if (choose) await widget(page).getByText(choose, { exact: true }).click();
-  await widget(page).getByRole("button", { name: /^(Next|Save)$/ }).click();
+  // The widget just answered can still be live for a moment, its button off, when the next one is drawn.
+  await widget(page).getByRole("button", { name: /^(Next|Save)$/, disabled: false }).click();
 }
 
 /** Past the welcome card and the time zone, to a choice of uses. */
@@ -335,7 +336,8 @@ test("a typed address that does not reach the server is refused, and can be save
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "That address didn't reach this server." })).toBeVisible();
   await page.getByRole("button", { name: "Save anyway" }).click();
-  await expect(page.getByRole("button", { name: "Save anyway" })).toHaveCount(0);
+  // The button goes as soon as it is pressed: a reload before the save is in would meet the unsaved-changes warning.
+  await expect(page.getByText(/^Saved/)).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Public URL")).toHaveValue("https://unreachable.example.com");
 });

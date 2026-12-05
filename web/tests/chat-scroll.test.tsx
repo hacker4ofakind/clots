@@ -88,6 +88,17 @@ describe("following the end of a chat", () => {
     expect(chat.el.scrollTop).toBe(500);
   });
 
+  it("is left by a scroll up whose event has not come yet, whatever is drawn or resized in between", async () => {
+    const chat = setup();
+    chat.followEnd();
+    // The user's view moved up; no scroll event has been handled.
+    chat.el.scrollTop = 100;
+    chat.grow(200);
+    act(() => resized());
+    await act(async () => void chat.el.firstElementChild!.append(document.createElement("p")));
+    expect(chat.el.scrollTop).toBe(100);
+  });
+
   it("is left when the user scrolls up", () => {
     const chat = setup();
     chat.scrolled(500);
