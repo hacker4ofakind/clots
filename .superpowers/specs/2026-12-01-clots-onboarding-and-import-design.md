@@ -586,7 +586,8 @@ no Clot tool or ask reaches them.
 - **Tried first.** Every address a person types (the setup card, the import's form, the connect dialog and Settings, General) is
   tried before it is saved: the daemon asks it for a value only it holds, with a time limit, no redirect followed and nothing of
   the answer shown. One that does not reach this server saves nothing and says "That address didn't reach this server." with
-  "Save anyway", since some networks cannot reach their own address. In Settings, General nothing of the form is saved then. The
+  "Save anyway", since some networks cannot reach their own address. In Settings, General nothing of the form is saved then, and the
+  message and the button share a row under the setting. The
   address in force, an emptied field, one read from Tailscale, a hand edit and a Clot's proposal are not tried. For a `*.ts.net`
   name the try shows that Tailscale serves it, not that Funnel opens it to the internet.
 - **Applied at once**, whether found, typed on a card, changed under Settings, General or edited in the file, with no restart:
