@@ -8,7 +8,7 @@ const valueSchema = z.object({ value: z.string().max(10_000) });
 /** A refused answer: New Clot's field errors as the project card shows them, otherwise the sentence. */
 function answerRefused(refusal: Refusal): ApiResult {
   if ("errors" in refusal) return new ApiResult(refusal.status, { errors: refusal.errors });
-  throw new ApiError(refusal.status, refusal.error);
+  throw new ApiError(refusal.status, refusal.error, refusal.unreached ? { unreached: true } : undefined);
 }
 
 export function registerOnboardingRoutes(api: UiApi, chat: OnboardingChat): void {

@@ -5,7 +5,7 @@ import { z } from "zod";
  * what answers a card or gives one of onboarding's keys.
  */
 
-export const ONBOARDING_STEPS = ["sign-in", "time-zone", "time-zone-pick", "what-for", "github-key", "address", "project", "import", "inbox", "done"] as const;
+export const ONBOARDING_STEPS = ["sign-in", "time-zone", "time-zone-pick", "what-for", "github-key", "address", "project", "composio", "import", "inbox", "done"] as const;
 export type Step = (typeof ONBOARDING_STEPS)[number];
 
 export const USES = ["personal", "projects"] as const;
@@ -58,7 +58,14 @@ export type FunnelProblem = (typeof FUNNEL_PROBLEMS)[number];
 export const addressStateSchema = z.object({ url: z.string().optional(), problem: z.enum(FUNNEL_PROBLEMS).optional(), port: z.number() });
 export type AddressState = z.infer<typeof addressStateSchema>;
 
-export const setAddressSchema = z.object({ url: z.string().max(300) });
+/** `anyway`: save it although it did not reach this server when it was tried. */
+export const setAddressSchema = z.object({ url: z.string().max(300), anyway: z.boolean().optional() });
+
+/** A typed address is tried first. One that did not reach this server is refused with this and `unreached`, and can be saved anyway. */
+export const ADDRESS_UNREACHED = "That address didn't reach this server.";
+
+/** How the words on getting an address end, wherever there is a field to give one. */
+export const ADDRESS_THEN = "Then press Check again. If you already have an address that reaches this server, paste it instead.";
 
 /** What a person does on the server to get an address, by what is missing. */
 export function funnelSteps(problem: FunnelProblem | undefined, port: number): string {
@@ -115,8 +122,9 @@ export const setupCardSchema = z.discriminatedUnion("card", [
   /** Asked only when something needs the public address and Tailscale gives none. */
   z.object({ card: z.literal("address"), ...cardState }),
   z.object({ card: z.literal("project-build"), clot: z.string(), ...cardState }),
-  /** `keySkipped`: the user went past the Composio key, so the card holds the folder picker. */
-  z.object({ card: z.literal("import"), keySkipped: z.literal(true).optional(), ...cardState }),
+  /** The Composio key, or the restart that puts a saved one in force: ahead of the import, and only while Composio is not wired. */
+  z.object({ card: z.literal("composio"), ...cardState }),
+  z.object({ card: z.literal("import"), ...cardState }),
   z.object({ card: z.literal("inbox"), ...cardState }),
 ]);
 export type SetupCard = z.infer<typeof setupCardSchema>;
@@ -137,10 +145,11 @@ export const onboardingAnswerSchema = z.discriminatedUnion("step", [
   /** "Check again" on the GitHub card that could not reach GitHub. */
   z.object({ step: z.literal("github-key"), check: z.literal(true) }),
   /** The address card: an address typed in, "Check again", or "Skip". */
-  z.object({ step: z.literal("address"), url: z.string().max(300).optional(), check: z.literal(true).optional(), skip: z.literal(true).optional() }),
+  z.object({ step: z.literal("address"), url: z.string().max(300).optional(), anyway: z.literal(true).optional(), check: z.literal(true).optional(), skip: z.literal(true).optional() }),
   z.object({ step: z.literal("project"), name: z.string().max(80), repo: z.string().trim().min(1).max(200), icon: newClotIconSchema.optional() }),
-  /** `keySkipped`: past the Composio key only; the card stays live. */
-  z.object({ step: z.literal("import"), importId: z.string().max(64).optional(), services: z.array(z.string().max(200)).max(100), skipped: z.boolean().optional(), keySkipped: z.literal(true).optional() }),
+  /** "Skip" on the key field, or "Skip restart": setup goes on without Composio, and a restart that was coming is called off. */
+  z.object({ step: z.literal("composio"), skip: z.literal(true) }),
+  z.object({ step: z.literal("import"), importId: z.string().max(64).optional(), services: z.array(z.string().max(200)).max(100), skipped: z.boolean().optional() }),
   z.object({ step: z.literal("inbox"), connected: z.boolean() }),
 ]);
 export type OnboardingAnswer = z.infer<typeof onboardingAnswerSchema>;

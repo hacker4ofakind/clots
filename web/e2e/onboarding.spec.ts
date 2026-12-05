@@ -46,11 +46,14 @@ async function toWhatFor(page: Page, request: Parameters<typeof control>[0], o: 
   await expect(widget(page).getByText("Automate tech projects")).toBeVisible();
 }
 
-/** The import card without importing: past the Composio key first, then the picker's Skip. */
+const COMPOSIO = "A Composio API key lets me connect the services your plugins use.";
+
+/** The import without importing: past the Composio key first, then the picker's Skip. */
 async function skipImport(page: Page) {
+  const composio = live(page, "composio");
+  await expect(composio.getByText(COMPOSIO)).toBeVisible();
+  await composio.getByRole("button", { name: "Skip" }).click();
   const importCard = live(page, "import");
-  await expect(importCard.getByText("First, a Composio API key lets me connect the services your plugins use.")).toBeVisible();
-  await importCard.getByRole("button", { name: "Skip" }).click();
   await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
   await importCard.getByRole("button", { name: "Skip" }).click();
   await expect(card(page, "import").getByText("Skipped")).toBeVisible();
@@ -62,7 +65,7 @@ test("Personal: sign in, the time zone, no import and no inbox, then the box wor
   await expect(composer(page)).toBeDisabled();
   await expect(composer(page)).toHaveAttribute("placeholder", LOCKED);
   await expect(page.getByRole("button", { name: "Skip setup" })).toBeVisible();
-  await expect(page.getByText("Signing in is recommended.")).toBeVisible();
+  await expect(page.getByText("I recommend signing in.")).toBeVisible();
   await expectNoSeriousViolations(page);
 
   await live(page, "sign-in").getByRole("button", { name: "Sign in with Claude" }).click();
@@ -70,7 +73,7 @@ test("Personal: sign in, the time zone, no import and no inbox, then the box wor
   await page.getByRole("button", { name: "Finish", exact: true }).click();
   await expect(card(page, "sign-in").getByText("Signed in as owner@example.com")).toBeVisible();
 
-  await expect(page.getByText("You're in Europe/Zurich, going by your browser. I'll use that for schedules and quiet hours.")).toBeVisible();
+  await expect(page.getByText("You're in Zurich, going by your browser. I'll use that for schedules and quiet hours.")).toBeVisible();
   await next(page);
   await expect(page.getByText("That's right").last()).toBeVisible();
   await next(page, "Organize my personal life");
@@ -103,7 +106,7 @@ test("Projects with no token: the key card, the project Clot and its build, one 
   await expect(page.getByText("ghp_good_e2e")).toHaveCount(0);
 
   const project = live(page, "project");
-  await expect(project).toContainText("Invite clots-dot-dev as a collaborator first.");
+  await expect(project).toContainText("add clots-dot-dev as a collaborator first.");
   await project.getByLabel("Name").fill("home");
   await project.getByLabel("GitHub repository").fill("octo/widgets");
   await project.getByRole("button", { name: "Create" }).click();
@@ -113,15 +116,23 @@ test("Projects with no token: the key card, the project Clot and its build, one 
   await expect(card(page, "project").getByText("Created Widgets")).toBeVisible();
   await expect(card(page, "project-build").locator('[data-build-step="starting"][data-state="done"]')).toBeVisible({ timeout: 15_000 });
   await expect(card(page, "project-build")).toContainText("Widgets is set up.");
-  await expect(live(page, "sign-in")).toContainText("Sign Widgets in to Claude too. Each Clot signs in on its own.");
+  await expect(live(page, "sign-in")).toContainText("Widgets has to be signed in to Claude as well. Each Clot signs in on its own.");
+  // The two ways on sit in one row.
+  const [signIn, token] = [await live(page, "sign-in").getByRole("button", { name: "Sign in with Claude" }).boundingBox(), await live(page, "sign-in").getByRole("button", { name: "Use the server's token for now" }).boundingBox()];
+  expect(token!.y).toBe(signIn!.y);
 
+  // The import comes below the Composio key and the sign-in, and only once both are settled.
+  await expect(card(page, "import")).toHaveCount(0);
+  await live(page, "composio").getByRole("button", { name: "Skip" }).click();
+  await expect(card(page, "composio").getByText("Skipped")).toBeVisible();
+  await expect(card(page, "import")).toHaveCount(0);
+  await withServersToken(page);
   const importCard = live(page, "import");
-  await importCard.getByRole("button", { name: "Skip" }).click();
   await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
-  // The skipped Composio key stays skipped after a reload.
+  expect(await page.locator("[data-card]").evaluateAll((cards) => cards.map((c) => c.getAttribute("data-card")))).toEqual(["sign-in", "github-key", "project", "project-build", "composio", "sign-in", "import"]);
   await page.reload();
   await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
-  await expect(importCard.getByLabel("Composio API key")).toHaveCount(0);
+  await expect(page.getByLabel("Composio API key")).toHaveCount(0);
   await importCard.getByRole("button", { name: "Choose folder" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "What to import" })).toBeVisible();
@@ -161,7 +172,7 @@ test("Both, with the time zone changed: the pick is saved, and Connect one opens
   await next(page, "Change");
   await expect(page.getByText("Which time zone are you in?")).toBeVisible();
   await widget(page).getByRole("combobox").click();
-  await page.getByRole("option", { name: "New York (America/New_York)" }).click();
+  await page.getByRole("option", { name: "New York", exact: true }).click();
   await next(page);
   await widget(page).getByText("Organize my personal life", { exact: true }).click();
   await next(page, "Automate tech projects");
@@ -169,7 +180,9 @@ test("Both, with the time zone changed: the pick is saved, and Connect one opens
   await live(page, "project").getByLabel("Name").fill("Gadgets");
   await live(page, "project").getByLabel("GitHub repository").fill("octo/gadgets");
   await live(page, "project").getByRole("button", { name: "Create" }).click();
-  // Composio is there already: the picker shows with no key step.
+  // Composio is there already: no key step, and the picker once the project Clot's sign-in is answered.
+  await live(page, "sign-in").getByRole("button", { name: "Use the server's token for now" }).click();
+  await expect(card(page, "composio")).toHaveCount(0);
   await expect(live(page, "import").getByRole("button", { name: "Choose folder" })).toBeVisible();
   await live(page, "import").getByRole("button", { name: "Skip" }).click();
   await live(page, "inbox").getByRole("button", { name: "Connect one" }).click();
@@ -294,6 +307,39 @@ test("a service that needs the public address asks for it in the import, then is
   await expect(card(page, "import").getByText("Imported")).toBeVisible();
 });
 
+test("a saved Composio key says how to restart, and Skip restart goes on with the key kept", async ({ page, request }) => {
+  await toWhatFor(page, request);
+  await next(page, "Organize my personal life");
+  const composio = live(page, "composio");
+  await composio.getByLabel("Composio API key").fill("ak_e2e");
+  await composio.getByRole("button", { name: "Save" }).click();
+  await expect(composio).toContainText("Restart Clots to use Composio: sudo systemctl restart clots on your server, or stop the daemon and run pnpm run daemon again.");
+  await expect(composio.getByText(COMPOSIO)).toHaveCount(0);
+  await composio.getByRole("button", { name: "Skip restart" }).click();
+  await expect(card(page, "composio").getByText("Skipped")).toBeVisible();
+  await expect(live(page, "import").getByRole("button", { name: "Choose folder" })).toBeVisible();
+});
+
+test("a typed address that does not reach the server is refused, and can be saved anyway", async ({ page, request }) => {
+  await toWhatFor(page, request, { token: true, noAddress: true });
+  await next(page, "Automate tech projects");
+  const address = live(page, "address");
+  await address.getByLabel("Public address").fill("https://unreachable.example.org");
+  await address.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(address.getByRole("alert")).toHaveText("That address didn't reach this server.");
+  await address.getByRole("button", { name: "Save anyway" }).click();
+  await expect(card(page, "address").getByText("Using https://unreachable.example.org")).toBeVisible();
+  // Settings, General tries a new address the same way.
+  await page.goto("/settings/general");
+  await page.getByLabel("Public URL").fill("https://unreachable.example.com");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "That address didn't reach this server." })).toBeVisible();
+  await page.getByRole("button", { name: "Save anyway" }).click();
+  await expect(page.getByRole("button", { name: "Save anyway" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Public URL")).toHaveValue("https://unreachable.example.com");
+});
+
 test("Next with nothing picked says so, and the widget stays usable", async ({ page, request }) => {
   await toWhatFor(page, request);
   await next(page);
@@ -355,10 +401,10 @@ test("a card posted again after a restart replaces the old one, which says so an
   await expect(replaced.getByRole("button", { name: "Next" })).toBeDisabled();
   await expect(widget(page)).toHaveCount(1);
   await next(page, "Organize my personal life");
-  await expect(live(page, "import")).toBeVisible();
-  const importCard = await live(page, "import").getAttribute("data-setup-message");
+  await expect(live(page, "composio")).toBeVisible();
+  const composio = await live(page, "composio").getAttribute("data-setup-message");
   await control(request, "/onboarding/restart");
-  await expect(page.locator(`[data-setup-message="${importCard}"]`)).toContainText("Replaced below");
+  await expect(page.locator(`[data-setup-message="${composio}"]`)).toContainText("Replaced below");
 });
 
 test("the setup chat's Clot cannot be deleted, and says why beside the disabled controls", async ({ page, request }) => {

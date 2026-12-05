@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import type { OnboardingAnswer } from "@clots/ui-api-schemas";
+import { isUnreached } from "@/lib/address";
 import { api, ApiFailure } from "@/lib/api-client";
 import { readableError, readableReason } from "@/lib/readable-error";
 import { isStepDone } from "@/lib/use-onboarding";
@@ -17,6 +18,8 @@ export function useSetupAnswer(messageId: string) {
   const refetch = useChatRefetch();
   const [pending, setPending] = useState<string>();
   const [error, setError] = useState<string>();
+  /** The refusal was a typed address that did not reach this server. */
+  const [unreached, setUnreached] = useState(false);
   const last = useRef<{ answer: OnboardingAnswer; action: string }>(undefined);
 
   const send = useCallback(
@@ -24,6 +27,7 @@ export function useSetupAnswer(messageId: string) {
       last.current = { answer, action };
       setPending(action);
       setError(undefined);
+      setUnreached(false);
       try {
         await api("/onboarding/answer", { method: "POST", body: { messageId, ...answer } });
         await refetch();
@@ -36,6 +40,7 @@ export function useSetupAnswer(messageId: string) {
         const fields = e instanceof ApiFailure ? (e.body as { errors?: Record<string, string> } | null)?.errors : undefined;
         if (fields) return { ok: false, errors: Object.fromEntries(Object.entries(fields).map(([field, reason]) => [field, readableReason(reason)])) };
         setError(readableError(e, "That could not be sent."));
+        setUnreached(isUnreached(e));
         return { ok: false };
       }
     },
@@ -43,5 +48,5 @@ export function useSetupAnswer(messageId: string) {
   );
   const retry = useCallback(() => void (last.current && send(last.current.answer, last.current.action)), [send]);
 
-  return { send, retry, pending, error };
+  return { send, retry, pending, error, unreached };
 }

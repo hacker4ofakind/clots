@@ -18,8 +18,8 @@ export interface ComposioSetup {
   automatic: boolean;
   /** One read-only call with a key; why Composio did not take it, or undefined. */
   check(key: string): Promise<string | undefined>;
-  /** Restarts once no turn, worker or build runs. False when it gave up waiting. */
-  restart(): Promise<boolean>;
+  /** Restarts once no turn, worker or build runs. False when it gave up waiting, or was called off. */
+  restart(cancelled: () => boolean): Promise<boolean>;
 }
 
 /** What a saved Composio key that is not in force waits for. */
@@ -55,8 +55,10 @@ export interface KeyDeps {
 type Saved<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 export class OnboardingKeys {
-  /** A restart was asked for and has not given up. */
-  private restarting = false;
+  /** The wait for a restart that was asked for and has neither given up nor been called off. */
+  private wait: { cancelled: boolean } | undefined;
+  /** The restart was called off: the saved key waits for whatever starts the daemon next. */
+  private calledOff = false;
 
   constructor(private d: KeyDeps) {}
 
@@ -69,10 +71,17 @@ export class OnboardingKeys {
   pendingRestart(): PendingRestart | undefined {
     const saved = this.d.liveEnv.get("COMPOSIO_API_KEY");
     if (!saved || saved === this.d.composio.key) return undefined;
-    const building = this.d.building();
+    const building = this.calledOff ? undefined : this.d.building();
     if (building !== undefined) return { restart: "waiting-build", waitingFor: building };
     // "gave-up" is also what a daemon nothing would start again says: restart it by hand.
-    return { restart: this.restarting ? "pending" : "gave-up" };
+    return { restart: this.wait ? "pending" : "gave-up" };
+  }
+
+  /** "Skip restart": the key stays saved, and the restart that was coming is not made. */
+  cancelRestart(): void {
+    if (this.wait) this.wait.cancelled = true;
+    this.wait = undefined;
+    this.calledOff = true;
   }
 
   private write(name: OnboardingKeyName, value: string): Saved<object> {
@@ -100,18 +109,20 @@ export class OnboardingKeys {
     const written = this.write("COMPOSIO_API_KEY", key);
     if (!written.ok) return written;
     if (key === this.d.composio.key) return { ok: true };
+    this.calledOff = false;
     if (!this.d.composio.automatic) return { ok: true, restart: "manual" };
     // One wait is enough: the daemon that starts reads whatever key is in `.env` then.
-    if (this.restarting) return { ok: true, restart: "auto" };
-    this.restarting = true;
+    if (this.wait) return { ok: true, restart: "auto" };
+    const wait = { cancelled: false };
+    this.wait = wait;
     void this.d.composio
-      .restart()
+      .restart(() => wait.cancelled)
       .catch((error) => {
         (this.d.log ?? console.error)(`[onboarding] the restart for Composio failed: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       })
       .then((restarted) => {
-        if (!restarted) this.restarting = false;
+        if (!restarted && this.wait === wait) this.wait = undefined;
       });
     return { ok: true, restart: "auto" };
   }

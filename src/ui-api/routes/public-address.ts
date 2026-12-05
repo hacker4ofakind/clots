@@ -8,8 +8,9 @@ export function registerPublicAddressRoutes(api: UiApi, address: Pick<PublicAddr
   api.route("GET", "/public-address", () => address.find());
 
   api.route("POST", "/public-address", async (req): Promise<AddressState> => {
-    const saved = await address.set(parseBody(setAddressSchema, req.body).url);
-    if (!saved.ok) throw new ApiError(400, saved.error);
+    const { url, anyway } = parseBody(setAddressSchema, req.body);
+    const saved = await address.set(url, { anyway });
+    if (!saved.ok) throw new ApiError(400, saved.error, saved.unreached ? { unreached: true } : undefined);
     return address.find();
   });
 }

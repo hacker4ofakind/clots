@@ -89,7 +89,7 @@ export function PickerCard({ onScanned, onSkip, disabled, skipping }: { onScanne
   if (info === undefined) return null;
   return (
     <div className="flex flex-col items-start gap-3">
-      <p className="text-body">{info.supported ? "Pick your Claude Code folder. The browser then asks to let this site view its files." : UNSUPPORTED}</p>
+      <p className="text-body">{info.supported ? "Copy this path, press 'Choose folder', and paste the path. Your browser will ask to let this site view those files." : UNSUPPORTED}</p>
       <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {info.supported ? <FolderPlace path={info.platform === "windows" ? "%USERPROFILE%\\.claude" : "~/.claude"} /> : null}
         {info.supported ? (

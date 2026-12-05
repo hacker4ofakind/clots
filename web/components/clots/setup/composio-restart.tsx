@@ -11,7 +11,7 @@ const POLL_MS = 2000;
 const UNREACHABLE_MS = 2 * 60_000;
 
 const RESTARTING = "Restarting Clots to add Composio…";
-const BY_HAND = "Restart Clots to use Composio: `sudo systemctl restart clots` on a Pi, or stop the daemon and run `pnpm run daemon` again.";
+const BY_HAND = "Restart Clots to use Composio: `sudo systemctl restart clots` on your server, or stop the daemon and run `pnpm run daemon` again.";
 const UNREACHABLE = "Couldn't reach Clots. Check that the daemon is running.";
 
 /** What a saved Composio key waits for, and the Clot a build of which holds the restart. */
@@ -22,9 +22,10 @@ export interface RestartWait {
 
 /**
  * Between saving a Composio key and the daemon that has it: what holds the restart, or that it is to be done by hand. `poll` asks
- * the daemon again; a call that fails is only the daemon being down for the restart. With `onSkip` there is a way past the wait.
+ * the daemon again; a call that fails is only the daemon being down for the restart. With `onSkip` there is "Skip restart", a way
+ * past the wait.
  */
-export function ComposioRestart({ waiting, poll, onSkip, skipping }: { waiting: RestartWait; poll: () => Promise<RestartWait>; /** `byHand`: no restart is coming by itself. */ onSkip?: (byHand: boolean) => void; skipping?: boolean }) {
+export function ComposioRestart({ waiting, poll, onSkip, skipping }: { waiting: RestartWait; poll: () => Promise<RestartWait>; onSkip?: () => void; skipping?: boolean }) {
   const [polled, setPolled] = useState<RestartWait>();
   const [failing, setFailing] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
@@ -82,9 +83,9 @@ export function ComposioRestart({ waiting, poll, onSkip, skipping }: { waiting: 
           ) : null}
           {onSkip ? (
             // Alone in its row it is outlined, so its edge lines up with the words above.
-            <Button type="button" variant={unreachable ? "ghost" : "outline"} disabled={skipping} onClick={() => onSkip(byHand)}>
+            <Button type="button" variant={unreachable ? "ghost" : "outline"} disabled={skipping} onClick={onSkip}>
               {skipping ? <Spinner /> : null}
-              Skip
+              Skip restart
             </Button>
           ) : null}
         </div>

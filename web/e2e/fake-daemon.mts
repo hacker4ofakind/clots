@@ -35,7 +35,7 @@ import { registerSettingsRoutes } from "../../src/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
-import { registerFakeOnboarding } from "./fake-onboarding.mts";
+import { reaches, registerFakeOnboarding } from "./fake-onboarding.mts";
 import { holdNote } from "../../src/onboarding/holds.js";
 import { registerOnboardingRoutes } from "../../src/ui-api/routes/onboarding.js";
 import { registerPublicAddressRoutes } from "../../src/ui-api/routes/public-address.js";
@@ -175,11 +175,12 @@ registerSettingsRoutes(api, {
   announce: () => undefined,
   reorder: () => undefined,
   removeClot: async () => undefined,
+  reaches,
   locked: (name) => (late.onboarding?.chat.running(name) ? "Finish setup first" : undefined),
   accountKeys: { save: (name, value) => late.onboarding!.chat.saveKey(name, value), restart: () => late.onboarding?.chat.keyRestart() },
 });
 // The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
-const integrations = registerFakeIntegrations(api, bus);
+const integrations = registerFakeIntegrations(api, bus, () => configStore.current.publicUrl !== "");
 // The importer and what it brought are fake too.
 const imports = registerFakeImport(api, async () => configStore.current.publicUrl !== "");
 // The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs a Clot in.
@@ -248,7 +249,10 @@ const creator = new ClotCreator({
   tools: held,
   token: () => "token",
   fetchFn: githubFetch,
-  emit: (e) => void bus.emit("clot.build", e),
+  emit: (e) => {
+    void bus.emit("clot.build", e);
+    if (e.step === "failed") late.onboarding?.chat.onClotsChanged();
+  },
   start: async (def, step) => {
     // The creator saved the Clot, icon included, before starting it; the list reads the fake's own copy.
     await addClot(def.name, def.repoUrl, (configStore.current.clots.find((c) => c.name === def.name) as { icon?: unknown } | undefined)?.icon);

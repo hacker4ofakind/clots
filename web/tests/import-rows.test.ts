@@ -28,11 +28,19 @@ const manifest: Manifest = {
   projects: [{ folder: "C--code-Web", path: "C:\\code\\web", newest: 2, files: [] }],
 };
 const clots = [{ name: "Home", repository: null }, { name: "Web", repository: "me/web" }];
-const current: Current = { plugins: [{ name: "pro", scope: "clot", clot: "Web", kind: "git", origin: "o/r", marketplace: "m" }], skills: [{ source: "imported", type: "skill", name: "tidy", scope: "all", description: "d" }], tools: [{ toolkit: "supabase", clot: null, shared: true }], rules: [] };
+const current: Current = { plugins: [{ name: "pro", scope: "clot", clot: "Web", kind: "git", origin: "o/r", marketplace: "m" }], skills: [{ source: "imported", type: "skill", name: "tidy", scope: "all", description: "d" }], tools: [{ toolkit: "supabase", clot: null, shared: true }], mcpServers: [], rules: [] };
 const rows = importRows(manifest, clots, current);
 const row = (name: string) => rows.groups.flatMap((g) => g.rows).find((r) => r.name === name)!;
 
 describe("importRows", () => {
+  it("marks a plugin that is only a server as imported once that server is set up", () => {
+    const only = { ...manifest, plugins: [{ ...manifest.plugins[0]!, name: "docs", id: "docs@m", mcp: true, empty: "nothing" as const, problem: undefined }], services: [{ plugin: "docs", pluginId: "docs@m", server: { name: "Docs MCP", url: "https://docs.test/mcp", args: [], headers: {}, env: {} }, secrets: {}, needs: [] }] };
+    const notes = (over: Partial<Current>) => importRows(only, clots, { ...current, tools: [], plugins: [], ...over }).groups.find((g) => g.id === "services")!.rows[0]!.notes;
+    expect(notes({})).not.toContain("Already imported");
+    expect(notes({ mcpServers: [{ name: "docs-mcp" }] })).toContain("Already imported");
+    expect(notes({ tools: [{ toolkit: "docs", clot: null, shared: true }] })).toContain("Already imported");
+  });
+
   it("groups the rows, services apart", () => {
     expect(rows.groups.map((g) => g.title)).toEqual(["Plugins", "Services", "Skills", "Rules"]);
   });

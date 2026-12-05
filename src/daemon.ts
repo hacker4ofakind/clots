@@ -41,7 +41,7 @@ import { registerClotRoutes } from "./ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "./ui-api/routes/prefs.js";
 import { registerPushRoutes } from "./ui-api/routes/push.js";
 import { newVapidKeys, Push, webPushSender } from "./push.js";
-import { fillAddressInFile, PublicAddress, tailnetHost } from "./public-address.js";
+import { ADDRESS_CHECK_PATH, addressProbe, fillAddressInFile, PublicAddress, tailnetHost } from "./public-address.js";
 import { registerPublicAddressRoutes } from "./ui-api/routes/public-address.js";
 import { setEnvKey } from "./env-file.js";
 import { registerWorkerRoutes } from "./ui-api/routes/workers.js";
@@ -172,8 +172,10 @@ const configStore = new ConfigStore({
   },
 });
 let config = configStore.current;
+/** Tries whether a typed address reaches this server, through the intake. */
+const probe = addressProbe();
 /** The server's public address, looked for in Tailscale when something needs one and none is set. */
-const address = new PublicAddress({ config: configStore });
+const address = new PublicAddress({ config: configStore, reaches: probe.reaches });
 const skippedAccounts = configStore.skipped;
 /** Tells the UI what changed in the configuration, and whether a hand edit was picked up or refused. */
 function announceConfig(e: { applied: string[]; needsRestart: string[]; fromFile: boolean; error?: string }): void {
@@ -216,6 +218,7 @@ let composioIntake: Handler = async () => ({ status: 503, text: "starting" });
 if (config.composioApiKey !== undefined) handlers.set("/webhooks/composio", (req) => composioIntake(req));
 /** The webhook recipes' paths, /webhooks/r/<name>, set once the rulebook is read. */
 let recipeHandlers: (name: string) => Handler | undefined = () => undefined;
+handlers.set(ADDRESS_CHECK_PATH, probe.handler);
 const intake = startIntake({
   port: config.intakePort,
   handlerFor: (path) => handlers.get(path) ?? (path.startsWith("/webhooks/r/") ? recipeHandlers(path.slice("/webhooks/r/".length)) : undefined),
@@ -792,7 +795,7 @@ const onboarding = new OnboardingChat({
     key: composioKey,
     automatic: process.env.INVOCATION_ID !== undefined,
     check: (key) => checkComposioKey(key, sdkComposioApi),
-    restart: () => restartWhenIdle({ busy: restartBusy }),
+    restart: (cancelled) => restartWhenIdle({ busy: restartBusy, cancelled }),
   },
   // Sessions started from now on get the new token; a running one keeps what it started with.
   onGithubToken: (login) => {
@@ -827,6 +830,7 @@ registerSettingsRoutes(ui, {
   removeClot: (name) => removeClotLive(name),
   building: (name) => creator.isBuilding(name),
   locked: (name) => (onboarding.running(name) ? DELETE_LOCKED : undefined),
+  reaches: probe.reaches,
   accountKeys: { save: (name, value) => onboarding.saveKey(name, value), restart: () => onboarding.keyRestart() },
 });
 /** Takes a Clot out of the running daemon: its container stops, what waits for it is dropped. Its volumes and its chat stay. */
@@ -927,7 +931,11 @@ const creator: ClotCreator = new ClotCreator({
     }
     step("starting");
   },
-  emit: (e) => void bus.emit("clot.build", e),
+  emit: (e) => {
+    void bus.emit("clot.build", e);
+    // A project Clot that failed gets no sign-in card for the setup chat to wait for.
+    if (e.step === "failed") onboarding.onClotsChanged();
+  },
   // Edit with another repository: a fresh workspace volume, the container moved onto it, the Clot started again on it.
   busy: (name) => {
     if (clots.get(name)?.isBusy()) return `${name} is working right now. Try again when its turn has ended.`;
@@ -1039,6 +1047,7 @@ configStore.onChange(["clots"], async (next, prev) => {
     void startClot(c).catch((error) => console.error(`[${c.name}] could not be started:`, error));
   }
   for (const name of [...names]) if (!next.clots.some((c) => c.name === name) && !creator.building.has(name)) await removeClotLive(name);
+  onboarding.onClotsChanged();
 });
 // What a change reaches at once; the rest of the keys are read at startup and the store reports them as waiting for a restart. Registered here,
 // before the parts built later exist: a part that does not exist yet is built from the configuration as it is then, so nothing is missed.

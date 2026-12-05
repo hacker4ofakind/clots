@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { TrashIcon } from "@phosphor-icons/react";
-import type { ImportStatus, PluginView, RuleView, SkillView } from "@clots/ui-api-schemas";
+import type { McpServerView, ImportStatus, PluginView, RuleView, SkillView } from "@clots/ui-api-schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
@@ -26,6 +26,7 @@ interface Data {
   skills: SkillView[];
   rules: RuleView[];
   tools: Overview["tools"];
+  mcpServers: McpServerView[];
 }
 
 /** What is about to be removed, as the confirm step words it. */
@@ -121,7 +122,7 @@ export function SkillSettings() {
   };
 
   const importClots = useMemo<ImportClot[]>(() => clots.map((c) => ({ name: c.name, repository: c.repository })), [clots]);
-  const current = useMemo<Current>(() => ({ plugins: data?.plugins ?? [], skills: data?.skills ?? [], tools: data?.tools ?? [], rules: data?.rules ?? [] }), [data]);
+  const current = useMemo<Current>(() => ({ plugins: data?.plugins ?? [], skills: data?.skills ?? [], tools: data?.tools ?? [], mcpServers: data?.mcpServers ?? [], rules: data?.rules ?? [] }), [data]);
 
   return (
     <div className="flex flex-col gap-6">

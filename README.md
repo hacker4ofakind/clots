@@ -89,7 +89,7 @@ sudo tailscale set --hostname=clots
 
 ### The public address
 
-GitHub, Composio and sign-in links reach Clots under one web address, which Tailscale Funnel gives the server (`https://clots.<tailnet>.ts.net`). Clots reads it from Funnel itself and saves it as `publicUrl`; the example's placeholder counts as not set, and an address you set is never replaced. If it can't read one when something needs it (a project Clot, or connecting a service), it asks where you are: in the setup chat or the import, with the command that turns Funnel on and a **Check again** button. You can also set or change it under Settings, General. A change takes effect at once. It is needed only for what reaches Clots from outside.
+GitHub, Composio and sign-in links reach Clots under one web address, which Tailscale Funnel gives the server (`https://clots.<tailnet>.ts.net`). Clots reads it from Funnel itself and saves it as `publicUrl`; the example's placeholder counts as not set, and an address you set is never replaced. If it can't read one when something needs it (a project Clot, or connecting a service), it asks where you are: in the setup chat, the import or the dialog that connects a service, with the command that turns Funnel on, a **Check again** button and a field to paste an address that already reaches the server. You can also set or change it under Settings, General. An address you type is tried first, by a request through it to the server; one that doesn't get there is not saved unless you press **Save anyway**. A change takes effect at once. It is needed only for what reaches Clots from outside.
 
 ### Connect GitHub
 
@@ -138,7 +138,7 @@ On a fresh install your first Clot takes you through setup with messages and car
 2. Your time zone, starting from your browser's.
 3. What you'll use Clots for: your personal life, tech projects or both.
 4. For projects: a GitHub token for the Clots' account when none works, [the public address](#the-public-address) if Clots can't read it from Tailscale, then a name, icon and repository for a project Clot, which is built while you carry on. Its own Claude sign-in follows once it runs.
-5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so).
+5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so). **Skip restart** goes on without Composio, and the saved key takes effect at the next restart. For a project, the folder picker comes once the project Clot's sign-in is answered.
 6. For your personal life: an email inbox to watch.
 
 The chat's own Clot takes no messages until setup ends, and it cannot be deleted meanwhile; the other Clots work as usual. Events for it wait and run afterwards. **Skip setup** in the chat header ends it at any time. Everything it does is also in Settings (Claude sign-in under General, Skills and plugins, Integrations with its [Keys](#keys), Manage Clots), and it never runs again on that install.
@@ -228,7 +228,7 @@ What comes over:
 - **Skills, agents and commands** of your own.
 - **Rules**: `CLAUDE.md` and `rules/`, which every Clot follows from its next session. Together they can be at most 40 KB.
 - **Project memories**, into the memory of the Clot you choose, beside what it already has.
-- **MCP services**: the services of the plugins you tick, as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A plugin's row shows what it connects to or runs; one that would run a command starts unticked. A command server runs in a container of its own. A service that needs a sign-in or Composio also needs [the public address](#the-public-address), and asks for it there if there is none. A secret value is written to `.env` and never shown again. In Settings they are set up on a second step; in the setup chat they are set up at once, leaving you only the sign-ins and keys to finish.
+- **MCP services**: the services of the plugins you tick, as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A plugin's row shows what it connects to or runs; one that would run a command starts unticked. A command server runs in a container of its own. A service that needs a sign-in or Composio also needs [the public address](#the-public-address), and asks for it there if there is none. A plugin that is only services is marked "Already imported" once they are set up. A secret value is written to `.env` and never shown again. In Settings they are set up on a second step; in the setup chat they are set up at once, leaving you only the sign-ins and keys to finish.
 
 Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Only what you tick comes over. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
 

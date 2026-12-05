@@ -97,7 +97,7 @@ describe("the onboarding routes", () => {
   });
 
   it("tries the project Clot again when nothing else is kept of its failed build", async () => {
-    await h.walk("import", "projects");
+    await h.walk("composio", "projects");
     await h.finishBuilds(new Error("nope"));
     h.creator.building.clear();
     expect(await call("/clots/Test/retry", "POST", {})).toEqual({ status: 202, body: { ok: true } });

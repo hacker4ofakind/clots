@@ -2,7 +2,7 @@ import { findFences, lint, parse, textOf, type Element } from "@clots/claritee";
 import { isTimeZone } from "@clots/ui-api-schemas";
 import { describe, expect, it } from "vitest";
 import { answer, bubbleOf, cardFor, doneText, start, summaryNote, type Answers, type Post, type ScriptAnswer, type ScriptState } from "../src/onboarding/script.js";
-import { zoneItems } from "../src/onboarding/time-zones.js";
+import { zoneItems, zoneNames } from "../src/onboarding/time-zones.js";
 
 /** Every Claritee source a list of posts holds. */
 const sources = (posts: Post[]): string[] => posts.flatMap((p) => findFences(p.text).map((f) => f.source));
@@ -42,7 +42,7 @@ describe("the script", () => {
     expect(state.step).toBe("done");
     expect(cards(posts)).toEqual(["sign-in", "widget", "widget", "reply", "import", "inbox"]);
     expect(posts[3]!.text).toBe("Great! I'm your home Clot. I'm here to make your life easier, and if I start handling too much, you can always create another Clot.");
-    expect(posts[1]!.text).toContain("You're in Europe/Zurich, going by your browser. I'll use that for schedules and quiet hours.");
+    expect(posts[1]!.text).toContain("You're in Zurich, going by your browser. I'll use that for schedules and quiet hours.");
     expect(doneText(state.answers)).toBe("That's it. Ask me for anything, like replying to an email or filling in a form in my browser.");
     expect(state.answers).toMatchObject({ signedIn: true, zone: "Europe/Zurich", use: ["personal"], inbox: false });
   });
@@ -52,7 +52,7 @@ describe("the script", () => {
     expect(state.step).toBe("done");
     expect(cards(posts)).toEqual(["sign-in", "widget", "widget", "reply", "project", "project-build", "import"]);
     expect(posts[3]!.text).toBe("Splendid. I'm only here to get a project Clot set up, and you can delete me after.");
-    expect(posts[4]).toEqual({ kind: "setup", text: "What should we call it? Which repository? Invite clots-dot-dev as a collaborator first.", data: { card: "project", account: "clots-dot-dev", state: "live" } });
+    expect(posts[4]).toEqual({ kind: "setup", text: "What do we call your project Clot? Whichever repository you pick, add clots-dot-dev as a collaborator first.", data: { card: "project", account: "clots-dot-dev", state: "live" } });
     expect(posts[5]).toMatchObject({ data: { card: "project-build", clot: "Test" } });
     expect(state.answers.project).toEqual({ name: "Test", repo: "o/chess" });
     expect(doneText(state.answers, "done")).toBe("Here you go: Test is ready to become a software factory. You can delete me in Manage Clots.");
@@ -139,7 +139,7 @@ describe("the script", () => {
   it("gives each widget answer a bubble in the user's words", () => {
     expect(bubbleOf({ step: "time-zone", choice: "right" })).toBe("That's right");
     expect(bubbleOf({ step: "time-zone", choice: "change" })).toBe("Change");
-    expect(bubbleOf({ step: "time-zone-pick", zone: "America/New_York" })).toBe("America/New_York");
+    expect(bubbleOf({ step: "time-zone-pick", zone: "America/New_York" })).toBe("New York");
     expect(bubbleOf({ step: "what-for", use: ["personal", "projects"], token: "works" })).toBe("Organize my personal life and Automate tech projects");
     expect(bubbleOf({ step: "what-for", use: ["projects"], token: "works" })).toBe("Automate tech projects");
   });
@@ -164,8 +164,8 @@ describe("the script", () => {
     const source = sources(run(signIn, { step: "time-zone", choice: "change" }).posts).at(-1)!;
     const select = parse(source).ast.body.find((b): b is Element => b.kind === "Element" && b.name === "Select")!;
     const items = select.children.filter((c): c is Element => c.kind === "Element");
-    expect(textOf(items[0]!.children).trim()).toBe("Zurich (Europe/Zurich)");
-    expect(items.map((i) => textOf(i.children).trim())).toContain("New York (America/New_York)");
+    expect(textOf(items[0]!.children).trim()).toBe("Zurich");
+    expect(items.map((i) => textOf(i.children).trim())).toContain("New York");
   });
 
   it("sums up for the Clot what was picked and set up", () => {
@@ -181,12 +181,20 @@ describe("time zones", () => {
     for (const zone of ["Mars/Base", "+02:00", ""]) expect(isTimeZone(zone)).toBe(false);
   });
 
-  it("lists the browser's zone first, then the rest in IANA order, labelled by city", () => {
+  it("tells two zones of one city apart by their region", () => {
+    const names = zoneNames(["America/Kentucky/Louisville", "America/Louisville", "Asia/Kolkata", "UTC"]);
+    expect(names.get("America/Kentucky/Louisville")).toBe("Louisville (America, Kentucky)");
+    expect(names.get("America/Louisville")).toBe("Louisville (America)");
+    expect(names.get("Asia/Kolkata")).toBe("Kolkata");
+    expect(names.get("UTC")).toBe("UTC");
+  });
+
+  it("lists the browser's zone first, then the rest by name, each named by its city", () => {
     const items = zoneItems("America/New_York");
-    expect(items[0]).toEqual({ value: "America/New_York", label: "New York (America/New_York)" });
+    expect(items[0]).toEqual({ value: "America/New_York", label: "New York" });
     expect(items.filter((i) => i.value === "America/New_York")).toHaveLength(1);
-    const rest = items.slice(1).map((i) => i.value);
-    expect(rest).toEqual([...rest].sort());
+    const rest = items.slice(1).map((i) => i.label);
+    expect(rest).toEqual([...rest].sort((a, b) => a.localeCompare(b, "en")));
     expect(rest).toContain("UTC");
     expect(zoneItems("Asia/Kolkata")[0]!.value).toBe("Asia/Kolkata");
   });

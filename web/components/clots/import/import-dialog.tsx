@@ -292,7 +292,7 @@ function Loaded({
       {state?.phase === "importing" || finished ? (
         <ul>
           {rows.map((row) => (
-            <li key={row.key} className="flex items-center gap-2.5 py-2 not-first:border-t">
+            <li key={row.key} className="flex items-center gap-2.5 py-2">
               {rowIcon(row)}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-body">{row.name || names[row.key] || row.key}</p>
@@ -361,7 +361,7 @@ function SetupServices({ options, title, imported, settled, onFinished, onDone }
   const failed = setup.failed.length > 0;
   // A button for what still waits: values the user is asked for, or another try at what failed.
   // The address's own buttons do that while it is waited for.
-  const again = !setup.running && setup.toSetUp.length > 0 && setup.address === undefined;
+  const again = !setup.running && setup.toSetUp.length > 0 && !setup.needsAddress;
   return (
     <StepFrame
       title={title}
@@ -374,7 +374,7 @@ function SetupServices({ options, title, imported, settled, onFinished, onDone }
                 {failed ? "Retry the failed ones" : "Set them up"}
               </Button>
             ) : null}
-            <Button type="button" variant={setup.address ? "outline" : "default"} disabled={setup.running} onClick={onDone}>
+            <Button type="button" variant={setup.needsAddress ? "outline" : "default"} disabled={setup.running} onClick={onDone}>
               Done
             </Button>
           </div>

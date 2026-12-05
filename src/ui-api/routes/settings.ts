@@ -1,4 +1,4 @@
-import { isTimeZone, ONBOARDING_KEYS, readableIssue, type KeyRow, type OnboardingKeyName } from "@clots/ui-api-schemas";
+import { ADDRESS_UNREACHED, isTimeZone, ONBOARDING_KEYS, readableIssue, type KeyRow, type OnboardingKeyName } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import type { Windows } from "../../gates.js";
 import { WEEKDAYS } from "../../time.js";
@@ -57,6 +57,8 @@ function windowProblems(gate: string, list: Schedule["scarce"]): Record<string, 
   return out;
 }
 
+/** "Save anyway", for an address that did not reach this server when it was tried. */
+const anywaySchema = z.object({ addressAnyway: z.boolean().optional() });
 const valueSchema = z.object({ value: z.string().max(10_000) });
 const orderSchema = z.object({ order: z.array(z.string().max(64)).max(200) });
 
@@ -79,6 +81,8 @@ export interface SettingsDeps {
     /** What a saved Composio key that is not in force waits for. */
     restart: () => PendingRestart | undefined;
   };
+  /** Whether a newly typed public address reaches this server (`addressProbe`); without it none is tried. */
+  reaches?: (address: string) => Promise<boolean>;
   /** What the rest of the daemon wants said when the configuration changes. */
   announce: (e: { applied: string[]; needsRestart: string[]; fromFile: boolean; error?: string }) => void;
 }
@@ -116,6 +120,11 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     const parsed = generalSchema.partial().safeParse(req.body);
     if (!parsed.success) return refused(parsed.error);
     const { spend, publicUrl, ...rest } = parsed.data;
+    // A new address is tried before anything of the form is saved; the one in force, or an emptied field, needs no try.
+    const bare = (address: string) => address.replace(/\/+$/, "");
+    if (publicUrl && bare(publicUrl) !== bare(d.config.current.publicUrl) && !parseBody(anywaySchema, req.body).addressAnyway && d.reaches && !(await d.reaches(publicUrl))) {
+      return new ApiResult(400, { errors: { publicUrl: ADDRESS_UNREACHED }, unreached: true });
+    }
     // No warning is an explicit empty `spend` (an absent one means the default of 50 dollars).
     // An emptied address is left out of the file, which takes no empty one.
     const patch = { ...rest, ...(publicUrl === undefined ? {} : { publicUrl: publicUrl === "" ? undefined : publicUrl }), ...(spend === undefined ? {} : { spend: spend.weeklyWarnUsd === null ? {} : { weeklyWarnUsd: spend.weeklyWarnUsd } }) };

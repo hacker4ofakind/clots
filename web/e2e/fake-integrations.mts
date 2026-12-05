@@ -4,6 +4,7 @@
  * builder contract (.superpowers/handoffs/4a-builder-contract.md). The test's controls (in fake-daemon.mts) complete an
  * OAuth sign-in: POST /integrations/activate {jobId?}, and put everything back: POST /integrations/reset.
  */
+import { NEEDS_ADDRESS } from "@clots/ui-api-schemas";
 import { randomUUID } from "node:crypto";
 import { ApiError, ApiResult, type UiApi } from "../../src/ui-api/server.js";
 import type { EventBus } from "../../src/ui-api/events.js";
@@ -99,7 +100,7 @@ const initialInboxes = (): Inbox[] => [
   { account: "lukbicycles", address: "lukbicycles.com+clots@gmail.com", clot: "home", shared: false, provider: "Gmail", mailboxes: ["INBOX"], imap: { host: "imap.gmail.com", port: 993 }, smtp: { host: "smtp.gmail.com", port: 465 }, addresses: [], tellAddress: true },
 ];
 
-export function registerFakeIntegrations(api: UiApi, bus: EventBus, now: () => number = Date.now) {
+export function registerFakeIntegrations(api: UiApi, bus: EventBus, hasAddress: () => boolean = () => true, now: () => number = Date.now) {
   let tools = initialTools();
   let inboxes = initialInboxes();
   const jobs = new Map<string, Job>();
@@ -147,6 +148,7 @@ export function registerFakeIntegrations(api: UiApi, bus: EventBus, now: () => n
   api.route("POST", "/integrations/configure", (req) => {
     const body = (req.body ?? {}) as Options & { jobId?: string };
     if (!toolkit(body.toolkit)) throw new ApiError(400, "Unknown toolkit.");
+    if (!hasAddress()) throw new ApiError(409, NEEDS_ADDRESS, { needsAddress: true });
     const options: Options = { toolkit: body.toolkit, ...(body.clot ? { clot: body.clot } : {}), audience: body.audience, selfIsUser: body.selfIsUser, events: body.events, ...(body.pollMinutes === undefined ? {} : { pollMinutes: body.pollMinutes }), ...(body.leadTimes === undefined ? {} : { leadTimes: body.leadTimes }), ...(body.checkoutCompleted === undefined ? {} : { checkoutCompleted: body.checkoutCompleted }), ...(body.replaces ? { replaces: body.replaces } : {}) };
     const existing = body.jobId ? jobs.get(body.jobId) : undefined;
     const job: Job = existing ?? { jobId: randomUUID(), toolkit: body.toolkit, name: toolkit(body.toolkit)!.name, clot: body.clot ?? null, state: "working", options, attempts: 0 };

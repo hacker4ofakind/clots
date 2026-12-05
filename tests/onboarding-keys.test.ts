@@ -81,7 +81,7 @@ describe("the Composio key", () => {
   const atImport = async () => {
     await h.walk("what-for");
     await h.widgetAnswer({ use: "personal" });
-    expect(h.chat().status().step).toBe("import");
+    expect(h.chat().status().step).toBe("composio");
   };
 
   it("writes nothing when Composio refuses it", async () => {
@@ -119,8 +119,9 @@ describe("the Composio key", () => {
 
   it("is wired only after a restart", async () => {
     h.composio.key = "ak_wired";
-    await atImport();
-    expect(h.chat().status()).toMatchObject({ composio: true });
+    await h.walk("what-for");
+    await h.widgetAnswer({ use: "personal" });
+    expect(h.chat().status()).toMatchObject({ step: "import", composio: true });
     expect(await key("COMPOSIO_API_KEY", "ak")).toMatchObject({ status: 409 });
   });
 });
@@ -192,6 +193,17 @@ describe("restartWhenIdle", () => {
       if (at > 40 * 60_000) throw new Error("still waiting after the half hour");
     };
     expect(await restartWhenIdle({ busy: () => busy, now: () => at, sleep, exit: () => void (exited = true) })).toBe(false);
+    expect(exited).toBe(false);
+  });
+
+  it("exits nothing once called off, also in the moment before the exit", async () => {
+    let exited = false;
+    let off = false;
+    let busy = 3;
+    const exit = () => void (exited = true);
+    expect(await restartWhenIdle({ busy: () => busy-- > 0, cancelled: () => off, now: () => 0, sleep: async () => void (off = true), exit })).toBe(false);
+    off = false;
+    expect(await restartWhenIdle({ busy: () => false, cancelled: () => off, now: () => 0, sleep: async () => void (off = true), exit })).toBe(false);
     expect(exited).toBe(false);
   });
 

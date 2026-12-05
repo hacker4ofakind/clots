@@ -6,8 +6,10 @@ import { FloppyDiskIcon, MonitorIcon, MoonIcon, SunIcon } from "@phosphor-icons/
 import { CONTENT_WIDTHS, THEMES } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { isUnreached } from "@/lib/address";
 import { api, ApiFailure } from "@/lib/api-client";
 import { CONFIG_FILE_PROBLEM, readableError, readableReason, readableText } from "@/lib/readable-error";
 import { savedText } from "@/lib/setting-labels";
@@ -53,6 +55,8 @@ export function GeneralSettings() {
   const [form, setForm] = useState<General>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  /** The address typed in did not reach this server: it can be saved anyway, as long as the field still holds it. */
+  const [unreached, setUnreached] = useState<string>();
   const lastSpend = useRef(DEFAULT_SPEND_USD);
   const zones = useMemo(() => (typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["UTC"]), []);
 
@@ -96,16 +100,18 @@ export function GeneralSettings() {
   if (!form) return <PageHeader title="General" />;
   const set = <K extends keyof General>(key: K, value: General[K]) => setForm({ ...form, [key]: value });
 
-  const save = async () => {
+  const save = async (addressAnyway = false) => {
     setSaving(true);
     setErrors({});
+    setUnreached(undefined);
     try {
       const { error: _e, ...patch } = form;
-      const res = await api<General & { applied: string[]; needsRestart: string[] }>("/settings/general", { method: "PUT", body: patch });
+      const res = await api<General & { applied: string[]; needsRestart: string[] }>("/settings/general", { method: "PUT", body: { ...patch, ...(addressAnyway ? { addressAnyway } : {}) } });
       setSaved(res);
       setForm(res);
       toast(savedText(res.needsRestart));
     } catch (error) {
+      if (isUnreached(error)) setUnreached(form.publicUrl);
       if (error instanceof ApiFailure && error.status === 400) setErrors(Object.fromEntries(Object.entries((error.body as { errors?: Record<string, string> } | null)?.errors ?? {}).map(([field, reason]) => [field, readableReason(reason)])));
       else toast(readableError(error, "Could not save. Try again."));
     } finally {
@@ -123,7 +129,7 @@ export function GeneralSettings() {
     >
       <PageHeader title="General">
         <Button type="submit" disabled={saving || connection === "down"}>
-          <FloppyDiskIcon /> Save
+          {saving ? <Spinner /> : <FloppyDiskIcon />} Save
         </Button>
       </PageHeader>
       {saved?.error ? (
@@ -155,6 +161,13 @@ export function GeneralSettings() {
         <FieldRow label="Public URL" help="Where GitHub and your services reach this server. Clots reads it from Tailscale Funnel when it can." htmlFor="url" error={errors.publicUrl}>
           <Input id="url" value={form.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} className="w-75 text-label font-normal md:text-label" />
         </FieldRow>
+        {unreached !== undefined && unreached === form.publicUrl ? (
+          <div className="flex justify-end pb-2">
+            <Button type="button" variant="outline" size="sm" disabled={saving || connection === "down"} onClick={() => void save(true)}>
+              Save anyway
+            </Button>
+          </div>
+        ) : null}
       </div>
       <ClaudeRows />
       <Section title="Clots">

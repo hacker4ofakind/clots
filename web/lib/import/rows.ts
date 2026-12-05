@@ -1,4 +1,4 @@
-import { EMPTY_REASONS, mcpServerName, type PluginView, type RuleView, type ServiceMatchResponse, type SkillView, type ToolView } from "@clots/ui-api-schemas";
+import { EMPTY_REASONS, mcpServerName, type McpServerView, type PluginView, type RuleView, type ServiceMatchResponse, type SkillView, type ToolView } from "@clots/ui-api-schemas";
 import { matchProject, type Manifest, type ScannedPlugin, type ScannedService } from "./scan";
 
 /** What the import dialog shows of a scan: groups, rows, their defaults and notes, and why a row cannot be chosen. Pure. */
@@ -13,6 +13,8 @@ export interface Current {
   plugins: PluginView[];
   skills: SkillView[];
   tools: Pick<ToolView, "toolkit" | "clot" | "shared">[];
+  /** The MCP servers in the configuration. */
+  mcpServers: Pick<McpServerView, "name">[];
   rules: RuleView[];
 }
 
@@ -85,6 +87,14 @@ function serverLine({ server, problem }: ScannedService): string {
   return `Runs in its own container on your Clots server: ${[server.command, ...server.args].join(" ")}${env.length > 0 ? ` (environment: ${env.join(", ")})` : ""}`;
 }
 
+const letters = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Whether a service's server is set up already: written as an MCP server, or connected through Composio under the same name. */
+function setUpAlready(current: Current, { server, plugin }: ScannedService): boolean {
+  const name = mcpServerName(server.name);
+  return current.mcpServers.some((s) => s.name === name) || current.tools.some((t) => letters(t.toolkit) === letters(server.name) || letters(t.toolkit) === letters(plugin));
+}
+
 /**
  * One row per plugin. Its box is the choice of the plugin as a whole: for one with MCP servers, those are set up and its skills,
  * agents and commands come too; nothing of an unticked one is set up.
@@ -102,6 +112,8 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
   const disabled = plugin.problem ?? (!service ? empty : empty !== undefined && usable.length === 0 ? (servers[0]?.problem ?? empty) : undefined);
   // A command runs on the server: it is not set up unless it is ticked by hand.
   const runs = usable.some((s) => s.server.command !== undefined);
+  // A plugin with no files is nowhere in the list of plugins: it is imported when every server of it is set up.
+  const connected = empty !== undefined && usable.length > 0 && usable.every((s) => setUpAlready(current, s));
   // A snapshot does not update, which matters only where there are files to copy.
   const snapshot = plugin.kind === "snapshot" && (!service || empty === undefined);
   return {
@@ -115,7 +127,7 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
       snapshot && "Doesn't update",
       plugin.hasHooks && "Its hooks are left out",
       plugin.off && "Off in your Claude Code",
-      imported !== undefined && "Already imported",
+      (imported !== undefined || connected) && "Already imported",
       clash && `A plugin named ${plugin.name} is already imported`,
       ...leftOut(plugin.leftOut),
     ),

@@ -78,6 +78,16 @@ describe("following the end of a chat", () => {
     expect(chat.el.scrollTop).toBe(300);
   });
 
+  it("stays at the end over a line that went and came back within one frame, which changes no height", async () => {
+    const chat = setup();
+    chat.scrolled(500);
+    // A card's error was cleared: the content shrank and the browser moved the view up with it, then the error came back.
+    chat.scrolled(474);
+    const line = document.createElement("p");
+    await act(async () => void chat.el.firstElementChild!.append(line));
+    expect(chat.el.scrollTop).toBe(500);
+  });
+
   it("is left when the user scrolls up", () => {
     const chat = setup();
     chat.scrolled(500);

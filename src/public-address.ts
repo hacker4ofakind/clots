@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { promisify } from "node:util";
-import { addressProblem, isPlaceholderAddress, type AddressState, type FunnelProblem } from "@clots/ui-api-schemas";
+import { ADDRESS_UNREACHED, addressProblem, isPlaceholderAddress, type AddressState, type FunnelProblem } from "@clots/ui-api-schemas";
 import type { ConfigStore } from "./config-store.js";
+import type { Handler } from "./intake.js";
 
 /**
  * The server's public address (`publicUrl`): where GitHub, Composio and sign-in links reach the intake. Tailscale Funnel gives a
@@ -70,6 +72,48 @@ export function tailnetHost(tailscale: Tailscale = tailscaleCli, now: () => numb
   };
 }
 
+/** The intake's path that a typed address is tried by. */
+export const ADDRESS_CHECK_PATH = "/address-check";
+const CHECK_MS = 8000;
+
+/**
+ * Whether an address reaches this daemon: one request through it to the intake, which answers a one-time token with a value
+ * only this process holds. Redirects are not followed, the wait has a limit, and nothing of an answer is passed on.
+ */
+export function addressProbe(o: { fetchFn?: typeof fetch; timeoutMs?: number } = {}): { handler: Handler; reaches: (address: string) => Promise<boolean> } {
+  const waiting = new Map<string, string>();
+  // A content type, so the intake writes no log line holding the answer.
+  const answer = (status: number, text: string) => ({ status, text, contentType: "text/plain; charset=utf-8" });
+  return {
+    handler: (req) => {
+      const proof = waiting.get(req.query.get("token") ?? "");
+      return req.method === "GET" && proof !== undefined ? answer(200, proof) : answer(404, "no such check");
+    },
+    reaches: async (address) => {
+      const token = randomBytes(16).toString("hex");
+      const proof = randomBytes(16).toString("hex");
+      waiting.set(token, proof);
+      try {
+        const response = await (o.fetchFn ?? fetch)(`${address.replace(/\/+$/, "")}${ADDRESS_CHECK_PATH}?token=${token}`, { redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? CHECK_MS) });
+        // Read no further than the proof is long: whatever answers there is not trusted.
+        const reader = response.body?.getReader();
+        let body = "";
+        while (response.status === 200 && reader !== undefined && body.length <= proof.length) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          body += Buffer.from(value).toString("latin1");
+        }
+        await reader?.cancel().catch(() => undefined);
+        return body === proof;
+      } catch {
+        return false;
+      } finally {
+        waiting.delete(token);
+      }
+    },
+  };
+}
+
 const unset = (value: unknown): boolean => typeof value !== "string" || value.trim() === "" || isPlaceholderAddress(value);
 
 /**
@@ -105,6 +149,8 @@ export class PublicAddress {
     private d: {
       config: Pick<ConfigStore, "current" | "save" | "update">;
       detect?: (port: number) => Promise<Detection>;
+      /** Whether a typed address reaches this server (`addressProbe`); without it none is tried. */
+      reaches?: (address: string) => Promise<boolean>;
       log?: (text: string) => void;
     },
   ) {}
@@ -138,12 +184,13 @@ export class PublicAddress {
     return run;
   }
 
-  /** Saves an address the user gave. */
-  async set(value: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  /** Saves an address the user gave, once it was seen to reach this server; `anyway` saves it without trying. */
+  async set(value: string, o: { anyway?: boolean } = {}): Promise<{ ok: true; url: string } | { ok: false; error: string; unreached?: true }> {
     const typed = value.trim();
     const problem = addressProblem(typed);
     if (problem !== undefined) return { ok: false, error: problem };
     const url = new URL(typed).origin;
+    if (!o.anyway && url !== this.d.config.current.publicUrl && this.d.reaches && !(await this.d.reaches(url))) return { ok: false, error: ADDRESS_UNREACHED, unreached: true };
     const saved = await this.d.config.save({ publicUrl: url });
     return saved.ok ? { ok: true, url } : { ok: false, error: Object.values(saved.errors)[0] ?? "The address could not be saved." };
   }

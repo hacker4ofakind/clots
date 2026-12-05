@@ -91,7 +91,16 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     });
     watch.observe(el);
     watch.observe(inner);
-    return () => watch.disconnect();
+    // A line that goes and comes back within one frame (a card's error, cleared and said again) leaves the height as it was, so
+    // no resize is seen, while the browser has already moved the view up by what was gone. What was put in is seen here.
+    const added = new MutationObserver(() => {
+      if (stick.current && !anchor.current) toEnd();
+    });
+    added.observe(inner, { childList: true, subtree: true });
+    return () => {
+      watch.disconnect();
+      added.disconnect();
+    };
   }, [toEnd]);
 
   useEffect(() => {

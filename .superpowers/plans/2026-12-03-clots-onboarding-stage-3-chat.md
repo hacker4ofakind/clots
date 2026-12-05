@@ -509,3 +509,32 @@ A daemon on a machine with Tailscale Funnel reads the real public address. For c
 - A Composio write that times out and lands after a newer one is put right by the daily webhook job. A hand edit of the config inside the watcher's 300 ms debounce while an address is saved is lost.
 - A server that signed in under an earlier address keeps its tokens; if that sign-in dies, it may need removing and adding again.
 - A failed project build writes no daemon log line.
+
+## Differences after polish
+
+The user's polish list (18 items), built in one pass. Fold into the plan and spec sections named.
+
+**Setup chat (spec 5.4)**
+- Copy changed as listed: the sign-in caption ("I recommend signing in. …"), the project card, the project Clot's sign-in ("{Clot} has to be signed in to Claude as well. Each Clot signs in on its own."), the Composio words (no "First, "), the restart-by-hand line ("on your server"). The picker card (Settings too): "Copy this path, press 'Choose folder', and paste the path. Your browser will ask to let this site view those files."
+- Sign-in cards: `SignInCard` takes `children`, drawn in the row with "Sign in with Claude"; the caption is under the row. The row wraps on a phone.
+- Time zones are named by their city (`zoneName`, `zoneNames` in `time-zones.ts`; "(region)" only when two share a city), in the message, the Select and the bubble. The Select is sorted by that name after the browser's zone, since the IANA order means nothing with the region hidden. Stored values and the Clot's summary note keep the IANA ID.
+- "That's right" / "Change" are `Options switch … gap=2`. Pressing the picked one unpicks it, so "Next" with neither is refused "Pick one of the two.".
+
+**The import step (spec 5.4 step 6, 5.5; Key Decisions, Import and Composio)**
+- New step `composio` between `project` and `import`, with its own card `composio` (the key field with "Skip", or the restart note with "Skip restart"), entered only while Composio is not wired. Answers: `{ step: "composio", skip: true }`; a daemon start with the key wired answers it ("Composio added"). `keySkipped` is gone from the import card and its answer; `what-for` and `project` script answers carry `composio`.
+- The import card (text and picker) is posted only once the project Clot's sign-in card is answered, or none will come (no project Clot, or it is neither configured nor being built). Until then the step is `import`, `snapshot.card` is the reserved ID with no message, and `OnboardingStatus.card` is absent. `OnboardingChat.onClotsChanged()` (a failed build, a change of `clots`) and the secondary sign-in's answer post it.
+- `answers.signInCard` holds the project sign-in card's message ID. A restart that posts the Composio card again also posts a live sign-in card again below it (`onboarding:project-sign-in:<slug>:<gen>`), which keeps the order.
+- A retry of a failed build that succeeds after the import card was posted puts its sign-in card below the import card.
+- Because the import waits for the sign-in, the done copy's "still being set up" is reached only after a retried build.
+- "Skip restart" calls the restart off: `restartWhenIdle` takes `cancelled`, `ComposioSetup.restart(cancelled)`, `OnboardingKeys.cancelRestart()`. A cancelled restart reads as `gave-up` (Settings, Keys says to restart by hand), also during a build. It replaces "Skip while a restart is coming skips the import".
+
+**Public address (spec 5.8; Out of Scope loses its reachability line)**
+- A typed address is tried before it is saved: `addressProbe()` in `public-address.ts` serves `GET /address-check?token=…` on the intake and answers a value only the daemon holds; 8 s limit, redirects not followed, nothing of the answer shown. `PublicAddress.set(value, { anyway })`; `anyway` on the address answer and on `POST /public-address`; `addressAnyway` on `PUT /settings/general`, where a failed try saves none of the form. Refusal: "That address didn't reach this server." with `unreached`, and "Save anyway". The address in force and an emptied field are not tried.
+- `AddressNeeded` (`address-form.tsx`) holds the words, the form and the saving, for the import's services and the connect dialog's new `address` step; connecting goes on once there is an address. `AddressForm` draws its own error and "Save anyway". Shared copy `ADDRESS_THEN`. `web/lib/address.ts`: `needsAddress`, `isUnreached`.
+- Not covered: from the server itself a tailnet name resolves inside the tailnet, so for a `*.ts.net` address the try shows that Tailscale serves it, not that Funnel opens it to the internet.
+
+**Import dialog and chat (spec 4.6, 4.7)**
+- No dividers in the importing, results or services rows; "Finish connecting" sits at the right of its row.
+- "Already imported" also marks a plugin with no files whose servers are all set up (an MCP server of that name, or a Composio tool named like the server or plugin). `Current` has `mcpServers`.
+- Notes draw https addresses as links showing the whole address.
+- A card's refusal half hidden behind the message box: an error cleared and shown again within one frame leaves the height unchanged, so the `ResizeObserver` stayed silent after the browser had moved the view up. `useChatScroll` also follows on what is added (`MutationObserver`).

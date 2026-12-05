@@ -20,6 +20,9 @@ import type { EventBus } from "../../src/ui-api/events.js";
 
 const REFUSED = "Composio didn't accept this key.";
 
+/** An address reaches the fake daemon unless its name says it does not. */
+export const reaches = async (address: string): Promise<boolean> => !address.includes("unreachable");
+
 const github = (async (_url: string | URL | Request, init?: RequestInit) => {
   const token = String((init?.headers as Record<string, string> | undefined)?.authorization ?? "").replace("Bearer ", "");
   const good = token.startsWith("ghp_good");
@@ -44,7 +47,7 @@ export function registerFakeOnboarding(d: {
 }) {
   // Tailscale, as a test sets it: an address Funnel serves, or Funnel off.
   const funnel: { url?: string } = {};
-  const address = new PublicAddress({ config: d.config, detect: async () => (funnel.url === undefined ? { problem: "funnel-off" } : { url: funnel.url }), log: () => undefined });
+  const address = new PublicAddress({ config: d.config, detect: async () => (funnel.url === undefined ? { problem: "funnel-off" } : { url: funnel.url }), reaches, log: () => undefined });
   const composio: ComposioSetup = { key: undefined, automatic: false, check: async (key) => (key.startsWith("ak_") ? undefined : REFUSED), restart: async () => true };
   const chat = new OnboardingChat({
     store: d.store,

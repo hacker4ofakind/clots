@@ -1,5 +1,5 @@
-import { funnelSteps, GITHUB_NEW_TOKEN_URL, isTimeZone, USES, type AddressState, type ClotIcon, type FunnelProblem, type SetupCard, type Step, type Use } from "@clots/ui-api-schemas";
-import { zoneItems } from "./time-zones.js";
+import { ADDRESS_THEN, funnelSteps, GITHUB_NEW_TOKEN_URL, isTimeZone, USES, type AddressState, type ClotIcon, type FunnelProblem, type SetupCard, type Step, type Use } from "@clots/ui-api-schemas";
+import { zoneItems, zoneName } from "./time-zones.js";
 
 /**
  * The scripted onboarding chat as a state machine: what each step posts, and where each answer leads. Every message is written here in
@@ -21,6 +21,8 @@ export interface Answers {
   /** Why the address card is shown, and the port Funnel is to serve. */
   funnel?: { problem?: FunnelProblem; port: number };
   project?: { name: string; repo: string; icon?: ClotIcon };
+  /** The message that holds the project Clot's own sign-in card, once posted: the import waits for its answer. */
+  signInCard?: string;
   /** From the import's own record, once it has posted its summary. */
   imported?: { importId: string; summary: string };
   services?: string[];
@@ -42,12 +44,14 @@ export type ScriptAnswer =
   | { step: "sign-in"; signedIn: boolean; zone: string; email?: string }
   | { step: "time-zone"; choice: "right" | "change" }
   | { step: "time-zone-pick"; zone: string }
-  /** `address`: what was found of the public address, which a project Clot needs to hear from GitHub. */
-  | { step: "what-for"; use: Use[]; token: TokenFound; login?: string; address?: AddressState }
+  /** `address`: what was found of the public address, which a project Clot needs to hear from GitHub. `composio`: it is not wired yet. */
+  | { step: "what-for"; use: Use[]; token: TokenFound; login?: string; address?: AddressState; composio?: boolean }
   | { step: "github-key"; token: TokenFound; login?: string; address?: AddressState }
   /** `address` is what there is now: typed in and saved, or looked for again. */
   | { step: "address"; skip?: true; address?: AddressState }
-  | { step: "project"; name: string; repo: string; icon?: ClotIcon }
+  | { step: "project"; name: string; repo: string; icon?: ClotIcon; composio?: boolean }
+  /** `skipped`: setup goes on without Composio. Otherwise it is wired. */
+  | { step: "composio"; skipped?: boolean }
   | { step: "import"; importId?: string; services: string[]; skipped?: boolean }
   | { step: "inbox"; connected: boolean; address?: string };
 
@@ -60,6 +64,7 @@ export type ScriptResult =
 export const STALE = "That step is done.";
 export const PICK_ONE = "Pick one or both.";
 export const PICK_ZONE = "Pick a time zone from the list.";
+export const PICK_CHOICE = "Pick one of the two.";
 export const COMPOSER_LOCKED = "Answer above, or skip setup";
 export const DELETE_LOCKED = "Finish setup first";
 export const SKIP_LINE = "Setup skipped. Everything is in Settings when you want it.";
@@ -69,7 +74,7 @@ export const GITHUB_UNREACHABLE = "GitHub could not be reached. Check the intern
 export const NO_ADDRESS_YET = "Tailscale still gives no address.";
 
 const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account.";
-const zoneText = (zone: string) => `You're in ${zone}, going by your browser. I'll use that for schedules and quiet hours.`;
+const zoneText = (zone: string) => `You're in ${zoneName(zone)}, going by your browser. I'll use that for schedules and quiet hours.`;
 const ZONE_PICK = "Which time zone are you in?";
 const WHAT_FOR = "What will you use Clots for? Pick one or both.";
 const USE_LABELS: Record<Use, string> = { personal: "Organize my personal life", projects: "Automate tech projects" };
@@ -86,11 +91,12 @@ const addressText = ({ problem, port }: { problem?: FunnelProblem; port: number 
     "",
     funnelSteps(problem, port),
     "",
-    "Then press Check again. If you already have an address that reaches this server, paste it instead.",
+    ADDRESS_THEN,
   ].join("\n");
-const projectText = (account: string) => `What should we call it? Which repository? Invite ${account} as a collaborator first.`;
+const projectText = (account: string) => `What do we call your project Clot? Whichever repository you pick, add ${account} as a collaborator first.`;
 const buildText = (name: string) => `Setting up ${name}.`;
-export const projectSignInText = (name: string) => `Sign ${name} in to Claude too. Each Clot signs in on its own.`;
+export const projectSignInText = (name: string) => `${name} has to be signed in to Claude as well. Each Clot signs in on its own.`;
+const COMPOSIO = "A Composio API key lets me connect the services your plugins use.";
 const IMPORT = "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your Claude configuration folder (~/.claude). This is so we can import the configuration.";
 const INBOX = "Want me to watch an email inbox? I can sort mail and draft replies.";
 
@@ -118,7 +124,7 @@ export function cardFor(state: ScriptState, clot: string): Post | undefined {
     case "sign-in":
       return setup(WELCOME, { card: "sign-in", clot, state: "live" });
     case "time-zone":
-      return widget(zoneText(answers.zone ?? "UTC"), ["Options name=choice value=right {", "  Item value=right { That's right }", "  Item value=change { Change }", "}", "Button submit { Next }"]);
+      return widget(zoneText(answers.zone ?? "UTC"), ["Options switch name=choice value=right gap=2 {", "  Item value=right { That's right }", "  Item value=change { Change }", "}", "Button submit { Next }"]);
     case "time-zone-pick": {
       const items = zoneItems(answers.zone);
       return widget(ZONE_PICK, [`Select name=zone value="${items[0]!.value}" {`, ...items.map((z) => `  Item value="${z.value}" { ${z.label} }`), "}", "Button submit { Save }"]);
@@ -132,6 +138,8 @@ export function cardFor(state: ScriptState, clot: string): Post | undefined {
       return setup(addressText(answers.funnel ?? { port: 8787 }), { card: "address", state: "live" });
     case "project":
       return setup(projectText(answers.account ?? "the Clots' account"), { card: "project", account: answers.account ?? "", state: "live" });
+    case "composio":
+      return setup(COMPOSIO, { card: "composio", state: "live" });
     case "import":
       return setup(IMPORT, { card: "import", state: "live" });
     case "inbox":
@@ -160,6 +168,9 @@ function to(step: Step, answers: Answers, o: { before?: Post[]; outcome?: string
 
 const uses = (answers: Answers, use: Use) => answers.use?.includes(use) === true;
 
+/** On to the import, by way of the Composio key while Composio is not wired. */
+const toImport = (answers: Answers, composio: boolean | undefined, o: { before?: Post[]; outcome?: string } = {}): ScriptResult => to(composio ? "composio" : "import", answers, o);
+
 /** On to the project card, by way of the address card when there is no public address. */
 function toProject(answers: Answers, address: AddressState | undefined, o: { before?: Post[]; outcome?: string } = {}): ScriptResult {
   if (address !== undefined && address.url === undefined) return to("address", { ...answers, funnel: { problem: address.problem, port: address.port } }, o);
@@ -173,7 +184,7 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
     case "sign-in":
       return to("time-zone", { ...answers, signedIn: a.signedIn, zone: a.zone }, { outcome: signInOutcome(a.signedIn, a.email) });
     case "time-zone":
-      if (a.choice !== "right" && a.choice !== "change") return invalid(PICK_ZONE);
+      if (a.choice !== "right" && a.choice !== "change") return invalid(PICK_CHOICE);
       return to(a.choice === "right" ? "what-for" : "time-zone-pick", answers);
     case "time-zone-pick":
       return isTimeZone(a.zone) ? to("what-for", { ...answers, zone: a.zone }) : invalid(PICK_ZONE);
@@ -181,7 +192,7 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
       const use = USES.filter((u) => a.use.includes(u));
       if (use.length === 0 || a.use.some((u) => !USES.includes(u))) return invalid(PICK_ONE);
       const reply: Post = { kind: "clot", text: replyTo(use) };
-      if (!use.includes("projects")) return to("import", { ...answers, use }, { before: [reply] });
+      if (!use.includes("projects")) return toImport({ ...answers, use }, a.composio, { before: [reply] });
       if (a.token === "works") return toProject({ ...answers, use, account: a.login }, a.address, { before: [reply] });
       return to("github-key", { ...answers, use, github: a.token }, { before: [reply] });
     }
@@ -201,8 +212,10 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
     }
     case "project": {
       const project = { name: a.name, repo: a.repo, ...(a.icon === undefined ? {} : { icon: a.icon }) };
-      return to("import", { ...answers, project }, { before: [buildCard(a.name)], outcome: `Created ${a.name}` });
+      return toImport({ ...answers, project }, a.composio, { before: [buildCard(a.name)], outcome: `Created ${a.name}` });
     }
+    case "composio":
+      return to("import", answers, { outcome: a.skipped ? "Skipped" : "Composio added" });
     case "import": {
       const next = { ...answers, services: a.services };
       return to(uses(answers, "personal") ? "inbox" : "done", next, { outcome: a.skipped ? "Skipped" : "Imported" });
@@ -218,7 +231,7 @@ export const signInOutcome = (signedIn: boolean, email?: string): string => (!si
 /** What the user's bubble says for an answer given in a widget. */
 export function bubbleOf(a: Extract<ScriptAnswer, { step: "time-zone" | "time-zone-pick" | "what-for" }>): string {
   if (a.step === "time-zone") return a.choice === "right" ? "That's right" : "Change";
-  if (a.step === "time-zone-pick") return a.zone;
+  if (a.step === "time-zone-pick") return zoneName(a.zone);
   return USES.filter((use) => a.use.includes(use)).map((use) => USE_LABELS[use]).join(" and ");
 }
 

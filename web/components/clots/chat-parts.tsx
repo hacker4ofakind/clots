@@ -83,6 +83,25 @@ function noteBlocks(text: string): (string | string[])[] {
   return blocks;
 }
 
+/** A note's line: `backticked` parts as code, and each https address as a link that shows all of it. */
+function NoteLine({ text }: { text: string }) {
+  // The punctuation that ends a sentence is not part of the address before it.
+  const parts = text.split(/(https:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <a key={i} href={part} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-primary-ink underline underline-offset-2 hover:no-underline">
+            {part}
+          </a>
+        ) : (
+          <InlineCode key={i} text={part} />
+        ),
+      )}
+    </>
+  );
+}
+
 /** A centred system line (the context limit, a pause), or the folded recap a new session starts with. */
 export function Note({ message }: { message: MessageView }) {
   const recap = (message.data as { recap?: boolean } | null)?.recap === true;
@@ -98,13 +117,13 @@ export function Note({ message }: { message: MessageView }) {
               <ul key={i} className="list-disc pl-4">
                 {block.map((item, j) => (
                   <li key={j}>
-                    <InlineCode text={item} />
+                    <NoteLine text={item} />
                   </li>
                 ))}
               </ul>
             ) : (
               <p key={i} className="whitespace-pre-line">
-                <InlineCode text={block} />
+                <NoteLine text={block} />
               </p>
             ),
           )}

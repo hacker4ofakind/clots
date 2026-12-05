@@ -10,7 +10,7 @@ import { SignInCard } from "../sign-in-card";
 import { AnswerError, type CardProps } from "./frame";
 import { useSetupAnswer } from "./use-setup-answer";
 
-const CAPTION = "Signing in is recommended. Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits. You can sign in later in Settings › General.";
+const CAPTION = "I recommend signing in. Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits. You can sign in later in Settings › General.";
 
 /** The browser's zone, which every way past the welcome card sends. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -52,12 +52,13 @@ export function SignInSetup({ messageId, data }: CardProps<"sign-in">) {
         </div>
       ) : (
         <>
-          <SignInCard clot={data.clot} onSignedIn={() => answer(true)} />
-          <div className="flex flex-col items-start gap-1.5">
-            <Button type="button" variant="outline" disabled={busy} onClick={() => answer(false)}>
-              {pending === "token" ? <Spinner /> : null}
-              Use the server&apos;s token for now
-            </Button>
+          <div className="flex flex-col gap-1.5">
+            <SignInCard clot={data.clot} onSignedIn={() => answer(true)}>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => answer(false)}>
+                {pending === "token" ? <Spinner /> : null}
+                Use the server&apos;s token for now
+              </Button>
+            </SignInCard>
             <p className="max-w-130 text-caption text-muted-foreground">{CAPTION}</p>
           </div>
         </>

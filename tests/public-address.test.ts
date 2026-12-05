@@ -7,7 +7,7 @@ import { loadConfig } from "../src/config.js";
 import { ConfigStore } from "../src/config-store.js";
 import { addMcpServer } from "../src/import/services.js";
 import { LiveEnv } from "../src/live-env.js";
-import { detectAddress, fillAddressInFile, funnelAddress, PublicAddress, tailnetHost, type Detection, type Tailscale } from "../src/public-address.js";
+import { ADDRESS_CHECK_PATH, addressProbe, detectAddress, fillAddressInFile, funnelAddress, PublicAddress, tailnetHost, type Detection, type Tailscale } from "../src/public-address.js";
 
 const PLACEHOLDER = "https://YOUR-MACHINE.YOUR-TAILNET.ts.net";
 const HOST = "box.tail1234.ts.net";
@@ -62,6 +62,58 @@ describe("the address Funnel serves", () => {
     expect(addressProblem(`https://${HOST}`)).toBeUndefined();
     expect(addressProblem("https://clots.example.org/")).toBeUndefined();
     for (const bad of [`https://me:secret@${HOST}`, `https://${HOST}/#`, `https://${HOST}?`, HOST, `http://${HOST}`, "https://100.103.1.2", "https://[fd7a::1]", "https://localhost", "https://box", PLACEHOLDER, `https://${HOST}/webhooks`]) expect(addressProblem(bad), bad).toBeDefined();
+  });
+});
+
+describe("trying a typed address", () => {
+  /** A request as the intake would hand it to the probe's handler. */
+  const through = async (probe: ReturnType<typeof addressProbe>, url: string) => {
+    const at = new URL(url);
+    return probe.handler({ method: "GET", headers: {}, query: at.searchParams, rawBody: Buffer.alloc(0) });
+  };
+
+  it("holds only when the answer comes from this daemon, with no redirect followed and a time limit", async () => {
+    const asked: { url: string; init: RequestInit }[] = [];
+    let respond: (url: string) => Promise<Response> = async (url) => {
+      const answer = await through(probe, url);
+      return new Response(answer.text, { status: answer.status });
+    };
+    const probe = addressProbe({ fetchFn: (async (url: string, init: RequestInit) => (asked.push({ url, init }), respond(url))) as unknown as typeof fetch });
+    expect(await probe.reaches("https://mine.example.org/")).toBe(true);
+    expect(asked[0]!.url.split("=")[0]).toBe(`https://mine.example.org${ADDRESS_CHECK_PATH}?token`);
+    expect(asked[0]!.url.split("=")[1]).toMatch(/^[0-9a-f]{32}$/);
+    expect(asked[0]!.init.redirect).toBe("manual");
+    expect(asked[0]!.init.signal).toBeInstanceOf(AbortSignal);
+    // A token is good only while its own try waits.
+    expect((await through(probe, asked[0]!.url)).status).toBe(404);
+
+    for (const other of [
+      async (url: string) => new Response(url),
+      async () => new Response("x".repeat(10_000)),
+      async () => new Response("", { status: 302, headers: { location: "https://elsewhere.example.org" } }),
+      async () => Promise.reject(new Error("getaddrinfo ENOTFOUND")),
+    ] as ((url: string) => Promise<Response>)[]) {
+      respond = other;
+      expect(await probe.reaches("https://mine.example.org")).toBe(false);
+    }
+  });
+
+  it("saves nothing that did not reach this server, unless it is saved anyway", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-address-"));
+    fs.writeFileSync(path.join(dir, ".env"), ["CLAUDE_CODE_OAUTH_TOKEN=c", "GITHUB_WEBHOOK_SECRET=w", ""].join(String.fromCharCode(10)));
+    fs.writeFileSync(path.join(dir, "c.json"), JSON.stringify({ timeZone: "UTC", image: "i", clots: [{ name: "home" }] }));
+    const config = new ConfigStore({ file: path.join(dir, "c.json"), envFile: path.join(dir, ".env"), env: new LiveEnv(path.join(dir, ".env"), {}) });
+    const tried: string[] = [];
+    const address = new PublicAddress({ config, reaches: async (url) => (tried.push(url), url.includes("good")), log: () => undefined });
+    expect(await address.set("https://bad.example.org")).toEqual({ ok: false, error: "That address didn't reach this server.", unreached: true });
+    expect(config.current.publicUrl).toBe("");
+    expect(await address.set("https://bad.example.org", { anyway: true })).toEqual({ ok: true, url: "https://bad.example.org" });
+    expect(await address.set("https://good.example.org")).toEqual({ ok: true, url: "https://good.example.org" });
+    // The one in force needs no try.
+    expect(await address.set("https://good.example.org/")).toMatchObject({ ok: true });
+    expect(tried).toEqual(["https://bad.example.org", "https://good.example.org"]);
+    config.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 

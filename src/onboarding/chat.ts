@@ -45,7 +45,7 @@ export interface OnboardingDeps {
   log?: (text: string) => void;
 }
 
-export type Refusal = { ok: false; status: 400 | 409; error: string } | { ok: false; status: 400; errors: Record<string, string> };
+export type Refusal = { ok: false; status: 400 | 409; error: string; unreached?: true } | { ok: false; status: 400; errors: Record<string, string> };
 export type ChatResult = { ok: true } | Refusal;
 export type WidgetResult = { ok: true; message: MessageView; duplicate?: true } | Refusal;
 export type KeyResult = { ok: true; login?: string; restart?: "auto" | "manual" } | { ok: false; status: 400 | 409; error: string };
@@ -114,7 +114,9 @@ export class OnboardingChat {
     if (snapshot === undefined) return { running: false, composio };
     const restart = this.keys.pendingRestart()?.restart;
     const project = snapshot.answers.project?.name;
-    return { running: true, clot: snapshot.clot, step: snapshot.step, card: snapshot.card, composio, ...(restart === undefined ? {} : { restart }), ...(project === undefined ? {} : { project }) };
+    // The import's card is held back while it waits for the project Clot's sign-in: there is no card to name yet.
+    const card = snapshot.step === "import" && !this.posted(snapshot.card) ? undefined : snapshot.card;
+    return { running: true, clot: snapshot.clot, step: snapshot.step, ...(card === undefined ? {} : { card }), composio, ...(restart === undefined ? {} : { restart }), ...(project === undefined ? {} : { project }) };
   }
 
   holdNote(clot: string, text: string): boolean {
@@ -137,7 +139,11 @@ export class OnboardingChat {
       const address = snapshot.step === "address" ? await this.d.address.find() : undefined;
       if (address?.url !== undefined) await this.advance(snapshot, { step: "address", address });
       // Stopped right after the project Clot was made: it is not asked for again.
-      else if (snapshot.step === "project" && snapshot.answers.project !== undefined) await this.advance(snapshot, { step: "project", ...snapshot.answers.project });
+      else if (snapshot.step === "project" && snapshot.answers.project !== undefined) await this.advance(snapshot, { step: "project", ...snapshot.answers.project, composio: this.composioMissing() });
+      // This start is the restart that wired the key.
+      else if (snapshot.step === "composio" && !this.composioMissing()) await this.advance(snapshot, { step: "composio" });
+      // A card still held back goes out only once nothing holds it.
+      else if (snapshot.step === "import" && !this.posted(snapshot.card)) await this.postImport();
       else await this.repost(snapshot);
       this.changed();
       const project = readSnapshot(this.d.store)?.answers.project;
@@ -148,6 +154,15 @@ export class OnboardingChat {
   /** A Clot's container is up. For the project Clot: its build card is done, and while onboarding runs it gets its sign-in card. */
   onClotReady(clot: string): Promise<void> {
     return this.serial(() => this.projectReady(clot));
+  }
+
+  /**
+   * The project Clot's build failed, or the Clot was removed: no sign-in card will come, so the import stops waiting for it.
+   * Nothing to await, on purpose: it is called from a change of the configuration, which an answer under way may be saving, and
+   * waiting for that answer's turn there would hold both for good.
+   */
+  onClotsChanged(): void {
+    void this.serial(() => this.postImport()).catch((error) => (this.d.log ?? console.error)(`[onboarding] posting the import's card failed: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   /** "Skip setup": everything is in Settings. */
@@ -176,7 +191,7 @@ export class OnboardingChat {
         const made = (snapshot?.answers ?? doneRecord(store)).project;
         if (made !== undefined && made.name === a.name.trim() && made.repo === repoName(a.repo)) return { ok: true };
       }
-      if (snapshot === undefined || messageId !== snapshot.card || a.step !== snapshot.step) return stale();
+      if (snapshot === undefined || message === undefined || messageId !== snapshot.card || a.step !== snapshot.step) return stale();
       switch (a.step) {
         case "sign-in": {
           const signedIn = a.signedIn ? await this.signedIn(snapshot.clot) : undefined;
@@ -189,8 +204,8 @@ export class OnboardingChat {
         case "address": {
           if (a.skip) return this.advance(snapshot, { step: "address", skip: true });
           if (a.url !== undefined) {
-            const saved = await this.d.address.set(a.url);
-            if (!saved.ok) return { ok: false, status: 400, error: saved.error };
+            const saved = await this.d.address.set(a.url, { anyway: a.anyway });
+            if (!saved.ok) return { ok: false, status: 400, error: saved.error, ...(saved.unreached ? { unreached: true as const } : {}) };
           }
           return this.advance(snapshot, { step: "address", address: await this.d.address.find() });
         }
@@ -204,14 +219,12 @@ export class OnboardingChat {
             // Recorded before anything more is said: a restart from here on never asks again.
             this.record({ project });
           }
-          return this.advance(snapshot, { step: "project", ...project });
+          return this.advance(snapshot, { step: "project", ...project, composio: this.composioMissing() });
         }
+        case "composio":
+          this.keys.cancelRestart();
+          return this.advance(snapshot, { step: "composio", skipped: true });
         case "import":
-          if (a.keySkipped) {
-            // The step stays: the card only remembers that it now holds the folder picker.
-            this.commit((later) => void later.push(this.d.conv.setData(snapshot.clot, messageId, { ...message!.data, keySkipped: true })));
-            return { ok: true };
-          }
           return this.advance(snapshot, { step: "import", services: a.services, ...(a.importId === undefined ? {} : { importId: a.importId }), ...(a.skipped ? { skipped: true } : {}) });
         case "inbox": {
           const inbox = a.connected ? this.d.config.current.sources.email.at(-1) : undefined;
@@ -235,12 +248,13 @@ export class OnboardingChat {
       const snapshot = readSnapshot(store);
       if (snapshot === undefined || snapshot.clot !== o.clot || o.messageId !== snapshot.card || o.block !== 0) return stale();
       let a: Extract<ScriptAnswer, { step: "time-zone" | "time-zone-pick" | "what-for" }>;
-      if (snapshot.step === "time-zone") a = { step: "time-zone", choice: o.values.choice === "change" ? "change" : "right" };
+      // Pressing the picked one again unpicks it, which the script refuses.
+      if (snapshot.step === "time-zone") a = { step: "time-zone", choice: o.values.choice as "right" | "change" };
       else if (snapshot.step === "time-zone-pick") a = { step: "time-zone-pick", zone: o.values.zone ?? "" };
       else if (snapshot.step === "what-for") {
         const use = (o.values.use ?? "").split(", ").filter((v) => v !== "") as Use[];
         // Asked now, not when the daemon started: the network may not have been up then.
-        a = { step: "what-for", use, ...(use.includes("projects") ? await this.project() : { token: "missing" as const }) };
+        a = { step: "what-for", use, ...(use.includes("projects") ? await this.project() : { token: "missing" as const }), composio: this.composioMissing() };
       } else return stale();
       const result = answer({ step: snapshot.step, answers: snapshot.answers }, a);
       if (!result.ok) return refused(result);
@@ -266,7 +280,7 @@ export class OnboardingChat {
   setKey(name: OnboardingKeyName, value: string): Promise<KeyResult> {
     return this.serial(async () => {
       const snapshot = readSnapshot(this.d.store);
-      const waits = name === "CLOT_GITHUB_TOKEN" ? snapshot?.step === "github-key" : snapshot?.step === "import" && this.keys.composioWanted();
+      const waits = name === "CLOT_GITHUB_TOKEN" ? snapshot?.step === "github-key" : snapshot?.step === "composio" && this.keys.composioWanted();
       if (snapshot === undefined || !waits) return stale();
       if (name === "CLOT_GITHUB_TOKEN") {
         const saved = await this.keys.setGithubToken(value);
@@ -362,11 +376,40 @@ export class OnboardingChat {
     return this.d.conv.setData(clot, messageId, { ...data, state, ...outcome, ...(o.skipped ? { skipped: true } : {}) });
   }
 
+  private posted(messageId: string): boolean {
+    return this.d.store.conversation.get(messageId) !== undefined;
+  }
+
+  private composioMissing(): boolean {
+    return this.d.composio.key === undefined;
+  }
+
+  /**
+   * Whether the import can be asked for: the project Clot's sign-in card is answered, or no such card will come (there is no
+   * project Clot, or its build failed).
+   */
+  private signInSettled(answers: Answers): boolean {
+    const project = answers.project?.name;
+    if (project === undefined || (!this.d.clots().includes(project) && !this.d.creator.isBuilding(project))) return true;
+    return answers.signInCard !== undefined && this.d.store.conversation.get(answers.signInCard)?.data?.state === "answered";
+  }
+
+  /** Posts the import's card once nothing holds it back. It keeps the ID it was given when the step began, so it is posted once. */
+  private async postImport(): Promise<void> {
+    const snapshot = readSnapshot(this.d.store);
+    if (snapshot?.step !== "import" || this.posted(snapshot.card) || !this.signInSettled(snapshot.answers)) return;
+    const post = cardFor({ step: snapshot.step, answers: snapshot.answers }, snapshot.clot)!;
+    this.commit((later) => {
+      later.push(this.put(snapshot.clot, post, snapshot.card, undefined));
+      later.push(() => this.changed());
+    });
+  }
+
   private async repost(snapshot: Snapshot): Promise<void> {
     const post = cardFor({ step: snapshot.step, answers: snapshot.answers }, snapshot.clot);
     if (post === undefined) return;
     // A card never posted (the daemon stopped between the decision and the post) keeps its ID.
-    const posted = this.d.store.conversation.get(snapshot.card) !== undefined;
+    const posted = this.posted(snapshot.card);
     const gen = posted ? snapshot.gen + 1 : snapshot.gen;
     const id = posted ? cardId(snapshot.step, gen) : snapshot.card;
     const blocks = await this.blocksOf(post);
@@ -375,7 +418,15 @@ export class OnboardingChat {
       if (now === undefined) return;
       if (posted) later.push(this.freeze(now.clot, now.card, "withdrawn"));
       later.push(this.put(now.clot, post, id, blocks));
-      writeSnapshot(this.d.store, { ...now, gen, card: id });
+      // The Composio card stays above the project Clot's sign-in card, which is therefore posted again below it.
+      const signIn = now.step === "composio" && now.answers.signInCard !== undefined ? this.d.store.conversation.get(now.answers.signInCard) : undefined;
+      let answers = now.answers;
+      if (posted && signIn?.data?.state === "live") {
+        const again = `${signInCardId(answers.project!.name)}:${gen}`;
+        later.push(this.freeze(now.clot, signIn.id, "withdrawn"), this.put(now.clot, projectSignInCard(answers.project!.name), again, undefined));
+        answers = { ...answers, signInCard: again };
+      }
+      writeSnapshot(this.d.store, { ...now, gen, card: id, answers });
     });
   }
 
@@ -400,7 +451,11 @@ export class OnboardingChat {
       result.posts.forEach((post, i) => {
         const isCard = i === result.posts.length - 1 && step !== "done";
         const id = isCard ? cardId(step, gen) : post.kind === "setup" && post.data.card === "project-build" ? buildCardId(post.data.clot) : `onboarding:reply:${gen}`;
-        if (isCard) card = id;
+        if (isCard) {
+          card = id;
+          // Held back until the project Clot's sign-in card is answered: `postImport` posts it under this ID.
+          if (step === "import" && !this.signInSettled(answers)) return;
+        }
         later.push(this.put(now.clot, post, id, blocks[i]));
       });
       if (step === "done") return this.end(later, now, answers, {});
@@ -441,8 +496,12 @@ export class OnboardingChat {
       // The build card is done for good: it never reads a Clot deleted later as a build that failed.
       const build = store.conversation.get(buildCardId(clot));
       if (build?.data?.state === "live") later.push(this.freeze(build.clot, build.id, "answered"));
-      if (snapshot !== undefined && !store.conversation.get(signInCardId(clot))) later.push(this.put(snapshot.clot, projectSignInCard(clot), signInCardId(clot), undefined));
+      if (snapshot !== undefined && snapshot.answers.signInCard === undefined) {
+        later.push(this.put(snapshot.clot, projectSignInCard(clot), signInCardId(clot), undefined));
+        this.record({ signInCard: signInCardId(clot) });
+      }
     });
+    await this.postImport();
   }
 
   private async secondarySignIn(clot: string, messageId: string, data: Extract<SetupCard, { card: "sign-in" }>, a: OnboardingAnswer): Promise<ChatResult> {
@@ -450,6 +509,7 @@ export class OnboardingChat {
     const signedIn = a.signedIn ? await this.signedIn(data.clot) : undefined;
     if (a.signedIn && signedIn === undefined) return { ok: false, status: 400, error: NOT_SIGNED_IN };
     this.commit((later) => void later.push(this.freeze(clot, messageId, "answered", { outcome: signInOutcome(a.signedIn, signedIn?.email) })));
+    await this.postImport();
     return { ok: true };
   }
 
