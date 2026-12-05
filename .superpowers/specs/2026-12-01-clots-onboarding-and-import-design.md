@@ -346,7 +346,8 @@ the setup chat there is no such step (5.4).
 - **A Composio row** goes to the configurer, which already sets up Composio toolkits, with the options team (so destructive actions
   are checked first), the user's own account and events off. Its sign-in or key is finished in the existing integration dialog, and a failure is shown on the row
   with the reason. A row whose toolkit already has a connection that serves its Clot (a shared one, or that Clot's own; for
-  "All Clots" a shared one) reads "Already connected", and nothing is set up for it.
+  "All Clots" a shared one) reads "Already connected", and nothing is set up for it. This holds for a connection that is failing
+  too, which is reconnected under Settings, Integrations: a second entry beside it would not mend it.
 - **An MCP row** is written to `mcpServers` by the daemon from the plugin's own configuration, with no model call, so what the
   row shows is what runs: a command row shows every argument and the names of its environment variables. After adding, the row
   says whether the server connected, needs a sign-in or did not start, with the reason in words for people. The note that tells a
@@ -445,7 +446,8 @@ While the first Clot's container is still starting, its chat says that it is sta
 1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account." followed by
    the first Clot's Sign-in card and, under it, "Use the server's token for now". That option says: "Signing in is recommended.
    Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits.
-   You can sign in later in Settings › General." A failed sign-in keeps the card.
+   You can sign in later in Settings › General." A failed sign-in keeps the card. A card whose Clot is already signed in (a reload
+   after the code, a sign-in from Settings) shows "Continue" instead.
 2. **Time zone.** "You're in {zone}, going by your browser. I'll use that for schedules and quiet hours." with `Options`: "That's
    right" / "Change". "Change" shows a `Select` of time zones, each labelled by its city ("New York (America/New_York)"). `{zone}` is the
    browser's (`Intl.DateTimeFormat().resolvedOptions().timeZone`), sent with the answer to the sign-in card. The daemon
@@ -459,9 +461,11 @@ While the first Clot's container is still starting, its chat says that it is sta
    - Projects: "Splendid. I'm only here to get a project Clot set up, and you can delete me after."
    - Both: "Both it is. I'll look after your personal life and set up a project Clot for your code."
 5. **The project Clot** (Projects or Both).
-   - If no GitHub token works (`repo-access.ts` check): "Your Clots need a GitHub account of their own to push branches and open pull
-     requests. Create one, then a classic token with the repo and workflow scopes." with the steps as a list and the key card for
-     `CLOT_GITHUB_TOKEN`. The step waits until the token reads the account.
+   - If no GitHub token works: "Your Clots need a GitHub account of their own to push branches and open pull
+     requests. Create one, then a classic token with the repo and workflow scopes." with the steps as a list, linking GitHub's pre-filled token
+     page, and the key card for `CLOT_GITHUB_TOKEN`. The step waits for a token that reads an account and has both scopes; the
+     answered card reads "Connected as {login}". If GitHub cannot be asked about a token that is there, the card says "GitHub could
+     not be reached. Check the internet connection." and offers "Check again" instead.
    - If there is no public address and none can be read from Tailscale (5.8), the address card comes before the project card: "To
      hear from GitHub, I need this server's public address: the web address under which other services reach it. Tailscale Funnel
      gives it one.", then how to get one, and "Then press Check again. If you already have an address that reaches this server, paste
@@ -488,11 +492,12 @@ While the first Clot's container is still starting, its chat says that it is sta
    Claude configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. Without
    a Composio key in `.env`, the card first asks for one, with "Skip", which the card remembers over a reload. Composio is set up when the daemon starts, so saving the key
    restarts the daemon once no turn, worker or Clot build is running (when it runs as the systemd service; otherwise the card says how
-   to restart it), and the folder picker comes once it is back. The restart happens before the browser holds a scan. After
+   to restart it), and the folder picker comes once it is back. The restart happens before the browser holds a scan: while
+   a restart is coming by itself, "Skip" skips the import rather than going to the picker. After
    the scan, the import dialog of 4.6 opens, the same as in Settings: the checklist table by kind with master boxes, everything
    checked by default except snapshot plugins, a scope per row ("All Clots" or a Clot; plugins installed for one project default
    to that project's Clot; rules for all Clots) and the project memory rows. "Skip" on the card goes on. Closing the dialog without
-   importing leaves the card open. On a phone, or in a browser without the folder picker, the picker card says so and offers
+   importing leaves the card open; once an import is accepted, closing it answers the card. On a phone, or in a browser without the folder picker, the picker card says so and offers
    "Skip": the import is in Settings › Skills and plugins later.
 7. **Services.** There is no services step: the services of the ticked plugins (4.7) are set up as soon as the import is in,
    under what was imported, with no button to press. Without Composio (the key was skipped) every row is an MCP row. What is left
@@ -508,7 +513,8 @@ While the first Clot's container is still starting, its chat says that it is sta
    - Personal: "That's it. Ask me for anything, like replying to an email or filling in a form in my browser."
    - Projects: "Here you go: {project Clot} is ready to become a software factory. You can delete me in Manage Clots."
      While the project Clot is still building, "{project Clot} is still being set up. It will be ready in a few minutes." takes the place
-     of its "ready" sentence, and "{project Clot} couldn't be set up. Try again from its card above." if its build failed.
+     of its "ready" sentence, and "{project Clot} couldn't be set up. Try again from its card above." if its build failed. In the
+     "Both" message the same sentences take the place of "Ask either of us to do anything."
    - Both: "You're done. You have me for your personal life, and {project Clot} for your project. Ask either of us to do anything."
 
 ### 5.5 Answers, restarts and other messages
@@ -546,7 +552,8 @@ no Clot tool or ask reaches them.
   account's login becomes the one by which events the Clots cause are recognised. Commits in containers that already run keep the
   earlier account's address until their next start.
 - A Composio key takes effect at a restart, also when it replaces a working one. Under systemd the daemon restarts itself once no
-  turn, worker or Clot build runs (one that starts just before the exit is waited for too); otherwise the Keys section says how to restart by hand. The section shows the same lines as the
+  turn, worker or Clot build runs (one that starts just before the exit is waited for too); otherwise the Keys section says how to restart by hand. A wait that finds something still running after
+  half an hour gives up, and the section says the same. The section shows the same lines as the
   import card (waiting for a build, restarting, by hand, unreachable) for as long as the saved key is not the one in force, also
   after a reload. Saving the key already in force asks for no restart.
 - A setup chat waiting at the matching card follows: a GitHub token set in Settings answers the key card, and a Composio key makes
@@ -570,7 +577,8 @@ no Clot tool or ask reaches them.
   password, and nothing after the host, not even a bare `?` or `#`. Its origin is saved, without a test that it reaches the server.
 - **Applied at once**, whether found, typed on a card, changed under Settings, General or edited in the file, with no restart:
   Composio's webhook subscription moves to it (or is made for the first time), sign-in links not yet used are replaced by new ones
-  for the new address (a server already signed in keeps its tokens), and every message, checklist and push notification reads the
+  for the new address (a server already signed in keeps its tokens, and may need removing and adding again if that sign-in later
+  dies), and every message, checklist and push notification reads the
   address in force. Settings, General follows a found address while it is open, unless the field holds an edit of the user's.
 - **The web app's own host** is the machine's name on the tailnet, read from `tailscale status`: `tailscale serve` is the only way
   in, so an unset address, or one under another name, does not lock the user out. Without Tailscale to ask, the public address's
@@ -586,7 +594,7 @@ no Clot tool or ask reaches them.
   `POST /import`; rules in the system prompt; `mcp_call`'s rating, asks and per-Clot scope; a command server's container; held project memories merged at the Clot's start; bringing a container to the
   wanted plugin set; held and applied updates; the script's transitions for each branch, a restart mid-step, skip, and the delete
   refusal;
-  reading the address from Tailscale's answers, and its live application.
+  reading the address from Tailscale's answers, and its live application; the account keys' checks and the restart wait.
 - **Unit (web):** the scanner against an in-memory directory handle (bounded transcript read, size limits, links skipped).
 - **e2e (fake daemon):** the whole chat for each branch, with `showDirectoryPicker` stubbed by an in-memory folder; Skills and
   plugins and its import dialog; the Claude rows in General; the checklist's sign-in step.
