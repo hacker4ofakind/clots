@@ -517,3 +517,9 @@ A daemon on a machine with Tailscale Funnel reads the real public address. For c
 - A Composio write that times out and lands after a newer one is put right by the daily webhook job. A hand edit of the config inside the watcher's 300 ms debounce while an address is saved is lost.
 - A server that signed in under an earlier address keeps its tokens; if that sign-in dies, it may need removing and adding again.
 - A failed project build writes no daemon log line.
+
+## Differences after polish
+
+**Second round of the user's check**
+- Settings, General: a refused public address says so on a row of its own under the whole setting, the message at the left and "Save anyway" at the right, centred on each other (spec 5.8). The button goes once the field holds something else; the message stays until the next save. The other places with "Save anyway" (`AddressForm`) already have the two on one row.
+- A `removeChild` error page met after a refused address was not a fault in the app: it comes from elements moved by hand in the browser's inspector, which React then cannot remove. The same flow on an untouched page runs clean, and an e2e spec covers it. Nothing was changed for it.

@@ -98,6 +98,8 @@ export function GeneralSettings() {
   const leave = useUnsavedGuard(dirty);
 
   if (!form) return <PageHeader title="General" />;
+  /** The last save was refused for an address that did not reach this server: that has a row of its own. */
+  const refusedUrl = unreached !== undefined;
   const set = <K extends keyof General>(key: K, value: General[K]) => setForm({ ...form, [key]: value });
 
   const save = async (addressAnyway = false) => {
@@ -158,14 +160,21 @@ export function GeneralSettings() {
         <FieldRow label="Content width" help="For chats and setup screens">
           <Segmented label="Content width" value={prefs.contentWidth} options={WIDTH_OPTIONS} onValueChange={(contentWidth) => void updatePrefs({ contentWidth })} />
         </FieldRow>
-        <FieldRow label="Public URL" help="Where GitHub and your services reach this server. Clots reads it from Tailscale Funnel when it can." htmlFor="url" error={errors.publicUrl}>
+        <FieldRow label="Public URL" help="Where GitHub and your services reach this server. Clots reads it from Tailscale Funnel when it can." htmlFor="url" error={refusedUrl ? undefined : errors.publicUrl}>
           <Input id="url" value={form.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} className="w-75 text-label font-normal md:text-label" />
         </FieldRow>
-        {unreached !== undefined && unreached === form.publicUrl ? (
-          <div className="flex justify-end pb-2">
-            <Button type="button" variant="outline" size="sm" disabled={saving || connection === "down"} onClick={() => void save(true)}>
-              Save anyway
-            </Button>
+        {refusedUrl ? (
+          // One row under the whole setting: what was wrong at the left, the way past it at the right.
+          <div className="-mt-1.5 flex min-h-7 items-center justify-between gap-4 pb-2.75">
+            <p role="alert" className="text-caption text-primary-ink">
+              {errors.publicUrl}
+            </p>
+            {/* Only for the address that was refused, not for what has been typed since. */}
+            {unreached === form.publicUrl ? (
+              <Button type="button" variant="outline" size="sm" className="shrink-0" disabled={saving || connection === "down"} onClick={() => void save(true)}>
+                Save anyway
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>

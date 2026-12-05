@@ -299,3 +299,32 @@ for (const scheme of ["light", "dark"] as const) {
     await expectNoSeriousViolations(page);
   });
 }
+
+test("a refused public address has its message and Save anyway on one row, and a good one then saves with Enter", async ({ page }) => {
+  const broke: string[] = [];
+  page.on("pageerror", (error) => broke.push(error.message));
+  await page.goto("/settings/general");
+  const url = page.getByLabel("Public URL");
+  const message = page.getByRole("alert").filter({ hasText: "That address didn't reach this server." });
+  const anyway = page.getByRole("button", { name: "Save anyway" });
+  // Refused, put right and saved with Enter, more than once, also over a second refusal.
+  for (const good of ["https://one.example.org", "https://two.example.org"]) {
+    await url.fill("https://unreachable.example.org");
+    await url.press("Enter");
+    await expect(message).toBeVisible();
+    const [said, pressed, input] = [(await message.boundingBox())!, (await anyway.boundingBox())!, (await url.boundingBox())!];
+    // One row, centred on each other: the message at the left, the button under the field's right edge.
+    expect(Math.abs(said.y + said.height / 2 - (pressed.y + pressed.height / 2))).toBeLessThanOrEqual(1);
+    expect(said.x).toBeLessThan(input.x);
+    expect(Math.abs(pressed.x + pressed.width - (input.x + input.width))).toBeLessThanOrEqual(1);
+    await url.press("Enter");
+    await expect(message).toBeVisible();
+    await url.fill(good);
+    await url.press("Enter");
+    await expect(page.getByText(/^Saved/).first()).toBeVisible();
+    await expect(message).toHaveCount(0);
+    await expect(anyway).toHaveCount(0);
+    await expect(url).toHaveValue(good);
+  }
+  expect(broke).toEqual([]);
+});
