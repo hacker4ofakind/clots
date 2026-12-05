@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { generateVAPIDKeys, sendNotification, setVapidDetails } from "web-push";
+import { generateVAPIDKeys, sendNotification } from "web-push";
 import type { AskSnapshot } from "./asks.js";
 
 /** Push services a subscription may point at. Anything else is refused, so a subscription cannot make the daemon call an arbitrary address. */
@@ -137,10 +137,10 @@ export class Push {
 }
 
 /** The sender that talks to the push services, with the daemon's VAPID keys. */
-export function webPushSender(vapid: { publicKey: string; privateKey: string; subject: string }): PushDeps["send"] {
-  setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+/** `subject` is asked at each send: the server's public address can change while the daemon runs. */
+export function webPushSender(vapid: { publicKey: string; privateKey: string; subject: () => string }): PushDeps["send"] {
   return async (sub, payload) => {
-    const res = await sendNotification(sub, payload, { TTL: 3600 });
+    const res = await sendNotification(sub, payload, { TTL: 3600, vapidDetails: { subject: vapid.subject(), publicKey: vapid.publicKey, privateKey: vapid.privateKey } });
     return { status: res.statusCode };
   };
 }

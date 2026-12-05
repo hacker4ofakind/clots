@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { claudeLoginStatusSchema, type ClaudeLoginAttempt, type ClaudeLoginStatus } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,8 @@ interface Props {
   onSignedIn?: (email: string) => void;
   /** True while an attempt is starting, waiting for its code or checking it: closing a dialog around the card then asks first. */
   onBusyChange?: (busy: boolean) => void;
+  /** Another way on, in the row with "Sign in with Claude". */
+  children?: ReactNode;
 }
 
 /**
@@ -28,7 +30,7 @@ interface Props {
  * the field is cleared as soon as Finish is pressed. There is no form here, so Enter in the field calls Finish itself, and nothing in the
  * card can submit a form it sits inside (Settings, General).
  */
-export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
+export function SignInCard({ clot, onSignedIn, onBusyChange, children }: Props) {
   const [status, setStatus] = useState<ClaudeLoginStatus>();
   const [failed, setFailed] = useState(false);
   const [code, setCode] = useState("");
@@ -133,11 +135,14 @@ export function SignInCard({ clot, onSignedIn, onBusyChange }: Props) {
           </Button>
         </div>
       ) : null}
-      {pending === undefined && !waiting && shown?.state !== "starting" ? (
-        <Button type="button" className="w-fit" onClick={() => void start()}>
-          Sign in with Claude
-        </Button>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+        {pending === undefined && !waiting && shown?.state !== "starting" ? (
+          <Button type="button" onClick={() => void start()}>
+            Sign in with Claude
+          </Button>
+        ) : null}
+        {children}
+      </div>
       {pending !== "starting" && waiting ? (
         <div className="flex flex-col gap-3">
           {attemptUrl(status?.attempt) ? (

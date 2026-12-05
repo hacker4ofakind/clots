@@ -86,6 +86,19 @@ describe("connecting a toolkit over the API", () => {
     expect((await call("PUT", "/integrations/jobs/gone/key", { value: "x" })).status).toBe(404);
   });
 
+  it("refuses a tool while the server has no public address, saying that it needs one", async () => {
+    const strict = new UiApi({ secret: () => "s", bus: new EventBus("b") });
+    registerIntegrationRoutes(strict, { config: h.config, jobs: h.jobs, hasAddress: async () => false });
+    const server = await strict.listen(0);
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}/api/v1/integrations/configure`, { method: "POST", headers: { "x-clots-ui-secret": "s", "content-type": "application/json" }, body: JSON.stringify({ toolkit: "slack", ...OPTIONS }) });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "This needs the server's public address first. Set it under Settings, General.", details: { needsAddress: true } });
+    } finally {
+      await strict.close();
+    }
+  });
+
   it("takes the key at PUT /integrations/jobs/:jobId/key and the value is in no answer", async () => {
     h.state.script = posthogScript;
     const created = await call("POST", "/integrations/configure", { toolkit: "posthog", ...OPTIONS });

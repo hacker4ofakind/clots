@@ -96,6 +96,8 @@ export function registerFakeClaudeLogin(api: UiApi, d: { names: () => string[]; 
   return {
     ownLogins,
     cachedEmail: (clot: string) => current.accounts.cachedEmail(clot),
+    /** The account as the setup chat asks for it, from whichever fake is current. */
+    account: (clot: string) => current.accounts.account(clot),
     /** Signs a Clot in without the card, as if it had been done earlier. */
     signedIn: (clot: string) => current.accounts.onSignedIn(clot),
     /** Everyone signed out and no attempt under way. */

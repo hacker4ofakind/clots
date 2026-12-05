@@ -1,4 +1,4 @@
-import { configureBodySchema, inboxBodySchema, jobKeyBodySchema, type McpServerView, type ToolView } from "@clots/ui-api-schemas";
+import { configureBodySchema, inboxBodySchema, jobKeyBodySchema, NEEDS_ADDRESS, type McpServerView, type ToolView } from "@clots/ui-api-schemas";
 import { isBuiltinToolkit } from "../../events/kinds.js";
 import type { ConfigStore } from "../../config-store.js";
 import { JobError, type IntegrationJobs } from "../../integrations/jobs.js";
@@ -42,6 +42,8 @@ export interface IntegrationRouteDeps {
   statusOf?: (id: string) => ToolView["status"];
   /** Whether a built-in tool added since the daemon started still needs a restart to be wired. */
   restartNeeded?: (id: string) => boolean;
+  /** Whether the server has a public address, looked for first when none is set: a Composio tool is refused without one. */
+  hasAddress?: () => Promise<boolean>;
   /** Where an MCP server's connection stands. */
   mcpStatus?: (name: string) => { status: McpServerView["status"]; reason?: string };
 }
@@ -97,7 +99,14 @@ export function registerIntegrationRoutes(api: UiApi, d: IntegrationRouteDeps): 
 
   api.route("GET", "/integrations/toolkits", (req) => answer(async () => ({ toolkits: await jobs().toolkits(req.query.get("q") ?? undefined) })));
 
-  api.route("POST", "/integrations/configure", (req) => answer(async () => new ApiResult(201, { jobId: await jobs().configure(parseBody(configureBodySchema, req.body)) })));
+  api.route("POST", "/integrations/configure", (req) =>
+    answer(async () => {
+      const body = parseBody(configureBodySchema, req.body);
+      const connecting = jobs();
+      if (d.hasAddress && !(await d.hasAddress())) throw new ApiError(409, NEEDS_ADDRESS, { needsAddress: true });
+      return new ApiResult(201, { jobId: await connecting.configure(body) });
+    }),
+  );
 
   api.route("GET", "/integrations/jobs/:jobId", (req) => answer(async () => jobs().get(req.params.jobId!)));
 

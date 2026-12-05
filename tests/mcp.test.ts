@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { LoginNeeded, McpHub, oauthCallbackHandler, type McpSession, type Opener } from "../src/mcp/hub.js";
+import { LoginNeeded, McpHub, newServerNote, oauthCallbackHandler, type McpSession, type Opener } from "../src/mcp/hub.js";
 import { consumeLoginState, LOGIN_TTL_MS, StoredOAuth } from "../src/mcp/oauth.js";
 import { Store } from "../src/store.js";
 
@@ -71,6 +71,16 @@ class FakeOpener implements Opener {
     this.finished.push({ name, code });
   }
 }
+
+describe("the note about a new server", () => {
+  it("says it was added, not that it works, since it has not connected yet", () => {
+    const note = newServerNote("docs", true);
+    expect(note).toContain("A new MCP server was added to the daemon's configuration: docs. That does not mean it works: mcp_list gives its state and its tools.");
+    expect(note).toContain("Run its tools with mcp_call");
+    expect(note).not.toContain("is set up");
+    expect(newServerNote("docs", false)).toContain("It is watch only.");
+  });
+});
 
 describe("McpHub", () => {
   let opener: FakeOpener;

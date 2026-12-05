@@ -454,6 +454,48 @@ describe("start", () => {
     expect(store.composio.account("notion:main")?.connectionId).toBeDefined();
   });
 
+  it("moves the webhook subscription when the public address changes, also from none", async () => {
+    make([linear]);
+    // As on an install that has no address yet.
+    composio.setPublicUrl("");
+    composio.start();
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(api.of("setWebhook")).toEqual([]);
+    composio.setPublicUrl("https://box.tail.ts.net");
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(api.of("setWebhook")).toEqual(["setWebhook:https://box.tail.ts.net/webhooks/composio"]);
+    composio.setPublicUrl("https://other.tail.ts.net");
+    for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(api.of("setWebhook").at(-1)).toBe("setWebhook:https://other.tail.ts.net/webhooks/composio");
+  });
+
+  it("subscribes one address at a time, so a slow run for an earlier one cannot finish last", async () => {
+    make([linear]);
+    const real = api.setWebhook.bind(api);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const entered: string[] = [];
+    api.setWebhook = async (url) => {
+      entered.push(new URL(url).hostname);
+      if (url.startsWith("https://slow.")) await held;
+      return real(url);
+    };
+    const settle = async () => {
+      for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    composio.setPublicUrl("https://slow.tail.ts.net");
+    const first = composio.reconcileWebhook();
+    await settle();
+    composio.setPublicUrl("https://new.tail.ts.net");
+    const second = composio.reconcileWebhook();
+    await settle();
+    // The newer write waits for the one still under way.
+    expect(entered).toEqual(["slow.tail.ts.net"]);
+    release();
+    await Promise.all([first, second]);
+    expect(api.subscription?.url).toBe("https://new.tail.ts.net/webhooks/composio");
+  });
+
   it("retries a failing account while the others carry on", async () => {
     make([linear, notion]);
     api.failNext.set("connectWithKey", new Error("down"));

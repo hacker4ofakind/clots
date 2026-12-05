@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { ArrowCounterClockwiseIcon, CaretRightIcon, CheckIcon, CopyIcon, InfoIcon } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import type { MessageView } from "@clots/ui-api-schemas";
@@ -83,6 +83,29 @@ function noteBlocks(text: string): (string | string[])[] {
   return blocks;
 }
 
+/** A note's line: `backticked` parts as code, and each https address outside them as a link that shows all of it. */
+function NoteLine({ text }: { text: string }) {
+  // Code spans are taken whole first: an address inside one is part of a command, and splitting there would break the span.
+  return text.split(/(`[^`\n]+`)/).map((span, i) =>
+    i % 2 === 1 ? (
+      <InlineCode key={i} text={span} />
+    ) : (
+      // The punctuation that ends a sentence is not part of the address before it.
+      <Fragment key={i}>
+        {span.split(/(https:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/).map((part, j) =>
+          j % 2 === 1 ? (
+            <a key={j} href={part} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-primary-ink underline underline-offset-2 hover:no-underline">
+              {part}
+            </a>
+          ) : (
+            <Fragment key={j}>{part}</Fragment>
+          ),
+        )}
+      </Fragment>
+    ),
+  );
+}
+
 /** A centred system line (the context limit, a pause), or the folded recap a new session starts with. */
 export function Note({ message }: { message: MessageView }) {
   const recap = (message.data as { recap?: boolean } | null)?.recap === true;
@@ -98,13 +121,13 @@ export function Note({ message }: { message: MessageView }) {
               <ul key={i} className="list-disc pl-4">
                 {block.map((item, j) => (
                   <li key={j}>
-                    <InlineCode text={item} />
+                    <NoteLine text={item} />
                   </li>
                 ))}
               </ul>
             ) : (
               <p key={i} className="whitespace-pre-line">
-                <InlineCode text={block} />
+                <NoteLine text={block} />
               </p>
             ),
           )}

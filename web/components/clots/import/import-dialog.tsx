@@ -10,14 +10,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { buildRequests, type ImportChoices } from "@/lib/import/request";
-import type { Current, ImportClot } from "@/lib/import/rows";
+import { chosenServices, fileCount, type Current, type ImportClot } from "@/lib/import/rows";
 import { mergeRows, runImport, uploadInstead, type RunState } from "@/lib/import/run";
 import type { Manifest } from "@/lib/import/scan";
 import { readableError } from "@/lib/readable-error";
 import { ConfirmDialog } from "../confirm-dialog";
 import { StepFrame } from "../integration-dialog/step-frame";
 import { ImportChecklist, useChecklist } from "./checklist";
-import { ServicesStep } from "./services-step";
+import { ServiceRows, ServicesStep, useServiceSetup, type ServiceSetupOptions } from "./services-step";
 
 type Step = "checklist" | "progress" | "services";
 type Guard = () => { title: string; description: string } | { say: string } | undefined;
@@ -30,6 +30,11 @@ export interface ImportDialogProps {
   current: Current;
   /** The daemon took an import: the page follows it, even after the dialog closes. */
   onAccepted: (importId: string) => void;
+  /**
+   * Set in the setup chat, which is told what came over and which services were set up. There the services are set up as soon as
+   * the import is in, with no step of their own, and the dialog closes itself when nothing is left to say or to finish.
+   */
+  onboarding?: { onImported: (importId: string) => void; onServices: (names: string[]) => void; /** Everything is in: the dialog is about to close itself. */ onFinished: () => void };
 }
 
 const newId = () => crypto.randomUUID().toLowerCase();
@@ -63,7 +68,17 @@ export function ImportDialog(props: ImportDialogProps) {
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : requestClose())}>
         <DialogContent showCloseButton={false} aria-describedby={undefined} onInteractOutside={(e) => e.preventDefault()} className="flex h-140 max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-180">
-          <Flow key={session} {...props} open={open} onGuard={onGuard} close={requestClose} />
+          <Flow
+            key={session}
+            {...props}
+            open={open}
+            onGuard={onGuard}
+            close={requestClose}
+            onFinished={() => {
+              props.onboarding?.onFinished();
+              props.onClose();
+            }}
+          />
         </DialogContent>
       </Dialog>
       <ConfirmDialog
@@ -82,7 +97,7 @@ export function ImportDialog(props: ImportDialogProps) {
   );
 }
 
-function Flow({ open, manifest: scanned, clots, current, onAccepted, onGuard, close }: ImportDialogProps & { open: boolean; onGuard: (guard: Guard) => void; close: () => void }) {
+function Flow({ open, manifest: scanned, clots, current, onAccepted, onboarding, onGuard, close, onFinished }: ImportDialogProps & { open: boolean; onGuard: (guard: Guard) => void; close: () => void; onFinished: () => void }) {
   // Held from the opening: the dialog still shows it while it animates out.
   const [manifest] = useState(scanned);
   const [step, setStep] = useState<Step>("checklist");
@@ -107,6 +122,8 @@ function Flow({ open, manifest: scanned, clots, current, onAccepted, onGuard, cl
       onGuard={onGuard}
       close={close}
       onAccepted={onAccepted}
+      onboarding={onboarding}
+      onFinished={onFinished}
       unfinishedServices={unfinishedServices}
       onUnfinished={onUnfinished}
     />
@@ -128,6 +145,8 @@ function Loaded({
   onGuard,
   close,
   onAccepted,
+  onboarding,
+  onFinished,
   unfinishedServices,
   onUnfinished,
 }: {
@@ -142,6 +161,9 @@ function Loaded({
   onGuard: (guard: Guard) => void;
   close: () => void;
   onAccepted: (importId: string) => void;
+  onboarding: ImportDialogProps["onboarding"];
+  /** Closes the dialog with nothing to ask, once there is nothing left to do in it. */
+  onFinished: () => void;
   unfinishedServices: React.RefObject<boolean>;
   onUnfinished: (unfinished: boolean) => void;
 }) {
@@ -162,7 +184,9 @@ function Loaded({
   useEffect(() => {
     if (!open) cancel.current?.abort();
   }, [open]);
-  const hasServices = manifest.services.length > 0;
+  // Only what is ticked in the table is set up, and for the Clot chosen there.
+  const services = useMemo(() => chosenServices(manifest, list.choices), [manifest, list.choices]);
+  const hasServices = services.size > 0;
   const choices = useMemo<ImportChoices>(
     () => ({
       ...list.choices,
@@ -174,7 +198,10 @@ function Loaded({
   );
 
   const follow = (next: RunState, id: string) => {
-    if (next.phase === "importing") onAccepted(id);
+    if (next.phase === "importing") {
+      onAccepted(id);
+      onboarding?.onImported(id);
+    }
     setState(next);
     if (next.phase === "importing" || next.phase === "done" || next.phase === "interrupted") setRows((before) => mergeRows(before, next.rows));
   };
@@ -206,25 +233,33 @@ function Loaded({
   };
 
   const finished = state?.phase === "done" || state?.phase === "interrupted";
+  const rowsFailed = rows.some((row) => row.state === "failed");
+  // In the setup chat, a clean import with no service to set up has nothing to show: setup moves on.
+  const allIn = onboarding !== undefined && step === "progress" && state?.phase === "done" && !rowsFailed;
+  useFinish(open && allIn && !hasServices, onFinished);
   const guard: Guard = () => {
     if (step === "checklist") return list.changed ? { title: "Discard this import?", description: "Your choices are lost." } : undefined;
-    if (step === "services") return unfinishedServices.current ? { title: "Some services aren't connected yet. Close anyway?", description: "You can import again to set them up." } : undefined;
+    const unfinished = { title: "Some services aren't connected yet. Close anyway?", description: "You can import again to set them up." };
+    if (step === "services" || (onboarding && finished)) return unfinishedServices.current ? unfinished : undefined;
     if (state?.phase === "uploading") return { title: "Close before the import starts?", description: "The import has not started." };
     if (state?.phase === "upload-failed") return { title: "Discard this import?", description: "The import has not started." };
+    // In the setup chat nothing else sets the services up, and setup moves on at the close.
+    if (state?.phase === "importing" && onboarding && hasServices) return { title: "Close before your services are set up?", description: "The import carries on. You can import again to set the services up." };
     if (state?.phase === "importing") return { say: `The import carries on. Its summary is posted in ${labelOfName(summaryClot)}'s chat.${hasServices ? " Its services are not set up yet." : ""}` };
-    return hasServices && finished ? { title: "Some services aren't connected yet. Close anyway?", description: "You can import again to set them up." } : undefined;
+    return hasServices && finished ? unfinished : undefined;
   };
   useEffect(() => onGuard(guard));
 
   if (step === "checklist") {
-    const nothing = list.count === 0;
+    // With services alone ticked there are no files to send: Settings goes straight to them.
+    const servicesOnly = hasServices && fileCount(manifest, list.choices, list.count) === 0;
     return (
       <StepFrame
         title="What to import"
         closable
         footer={
-          <Button type="button" className="ml-auto" disabled={starting || (nothing && !hasServices)} onClick={() => (nothing ? setStep("services") : void start())}>
-            {nothing && hasServices ? "Continue" : `Import ${list.count}`}
+          <Button type="button" className="ml-auto" disabled={starting || list.count === 0} onClick={() => (servicesOnly && !onboarding ? setStep("services") : void start())}>
+            {`Import ${list.count}`}
           </Button>
         }
       >
@@ -235,15 +270,48 @@ function Loaded({
     );
   }
 
+  const serviceOptions: ServiceSetupOptions = { manifest, clots, current, chosen: services, onUnfinished, onSetUp: onboarding?.onServices };
   if (step === "services") {
     return (
       <StepFrame title="Services" closable>
-        <ServicesStep manifest={manifest} clots={clots} current={current} onUnfinished={onUnfinished} onDone={close} />
+        <ServicesStep {...serviceOptions} onDone={close} />
       </StepFrame>
     );
   }
 
   const failedUpload = state?.phase === "upload-failed";
+  const body = (
+    <>
+      {state?.phase === "uploading" ? (
+        <p className="flex items-center gap-2 text-body">
+          <Spinner /> {state.total > 0 ? `Uploading (${state.done + 1} of ${state.total})` : "Reading your files"}
+        </p>
+      ) : null}
+      {state?.phase === "upload-failed" ? <p className="text-body text-primary-ink">{readableError(state.error, "The upload failed. Your choices are kept.")}</p> : null}
+      {state?.phase === "interrupted" ? <p className="pb-2 text-body text-primary-ink">The import was interrupted. Check Skills and plugins, then import again.</p> : null}
+      {state?.phase === "importing" || finished ? (
+        <ul>
+          {rows.map((row) => (
+            <li key={row.key} className="flex items-center gap-2.5 py-2">
+              {rowIcon(row)}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-body">{row.name || names[row.key] || row.key}</p>
+                {row.reason ? <p className={row.state === "failed" ? "text-label font-normal text-primary-ink" : "text-label font-normal text-muted-foreground"}>{row.reason}</p> : null}
+              </div>
+              {row.state === "failed" && row.canUpload ? (
+                <Button type="button" variant="outline" size="sm" disabled={retrying.has(row.key)} onClick={() => void retry(row.key)}>
+                  {retrying.has(row.key) ? <Spinner /> : null} Upload it instead
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+  if (onboarding && finished && hasServices) {
+    return <SetupServices options={serviceOptions} title="Imported" settled={open && state?.phase === "done" && !rowsFailed} onFinished={onFinished} onDone={close} imported={body} />;
+  }
   return (
     <StepFrame
       title={state?.phase === "uploading" ? "Uploading" : finished ? "Imported" : failedUpload ? "The upload failed" : "Importing"}
@@ -266,31 +334,56 @@ function Loaded({
       }
     >
       <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">
-        {state?.phase === "uploading" ? (
-          <p className="flex items-center gap-2 text-body">
-            <Spinner /> {state.total > 0 ? `Uploading (${state.done + 1} of ${state.total})` : "Reading your files"}
-          </p>
-        ) : null}
-        {state?.phase === "upload-failed" ? <p className="text-body text-primary-ink">{readableError(state.error, "The upload failed. Your choices are kept.")}</p> : null}
-        {state?.phase === "interrupted" ? <p className="pb-2 text-body text-primary-ink">The import was interrupted. Check Skills and plugins, then import again.</p> : null}
-        {state?.phase === "importing" || finished ? (
-          <ul>
-            {rows.map((row) => (
-              <li key={row.key} className="flex items-center gap-2.5 py-2 not-first:border-t">
-                {rowIcon(row)}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-body">{row.name || names[row.key] || row.key}</p>
-                  {row.reason ? <p className={row.state === "failed" ? "text-label font-normal text-primary-ink" : "text-label font-normal text-muted-foreground"}>{row.reason}</p> : null}
-                </div>
-                {row.state === "failed" && row.canUpload ? (
-                  <Button type="button" variant="outline" size="sm" disabled={retrying.has(row.key)} onClick={() => void retry(row.key)}>
-                    {retrying.has(row.key) ? <Spinner /> : null} Upload it instead
-                  </Button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {body}
+      </div>
+    </StepFrame>
+  );
+}
+
+/** Closes the dialog by itself, once, when there is nothing left for it to show. */
+function useFinish(when: boolean, finish: () => void) {
+  const done = useRef(false);
+  useEffect(() => {
+    if (!when || done.current) return;
+    done.current = true;
+    finish();
+  });
+}
+
+/**
+ * The setup chat's import once it is in, with services among it: they are set up at once, under what was imported. It closes itself
+ * when everything worked; otherwise it stays, with whatever is to be finished or has failed.
+ */
+function SetupServices({ options, title, imported, settled, onFinished, onDone }: { options: ServiceSetupOptions; title: string; imported: ReactNode; /** The import itself has nothing left to say. */ settled: boolean; onFinished: () => void; onDone: () => void }) {
+  const setup = useServiceSetup({ ...options, auto: true });
+  // After the effects of the setup itself, which have by then passed on what was set up.
+  useFinish(settled && setup.allWell, onFinished);
+  const failed = setup.failed.length > 0;
+  // A button for what still waits: values the user is asked for, or another try at what failed.
+  // The address's own buttons do that while it is waited for.
+  const again = !setup.running && setup.toSetUp.length > 0 && !setup.needsAddress;
+  return (
+    <StepFrame
+      title={title}
+      closable
+      footer={
+        setup.found === undefined && !setup.matchFailed ? undefined : (
+          <div className="ml-auto flex gap-2">
+            {again ? (
+              <Button type="button" variant="outline" disabled={setup.toSetUp.length === setup.lacking.length} onClick={() => void setup.setUp()}>
+                {failed ? "Retry the failed ones" : "Set them up"}
+              </Button>
+            ) : null}
+            <Button type="button" variant={setup.needsAddress ? "outline" : "default"} disabled={setup.running} onClick={onDone}>
+              Done
+            </Button>
+          </div>
+        )
+      }
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite">
+        {imported}
+        <ServiceRows setup={setup} />
       </div>
     </StepFrame>
   );

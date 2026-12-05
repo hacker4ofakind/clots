@@ -62,6 +62,8 @@ export interface Widgets {
   blocks: WidgetBlock[] | undefined;
   /** The reply is still being written: an open or closed fence is a skeleton until the daemon has checked it. */
   streaming: boolean;
+  /** A widget the setup chat replaced: it is drawn locked and empty. */
+  withdrawn?: boolean;
 }
 
 type Props = Omit<ComponentProps<typeof ReactMarkdown>, "components" | "remarkPlugins" | "children"> & { text: string; className?: string; widgets?: Widgets };
@@ -76,7 +78,7 @@ function widgetFor(node: unknown, text: string, w: Widgets): React.ReactNode | u
   if (w.streaming) return <WidgetSkeleton />;
   const block = w.blocks?.find((b) => b.index === fence.index);
   if (!block) return undefined;
-  if (block.status === "ok") return <WidgetBlockView clot={w.clot} messageId={w.messageId} block={block} source={fence.source} />;
+  if (block.status === "ok") return <WidgetBlockView clot={w.clot} messageId={w.messageId} block={block} source={fence.source} withdrawn={w.withdrawn} />;
   if (block.status === "retrying") return <WidgetSkeleton />;
   return <WidgetFailed source={fence.source} />;
 }

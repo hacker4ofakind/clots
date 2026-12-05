@@ -6,8 +6,10 @@ import { FloppyDiskIcon, MonitorIcon, MoonIcon, SunIcon } from "@phosphor-icons/
 import { CONTENT_WIDTHS, THEMES } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { isUnreached } from "@/lib/address";
 import { api, ApiFailure } from "@/lib/api-client";
 import { CONFIG_FILE_PROBLEM, readableError, readableReason, readableText } from "@/lib/readable-error";
 import { savedText } from "@/lib/setting-labels";
@@ -53,6 +55,8 @@ export function GeneralSettings() {
   const [form, setForm] = useState<General>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  /** The address typed in did not reach this server: it can be saved anyway, as long as the field still holds it. */
+  const [unreached, setUnreached] = useState<string>();
   const lastSpend = useRef(DEFAULT_SPEND_USD);
   const zones = useMemo(() => (typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["UTC"]), []);
 
@@ -61,21 +65,28 @@ export function GeneralSettings() {
   }, []);
 
   const dirty = form !== undefined && saved !== undefined && JSON.stringify({ ...form, error: undefined }) !== JSON.stringify({ ...saved, error: undefined });
-  // A hand edit of the file was picked up (or refused): the page shows what is in force now, unless there are edits of its own to keep.
+  // A hand edit of the file was picked up (or refused), or Clots found the public address: the page shows what is in force now,
+  // unless there are edits of its own to keep. An address field the user left alone follows even then, so Save cannot undo a found one.
   const dirtyNow = useRef(false);
+  const savedUrl = useRef("");
   useEffect(
     () =>
       subscribe((e) => {
-        if (e.type !== "config.changed" || !(e.data as { fromFile?: boolean } | undefined)?.fromFile) return;
+        const data = e.type === "config.changed" ? (e.data as { fromFile?: boolean; keys?: string[] }) : undefined;
+        if (!data?.fromFile && !data?.keys?.includes("publicUrl")) return;
         void api<General>("/settings/general")
           .then((g) => {
+            const before = savedUrl.current;
             setSaved(g);
-            if (!dirtyNow.current) setForm(g);
+            setForm((f) => (!dirtyNow.current || !f ? g : { ...f, publicUrl: f.publicUrl === before ? g.publicUrl : f.publicUrl }));
           })
           .catch(() => undefined);
       }),
     [subscribe],
   );
+  useEffect(() => {
+    savedUrl.current = saved?.publicUrl ?? "";
+  }, [saved]);
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);
@@ -87,18 +98,22 @@ export function GeneralSettings() {
   const leave = useUnsavedGuard(dirty);
 
   if (!form) return <PageHeader title="General" />;
+  /** The last save was refused for an address that did not reach this server: that has a row of its own. */
+  const refusedUrl = unreached !== undefined;
   const set = <K extends keyof General>(key: K, value: General[K]) => setForm({ ...form, [key]: value });
 
-  const save = async () => {
+  const save = async (addressAnyway = false) => {
     setSaving(true);
     setErrors({});
+    setUnreached(undefined);
     try {
       const { error: _e, ...patch } = form;
-      const res = await api<General & { applied: string[]; needsRestart: string[] }>("/settings/general", { method: "PUT", body: patch });
+      const res = await api<General & { applied: string[]; needsRestart: string[] }>("/settings/general", { method: "PUT", body: { ...patch, ...(addressAnyway ? { addressAnyway } : {}) } });
       setSaved(res);
       setForm(res);
       toast(savedText(res.needsRestart));
     } catch (error) {
+      if (isUnreached(error)) setUnreached(form.publicUrl);
       if (error instanceof ApiFailure && error.status === 400) setErrors(Object.fromEntries(Object.entries((error.body as { errors?: Record<string, string> } | null)?.errors ?? {}).map(([field, reason]) => [field, readableReason(reason)])));
       else toast(readableError(error, "Could not save. Try again."));
     } finally {
@@ -116,7 +131,7 @@ export function GeneralSettings() {
     >
       <PageHeader title="General">
         <Button type="submit" disabled={saving || connection === "down"}>
-          <FloppyDiskIcon /> Save
+          {saving ? <Spinner /> : <FloppyDiskIcon />} Save
         </Button>
       </PageHeader>
       {saved?.error ? (
@@ -145,9 +160,23 @@ export function GeneralSettings() {
         <FieldRow label="Content width" help="For chats and setup screens">
           <Segmented label="Content width" value={prefs.contentWidth} options={WIDTH_OPTIONS} onValueChange={(contentWidth) => void updatePrefs({ contentWidth })} />
         </FieldRow>
-        <FieldRow label="Public URL" htmlFor="url" error={errors.publicUrl}>
+        <FieldRow label="Public URL" help="Where GitHub and your services reach this server. Clots reads it from Tailscale Funnel when it can." htmlFor="url" error={refusedUrl ? undefined : errors.publicUrl}>
           <Input id="url" value={form.publicUrl} onChange={(e) => set("publicUrl", e.target.value)} className="w-75 text-label font-normal md:text-label" />
         </FieldRow>
+        {refusedUrl ? (
+          // One row under the whole setting: what was wrong at the left, the way past it at the right.
+          <div className="-mt-1.5 flex min-h-7 items-center justify-between gap-4 pb-2.75">
+            <p role="alert" className="text-caption text-primary-ink">
+              {errors.publicUrl}
+            </p>
+            {/* Only for the address that was refused, not for what has been typed since. */}
+            {unreached === form.publicUrl ? (
+              <Button type="button" variant="outline" size="sm" className="shrink-0" disabled={saving || connection === "down"} onClick={() => void save(true)}>
+                Save anyway
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <ClaudeRows />
       <Section title="Clots">

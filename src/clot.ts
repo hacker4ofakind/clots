@@ -64,6 +64,8 @@ export interface ClotDeps {
   onResume?: (clot: string) => void;
   /** What the scarce and lead-in gates say now. Absent: no gate. */
   gate?: () => GateState;
+  /** Whether nothing of this Clot's queue may start now (onboarding holds it); `kick` once it may. Absent: never held. */
+  held?: () => boolean;
   /** The spend log: books each turn's cost, and answers `/spend`. */
   spend?: { book(a: BookArgs): Promise<void>; report(clot: string): Promise<string> };
   /** Checks a recap against the current state before the new session's first turn. Absent: the recap is taken as written. */
@@ -318,6 +320,8 @@ export class Clot {
     const { store, name } = this.d;
     const row = store.conversation.get(messageId);
     if (!row || row.clot !== name || row.kind !== "user") throw new RewindError(404, "That message could not be found.");
+    // An answer given to the setup chat: removing it would not bring the question back.
+    if (row.data?.setup === true) throw new RewindError(409, "An answer given during setup can't be rewound.");
     const session = store.activeSession(name)!;
     if (row.sessionId !== session.id) throw new RewindError(409, "That message belongs to a session that was closed.");
     return { row, session };
@@ -617,7 +621,7 @@ export class Clot {
     store.enqueue({ id: `event:${name}:${event.id}`, clot: name, text: formatEvent(event, this.d.timeZone), receivedAt: event.receivedAt, kind: "event", eventId: event.id, outsider: event.outsider, gated: waits });
     store.setEventStatus(event.id, "queued");
     const until = waits ? waitingUntil(gate, this.d.timeZone, this.d.now().getTime()) : "";
-    await conv.post(name, `${notice}${until}${linkTo(event.url)}`, { kind: "note" }).catch(() => undefined);
+    await conv.post(name, `${notice}${until}${linkTo(event.url)}`, { kind: "note", holdDuringSetup: true }).catch(() => undefined);
     if (kick) void this.drain().catch((error) => console.error(`[${name}]`, error));
   }
 
@@ -639,6 +643,7 @@ export class Clot {
       while (true) {
         // A rewind holds the drain once the turn it stopped is over; what is pending goes on when it is done.
         if (this.holdDrain) return;
+        if (this.d.held?.()) return;
         const paused = store.getClot(name)!.pausedUntil;
         if (paused !== null && paused * 1000 > this.d.now().getTime()) return;
         const plan = planDrain(store.pendingRows(name), this.gateState().holds !== null);

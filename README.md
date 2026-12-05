@@ -38,7 +38,7 @@ Clots is inspired by Grok Bot and OpenAI dots, and runs on your own Claude subsc
 
 - A machine that stays on. Any Ubuntu Server box works (arm64 or x64); the project's own server is a Raspberry Pi 5 with 8 GB. You can also run it on your own computer to try it.
 - A Claude subscription.
-- A GitHub account for the Clots (a separate account is best) with a classic personal access token, invited to each repository you want a Clot for.
+- A GitHub account for the Clots (a separate account is best) with a classic personal access token (`repo` and `workflow` scopes), invited to each repository you want a Clot for. On a fresh install the setup chat walks you through making them.
 - [Tailscale](https://tailscale.com). Funnel lets GitHub and Composio deliver webhooks; `tailscale serve` puts the web app on your tailnet, so only your devices can reach it.
 - Optional: a [Composio](https://composio.dev) account for services other than GitHub and email.
 
@@ -63,13 +63,15 @@ sudo tailscale set --hostname=clots
 
    This installs Docker, Node.js and pnpm, builds the Clot image, installs the `clots` and `clots-web` systemd services, turns on Funnel for webhooks (port 8787) and `tailscale serve` for the web app (port 8443), and tells you which config files are still missing.
 
-2. Create `~/clots/.env` (`chmod 600`) with three values:
+2. Create `~/clots/.env` (`chmod 600`):
 
    ```bash
    CLAUDE_CODE_OAUTH_TOKEN=   # run `claude setup-token` on any machine with Claude Code
-   CLOT_GITHUB_TOKEN=         # the Clots' GitHub account's classic token
    GITHUB_WEBHOOK_SECRET=     # any long random string
+   CLOT_GITHUB_TOKEN=         # optional: the Clots' GitHub account's classic token
    ```
+
+   `CLOT_GITHUB_TOKEN` may be left out while no Clot has a repository: the setup chat asks for it when you want a project Clot, and you can add it later in the web app under Settings, Integrations, [Keys](#keys). Once a Clot has a `repoUrl`, the daemon needs it to start.
 
 3. Copy the example config and fill it in:
 
@@ -77,11 +79,17 @@ sudo tailscale set --hostname=clots
    cp clots.config.example.json clots.config.json
    ```
 
-   The parts that matter on day one: `timeZone`, `publicUrl` (your Funnel address, `https://clots.<tailnet>.ts.net`), `ui.owner` (your Tailscale login, the only person the web app lets in) and `clots`, the list of Clots. Give a project Clot a `repoUrl`; leave it off for a Clot that handles everything else. You can delete the `sources` and `mcpServers` examples for now.
+   The parts that matter on day one: `ui.owner` (your Tailscale login, the only person the web app lets in) and `clots`, the list of Clots. For a fresh install, leave one Clot with no `repoUrl` (the example's `home`) and delete the other, with the `sources` and `mcpServers` examples: the setup chat asks for your time zone and creates a project Clot with you. To set Clots up yourself, give a project Clot a `repoUrl` and leave it off for a Clot that handles everything else. Leave `publicUrl` as it is: see [The public address](#the-public-address).
 
 4. Run `sudo ./deploy/setup-pi.sh` again. Once both files exist, it starts the services.
 
-5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet and sign each Clot in to Claude from Settings, General (a Clot you create in the app also has the sign-in in its setup checklist). A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
+5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet. On a fresh install your first Clot walks you through the rest (see [Setup chat](#setup-chat)).
+
+   An install that already has chats gets no setup chat: sign each Clot in to Claude from Settings, General (a Clot you create in the app also has the sign-in in its setup checklist). A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
+
+### The public address
+
+GitHub, Composio and sign-in links reach Clots under one web address, which Tailscale Funnel gives the server (`https://clots.<tailnet>.ts.net`). Clots reads it from Funnel itself and saves it as `publicUrl`; the example's placeholder counts as not set, and an address you set is never replaced. If it can't read one when something needs it (a project Clot, or connecting a service), it asks where you are: in the setup chat, the import or the dialog that connects a service, with the command that turns Funnel on, a **Check again** button and a field to paste an address that already reaches the server. You can also set or change it under Settings, General. An address you type is tried first, by a request through it to the server; one that doesn't get there is not saved unless you press **Save anyway**. A change takes effect at once. It is needed only for what reaches Clots from outside.
 
 ### Connect GitHub
 
@@ -116,9 +124,24 @@ pnpm run daemon       # in one terminal
 pnpm run web          # in another, on http://localhost:3000
 ```
 
-Without `tailscale serve` in front, the web app doesn't know who you are and refuses you. Add `CLOTS_UI_DEV_OWNER=<your ui.owner>` and `CLOTS_UI_DEV_HOST=localhost` to `.env` to let yourself in on localhost; both are ignored in production. For webhooks, run `tailscale funnel --bg 8787`.
+A fresh install (no chat holds a message yet) opens with the [setup chat](#setup-chat) in your first Clot.
+
+Without `tailscale serve` in front, the web app doesn't know who you are and refuses you. Add `CLOTS_UI_DEV_OWNER=<your ui.owner>` and `CLOTS_UI_DEV_HOST=localhost` to `.env` to let yourself in on localhost; both are ignored in production. For webhooks, run `tailscale funnel --bg 8787`; Clots reads [the address](#the-public-address) from it.
 
 ## Using Clots
+
+### Setup chat
+
+On a fresh install your first Clot takes you through setup with messages and cards in its chat. No model writes them. It asks, in order:
+
+1. To sign it in to Claude, or to use the server's token for now.
+2. Your time zone, starting from your browser's.
+3. What you'll use Clots for: your personal life, tech projects or both.
+4. For projects: a GitHub token for the Clots' account when none works, [the public address](#the-public-address) if Clots can't read it from Tailscale, then a name, icon and repository for a project Clot, which is built while you carry on. Its own Claude sign-in follows once it runs.
+5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so). **Skip restart** goes on without Composio, and the saved key takes effect at the next restart. For a project, the folder picker comes once the project Clot's sign-in is answered.
+6. For your personal life: an email inbox to watch.
+
+The chat's own Clot takes no messages until setup ends, and it cannot be deleted meanwhile; the other Clots work as usual. Events for it wait and run afterwards. **Skip setup** in the chat header ends it at any time. Everything it does is also in Settings (Claude sign-in under General, Skills and plugins, Integrations with its [Keys](#keys), Manage Clots), and it never runs again on that install.
 
 ### Talking to a Clot
 
@@ -138,7 +161,7 @@ A Clot without a repository can be given one later from Settings, Manage Clots, 
 
 **Rewind** takes the conversation back to one of your messages. Hover a message of yours (it's always visible on a phone) and press the arrow under it. The message and everything after it disappear, from the chat and from the Clot's own memory of the session, so a typo or a wrong turn costs nothing. Your message, pictures included, comes back in the message box to edit and send again; whatever was typed or attached there before is replaced by it. Rewinding also stops the Clot if it is working, and stops the workers the removed turns started. Workers from earlier turns keep running.
 
-Rewind removes what the Clot said and did in the conversation. It cannot take back what the Clot did in the world: an email that was sent, a pull request that was opened or merged, a change in a browser or a connected service. When something like that happened after the message, Clots lists it and asks you to confirm first. Messages from a session you closed with `/close` can't be rewound.
+Rewind removes what the Clot said and did in the conversation. It cannot take back what the Clot did in the world: an email that was sent, a pull request that was opened or merged, a change in a browser or a connected service. When something like that happened after the message, Clots lists it and asks you to confirm first. Messages from a session you closed with `/close` can't be rewound, and neither can the answers you gave the [setup chat](#setup-chat).
 
 ### Asks and Waiting for you
 
@@ -173,7 +196,7 @@ To set Composio up, make a project at composio.dev, create an API key and put it
 - Email: an IMAP account with an app password (Gmail) or the account's password, and the folders or labels to watch. Clots can save drafts at once; sending is always an ask, unless a standing rule you approved covers it. On Gmail, add any alias replies should come from under Settings, Accounts, Send mail as.
 - Stripe: a restricted key with read access, plus read and write on webhook endpoints. If Stripe events stop arriving, remove the account from the config, restart, add it back and restart again.
 - Linear: the Clots' member's API key. Composio checks for new issues and comments every minute.
-- Notion: the connection's secret, with the pages shared with it. In the connection's Webhooks tab, set `<publicUrl>/webhooks/notion/<account>`; the daemon prints the verification token in its log.
+- Notion: the connection's secret, with the pages shared with it. In the connection's Webhooks tab, set `<your public address>/webhooks/notion/<account>`; the daemon prints the verification token in its log.
 - PostHog: a personal API key with the `hog_function:write` scope, the region in `connect.subdomain` and your project ID and event names in the trigger.
 - Services that sign in with OAuth (Slack and many others): the Clot posts a sign-in link. Sign in with the Clots' own account at that service, not yours. `/composio reconnect <toolkit>:<account>` starts over if you used the wrong one.
 - MCP servers go under `mcpServers`; OAuth servers get a sign-in link in chat. See [MCP servers](#mcp-servers).
@@ -205,9 +228,9 @@ What comes over:
 - **Skills, agents and commands** of your own.
 - **Rules**: `CLAUDE.md` and `rules/`, which every Clot follows from its next session. Together they can be at most 40 KB.
 - **Project memories**, into the memory of the Clot you choose, beside what it already has.
-- **MCP services**, offered as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A command server runs in a container of its own. A secret value is written to `.env` and never shown again.
+- **MCP services**: the services of the plugins you tick, as a Composio toolkit when there is one, and otherwise added to `mcpServers`. A plugin's row shows what it connects to or runs; one that would run a command starts unticked. A command server runs in a container of its own. A service that needs a sign-in or Composio also needs [the public address](#the-public-address), and asks for it there if there is none. A plugin that is only services is marked "Already imported" once they are set up. A secret value is written to `.env` and never shown again. In Settings they are set up on a second step; in the setup chat they are set up at once, leaving you only the sign-ins and keys to finish.
 
-Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
+Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Only what you tick comes over. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
 
 Git plugins are checked daily. An update is applied with a note in your first Clot's chat; one that adds hooks or MCP servers waits for your yes. Settings, Skills and plugins lists everything, with Remove.
 
@@ -250,17 +273,28 @@ Type `/` in a chat to see them all.
 
 ## Settings
 
-Most settings can be changed in the web app (Settings: General, Manage Clots, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates, `ui` and `publicUrl`) take effect at the next restart; the app tells you when.
+Most settings can be changed in the web app (Settings: General, Manage Clots, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates and `ui`) take effect at the next restart; the app tells you when.
 
 General also has a Claude section with one row per Clot: who it is signed in as, or "Not signed in (uses the server's token)", with a button to sign in or sign in again. When a sign-in stops working, the Clot falls back to the `.env` token and says so in its chat.
 
 `clots.config.example.json` shows every key.
 
+### Keys
+
+Settings, Integrations lists the keys in `.env` by name and last four characters; a value is never shown. You can add your own, and replace or remove them there.
+
+Two of them are always listed, set or not, because Clots needs them for GitHub and Composio. You can add or replace them, not remove them, and each is checked before it is saved:
+
+- `CLOT_GITHUB_TOKEN`: the classic token (`repo` and `workflow` scopes) of the Clots' own GitHub account. It is used at once. Commits from Clots that were already running keep the earlier account's address until Clots restarts.
+- `COMPOSIO_API_KEY`: it takes effect when Clots restarts. As a systemd service (the Pi) Clots restarts itself once nothing is running; otherwise stop the daemon and run `pnpm run daemon` again.
+
+The daemon's own keys (the Claude token, the webhook secret, the UI secret and the push keys) can only be changed in the file.
+
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
 - Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home volume, but not `.env`, so keep that in a password manager. They're on the same disk as the data, so copy them somewhere else.
-- Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your `publicUrl` and webhooks keep working.
+- Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your public address and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 
 ## Contributing

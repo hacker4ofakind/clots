@@ -228,10 +228,32 @@ describe("the settings routes", () => {
     expect(await (await call("/settings/general")).json()).toMatchObject({ timeZone: "UTC", maxWorkers: 3, askTimeoutMinutes: 10 });
     const ok = await call("/settings/general", { method: "PUT", body: JSON.stringify({ maxWorkers: 2, askTimeoutMinutes: 2 }) });
     expect(await ok.json()).toMatchObject({ maxWorkers: 2, askTimeoutMinutes: 2, applied: ["maxWorkers", "askTimeoutMinutes"] });
+    // The page sends the address with everything else: an empty one is left out of the file, which takes no empty one.
+    expect((await call("/settings/general", { method: "PUT", body: JSON.stringify({ publicUrl: "", maxWorkers: 2 }) })).status).toBe(200);
+    expect(JSON.parse(fs.readFileSync(file_(), "utf8"))).not.toHaveProperty("publicUrl");
     const bad = await call("/settings/general", { method: "PUT", body: JSON.stringify({ rolloverPercent: 300 }) });
     expect(bad.status).toBe(400);
     expect(((await bad.json()) as { errors: Record<string, string> }).errors.rolloverPercent).toBeTruthy();
     expect(store.current.rolloverPercent).toBe(65);
+  });
+
+  it("saves nothing of a form whose new public address does not reach this server, until saved anyway", async () => {
+    await api.close();
+    api = new UiApi({ secret: () => "s", bus: new EventBus("b") });
+    const tried: string[] = [];
+    registerSettingsRoutes(api, { config: store, removeClot: async () => undefined, reorder: () => undefined, announce: () => undefined, reaches: async (url) => (tried.push(url), false) });
+    const port = ((await api.listen(0)).address() as net.AddressInfo).port;
+    const put = (body: unknown) => fetch(`http://127.0.0.1:${port}/api/v1/settings/general`, { method: "PUT", body: JSON.stringify(body), headers: { "x-clots-ui-secret": "s", "content-type": "application/json" } });
+    const refused = await put({ publicUrl: "https://new.example.org", maxWorkers: 2 });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ errors: { publicUrl: "That address didn't reach this server." }, unreached: true });
+    expect(store.current.maxWorkers).toBe(3);
+    expect((await put({ publicUrl: "https://new.example.org", maxWorkers: 2, addressAnyway: true })).status).toBe(200);
+    expect(store.current.publicUrl).toBe("https://new.example.org");
+    // The address in force, and an emptied field, need no try.
+    expect((await put({ publicUrl: "https://new.example.org/" })).status).toBe(200);
+    expect((await put({ publicUrl: "" })).status).toBe(200);
+    expect(tried).toEqual(["https://new.example.org"]);
   });
 
   it("shows the settings the pages gained with their defaults, and saves them", async () => {

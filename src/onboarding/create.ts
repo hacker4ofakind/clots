@@ -1,7 +1,7 @@
 import { CLOT_NAME, CLOT_NAME_RULE, sameClot, slugOf } from "../clot-name.js";
 import type { ConfigStore } from "../config-store.js";
 import { repoSlug } from "../events/github.js";
-import { isRepo } from "../github-api.js";
+import { githubRequest, isRepo, repoName } from "../github-api.js";
 import { checkRepoAccess, type RepoAccess } from "./repo-access.js";
 
 export { CLOT_NAME } from "../clot-name.js";
@@ -21,6 +21,8 @@ export interface Validation {
   /** The machine account cannot reach the repository, and how to give it access. */
   invite?: { login?: string };
   accepted?: boolean;
+  /** Something to know that does not stop the Clot from being made. */
+  warning?: string;
 }
 
 /** The tools connected in New Clot's Tools step, whose entries wait for the Clot to exist. */
@@ -80,20 +82,32 @@ export class ClotCreator {
     // A create that failed has given its name back: only one that is still being built holds it.
     else if (this.d.config.current.clots.some((c) => sameClot(c.name, name)) || [...this.building].some(([b, state]) => state.step !== "failed" && sameClot(b, name))) errors.name = `There is a Clot named ${name} already.`;
     // The repository is optional: without one the Clot works outside any project, in an empty workspace.
-    const repo = o.repo?.trim() ?? "";
+    const repo = repoName(o.repo ?? "");
     if (repo !== "" && !isRepo(repo)) errors.repo = "Write the repository as owner/name, or leave it empty.";
     if (errors.name || errors.repo) return { ok: false, errors };
     if (repo === "") return { ok: true, errors: {} };
     const access = await checkRepoAccess({ token: this.d.token(), repo, fetchFn: this.d.fetchFn });
     if (!access.ok) return { ok: false, errors: { repo: access.again ? `${access.message} Then press Check again.` : access.message }, ...(access.invite ? { invite: { login: access.login } } : {}), access };
-    return { ok: true, errors: {}, accepted: access.accepted, access };
+    const warning = await this.ownTokenWarning(repo);
+    return { ok: true, errors: {}, accepted: access.accepted, access, ...(warning === undefined ? {} : { warning }) };
+  }
+
+  /**
+   * A token of the account that owns the repository is likely the user's own, and what that account does is taken for the Clots' own
+   * doing, so their pushes and comments would be dropped. It is said, and does not block.
+   */
+  private async ownTokenWarning(repo: string): Promise<string | undefined> {
+    const who = await githubRequest(this.d.token(), "/user", {}, this.d.fetchFn).catch(() => undefined);
+    const login: unknown = who?.status === 200 ? who.body?.login : undefined;
+    if (typeof login !== "string" || login.toLowerCase() !== repo.split("/")[0]!.toLowerCase()) return undefined;
+    return `This token is for ${login}, who owns this repository. Use a separate account, or Clots will ignore your own pushes and comments.`;
   }
 
   async create(o: { name: string; repo?: string; about?: string; icon?: ClotIconValue; toolJobs?: string[]; tools?: Record<string, unknown>[] }): Promise<{ ok: true } | { ok: false; errors: Record<string, string> }> {
     const checked = await this.validate(o);
     if (!checked.ok) return { ok: false, errors: checked.errors as Record<string, string> };
     const name = o.name.trim();
-    const repo = o.repo?.trim() === "" ? undefined : o.repo?.trim();
+    const repo = repoName(o.repo ?? "") || undefined;
     const repoUrl = repo === undefined ? undefined : `https://github.com/${repo}.git`;
     const about = o.about?.trim() === "" || o.about === undefined ? (repoUrl === undefined ? undefined : `the project in the repository ${repo}`) : o.about.trim();
     const entry = { name, ...(repoUrl === undefined ? {} : { repoUrl }), ...(about === undefined ? {} : { about }), ...(o.icon === undefined ? {} : { icon: o.icon }) };

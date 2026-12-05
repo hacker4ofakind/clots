@@ -136,5 +136,5 @@ export function useChatStream(clot: string, initial: MessagePage) {
     [subscribe, clot, refetch, refetchWorkers],
   );
 
-  return { items, setItems, hasMore, setHasMore, outcomes };
+  return { refetch, items, setItems, hasMore, setHasMore, outcomes };
 }

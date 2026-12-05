@@ -31,6 +31,8 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   const content = useRef<HTMLDivElement>(null);
   /** Whether the view is at the end of the chat, and so follows what arrives. */
   const stick = useRef(true);
+  /** Where the view was at the last scroll, to tell the user scrolling up from the chat growing below. */
+  const lastTop = useRef(0);
   /** Set while older messages are being added above: where the view was, so it can be put back. */
   const anchor = useRef<{ height: number; top: number }>(undefined);
   const known = useRef(items.length);
@@ -40,7 +42,22 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
 
   const toEnd = useCallback(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    // So a scroll up that comes before this one's event is still seen as going up from here.
+    lastTop.current = el.scrollTop;
+  }, []);
+
+  /**
+   * Whether to move to the end now. A scroll up whose event has not been handled yet counts as leaving: what arrives, or is drawn,
+   * in the moment between must not pull the user back down. A view moved up by less than that is the browser's own doing (a line
+   * that was taken out) and still follows.
+   */
+  const follows = useCallback(() => {
+    const el = scroller.current;
+    if (!el || anchor.current) return false;
+    if (el.scrollTop < lastTop.current && el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR_BOTTOM) stick.current = false;
+    return stick.current;
   }, []);
 
   // After every change of the messages: put the view back where it was when older ones came in above it, follow the end when
@@ -68,12 +85,12 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     if (anchor.current) {
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
       anchor.current = undefined;
-    } else if (stick.current) {
+    } else if (follows()) {
       toEnd();
     } else if (added > 0 && items.slice(-added).some((i) => i.message.kind !== "user" && i.message.kind !== "activity")) {
       setNewBelow(true);
     }
-  }, [items, toEnd, clot]);
+  }, [items, toEnd, follows, clot]);
 
   // What changes the height without changing the messages (a picture arriving, the composer growing, the keyboard opening)
   // keeps the end in view too, when that is where the user is.
@@ -82,12 +99,21 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     const inner = content.current;
     if (!el || !inner || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(() => {
-      if (stick.current && !anchor.current) toEnd();
+      if (follows()) toEnd();
     });
     watch.observe(el);
     watch.observe(inner);
-    return () => watch.disconnect();
-  }, [toEnd]);
+    // A line that goes and comes back within one frame (a card's error, cleared and said again) leaves the height as it was, so
+    // no resize is seen, while the browser has already moved the view up by what was gone. What was put in is seen here.
+    const added = new MutationObserver(() => {
+      if (follows()) toEnd();
+    });
+    added.observe(inner, { childList: true, subtree: true });
+    return () => {
+      watch.disconnect();
+      added.disconnect();
+    };
+  }, [toEnd, follows]);
 
   useEffect(() => {
     if (focusAsk === undefined) return;
@@ -119,7 +145,11 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    // The end is left only by scrolling up. A scroll event can be handled after a card below has grown (it drew its controls a
+    // moment late), and the distance alone would then read as the user having gone away from the end.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM) stick.current = true;
+    else if (el.scrollTop < lastTop.current) stick.current = false;
+    lastTop.current = el.scrollTop;
     if (stick.current) setNewBelow(false);
     if (el.scrollTop < NEAR_TOP) void loadOlder();
   };
@@ -127,6 +157,7 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
   /** Sending a message follows the end, wherever the view was. */
   const followEnd = useCallback(() => {
     stick.current = true;
+    lastTop.current = scroller.current?.scrollTop ?? 0;
   }, []);
   const jumpToEnd = useCallback(() => {
     stick.current = true;

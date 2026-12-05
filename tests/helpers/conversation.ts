@@ -6,7 +6,7 @@ import type { TurnActivity } from "../../src/types.js";
 
 /** A conversation that records what was said, for tests. Same recording style as the old fake chat, keyed by Clot. */
 export class FakeConversation implements Conversation {
-  posts: { clot: string; text: string; kind: "clot" | "note" | "onboarding"; id?: string; recap?: boolean }[] = [];
+  posts: { clot: string; text: string; kind: "clot" | "note" | "onboarding" | "setup"; id?: string; recap?: boolean }[] = [];
   activities: { clot: string; activity: TurnActivity }[] = [];
   lines: { clot: string; line: ActivityLine }[] = [];
   asksPosted: { clot: string; askId: number }[] = [];

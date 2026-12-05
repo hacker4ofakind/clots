@@ -90,6 +90,8 @@ export async function buildRequests(manifest: Manifest, choices: ImportChoices):
   for (const [i, plugin] of manifest.plugins.entries()) {
     const key = keys.plugin(i);
     if (!chosen(key)) continue;
+    // A service plugin with nothing but servers has no files to bring over: its servers are set up as services.
+    if (plugin.mcp && plugin.empty !== undefined) continue;
     if (plugin.kind === "git" && plugin.source && !choices.snapshot?.has(key)) {
       add(key, plugin.name, { kind: "git-plugin", key, name: plugin.name, marketplace: plugin.marketplace, source: plugin.source, clot: scope(key) });
       continue;

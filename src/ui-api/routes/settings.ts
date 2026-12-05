@@ -1,14 +1,16 @@
-import { readableIssue } from "@clots/ui-api-schemas";
+import { ADDRESS_UNREACHED, isTimeZone, ONBOARDING_KEYS, readableIssue, type KeyRow, type OnboardingKeyName } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import type { Windows } from "../../gates.js";
 import { WEEKDAYS } from "../../time.js";
 import type { ConfigStore } from "../../config-store.js";
+import type { KeyResult } from "../../onboarding/chat.js";
+import type { PendingRestart } from "../../onboarding/keys.js";
 import { ApiError, ApiResult, parseBody, type UiApi } from "../server.js";
 
 const seconds = (what: string) => z.number(`${what} is a number of seconds.`).int(`${what} is a whole number of seconds.`).min(0, `${what} cannot be negative.`).max(3600, `${what} is at most 3600 seconds.`);
 
 const generalSchema = z.object({
-  timeZone: z.string().min(1).max(60),
+  timeZone: z.string().min(1).max(60).refine(isTimeZone, "That isn't a time zone, such as Europe/Zurich."),
   rolloverPercent: z.number().min(1).max(100),
   maxWorkers: z.number().int().min(1).max(20),
   maxProposals: z.number().int().min(1).max(50),
@@ -55,6 +57,8 @@ function windowProblems(gate: string, list: Schedule["scarce"]): Record<string, 
   return out;
 }
 
+/** "Save anyway", for an address that did not reach this server when it was tried. */
+const anywaySchema = z.object({ addressAnyway: z.boolean().optional() });
 const valueSchema = z.object({ value: z.string().max(10_000) });
 const orderSchema = z.object({ order: z.array(z.string().max(64)).max(200) });
 
@@ -66,6 +70,19 @@ export interface SettingsDeps {
   reorder: (names: string[]) => void;
   /** Whether a Clot is being made or moved to another repository right now: it cannot be deleted until that ends. */
   building?: (name: string) => boolean;
+  /** Why a Clot may not be deleted for now (the one setting the user up), or undefined. */
+  locked?: (name: string) => string | undefined;
+  /**
+   * The account keys (`ONBOARDING_KEYS`): listed whether or not they are set, and set here after their own checks. Only this route
+   * and the setup chat's write them; the general writing of keys refuses them.
+   */
+  accountKeys?: {
+    save: (name: OnboardingKeyName, value: string) => Promise<KeyResult>;
+    /** What a saved Composio key that is not in force waits for. */
+    restart: () => PendingRestart | undefined;
+  };
+  /** Whether a newly typed public address reaches this server (`addressProbe`); without it none is tried. */
+  reaches?: (address: string) => Promise<boolean>;
   /** What the rest of the daemon wants said when the configuration changes. */
   announce: (e: { applied: string[]; needsRestart: string[]; fromFile: boolean; error?: string }) => void;
 }
@@ -102,9 +119,15 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     // A value the page's own limits refuse is answered as the store's refusals are: the error beside the field, under `errors`.
     const parsed = generalSchema.partial().safeParse(req.body);
     if (!parsed.success) return refused(parsed.error);
-    const { spend, ...rest } = parsed.data;
+    const { spend, publicUrl, ...rest } = parsed.data;
+    // A new address is tried before anything of the form is saved; the one in force, or an emptied field, needs no try.
+    const bare = (address: string) => address.replace(/\/+$/, "");
+    if (publicUrl && bare(publicUrl) !== bare(d.config.current.publicUrl) && !parseBody(anywaySchema, req.body).addressAnyway && d.reaches && !(await d.reaches(publicUrl))) {
+      return new ApiResult(400, { errors: { publicUrl: ADDRESS_UNREACHED }, unreached: true });
+    }
     // No warning is an explicit empty `spend` (an absent one means the default of 50 dollars).
-    const patch = { ...rest, ...(spend === undefined ? {} : { spend: spend.weeklyWarnUsd === null ? {} : { weeklyWarnUsd: spend.weeklyWarnUsd } }) };
+    // An emptied address is left out of the file, which takes no empty one.
+    const patch = { ...rest, ...(publicUrl === undefined ? {} : { publicUrl: publicUrl === "" ? undefined : publicUrl }), ...(spend === undefined ? {} : { spend: spend.weeklyWarnUsd === null ? {} : { weeklyWarnUsd: spend.weeklyWarnUsd } }) };
     const result = await d.config.save(patch);
     if (!result.ok) return new ApiResult(400, { errors: result.errors });
     d.announce({ applied: result.applied, needsRestart: result.needsRestart, fromFile: false });
@@ -126,15 +149,38 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     return { ...scheduleOf(d.config), applied: result.applied, needsRestart: result.needsRestart };
   });
 
-  api.route("GET", "/keys", () => d.config.keys());
+  const accountKey = (name: string): OnboardingKeyName | undefined => (d.accountKeys === undefined ? undefined : ONBOARDING_KEYS.find((key) => key === name));
+
+  /** The keys of `.env`, the account keys first. */
+  const keyRows = (): KeyRow[] => {
+    const stored = d.config.keys();
+    if (d.accountKeys === undefined) return stored;
+    const accounts = ONBOARDING_KEYS.map((name): KeyRow => ({
+      name,
+      last4: stored.find((k) => k.name === name)?.last4 ?? "",
+      protected: false,
+      account: true,
+      ...(name === "COMPOSIO_API_KEY" ? d.accountKeys!.restart() : {}),
+    }));
+    return [...accounts, ...stored.filter((k) => accountKey(k.name) === undefined)];
+  };
+
+  api.route("GET", "/keys", () => keyRows());
 
   api.route("PUT", "/keys/:name", async (req) => {
     const { value } = parseBody(valueSchema, req.body);
-    const res = d.config.setKey(req.params.name!, value);
-    if (!res.ok) throw new ApiError(400, res.error);
+    const name = req.params.name!;
+    const account = accountKey(name);
+    if (account !== undefined) {
+      const saved = await d.accountKeys!.save(account, value);
+      if (!saved.ok) throw new ApiError(400, saved.error);
+    } else {
+      const res = d.config.setKey(name, value);
+      if (!res.ok) throw new ApiError(400, res.error);
+    }
     // An entry that waited for this key loads now; an account that uses it reconnects with the new value.
     await d.config.reapply();
-    return d.config.keys().find((k) => k.name === req.params.name);
+    return keyRows().find((k) => k.name === name);
   });
 
   api.route("DELETE", "/keys/:name", async (req) => {
@@ -161,6 +207,8 @@ export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
     if (req.query.get("confirm") !== name) throw new ApiError(400, "Type the Clot's name to delete it.");
     const config = d.config.current;
     if (!config.clots.some((c) => c.name === name)) throw new ApiError(404, "That Clot could not be found.");
+    const locked = d.locked?.(name);
+    if (locked !== undefined) throw new ApiError(409, locked);
     if (config.clots.length === 1) throw new ApiError(409, "This is the only Clot. Make another one before deleting it.");
     // These sentences start with "The Clot", not the name: a name can be lower case, and the web app only shows a sentence that opens with a capital.
     if (d.building?.(name)) throw new ApiError(409, `The Clot ${name} is being set up right now. Wait for that to finish.`);

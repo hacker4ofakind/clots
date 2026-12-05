@@ -137,7 +137,7 @@ describe("inline review comments", () => {
 
   it("fetches the review's comments with the token and adds them to the body", async () => {
     const calls: { url: string; auth: string }[] = [];
-    const read = inlineCommentReader("t0ken", (async (url: string, init: { headers: Record<string, string> }) => {
+    const read = inlineCommentReader(() => "t0ken", (async (url: string, init: { headers: Record<string, string> }) => {
       calls.push({ url, auth: init.headers.authorization });
       // GitHub is asked for the newest first.
       return new Response(
@@ -159,7 +159,7 @@ describe("inline review comments", () => {
     const newer = Array.from({ length: 100 }, (_, i) => ({ pull_request_review_id: 777, path: `src/new-${i}.ts`, line: 1, body: "Newer." }));
     const pages = [newer, [{ pull_request_review_id: 555, path: "src/cache.ts", line: 12, body: "Rename this." }]];
     const urls: string[] = [];
-    const read = inlineCommentReader("t0ken", (async (url: string) => {
+    const read = inlineCommentReader(() => "t0ken", (async (url: string) => {
       urls.push(url);
       return new Response(JSON.stringify(pages[urls.length - 1] ?? []));
     }) as unknown as typeof fetch);
@@ -171,7 +171,7 @@ describe("inline review comments", () => {
   it("says so when the pull request has more pages of comments than it reads", async () => {
     const full = Array.from({ length: 100 }, () => ({ pull_request_review_id: 777, path: "src/other.ts", line: 1, body: "Another review." }));
     let asked = 0;
-    const read = inlineCommentReader("t0ken", (async () => {
+    const read = inlineCommentReader(() => "t0ken", (async () => {
       asked += 1;
       return new Response(JSON.stringify(full));
     }) as unknown as typeof fetch);
@@ -192,7 +192,7 @@ describe("inline review comments", () => {
     ];
     for (const fail of failures) {
       let asked = 0;
-      const read = inlineCommentReader("t0ken", (async () => ((asked += 1) === 1 ? new Response(JSON.stringify(first)) : fail())) as unknown as typeof fetch);
+      const read = inlineCommentReader(() => "t0ken", (async () => ((asked += 1) === 1 ? new Response(JSON.stringify(first)) : fail())) as unknown as typeof fetch);
       expect((await read(review)).body).toBe(kept);
       expect(asked).toBe(2);
     }
@@ -200,7 +200,7 @@ describe("inline review comments", () => {
 
   it("leaves a review without inline comments, and anything that is not a review, as it came", async () => {
     let asked = 0;
-    const read = inlineCommentReader("t0ken", (async () => {
+    const read = inlineCommentReader(() => "t0ken", (async () => {
       asked += 1;
       return new Response("[]");
     }) as unknown as typeof fetch);
@@ -211,8 +211,8 @@ describe("inline review comments", () => {
   });
 
   it("says so in the body when the comments cannot be read", async () => {
-    const refused = inlineCommentReader("t0ken", (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch);
-    const down = inlineCommentReader("t0ken", (async () => {
+    const refused = inlineCommentReader(() => "t0ken", (async () => new Response("{}", { status: 403 })) as unknown as typeof fetch);
+    const down = inlineCommentReader(() => "t0ken", (async () => {
       throw new Error("offline");
     }) as unknown as typeof fetch);
     expect((await refused(review)).body).toBe(INLINE_UNREAD);
@@ -221,7 +221,7 @@ describe("inline review comments", () => {
 
   it("keeps a long list inside the length limit", async () => {
     const many = Array.from({ length: 90 }, (_, i) => ({ pull_request_review_id: 555, path: `src/file-${i}.ts`, line: i, body: "Please rename this variable." }));
-    const read = inlineCommentReader("t0ken", (async () => new Response(JSON.stringify(many))) as unknown as typeof fetch);
+    const read = inlineCommentReader(() => "t0ken", (async () => new Response(JSON.stringify(many))) as unknown as typeof fetch);
     const body = (await read(review)).body;
     expect(body.length).toBeLessThan(MAX_BODY + 20);
     expect(body.endsWith("[truncated]")).toBe(true);

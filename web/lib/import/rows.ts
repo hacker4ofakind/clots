@@ -1,4 +1,4 @@
-import { EMPTY_REASONS, mcpServerName, type PluginView, type RuleView, type ServiceMatchResponse, type SkillView, type ToolView } from "@clots/ui-api-schemas";
+import { EMPTY_REASONS, mcpServerName, type McpServerView, type PluginView, type RuleView, type ServiceMatchResponse, type SkillView, type ToolView } from "@clots/ui-api-schemas";
 import { matchProject, type Manifest, type ScannedPlugin, type ScannedService } from "./scan";
 
 /** What the import dialog shows of a scan: groups, rows, their defaults and notes, and why a row cannot be chosen. Pure. */
@@ -12,7 +12,9 @@ export interface ImportClot {
 export interface Current {
   plugins: PluginView[];
   skills: SkillView[];
-  tools: Pick<ToolView, "toolkit">[];
+  tools: Pick<ToolView, "toolkit" | "clot" | "shared">[];
+  /** The MCP servers in the configuration. */
+  mcpServers: Pick<McpServerView, "name" | "clot">[];
   rules: RuleView[];
 }
 
@@ -24,10 +26,10 @@ export interface ImportRow {
   name: string;
   description: string;
   notes: string[];
+  /** A service plugin's servers, a line each: what ticking it connects or runs. Never cut. */
+  servers?: string[];
   /** Why it cannot be chosen. */
   disabled?: string;
-  /** Whether it has a box at all: a service with no skills of its own has none. */
-  selectable: boolean;
   checked: boolean;
   /** The Clot it goes to by default; null is All Clots. */
   scope: string | null;
@@ -47,8 +49,6 @@ export interface MemoryRow {
 export interface ImportRows {
   groups: { id: Exclude<GroupId, "memories">; title: string; rows: ImportRow[] }[];
   memories: MemoryRow[];
-  /** Whether any plugin brings services to set up. */
-  services: boolean;
 }
 
 export interface Choices {
@@ -79,6 +79,32 @@ const scopeOf = (view: { scope: "clot" | "all"; clot?: string }): string | null 
 const leftOut = (files: string[]): string[] => (files.length > 0 ? [`Left out: ${files.join(", ")}`] : []);
 const withNotes = (...notes: (string | false)[]): string[] => notes.filter((n): n is string => n !== false);
 
+/** What ticking a service plugin does for one of its servers, in a line. */
+function serverLine({ server, problem }: ScannedService): string {
+  if (problem !== undefined) return `${server.name} can't be set up: ${problem}`;
+  if (server.command === undefined) return `Connects to ${server.url ?? server.name}`;
+  const env = Object.keys(server.env);
+  return `Runs in its own container on your Clots server: ${[server.command, ...server.args].join(" ")}${env.length > 0 ? ` (environment: ${env.join(", ")})` : ""}`;
+}
+
+const letters = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Whether a connection serves a scope (null: all Clots): one another Clot has does not, and "All Clots" needs a shared one. */
+const serves = (tool: Current["tools"][number], scope: string | null) => tool.shared || (scope !== null && tool.clot === scope);
+
+/** Whether a service's server is set up already for a scope: written as an MCP server, or connected through Composio under the same name. */
+function setUpAlready(current: Current, { server, plugin }: ScannedService, scope: string | null): boolean {
+  const name = mcpServerName(server.name);
+  return (
+    current.mcpServers.some((s) => s.name === name && (s.clot === null || s.clot === scope)) ||
+    current.tools.some((t) => (letters(t.toolkit) === letters(server.name) || letters(t.toolkit) === letters(plugin)) && serves(t, scope))
+  );
+}
+
+/**
+ * One row per plugin. Its box is the choice of the plugin as a whole: for one with MCP servers, those are set up and its skills,
+ * agents and commands come too; nothing of an unticked one is set up.
+ */
 function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, plugin: ScannedPlugin, i: number): ImportRow {
   const named = current.plugins.find((p) => p.name.toLowerCase() === plugin.name.toLowerCase());
   // The same plugin is the same name from the same marketplace. Another of that name would be refused.
@@ -86,28 +112,35 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
   const clash = named !== undefined && imported === undefined;
   const empty = plugin.empty ? EMPTY_REASONS[plugin.empty] : undefined;
   const service = plugin.mcp;
-  const disabled = plugin.problem ?? (service ? undefined : empty);
-  // A service plugin with nothing but servers has nothing to bring over: its servers are set up as services.
-  const selectable = !service || empty === undefined;
+  const servers = manifest.services.filter((s) => s.pluginId === plugin.id);
+  const usable = servers.filter((s) => s.problem === undefined);
+  // A service plugin with nothing but servers, none of which can be set up, has nothing to bring over.
+  const disabled = plugin.problem ?? (!service ? empty : empty !== undefined && usable.length === 0 ? (servers[0]?.problem ?? empty) : undefined);
+  // A command runs on the server: it is not set up unless it is ticked by hand.
+  const runs = usable.some((s) => s.server.command !== undefined);
+  // A plugin with no files is nowhere in the list of plugins: it is imported when every server of it is set up.
+  const scope = imported ? scopeOf(imported) : clotOfProject(manifest, clots, plugin.projectPath);
+  const connected = empty !== undefined && usable.length > 0 && usable.every((s) => setUpAlready(current, s, scope));
+  // A snapshot does not update, which matters only where there are files to copy.
+  const snapshot = plugin.kind === "snapshot" && (!service || empty === undefined);
   return {
     key: keys.plugin(i),
     group: service ? "services" : "plugins",
     name: plugin.name,
     description: plugin.description,
+    ...(service ? { servers: servers.map(serverLine) } : {}),
     notes: withNotes(
-      service && selectable && "Import its skills too",
-      !selectable && "Set up on the services step after the import",
-      plugin.kind === "snapshot" && "Doesn't update",
+      service && empty === undefined && "Its skills come with it",
+      snapshot && "Doesn't update",
       plugin.hasHooks && "Its hooks are left out",
       plugin.off && "Off in your Claude Code",
-      imported !== undefined && "Already imported",
+      (imported !== undefined || connected) && "Already imported",
       clash && `A plugin named ${plugin.name} is already imported`,
       ...leftOut(plugin.leftOut),
     ),
-    ...(disabled && selectable ? { disabled } : {}),
-    selectable,
-    checked: !disabled && !clash && selectable && !service && !plugin.off && plugin.kind !== "snapshot",
-    scope: imported ? scopeOf(imported) : clotOfProject(manifest, clots, plugin.projectPath),
+    ...(disabled ? { disabled } : {}),
+    checked: !disabled && !clash && !runs && !plugin.off && !snapshot,
+    scope,
     scopeable: true,
   };
 }
@@ -136,7 +169,6 @@ export function importRows(manifest: Manifest, clots: ImportClot[], current: Cur
         description: item.description,
         notes: withNotes(imported !== undefined && "Already imported", ...leftOut(item.leftOut)),
         ...(item.problem ? { disabled: item.problem } : {}),
-        selectable: true,
         checked: !item.problem,
         scope: imported ? scopeOf(imported) : null,
         scopeable: true,
@@ -149,7 +181,6 @@ export function importRows(manifest: Manifest, clots: ImportClot[], current: Cur
     description: rule.text.replace(/^---[\s\S]*?\n---\s*/, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "",
     notes: withNotes(current.rules.some((r) => r.path === rule.path) && "Already imported", rule.imports && "Files it imports with @ are not brought over"),
     ...(rule.problem ? { disabled: rule.problem } : {}),
-    selectable: true,
     checked: !rule.problem,
     scope: null,
     scopeable: false,
@@ -167,7 +198,7 @@ export function importRows(manifest: Manifest, clots: ImportClot[], current: Cur
           folder: matchProject(projects, clot.repository) ?? null,
           options: projects.map(projectOption),
         }));
-  return { groups, memories, services: manifest.services.length > 0 };
+  return { groups, memories };
 }
 
 export function defaultChoices(rows: ImportRows): Choices {
@@ -181,8 +212,18 @@ export function defaultChoices(rows: ImportRows): Choices {
 
 /** How many items "Import N" would bring over. */
 export function chosenCount(rows: ImportRows, choices: Choices): number {
-  const items = rows.groups.flatMap((g) => g.rows).filter((row) => row.selectable && !row.disabled && choices.checked[row.key]).length;
+  const items = rows.groups.flatMap((g) => g.rows).filter((row) => !row.disabled && choices.checked[row.key]).length;
   return items + rows.memories.filter((row) => choices.memories[row.key]).length;
+}
+
+/** Of the chosen items, how many have files to send: all but the service plugins with nothing but servers. */
+export function fileCount(manifest: Manifest, choices: Choices, chosen: number): number {
+  return chosen - manifest.plugins.filter((plugin, i) => plugin.mcp && plugin.empty !== undefined && choices.checked[keys.plugin(i)] === true).length;
+}
+
+/** The ticked service plugins, by their `name@marketplace`, each with the Clot chosen for it (null: all). */
+export function chosenServices(manifest: Manifest, choices: Choices): Map<string, string | null> {
+  return new Map(manifest.plugins.flatMap((plugin, i) => (plugin.mcp && choices.checked[keys.plugin(i)] === true ? [[plugin.id, choices.scope[keys.plugin(i)] ?? null] as const] : [])));
 }
 
 // ---------------------------------------------------------------- services
@@ -194,7 +235,8 @@ export interface ComposioServiceRow {
   slug: string;
   plugins: string[];
   notes: string[];
-  checked: boolean;
+  /** Nothing is left to do for it. */
+  connected?: true;
   scope: string | null;
 }
 
@@ -209,28 +251,35 @@ export interface McpServiceRow {
   envNames: string[];
   needs: string[];
   notes: string[];
+  /** Why it cannot be set up. */
   disabled?: string;
-  checked: boolean;
   scope: string | null;
 }
 
 export type ServiceRow = ComposioServiceRow | McpServiceRow;
 
-/** The services step's rows: one per Composio toolkit, then one per server with no match. */
-export function serviceRows(manifest: Manifest, match: ServiceMatchResponse, clots: ImportClot[], current: Current): ServiceRow[] {
+/**
+ * The services to set up, for the ticked plugins alone and each for the Clot chosen in the table: one row per Composio toolkit,
+ * then one per server with no match.
+ */
+export function serviceRows(manifest: Manifest, match: ServiceMatchResponse, chosen: Map<string, string | null>, current: Current): ServiceRow[] {
   const composio = new Map<string, ComposioServiceRow>();
   const mcp: McpServiceRow[] = [];
-  const scopeFor = (plugin: string) => clotOfProject(manifest, clots, manifest.plugins.find((p) => p.name === plugin)?.projectPath);
   manifest.services.forEach((service, i) => {
+    const scope = chosen.get(service.pluginId);
+    if (scope === undefined) return;
     const toolkit = match.composio ? match.matches[serviceId(i)] : undefined;
     if (toolkit) {
-      const row = composio.get(toolkit.slug);
+      // One toolkit chosen for two different Clots stays two rows, so neither gets more than was chosen.
+      const key = `composio-${toolkit.slug}-${scope ?? ""}`;
+      const row = composio.get(key);
       if (row) {
         if (!row.plugins.includes(service.plugin)) row.plugins.push(service.plugin);
         return;
       }
-      const connected = current.tools.some((t) => t.toolkit === toolkit.slug);
-      composio.set(toolkit.slug, { key: `composio-${toolkit.slug}`, kind: "composio", title: `Composio: ${toolkit.name}`, slug: toolkit.slug, plugins: [service.plugin], notes: connected ? ["Already connected"] : [], checked: !connected, scope: scopeFor(service.plugin) });
+      // A connection another Clot has does not serve this one; "All Clots" needs a shared one.
+      const connected = current.tools.some((t) => t.toolkit === toolkit.slug && serves(t, scope));
+      composio.set(key, { key, kind: "composio", title: `Composio: ${toolkit.name}`, slug: toolkit.slug, plugins: [service.plugin], notes: connected ? ["Already connected"] : [], ...(connected ? { connected: true as const } : {}), scope });
       return;
     }
     const { server } = service;
@@ -248,8 +297,7 @@ export function serviceRows(manifest: Manifest, match: ServiceMatchResponse, clo
       needs: service.needs,
       notes: command ? ["Runs in its own container on your Clots server"] : [],
       ...(disabled ? { disabled } : {}),
-      checked: !disabled && !command,
-      scope: scopeFor(service.plugin),
+      scope,
     });
   });
   return [...composio.values(), ...mcp];

@@ -173,7 +173,7 @@ test("a reload during a build shows the build progress, and the chat opens when 
   await expect(page).toHaveURL(new RegExp(`/c/${midway}$`), { timeout: 15_000 });
 });
 
-test("a failed build shows its log and Retry, and Retry carries on to the chat", async ({ page, request }) => {
+test("a failed build shows its log and Try again, which carries on to the chat", async ({ page, request }) => {
   const brittle = named("Brittle");
   await control(request, "/build-ms", { ms: 150 });
   await page.goto("/new");
@@ -184,7 +184,7 @@ test("a failed build shows its log and Retry, and Retry carries on to the chat",
   await expect(page.getByText(`${brittle} could not be created.`)).toBeVisible();
   await expect(page.getByText("The repository could not be downloaded. Check its name and that the Clots account can reach it. The log below has the details.")).toBeVisible();
   await expect(page.getByText("Remote branch main not found")).toBeVisible();
-  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(page).toHaveURL(new RegExp(`/c/${brittle}$`), { timeout: 15_000 });
   await expect(page.locator("[data-onboarding]")).toContainText(`${brittle} is ready.`);
 });

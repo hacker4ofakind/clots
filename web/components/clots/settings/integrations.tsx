@@ -13,7 +13,7 @@ import { ConfirmDialog } from "../confirm-dialog";
 import { ConnectionIcon } from "../connection-icon";
 import { PageHeader } from "../field-row";
 import { IntegrationDialog } from "../integration-dialog";
-import { ListCard } from "../list-card";
+import { ListCard, RowSkeletons } from "../list-card";
 import { ConnectionRow } from "./connection-row";
 import { InboxDialog } from "./inbox-dialog";
 import { Keys } from "./keys";
@@ -85,6 +85,7 @@ export function IntegrationsSettings() {
           </Button>
         }
       >
+        {overview === undefined ? <RowSkeletons /> : null}
         {overview?.inboxes.length === 0 ? <p className="text-body text-muted-foreground">No inbox is connected.</p> : null}
         {overview?.inboxes.length ? (
           <ListCard>
@@ -109,6 +110,7 @@ export function IntegrationsSettings() {
           </Button>
         }
       >
+        {overview === undefined ? <RowSkeletons /> : null}
         {overview?.tools.length === 0 ? <p className="text-body text-muted-foreground">No tool is connected.</p> : null}
         {overview?.tools.length ? (
           <ListCard>

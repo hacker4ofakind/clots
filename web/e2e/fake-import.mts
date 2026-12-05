@@ -3,6 +3,7 @@
  * The test's controls (fake-daemon.mts) reset it, make a row fail, offer a held update, and read what was posted:
  * POST /import/reset, /import/knobs {failRow?, composio?}, /import/posted.
  */
+import { NEEDS_ADDRESS } from "@clots/ui-api-schemas";
 import { ApiError, ApiResult, type UiApi } from "../../src/ui-api/server.js";
 
 interface Row {
@@ -33,7 +34,7 @@ const initialSkills = () => [
 ];
 const initialServers = () => [{ name: "context7", url: "https://mcp.context7.com/mcp", clot: "Truecast", status: "connected", container: false, callable: true }];
 
-export function registerFakeImport(api: UiApi) {
+export function registerFakeImport(api: UiApi, hasAddress: () => Promise<boolean> = async () => true) {
   let plugins: Record<string, unknown>[] = initialPlugins();
   let rules = initialRules();
   let skills: Record<string, unknown>[] = initialSkills();
@@ -105,9 +106,11 @@ export function registerFakeImport(api: UiApi) {
     const matches = composio ? Object.fromEntries(asked.filter((s) => s.name === "supabase").map((s) => [s.id, { slug: "supabase", name: "Supabase" }])) : {};
     return { composio, matches, configured: servers.map((s) => s.name) };
   });
-  api.route("POST", "/import/services/mcp", (req) => {
+  api.route("POST", "/import/services/mcp", async (req) => {
     record("/import/services/mcp", req.body);
     const { server, clot } = req.body as { server: { name: string; url?: string; command?: string; args: string[] }; clot: string | null };
+    // A server with "signin" in its address asks for a sign-in, which needs the public address.
+    if (server.url?.includes("signin") && !(await hasAddress())) throw new ApiError(409, NEEDS_ADDRESS, { needsAddress: true });
     servers = [...servers, { name: server.name, ...(server.url ? { url: server.url } : { command: [server.command, ...server.args] }), clot, status: "connected", container: !server.url, callable: true }];
     return { ok: true, name: server.name, oauth: false, status: "connected" };
   });

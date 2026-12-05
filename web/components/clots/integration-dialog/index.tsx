@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { needsAddress } from "@/lib/address";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { readableError, readableText } from "@/lib/readable-error";
 import { DEFAULT_OPTIONS, parseLeadTimes, toolkitName, type Job, type Overview, type Toolkit, type ToolOptions } from "@/lib/integrations";
 import { cn } from "@/lib/utils";
 import { useAppState } from "../app-state";
+import { AddressStep } from "./address-step";
 import { KeyStep } from "./key-step";
 import { OAuthStep } from "./oauth-step";
 import { OptionsStep } from "./options-step";
@@ -17,7 +19,7 @@ import { PickStep } from "./pick-step";
 import { StepFrame } from "./step-frame";
 import { WorkingStep } from "./working-step";
 
-type Step = "loading" | "pick" | "options" | "working" | "connect";
+type Step = "loading" | "pick" | "options" | "address" | "working" | "connect";
 
 export interface IntegrationDialogProps {
   /** The Clot the tool is for (the one being made, in New Clot); absent in Settings, where a tool is shared with every Clot. */
@@ -243,7 +245,9 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
       jobId.current = res.jobId;
       applyJob(await api<Job>(`/integrations/jobs/${res.jobId}`));
     } catch (e) {
-      setFailure(message(e));
+      // No public address to be had: it is asked for here, and connecting goes on once there is one.
+      if (needsAddress(e)) go("address");
+      else setFailure(message(e));
     }
   };
 
@@ -307,6 +311,7 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
     );
   }
   const back = () => (connectOnly ? close() : go("options"));
+  if (step === "address") return <AddressStep toolkit={toolkit} onBack={back} onFound={() => void configure()} />;
   if (step === "working") {
     return (
       <WorkingStep

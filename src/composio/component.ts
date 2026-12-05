@@ -26,7 +26,7 @@ export interface ComposioDeps {
   accounts: ComposioAccount[];
   /** `<toolkit>:<account>` of entries the loader left out as unusable: not removed from the configuration, so their triggers and rows are kept until the entry is mended or taken out on purpose. */
   skipped?: string[];
-  /** The tunnel's address, without a trailing slash. Without it no webhook subscription is made. */
+  /** The tunnel's address, without a trailing slash, as it is at the start (see `setPublicUrl`). Without it no webhook subscription is made. */
   publicUrl: string;
   /** Posts in the channel of the Clot the account is bound to (the first Clot's, for a shared account). Never throws. */
   tell(account: ComposioAccount, text: string): Promise<void>;
@@ -59,6 +59,8 @@ export class Composio implements ToolkitHost {
   private started = false;
   /** Whether the webhook and the daily check are running: they start with the first account, whenever it comes. */
   private sharedJobs = false;
+  /** Stops the webhook's job, which starts again when the address changes. */
+  private webhookJob?: () => void;
   /** The accounts whose identity is being learned, so a retry chain is never started twice. */
   private learning = new Set<string>();
   /** The identity each toolkit's recipe named when last looked at, to tell a change. */
@@ -213,8 +215,20 @@ export class Composio implements ToolkitHost {
     if (this.sharedJobs || this.d.accounts.length === 0) return;
     this.sharedJobs = true;
     const { supervisor } = this.d;
-    supervisor.start({ name: "Composio's webhook", everyMs: DAY_MS, tell: (t) => this.d.tellFirst(t), run: () => this.reconcileWebhook() });
+    this.startWebhook();
     this.d.schedule(FIRST_CHECK_MS, () => supervisor.start({ name: "Composio's daily check", everyMs: DAY_MS, tell: (t) => this.d.tellFirst(t), run: () => this.checkDaily() }));
+  }
+
+  private startWebhook(): void {
+    this.webhookJob?.();
+    this.webhookJob = this.d.supervisor.start({ name: "Composio's webhook", everyMs: DAY_MS, tell: (t) => this.d.tellFirst(t), run: () => this.reconcileWebhook() });
+  }
+
+  /** The server's public address changed: the webhook subscription follows it at once. */
+  setPublicUrl(publicUrl: string): void {
+    if (publicUrl === this.d.publicUrl) return;
+    this.d = { ...this.d, publicUrl };
+    if (this.sharedJobs) this.startWebhook();
   }
 
   private startAccount(a: ComposioAccount): void {
@@ -256,8 +270,19 @@ export class Composio implements ToolkitHost {
     await this.reconcileAccount(a);
   }
 
-  /** Sets the project's webhook subscription to this daemon, and keeps its secret. */
-  async reconcileWebhook(): Promise<void> {
+  /**
+   * Sets the project's webhook subscription to this daemon, and keeps its secret. Runs go one at a time, each with the address in
+   * force when its turn comes, so one for an earlier address cannot finish last.
+   */
+  reconcileWebhook(): Promise<void> {
+    const run = this.webhookRun.then(() => this.subscribeWebhook());
+    this.webhookRun = run.catch(() => undefined);
+    return run;
+  }
+
+  private webhookRun: Promise<unknown> = Promise.resolve();
+
+  private async subscribeWebhook(): Promise<void> {
     if (this.d.publicUrl === "") {
       this.log("publicUrl is not set: no webhook subscription is made");
       return;

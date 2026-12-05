@@ -24,6 +24,7 @@ export interface Draft {
 
 /** What the chat view can ask of the composer from outside. */
 export interface ComposerHandle {
+  focus(): void;
   /**
    * Puts a message back to be edited and sent again (a rewind). It replaces the box: the text becomes exactly the message's text and the
    * attached pictures exactly its pictures (never cut at the limit); what was typed or attached before is discarded. The caret goes to the end of the restored text.
@@ -33,9 +34,9 @@ export interface ComposerHandle {
 
 /**
  * The message box: attach (desktop), an auto-growing text, send. Typing / opens the slash menu. `clot` keys the draft, `label` is what the box says.
- * While the Clot is `working` and the box is empty, a Stop button takes the place of the send arrow.
+ * While the Clot is `working` and the box is empty, a Stop button takes the place of the send arrow. The setup chat locks it whole.
  */
-export function Composer({ clot, label, onSend, disabled, working, onStop, ref }: { clot: string; label: string; onSend: (draft: Draft) => void; disabled?: boolean; working?: boolean; onStop?: () => void; ref?: Ref<ComposerHandle> }) {
+export function Composer({ clot, label, onSend, disabled, locked, placeholder, working, onStop, ref }: { clot: string; label: string; onSend: (draft: Draft) => void; disabled?: boolean; /** Nothing can be written or sent: the box says `placeholder`. */ locked?: boolean; placeholder?: string; working?: boolean; onStop?: () => void; ref?: Ref<ComposerHandle> }) {
   const { connection } = useAppState();
   const { keyboard } = useViewport();
   const [typed, setTyped] = useState<{ clot: string; text: string }>();
@@ -87,7 +88,7 @@ export function Composer({ clot, label, onSend, disabled, working, onStop, ref }
   // A message sent while a turn runs is delivered into it, so the arrow comes back as soon as there is something to send.
   const empty = text.trim() === "" && images.length === 0;
   const showStop = working === true && empty && onStop !== undefined;
-  const off = disabled || connection === "down";
+  const off = disabled || locked || connection === "down";
   const canSend = (text.trim() !== "" || images.length > 0) && images.length <= MAX_IMAGES && !off;
   const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
@@ -100,6 +101,7 @@ export function Composer({ clot, label, onSend, disabled, working, onStop, ref }
   useImperativeHandle(
     ref,
     () => ({
+      focus: () => requestAnimationFrame(() => area.current?.focus({ preventScroll: true })),
       restore(restored, pictures) {
         // Replaces the box: whatever was typed or attached is discarded. Through the same path as typing, so the draft survives leaving the chat.
         edit(restored);
@@ -184,7 +186,8 @@ export function Composer({ clot, label, onSend, disabled, working, onStop, ref }
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               aria-label={`Message ${label}`}
-              placeholder={`Message ${label}…`}
+              placeholder={placeholder ?? `Message ${label}…`}
+              disabled={locked}
               className={cn("max-h-50 min-h-8.5 flex-1 resize-none self-center rounded-none border-0 bg-transparent px-0 py-1.25 text-base leading-6 shadow-none ring-0 focus-visible:ring-0 md:text-chat max-md:pl-2", text.startsWith("/") && "font-mono md:text-body")}
             />
             {showStop ? (

@@ -141,6 +141,13 @@ beforeEach(async () => {
 });
 
 describe("Clot.rewind", () => {
+  it("refuses an answer that was given to the setup chat, and removes nothing", async () => {
+    conv.addUser(NAME, { id: "s1", text: "That's right", at: clock, data: { setup: true } });
+    await expect(clot.rewind("s1")).rejects.toThrow("An answer given during setup can't be rewound.");
+    await expect(clot.rewindPlan("s1")).rejects.toThrow(RewindError);
+    expect(store.conversation.get("s1")).toBeDefined();
+  });
+
   it("removes the message and everything after it, keeps what came before, and answers with the text and pictures", async () => {
     runner.script = [{ say: ["first reply"] }, { say: ["second reply"] }, { say: ["third reply"] }];
     await send("m1", "one");
