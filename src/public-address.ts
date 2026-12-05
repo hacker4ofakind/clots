@@ -77,6 +77,22 @@ export const ADDRESS_CHECK_PATH = "/address-check";
 const CHECK_MS = 8000;
 
 /**
+ * Whether anything is sent for an address at all: a name, with nothing that would choose the request for us. An IP address or this
+ * machine's own name is nobody's public address, and a query or fragment would swallow the check's path. A name is not judged by
+ * what it resolves to: from the server, its own tailnet name resolves inside the tailnet.
+ */
+function triable(address: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.replace(/\.$/, "");
+  return /^https?:$/.test(url.protocol) && url.username === "" && url.password === "" && !/[?#]/.test(address) && !/^[\d.]+$/.test(host) && !host.startsWith("[") && host.includes(".") && !host.endsWith(".localhost");
+}
+
+/**
  * Whether an address reaches this daemon: one request through it to the intake, which answers a one-time token with a value
  * only this process holds. Redirects are not followed, the wait has a limit, and nothing of an answer is passed on.
  */
@@ -90,6 +106,7 @@ export function addressProbe(o: { fetchFn?: typeof fetch; timeoutMs?: number } =
       return req.method === "GET" && proof !== undefined ? answer(200, proof) : answer(404, "no such check");
     },
     reaches: async (address) => {
+      if (!triable(address)) return false;
       const token = randomBytes(16).toString("hex");
       const proof = randomBytes(16).toString("hex");
       waiting.set(token, proof);

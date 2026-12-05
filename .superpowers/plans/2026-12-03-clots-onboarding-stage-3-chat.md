@@ -538,3 +538,10 @@ The user's polish list (18 items), built in one pass. Fold into the plan and spe
 - "Already imported" also marks a plugin with no files whose servers are all set up (an MCP server of that name, or a Composio tool named like the server or plugin). `Current` has `mcpServers`.
 - Notes draw https addresses as links showing the whole address.
 - A card's refusal half hidden behind the message box: an error cleared and shown again within one frame leaves the height unchanged, so the `ResizeObserver` stayed silent after the browser had moved the view up. `useChatScroll` also follows on what is added (`MutationObserver`).
+
+**From the review of the polish commit**
+- The address try sends nothing (and so reads as not reached, with "Save anyway") for an IP address, `localhost` or a name with no dot, or an address with a user name, query or fragment, however it was typed. A name is not judged by what it resolves to: from the server a `*.ts.net` name resolves inside the tailnet, and only the signed-in owner can ask.
+- `useServiceSetup`'s `needsAddress` holds only while nothing runs, so setting up what waited for the address never runs beside a batch. `AddressNeeded` calls `onFound` once, and its first look changes only the words.
+- "Already imported" for a servers-only plugin counts only a server or Composio connection that serves the row's Clot (shared, or that Clot's own; "All Clots" needs a shared one).
+- Notes take `code` spans whole before looking for addresses.
+- A snapshot or card from the build before the polish is not migrated: stage 3 has run only on development installs.

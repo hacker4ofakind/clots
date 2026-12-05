@@ -98,6 +98,13 @@ describe("trying a typed address", () => {
     }
   });
 
+  it("sends nothing to an IP address, this machine's name or an address that carries a request of its own", async () => {
+    let sent = 0;
+    const probe = addressProbe({ fetchFn: (async () => ((sent += 1), new Response(""))) as unknown as typeof fetch });
+    for (const address of ["http://127.0.0.1:8787", "http://2130706433", "http://[::1]", "http://localhost", "http://localhost.", "http://db", "http://app.localhost", "https://me:pw@mine.example.org", "https://mine.example.org/x?y=", "https://mine.example.org#", "file:///etc/passwd", "nonsense"]) expect(await probe.reaches(address)).toBe(false);
+    expect(sent).toBe(0);
+  });
+
   it("saves nothing that did not reach this server, unless it is saved anyway", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-address-"));
     fs.writeFileSync(path.join(dir, ".env"), ["CLAUDE_CODE_OAUTH_TOKEN=c", "GITHUB_WEBHOOK_SECRET=w", ""].join(String.fromCharCode(10)));

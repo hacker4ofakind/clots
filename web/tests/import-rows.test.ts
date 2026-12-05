@@ -37,8 +37,11 @@ describe("importRows", () => {
     const only = { ...manifest, plugins: [{ ...manifest.plugins[0]!, name: "docs", id: "docs@m", mcp: true, empty: "nothing" as const, problem: undefined }], services: [{ plugin: "docs", pluginId: "docs@m", server: { name: "Docs MCP", url: "https://docs.test/mcp", args: [], headers: {}, env: {} }, secrets: {}, needs: [] }] };
     const notes = (over: Partial<Current>) => importRows(only, clots, { ...current, tools: [], plugins: [], ...over }).groups.find((g) => g.id === "services")!.rows[0]!.notes;
     expect(notes({})).not.toContain("Already imported");
-    expect(notes({ mcpServers: [{ name: "docs-mcp" }] })).toContain("Already imported");
+    expect(notes({ mcpServers: [{ name: "docs-mcp", clot: null }] })).toContain("Already imported");
     expect(notes({ tools: [{ toolkit: "docs", clot: null, shared: true }] })).toContain("Already imported");
+    // The row is for all Clots: what one Clot alone has does not serve it.
+    expect(notes({ mcpServers: [{ name: "docs-mcp", clot: "Web" }] })).not.toContain("Already imported");
+    expect(notes({ tools: [{ toolkit: "docs", clot: "Web", shared: false }] })).not.toContain("Already imported");
   });
 
   it("groups the rows, services apart", () => {

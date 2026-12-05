@@ -168,8 +168,8 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
     setFinishing,
     recheck,
     setUp,
-    /** A row waits for the public address. */
-    needsAddress: unaddressed.length > 0,
+    /** A row waits for the public address. Said once nothing is running, so what the address starts is never a second batch. */
+    needsAddress: !running && unaddressed.length > 0,
     /** There is an address now: what waited for it is set up. */
     addressFound: () => void setUp(unaddressed),
     done,

@@ -86,6 +86,8 @@ export function AddressNeeded({ lead, onFound }: { /** The first sentence: what 
   const [state, setState] = useState<AddressState & { pending?: "check" | "save"; error?: string; unreached?: boolean }>({ port: 8787 });
   const live = useRef(true);
   const found = useRef(onFound);
+  /** `onFound` was called: two answers can each bring an address, and what waits must start once. */
+  const gone = useRef(false);
   useEffect(() => {
     found.current = onFound;
   });
@@ -93,7 +95,10 @@ export function AddressNeeded({ lead, onFound }: { /** The first sentence: what 
   const ask = useCallback(async (save?: { url: string; anyway?: boolean }) => {
     const next = save === undefined ? await api<AddressState>("/public-address") : await api<AddressState>("/public-address", { method: "POST", body: save });
     if (!live.current) return;
-    if (next.url !== undefined) found.current();
+    if (next.url !== undefined && !gone.current) {
+      gone.current = true;
+      found.current();
+    }
     return next;
   }, []);
 
@@ -101,7 +106,8 @@ export function AddressNeeded({ lead, onFound }: { /** The first sentence: what 
   useEffect(() => {
     live.current = true;
     void ask().then(
-      (next) => next && next.url === undefined && setState(next),
+      // Only the words' part of it: something the user has sent since keeps its own state.
+      (next) => next && next.url === undefined && setState((s) => ({ ...s, problem: next.problem, port: next.port })),
       () => undefined,
     );
     return () => {

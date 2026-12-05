@@ -59,21 +59,27 @@ test("the pick step searches Composio's toolkits and marks the ones already adde
   await expect(dialog.getByRole("button", { name: "PostHog", exact: true })).toBeVisible();
 });
 
-test("with no public address, the connect dialog asks for it itself, and connecting goes on", async ({ page, request }) => {
-  await page.goto("/settings/general");
-  await page.getByLabel("Public URL").fill("");
-  await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Saved", { exact: false })).toBeVisible();
-  const dialog = await pick(page, "Granola");
-  await dialog.getByRole("button", { name: "Finish" }).click();
-  await expect(dialog).toContainText("This needs the server's public address first");
-  await expect(dialog).toContainText("Then press Check again.");
-  await dialog.getByLabel("Public address").fill("https://unreachable.example.org");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("That address didn't reach this server.");
-  await dialog.getByRole("button", { name: "Save anyway" }).click();
-  await expect(dialog.getByRole("status", { name: "Setting up Granola" })).toBeVisible();
-  await control(request, "/onboarding/end");
+test.describe("without a public address", () => {
+  // Put back whether or not the test passed: the specs after it expect an address.
+  test.afterEach(async ({ request }) => {
+    await control(request, "/onboarding/end");
+  });
+
+  test("with no public address, the connect dialog asks for it itself, and connecting goes on", async ({ page }) => {
+    await page.goto("/settings/general");
+    await page.getByLabel("Public URL").fill("");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Saved", { exact: false })).toBeVisible();
+    const dialog = await pick(page, "Granola");
+    await dialog.getByRole("button", { name: "Finish" }).click();
+    await expect(dialog).toContainText("This needs the server's public address first");
+    await expect(dialog).toContainText("Then press Check again.");
+    await dialog.getByLabel("Public address").fill("https://unreachable.example.org");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("That address didn't reach this server.");
+    await dialog.getByRole("button", { name: "Save anyway" }).click();
+    await expect(dialog.getByRole("status", { name: "Setting up Granola" })).toBeVisible();
+  });
 });
 
 test("an OAuth tool: skeletons while it works, no close button, Done off for five seconds and until the sign-in is active, then it is in the list", async ({ page, request }) => {

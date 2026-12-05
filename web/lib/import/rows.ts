@@ -14,7 +14,7 @@ export interface Current {
   skills: SkillView[];
   tools: Pick<ToolView, "toolkit" | "clot" | "shared">[];
   /** The MCP servers in the configuration. */
-  mcpServers: Pick<McpServerView, "name">[];
+  mcpServers: Pick<McpServerView, "name" | "clot">[];
   rules: RuleView[];
 }
 
@@ -89,10 +89,16 @@ function serverLine({ server, problem }: ScannedService): string {
 
 const letters = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** Whether a service's server is set up already: written as an MCP server, or connected through Composio under the same name. */
-function setUpAlready(current: Current, { server, plugin }: ScannedService): boolean {
+/** Whether a connection serves a scope (null: all Clots): one another Clot has does not, and "All Clots" needs a shared one. */
+const serves = (tool: Current["tools"][number], scope: string | null) => tool.shared || (scope !== null && tool.clot === scope);
+
+/** Whether a service's server is set up already for a scope: written as an MCP server, or connected through Composio under the same name. */
+function setUpAlready(current: Current, { server, plugin }: ScannedService, scope: string | null): boolean {
   const name = mcpServerName(server.name);
-  return current.mcpServers.some((s) => s.name === name) || current.tools.some((t) => letters(t.toolkit) === letters(server.name) || letters(t.toolkit) === letters(plugin));
+  return (
+    current.mcpServers.some((s) => s.name === name && (s.clot === null || s.clot === scope)) ||
+    current.tools.some((t) => (letters(t.toolkit) === letters(server.name) || letters(t.toolkit) === letters(plugin)) && serves(t, scope))
+  );
 }
 
 /**
@@ -113,7 +119,8 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
   // A command runs on the server: it is not set up unless it is ticked by hand.
   const runs = usable.some((s) => s.server.command !== undefined);
   // A plugin with no files is nowhere in the list of plugins: it is imported when every server of it is set up.
-  const connected = empty !== undefined && usable.length > 0 && usable.every((s) => setUpAlready(current, s));
+  const scope = imported ? scopeOf(imported) : clotOfProject(manifest, clots, plugin.projectPath);
+  const connected = empty !== undefined && usable.length > 0 && usable.every((s) => setUpAlready(current, s, scope));
   // A snapshot does not update, which matters only where there are files to copy.
   const snapshot = plugin.kind === "snapshot" && (!service || empty === undefined);
   return {
@@ -133,7 +140,7 @@ function pluginRow(manifest: Manifest, clots: ImportClot[], current: Current, pl
     ),
     ...(disabled ? { disabled } : {}),
     checked: !disabled && !clash && !runs && !plugin.off && !snapshot,
-    scope: imported ? scopeOf(imported) : clotOfProject(manifest, clots, plugin.projectPath),
+    scope,
     scopeable: true,
   };
 }
@@ -271,7 +278,7 @@ export function serviceRows(manifest: Manifest, match: ServiceMatchResponse, cho
         return;
       }
       // A connection another Clot has does not serve this one; "All Clots" needs a shared one.
-      const connected = current.tools.some((t) => t.toolkit === toolkit.slug && (t.shared || (scope !== null && t.clot === scope)));
+      const connected = current.tools.some((t) => t.toolkit === toolkit.slug && serves(t, scope));
       composio.set(key, { key, kind: "composio", title: `Composio: ${toolkit.name}`, slug: toolkit.slug, plugins: [service.plugin], notes: connected ? ["Already connected"] : [], ...(connected ? { connected: true as const } : {}), scope });
       return;
     }
