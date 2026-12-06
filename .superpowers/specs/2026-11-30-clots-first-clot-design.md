@@ -70,8 +70,8 @@ and deleting one removes it everywhere.
 - General loses the Home Clot switch. Manage Clots and the rail's menu delete any Clot except the only one left (the
   daemon refuses with a message).
 - New Clot: the repository field is optional, with the note (it can be added later from Edit, one way). Without a
-  repository the first step also asks "What this Clot is for" (one line, kept as `about`); the Edit of any Clot has that
-  line, and the test command only for a Clot with a repository. The Edit of a Clot with none shows the repository field
+  repository the first step also asks "What this Clot is for" (one line, kept as `about`, and asked and kept with a
+  repository too, so the other Clots know when to hand work over); the Edit of any Clot has that line, and the test command only for a Clot with a repository. The Edit of a Clot with none shows the repository field
   too, empty: leaving it empty changes nothing, and with one typed there, Next first asks "Give
   {name} a repository?" (it can't be removed later; the Clot starts a new session from a recap and its files are copied
   over, the old workspace kept), with Cancel and Continue. In the Edit of a Clot that has a repository, emptying the

@@ -251,6 +251,12 @@ describe("creating a Clot", () => {
     expect(creator.building.has("fresh")).toBe(false);
   });
 
+  it("keeps the description written for a Clot that has a repository, so the other Clots know what it looks after", async () => {
+    expect(await creator.create({ name: "fresh", repo: "o/new", about: " Payments, and nothing else " })).toEqual({ ok: true });
+    await waitDone();
+    expect(config.current.clots.find((c) => c.name === "fresh")).toMatchObject({ repoUrl: "https://github.com/o/new.git", about: "Payments, and nothing else" });
+  });
+
   it("reports a failed build with its log, without the token, frees the name, and retries", async () => {
     startFails = "fatal: could not read https://x-access-token:ghp_secret123@github.com/o/new.git";
     await creator.create({ name: "fresh", repo: "o/new" });

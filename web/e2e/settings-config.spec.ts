@@ -161,7 +161,7 @@ test("a hand edit of the gates in clots.config.json shows on the Schedule page",
 
 test("Edit shows a Clot's description and test command, saves them, and an empty one clears it", async ({ page }) => {
   await page.goto("/new?edit=Truecast");
-  const about = page.getByLabel("What this project is");
+  const about = page.getByLabel("What this Clot is for");
   const test = page.getByLabel("Test command");
   await expect(about).toBeVisible();
   await expect(test).toHaveValue("");
@@ -172,7 +172,7 @@ test("Edit shows a Clot's description and test command, saves them, and an empty
   await expect(page).toHaveURL(/\/settings\/clots$/, { timeout: 20_000 });
 
   await page.goto("/new?edit=Truecast");
-  await expect(page.getByLabel("What this project is")).toHaveValue("The payments service");
+  await expect(page.getByLabel("What this Clot is for")).toHaveValue("The payments service");
   await expect(page.getByLabel("Test command")).toHaveValue("npm test");
   await page.getByLabel("Test command").fill("");
   await page.getByRole("button", { name: "Next" }).click();
@@ -180,18 +180,17 @@ test("Edit shows a Clot's description and test command, saves them, and an empty
   await expect(page).toHaveURL(/\/settings\/clots$/, { timeout: 20_000 });
   await page.goto("/new?edit=Truecast");
   await expect(page.getByLabel("Test command")).toHaveValue("");
-  await expect(page.getByLabel("What this project is")).toHaveValue("The payments service");
+  await expect(page.getByLabel("What this Clot is for")).toHaveValue("The payments service");
 });
 
-test("a new Clot's first step has the repository with its note and no test command, a description only without a repository; the Edit of a Clot with none has its description and the repository field to give it one, and no test command", async ({ page }) => {
+test("a new Clot's first step has the repository with its note and no test command, the description with or without a repository; the Edit of a Clot with none has its description and the repository field to give it one, and no test command", async ({ page }) => {
   await page.goto("/new");
   await expect(page.getByLabel("GitHub repository")).toBeVisible();
   await expect(page.getByText("Generally recommended for project-based Clots.")).toBeVisible();
-  await expect(page.getByLabel("What this project is")).toHaveCount(0);
   await expect(page.getByLabel("Test command")).toHaveCount(0);
   await expect(page.getByLabel("What this Clot is for")).toBeVisible();
   await page.getByLabel("GitHub repository").fill("octo/widgets");
-  await expect(page.getByLabel("What this Clot is for")).toHaveCount(0);
+  await expect(page.getByLabel("What this Clot is for")).toBeVisible();
   await page.goto("/new?edit=home");
   // The repository can be added to a Clot that has none: the field is there, empty, with what leaving it empty means.
   await expect(page.getByLabel("GitHub repository")).toBeVisible();

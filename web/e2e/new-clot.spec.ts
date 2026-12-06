@@ -93,6 +93,18 @@ test("a taken name, a clash that differs only in capitals, a bad name and a repo
   await expect(page.getByRole("heading", { name: "Creating Graphite" })).toBeVisible({ timeout: 15_000 });
 });
 
+test("a Clot with a repository is made with what it is for too, sent with the repository", async ({ page }) => {
+  const doc = named("Docs");
+  await page.goto("/new");
+  await fill(page, doc, "octo/docs");
+  await page.getByLabel("What this Clot is for").fill("The public docs site");
+  await next(page);
+  await expect(page.getByRole("heading", { name: `Creating ${doc}` })).toBeVisible({ timeout: 15_000 });
+  const sent = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/d/clots");
+  await page.getByRole("button", { name: `Create ${doc}` }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ repo: "octo/docs", about: "The public docs site" });
+});
+
 test("a Clot can be made with no repository: the note under the field, no GitHub check, what it is for, and a chat that says it is ready with a two-step checklist (sign in, tools)", async ({ page }) => {
   const life = named("Life");
   await page.goto("/new");
@@ -324,7 +336,7 @@ test("Edit gives a Clot with no repository its first one: a confirmation that it
   // The next Edit is the Edit of any project Clot: the repository is the saved one, the test command is there, and no warning.
   await page.goto(`/new?edit=${bare}`);
   await expect(page.getByLabel("GitHub repository")).toHaveValue("octo/errands");
-  await expect(page.getByLabel("What this project is")).toHaveValue("Errands and family");
+  await expect(page.getByLabel("What this Clot is for")).toHaveValue("Errands and family");
   await expect(page.getByLabel("Test command")).toBeVisible();
   // It has one now: Next goes straight on, with no question.
   await next(page);

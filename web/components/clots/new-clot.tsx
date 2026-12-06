@@ -209,7 +209,7 @@ export function NewClot() {
     setSaving(true);
     setToolsProblem(undefined);
     try {
-      await api("/clots", { method: "POST", body: { name, repo, icon, ...(repo === "" && text.about.trim() !== "" ? { about: text.about.trim() } : {}), ...(held.length === 0 ? {} : { toolJobs: held.map((h) => h.jobId) }) } });
+      await api("/clots", { method: "POST", body: { name, repo, icon, ...(text.about.trim() !== "" ? { about: text.about.trim() } : {}), ...(held.length === 0 ? {} : { toolJobs: held.map((h) => h.jobId) }) } });
       setBuild({ step: repo === "" ? "building" : "cloning" });
       go("create");
     } catch (e) {
@@ -354,13 +354,11 @@ export function NewClot() {
                     ) : null
                   }
                 />
-                {hasEntry || repo === "" ? (
-                  <>
                     <div className="flex max-w-130 flex-col gap-2">
-                      <FieldLabel htmlFor="clot-about">{hasRepo ? "What this project is" : "What this Clot is for"}</FieldLabel>
+                      <FieldLabel htmlFor="clot-about">What this Clot is for</FieldLabel>
                       <Input id="clot-about" value={text.about} maxLength={300} onChange={(e) => (setText({ ...text, about: e.target.value }), setErrors((x) => ({ ...x, about: undefined })))} autoComplete="off" aria-invalid={errors.about !== undefined} aria-describedby="clot-about-help" />
                       <p id="clot-about-help" className="text-caption text-muted-foreground">
-                        One line. It tells the other Clots what {name === "" ? "this one" : name} looks after, and helps place an event that names no repository.
+                        One line, even for a Clot with a repository. It tells the other Clots what {name === "" ? "this one" : name} looks after, so they know when to hand work over, and helps place an event that names no repository.
                       </p>
                       {errors.about ? (
                         <p role="alert" className="text-caption text-primary-ink">
@@ -382,8 +380,6 @@ export function NewClot() {
                         ) : null}
                       </div>
                     ) : null}
-                  </>
-                ) : null}
                 <div className="mt-auto flex justify-end">
                   <Button type="submit" disabled={checking || connection === "down" || name === "" || emptied}>
                     {checking ? <Spinner /> : null}
