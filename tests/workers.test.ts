@@ -346,7 +346,11 @@ describe("Workers", () => {
     finishTurn(runner.turns[1], { ok: false, limit: { resetsAt } });
     await settle();
     expect(paused).toEqual([{ clot: "graphite", resetsAt }]);
-    expect(toMain).toEqual([]);
+    // The main session is told each worker was cut off, after the pause, so its turn waits for the reset.
+    expect(toMain.map((t) => t.text).sort()).toEqual([
+      '[Worker 00000001, "Fix X", was cut off by the usage limit. It carries on by itself after the reset at 01:16. Sent by the daemon.]',
+      '[Worker 00000002, "Fix Y", was cut off by the usage limit. It carries on by itself after the reset at 01:16. Sent by the daemon.]',
+    ]);
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")).toMatchObject({ status: "idle", interrupted: true });
 
     expect(await workers.start("graphite", { ...fix, title: "Fix Z" })).toContain("Queued");
@@ -446,7 +450,9 @@ describe("Workers", () => {
     await workers.onPullRequest({ ...pr, headRepo: "o/r", action: "closed" });
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("closed");
     expect(removed).toHaveLength(1);
-    expect(store.notes("graphite").map((n) => n.text)).toEqual(['Worker 00000001 "Fix X": its pull request was merged or closed, and its worktree removed.']);
+    expect(store.notes("graphite").map((n) => n.text)).toEqual(['Worker 00000001 "Fix X": its pull request https://github.com/o/r/pull/9 was merged or closed, and its worktree removed.']);
+    // No turn is started for it: the main session reads the note at its next turn.
+    expect(toMain.filter((t) => t.id.endsWith(":closed"))).toEqual([]);
     expect(workers.lines("graphite")).toEqual([]);
   });
 

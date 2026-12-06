@@ -260,7 +260,13 @@ export class Workers {
     const w = this.workerOnBranch(repo, a.branch);
     if (!w) return;
     if (a.action === "opened") this.d.store.setWorker(w.id, { prNumber: a.number, prUrl: a.url, prRepo: repo });
-    else if (a.action === "closed") await this.close(w, `Worker ${shortId(w.id)} "${w.title}": its pull request was merged or closed, and its worktree removed.`);
+    else if (a.action === "closed") await this.closeForPullRequest(w);
+  }
+
+  /** The worker's pull request was merged or closed: it is closed, and the main session is woken to decide what comes next. */
+  private async closeForPullRequest(w: WorkerRow): Promise<void> {
+    await this.close(w, `Worker ${shortId(w.id)} "${w.title}": its pull request was merged or closed, and its worktree removed.`);
+    if (!this.d.teach?.owns(w.id)) this.tellMain(w, `worker:${w.id}:closed`, `[Worker ${shortId(w.id)}, "${w.title}": its pull request${w.prUrl === null ? "" : ` ${w.prUrl}`} was merged or closed, so the worker is closed and its worktree removed. Sent by the daemon.]`);
   }
 
   /** The account's usage limit was reached, by a worker or a main session. resetsAt is in Unix seconds. */
@@ -304,6 +310,7 @@ export class Workers {
       if (await this.d.container.worktreeExists(w.clot, w.worktree)) continue;
       store.setWorker(w.id, { status: "failed", failure: "its worktree is gone" });
       store.addNote(w.clot, `Worker ${shortId(w.id)} "${w.title}" could not be resumed: its worktree is gone. Its branch is kept.`);
+      if (!this.d.teach?.owns(w.id)) this.tellMain(w, `worker:${w.id}:failed`, `[Worker ${shortId(w.id)}, "${w.title}", could not be resumed: its worktree is gone. Its branch is kept. Sent by the daemon.]`);
     }
     await this.reconcile();
     if (this.pausedUntil !== null) this.setWake(this.pausedUntil);
@@ -394,7 +401,10 @@ export class Workers {
           }
           // A Teach writer that was queued has already been told it started: a failure in setup goes to its card.
           void this.begin(w).then((failure) => {
-            if (failure !== undefined && this.d.teach?.owns(w.id)) return this.endTeach(w, false, failure);
+            if (failure === undefined) return;
+            if (this.d.teach?.owns(w.id)) return this.endTeach(w, false, failure);
+            // A worker the start itself could not start is told to the main session by the tool's answer; one that waited in the queue is told here.
+            if (this.d.store.getWorker(w.id)?.status === "failed") this.tellMain(w, `worker:${w.id}:failed`, `[Worker ${shortId(w.id)}, "${w.title}", failed to start: ${failure}. Sent by the daemon.]`);
           });
         }
       } while (this.again);
@@ -513,6 +523,8 @@ export class Workers {
         const first = this.pausedUntil === null || !this.paused();
         this.onLimit(result.limit.resetsAt);
         if (first) await this.d.pause(w.clot, result.limit.resetsAt);
+        // After the pause, so the Clot does not start a turn into the limit. The row waits for the reset, and the worker carries on by itself then.
+        if (!this.d.teach?.owns(id)) this.tellMain(w, rowId, `[Worker ${shortId(id)}, ${name}, was cut off by the usage limit. It carries on by itself after the reset at ${this.clock(result.limit.resetsAt * 1000)}. Sent by the daemon.]`);
         return;
       }
 
@@ -598,6 +610,18 @@ ${WORKER_WIDGET_LINE}`;
     this.d.kick(w.clot);
   }
 
+  /** A row for the main session about a worker's end that changes nothing in the worker's own row, then the main session is woken. Once per `rowId`. */
+  private tellMain(w: WorkerRow, rowId: string, text: string): void {
+    const { store } = this.d;
+    if (!store.activeSession(w.clot)) return;
+    store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider });
+    this.d.kick(w.clot);
+  }
+
+  private clock(ms: number): string {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: this.d.timeZone ?? "UTC", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+  }
+
   /** Stops the worker's live turn, if it has one, and waits for its end. */
   private async endLive(id: string): Promise<void> {
     const slot = this.live.get(id);
@@ -653,7 +677,7 @@ ${WORKER_WIDGET_LINE}`;
       return false;
     }
     if (this.live.get(w.id)?.handle === undefined) this.live.delete(w.id);
-    await this.close(w, `Worker ${shortId(w.id)} "${w.title}": its pull request was merged or closed, and its worktree removed.`);
+    await this.closeForPullRequest(w);
     return true;
   }
 
