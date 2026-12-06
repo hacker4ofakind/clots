@@ -43,7 +43,7 @@ function CommandIcon({ name }: { name: string }) {
   return <Icon size={16} aria-hidden />;
 }
 
-function Highlight({ text, bold }: { text: string; bold: number[] }) {
+export function Highlight({ text, bold }: { text: string; bold: number[] }) {
   return (
     <>
       {[...text].map((ch, i) => (bold.includes(i) ? <b key={i} className="font-bold text-foreground">{ch}</b> : <span key={i}>{ch}</span>))}

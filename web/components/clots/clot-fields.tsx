@@ -1,13 +1,12 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { GithubLogoIcon } from "@phosphor-icons/react";
 import type { ClotIcon as ClotIconValue } from "@clots/ui-api-schemas";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api-client";
 import { IconPicker } from "./icon-picker";
+import { RepoPicker } from "./repo-picker";
 
 /** A field's label in the label type style (the shadcn label's own size and weight would win without the marks). */
 export function FieldLabel({ htmlFor, children }: { htmlFor?: string; children: string }) {
@@ -88,12 +87,7 @@ export function ClotFields({
       </div>
       <div className="flex max-w-130 flex-col gap-2">
         <FieldLabel htmlFor={`${id}-repo`}>GitHub repository</FieldLabel>
-        <InputGroup aria-invalid={errors.repo !== undefined}>
-          <InputGroupAddon>
-            <GithubLogoIcon />
-          </InputGroupAddon>
-          <InputGroupInput id={`${id}-repo`} value={repo} placeholder="owner/name" onChange={(e) => onRepo(e.target.value.trim())} onBlur={onLeave} autoComplete="off" autoCapitalize="none" spellCheck={false} aria-invalid={errors.repo !== undefined} aria-describedby={described || undefined} />
-        </InputGroup>
+        <RepoPicker id={`${id}-repo`} value={repo} onChange={(next) => onRepo(next.trim())} onBlur={onLeave} invalid={errors.repo !== undefined} describedBy={described || undefined} />
         {repoHelp ? (
           <p id={`${id}-repo-help`} className="text-caption text-muted-foreground">
             {repoHelp}

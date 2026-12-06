@@ -31,6 +31,33 @@ const makeClot = async (page: Page, request: APIRequestContext, name: string, re
 const calm = (page: Page) => page.mouse.move(640, 300);
 const next = (page: Page) => page.getByRole("button", { name: /^(Next|Check again)/ }).click();
 
+test("the repository field suggests accounts as it is typed, then the chosen account's repositories: by stars, then by what follows the slash", async ({ page }) => {
+  await page.goto("/new");
+  const field = page.getByLabel("GitHub repository");
+  await field.pressSequentially("oct");
+  const options = page.getByRole("option");
+  await expect(options).toHaveCount(3);
+  await expect(options.first().locator("b")).toHaveText(["o", "c", "t"]);
+  await options.filter({ hasText: "octo-labs" }).click();
+  await expect(field).toHaveValue("octo-labs/");
+  await field.fill("octo/");
+  await expect(options.first()).toContainText("Truecast");
+  await expect(options.nth(1)).toContainText("keeper");
+  await expect(options.last()).toContainText("private-notes");
+  await expectNoSeriousViolations(page);
+  // Once something follows the slash the nearest match is first, its letters in bold; letters in order are enough.
+  await field.fill("octo/kpr");
+  await expect(options).toHaveCount(1);
+  await field.fill("octo/e");
+  await expect(options.first()).toContainText("errands");
+  await expect(options.first().locator("b")).toHaveText(["e"]);
+  await field.press("ArrowDown");
+  await field.press("ArrowDown");
+  await field.press("Enter");
+  await expect(field).toHaveValue("octo/keeper");
+  await expect(options).toHaveCount(0);
+});
+
 test("a taken name, a clash that differs only in capitals, a bad name and a repository the machine account cannot reach each show their error", async ({ page }) => {
   await page.goto("/new");
   await expect(page.getByRole("heading", { name: "Create a new Clot" })).toBeVisible();

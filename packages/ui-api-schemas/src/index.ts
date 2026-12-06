@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export * from "./github";
 export * from "./import";
 export * from "./onboarding";
 

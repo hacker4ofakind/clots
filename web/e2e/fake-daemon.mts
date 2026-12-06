@@ -29,6 +29,7 @@ import { registerPrefsRoutes } from "../../src/ui-api/routes/prefs.js";
 import { registerWorkerRoutes } from "../../src/ui-api/routes/workers.js";
 import { registerPushRoutes } from "../../src/ui-api/routes/push.js";
 import { registerClotAdminRoutes } from "../../src/ui-api/routes/clots-admin.js";
+import { registerGithubSuggestRoutes } from "../../src/ui-api/routes/github-suggest.js";
 import { ClotCreator, noRepoReadyText, onboardingMessage, type HeldTools } from "../../src/onboarding/create.js";
 import { IconStore } from "../../src/onboarding/icons.js";
 import { registerSettingsRoutes } from "../../src/ui-api/routes/settings.js";
@@ -200,6 +201,20 @@ const githubFetch = (async (input: string | URL | Request) => {
   if (url.endsWith("/user")) return jsonResponse(200, { login: "clots-dot-dev" });
   return jsonResponse(404, {});
 }) as typeof fetch;
+// GitHub's search, for the repository field's suggestions: the owners octo, octocat and octo-labs; octo's repositories, most starred first.
+const FAKE_OWNERS = [{ login: "octo", type: "User" }, { login: "octocat", type: "User" }, { login: "octo-labs", type: "Organization" }];
+const FAKE_REPOS = [["Truecast", 120], ["keeper", 40], ["errands", 10], ["rework", 5], ["widgets", 3], ["private-notes", 1]] as const;
+const searchFetch = (async (input: string | URL | Request) => {
+  const url = new URL(String(input));
+  const q = url.searchParams.get("q") ?? "";
+  if (url.pathname === "/search/users") return jsonResponse(200, { items: FAKE_OWNERS.filter((o) => o.login.includes(q.replace(" in:login", "").toLowerCase())) });
+  if (url.pathname === "/search/repositories") {
+    const text = q.replace(/ ?in:name/, "").replace(/ ?user:\S+/, "").toLowerCase();
+    const items = FAKE_REPOS.filter(([name]) => name.toLowerCase().includes(text)).map(([name, stars]) => ({ name, full_name: `octo/${name}`, stargazers_count: stars, private: name === "private-notes", description: `${name}, for the tests` }));
+    return jsonResponse(200, { items: q.includes("user:octo") ? items : [] });
+  }
+  return jsonResponse(404, {});
+}) as typeof fetch;
 const addClot = async (name: string, repoUrl: string, icon?: unknown) => {
   if (!NAMES.some((n) => sameName(n, name))) NAMES.push(name);
   const known = (config.clots as { name: string; icon?: unknown }[]).find((c) => c.name === name);
@@ -330,6 +345,7 @@ api.route("GET", "/clots/:clot/build", (req) => {
 });
 // A new Clot's checklist: the steps start undone, and the test's controls tick them.
 const onboardingDone = new Set<string>();
+registerGithubSuggestRoutes(api, { token: () => "token", fetchFn: searchFetch });
 registerClotAdminRoutes(api, {
   creator,
   icons: new IconStore(path.join(dir, "icons")),

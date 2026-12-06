@@ -18,6 +18,7 @@ import { registerSettingsRoutes } from "./ui-api/routes/settings.js";
 import { registerIntegrationRoutes } from "./ui-api/routes/integrations.js";
 import { registerClaudeLoginRoutes } from "./ui-api/routes/claude-login.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
+import { registerGithubSuggestRoutes } from "./ui-api/routes/github-suggest.js";
 import { ClotCreator, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
 import { OnboardingChat } from "./onboarding/chat.js";
 import { holdNote } from "./onboarding/holds.js";
@@ -1011,6 +1012,7 @@ const creator: ClotCreator = new ClotCreator({
   },
 });
 registerClaudeLoginRoutes(ui, { names: () => names, ready: (clot) => clots.has(clot), containerOf: containerName, login: claudeLogin, accounts });
+registerGithubSuggestRoutes(ui, { token: githubToken });
 registerClotAdminRoutes(ui, {
   creator,
   icons,
