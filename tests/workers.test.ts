@@ -450,9 +450,9 @@ describe("Workers", () => {
     await workers.onPullRequest({ ...pr, headRepo: "o/r", action: "closed" });
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("closed");
     expect(removed).toHaveLength(1);
-    expect(store.notes("graphite").map((n) => n.text)).toEqual(['Worker 00000001 "Fix X": its pull request https://github.com/o/r/pull/9 was merged or closed, and its worktree removed.']);
-    // No turn is started for it: the main session reads the note at its next turn.
-    expect(toMain.filter((t) => t.id.endsWith(":closed"))).toEqual([]);
+    expect(store.notes("graphite").map((n) => n.text)).toEqual(['Worker 00000001 "Fix X": its pull request was merged or closed, and its worktree removed.']);
+    // The main session is woken once, with the pull request's link.
+    expect(toMain.filter((t) => t.id.endsWith(":closed")).map((t) => t.text)).toEqual(['[Worker 00000001, "Fix X": its pull request https://github.com/o/r/pull/9 was merged or closed, so the worker is closed and its worktree removed. Sent by the daemon.]']);
     expect(workers.lines("graphite")).toEqual([]);
   });
 
@@ -462,7 +462,7 @@ describe("Workers", () => {
     expect(runner.turns[0].stopped).toBe(true);
     await settle();
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("closed");
-    expect(toMain).toEqual([]);
+    expect(toMain.map((t) => t.id)).toEqual(["worker:00000001-0000-0000-0000-000000000000:closed"]);
   });
 
   it("gives a worker of a Clot with no repository a plain directory and its own prompt", async () => {
