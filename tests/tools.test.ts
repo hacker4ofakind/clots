@@ -4,6 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SendResult } from "../src/events/github-comment.js";
 import type { ClotEvent } from "../src/events/types.js";
+import type { HandOverRequest } from "../src/hand-over.js";
 import { CalendarUndo } from "../src/calendar-undo.js";
 import { RuleWriter } from "../src/rule-writer.js";
 import { parseRuleFile, Rulebook } from "../src/rulebook.js";
@@ -20,7 +21,7 @@ let opened: { clot: string; scope: RuleScope; edit: RuleEdit }[];
 let said: string[];
 let sent: { event: string; text: string }[];
 let sendAnswer: SendResult;
-let handed: { from: string; eventId: string; to: string; byRequest: boolean }[];
+let handed: HandOverRequest[];
 
 function issue(overrides: Partial<ClotEvent> = {}): ClotEvent {
   return { id: "d-1", source: "github", kind: "issue_opened", account: "github", place: "octo/widgets", actor: "alice", title: "Issue #7 opened: Login fails", body: "", url: "https://github.com/octo/widgets/issues/7", ref: "7", subject: "issue:7", automated: false, outsider: false, receivedAt: 0, ...overrides };
@@ -28,8 +29,8 @@ function issue(overrides: Partial<ClotEvent> = {}): ClotEvent {
 
 let writer: RuleWriter;
 
-function tools(kind: TurnKind, event?: ClotEvent, outsider = event?.outsider === true): DaemonTools {
-  const ctx: TurnContext = { clot: "graphite", kind, event, outsider };
+function tools(kind: TurnKind, event?: ClotEvent, outsider = event?.outsider === true, more: Partial<TurnContext> = {}): DaemonTools {
+  const ctx: TurnContext = { clot: "graphite", kind, event, outsider, ...more };
   return makeTools(
     {
       rulebook,
@@ -51,8 +52,8 @@ function tools(kind: TurnKind, event?: ClotEvent, outsider = event?.outsider ===
         },
       },
       say: async (_clot, text) => void said.push(text),
-      handOver: async (from, eventId, to, byRequest) => {
-        handed.push({ from, eventId, to, byRequest });
+      handOver: async (request) => {
+        handed.push(request);
         return "HANDED";
       },
     },
@@ -268,16 +269,31 @@ describe("routing tools", () => {
     expect(opened).toEqual([]);
   });
 
-  it("hand an event over in any turn, and outside the user's own turn only once", async () => {
-    expect(await tools("chat").routeCorrect({ event: "d-1", clot: "shop" })).toBe("HANDED");
-    expect(await tools("event", issue()).routeCorrect({ event: "d-2", clot: "shop" })).toBe("HANDED");
+  it("hand work over in any turn without an ask, and an event outside the user's own turn only once", async () => {
+    expect(await tools("chat").handOver({ event: "d-1", clot: "shop", task: "Look at it." })).toBe("HANDED");
+    expect(await tools("event", issue()).handOver({ event: "d-2", clot: "shop", task: "Yours." })).toBe("HANDED");
     expect(handed).toEqual([
-      { from: "graphite", eventId: "d-1", to: "shop", byRequest: true },
-      { from: "graphite", eventId: "d-2", to: "shop", byRequest: false },
+      { from: "graphite", to: "shop", task: "Look at it.", event: "d-1", byRequest: true, outsider: false },
+      { from: "graphite", to: "shop", task: "Yours.", event: "d-2", byRequest: false, outsider: false },
     ]);
     store.setState("handed-over:d-2", "graphite");
-    expect(await tools("worker").routeCorrect({ event: "d-2", clot: "home" })).toContain("already been handed over once");
+    expect(await tools("worker").handOver({ event: "d-2", clot: "home", task: "Again." })).toContain("already been handed over once");
     expect(handed).toHaveLength(2);
+    expect(opened).toEqual([]);
+  });
+
+  it("hands a task over with no event, in any kind of turn, and carries an outsider's taint along", async () => {
+    expect(await tools("chat").handOver({ clot: "shop", task: "Draft the launch post." })).toBe("HANDED");
+    expect(await tools("worker").handOver({ clot: "shop", task: "Check the invoice." })).toBe("HANDED");
+    expect(await tools("event", issue({ outsider: true })).handOver({ clot: "shop", task: "Reply to Alice." })).toBe("HANDED");
+    expect(handed.map((h) => [h.byRequest, h.outsider, h.event])).toEqual([[true, false, undefined], [false, false, undefined], [false, true, undefined]]);
+  });
+
+  it("does not hand on what was handed over to it", async () => {
+    expect(await tools("worker", undefined, false, { fromHandover: true }).handOver({ clot: "home", task: "Pass it on." })).toContain("another Clot's hand-over");
+    expect(handed).toEqual([]);
+    // The user's own message in that Clot's chat is not a handed-over turn.
+    expect(await tools("chat").handOver({ clot: "home", task: "Pass it on, as I say." })).toBe("HANDED");
   });
 });
 

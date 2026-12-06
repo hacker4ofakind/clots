@@ -13,6 +13,7 @@ import { emailKind, askEmail } from "../../src/asks/email.js";
 import { choiceKind, askChoice } from "../../src/asks/choice.js";
 import { mergeKind } from "../../src/asks/merge.js";
 import { Clot } from "../../src/clot.js";
+import { handOver, reportHandoff } from "../../src/hand-over.js";
 import { createChecker } from "../../src/claritee/check.js";
 import { inlineLint } from "../../src/claritee/lint-pool.js";
 import { ImgProxy } from "../../src/clapboards/img-proxy.js";
@@ -445,6 +446,14 @@ const control = http.createServer(async (req, res) => {
       await wait(data.gapMs ?? 30);
     }
     out = { id: await conv.post(clot, data.text, data.note ? { kind: "note" } : { id, widgets: true }) };
+  }
+  // One Clot hands work to another, as the hand_over tool does: a note in each chat, and a turn of its own for the one that got it.
+  // With `report`, the receiving Clot then reports back, as it does after each turn the work causes.
+  else if (url === "/hand-over") {
+    const handDeps = { store, clots, note: async (clot: string, text: string, noteData: Record<string, unknown>) => void (await conv.post(clot, text, { kind: "note", data: noteData })) };
+    out = { text: await handOver(handDeps, { from: data.from, to: data.to, task: data.task, byRequest: true, outsider: false }) };
+    const made = (store as unknown as { db: { prepare(sql: string): { pluck(): { get(): string } } } }).db.prepare("SELECT id FROM handoffs ORDER BY rowid DESC LIMIT 1").pluck().get();
+    for (const report of data.reports ?? []) await reportHandoff(handDeps, made, report, false);
   }
   // What the Stop hook does later: the state of a message's widgets, or its text with a widget written again.
   else if (url === "/widget-blocks") conv.setBlocks(data.clot ?? "home", data.id, data.blocks);

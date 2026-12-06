@@ -237,10 +237,14 @@ export function toolServer(tools: DaemonTools) {
         always,
       ),
       tool(
-        "route_correct",
-        "Hands an event that was routed to you to the Clot it belongs to, when the user has said so or it plainly belongs there. Give the event's id, from its block, and the Clot. Outside a turn the user's message started, an event can be handed over only once.",
-        { event: z.string().min(1).describe("The event's id."), clot: z.string().min(1).describe("The Clot it belongs to, or home.") },
-        (a) => reply(() => tools.routeCorrect({ event: a.event, clot: a.clot })),
+        "hand_over",
+        "Hands work to another Clot, which takes it up as a turn of its own: when the user asks you to pass something on, or when something that came to you belongs to another Clot. No yes from the user is needed. Write the task so it stands alone: the user sees it, folded, in a note in both chats, and the other Clot has only what you write (and the event, when you give one). Give the event's id, from its block, to move an event that was routed to you to the Clot it belongs to; the event is then theirs. Outside a turn the user's message started, an event can be handed over only once, and work that was handed to you is not handed on. The other Clot's final message of each turn on it comes back to you as a report, a later one too when its workers finish, so do not wait for it: tell the user what you handed over, and what the reports say as they arrive.",
+        {
+          clot: z.string().min(1).describe("The Clot that gets the work."),
+          task: z.string().min(1).describe("What that Clot is to do, and what it needs to know to do it."),
+          event: z.string().optional().describe("The id of an event routed to you that belongs to that Clot."),
+        },
+        (a) => reply(() => tools.handOver({ clot: a.clot, task: a.task, event: a.event })),
         always,
       ),
       ...(tools.emailDraft === undefined

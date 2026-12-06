@@ -696,6 +696,17 @@ describe("the main session's worker tools", () => {
     expect(opened).toEqual(["add_prefilter"]);
   });
 
+  it("ties a worker a hand-over's turn started to that hand-over, so its report row carries it", async () => {
+    await makeTools(toolDeps(), { clot: "graphite", kind: "worker", outsider: false, handoff: "h1", fromHandover: true }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
+    const id = "00000001-0000-0000-0000-000000000000";
+    expect(store.getWorker(id)!.handoffId).toBe("h1");
+    const t = runner.turns.at(-1)!;
+    t.req.onText("Changed\n- a.ts");
+    finishTurn(t);
+    await settle();
+    expect(store.nextPending("graphite")).toMatchObject({ kind: "worker", workerId: id, handoffId: "h1" });
+  });
+
   it("marks a worker an outsider's turn messages, for good", async () => {
     await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
     const id = "00000001-0000-0000-0000-000000000000";

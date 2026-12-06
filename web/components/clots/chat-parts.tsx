@@ -1,15 +1,18 @@
 "use client";
 
 import { Fragment, useId, useState } from "react";
+import Link from "next/link";
 import { ArrowCounterClockwiseIcon, CaretRightIcon, CheckIcon, CopyIcon, InfoIcon } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import type { MessageView } from "@clots/ui-api-schemas";
+import { handoffOf, type HandoffNote as Handoff, type MessageView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
+import { labelOfName } from "@/lib/clots";
 import { cn } from "@/lib/utils";
+import { useAppState } from "./app-state";
 import { AttachmentThumb } from "./attachment-thumb";
 import type { Item } from "./chat-items";
-import { NamedIcon } from "./clot-icon";
+import { ClotIcon, NamedIcon } from "./clot-icon";
 import { InlineCode } from "./inline-code";
 import { Markdown } from "./markdown";
 
@@ -108,6 +111,8 @@ function NoteLine({ text }: { text: string }) {
 
 /** A centred system line (the context limit, a pause), or the folded recap a new session starts with. */
 export function Note({ message }: { message: MessageView }) {
+  const handoff = handoffOf(message);
+  if (handoff !== undefined) return <HandoffNote handoff={handoff} text={message.text} />;
   const recap = (message.data as { recap?: boolean } | null)?.recap === true;
   if (!recap) {
     // A note of several lines (an import's summary) keeps them, and reads from the left.
@@ -152,44 +157,113 @@ export function recapLines(body: string): string[] {
     .filter((b) => b.trim() !== "");
 }
 
+/** A caret that turns a quarter when its fold is open. */
+function Caret({ open }: { open: boolean }) {
+  const reduce = useReducedMotion();
+  return (
+    <motion.span className="inline-flex" animate={{ rotate: open ? 90 : 0 }} transition={{ duration: reduce ? 0 : 0.2, ease: "easeOut" }}>
+      <CaretRightIcon aria-hidden />
+    </motion.span>
+  );
+}
+
+/** What a folded note opens to: the height opens smoothly (the conversation below moves with it) and the lines fade in one after another. */
+function Unfolded({ id, open, body }: { id: string; open: boolean; body: string }) {
+  const reduce = useReducedMotion();
+  const lines = recapLines(body);
+  return (
+    <AnimatePresence initial={false}>
+      {open ? (
+        <motion.div
+          key="folded"
+          id={id}
+          className="w-full overflow-hidden"
+          initial={{ height: 0 }}
+          animate={{ height: "auto" }}
+          exit={{ height: 0 }}
+          transition={{ duration: reduce ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div className="mx-auto max-w-full pt-2 text-left text-body text-foreground">
+            {lines.map((line, i) => (
+              <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.12 } }} transition={{ duration: reduce ? 0 : 0.19, delay: reduce ? 0 : 0.03 + Math.min(i, 10) * 0.015 }}>
+                <Markdown text={line} />
+              </motion.div>
+            ))}
+          </div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
 /**
  * The folded recap a new session starts with. It stays centred when opened: the button is centred above a text block of its own, the
  * caret turns, the height opens smoothly (the conversation below moves with it) and the lines fade in one after another.
  */
 function Recap({ body }: { body: string }) {
   const [open, setOpen] = useState(false);
-  const reduce = useReducedMotion();
-  const lines = recapLines(body);
   const id = useId();
   return (
     <div className="flex w-full flex-col items-center text-caption text-muted-foreground" data-recap>
       <Button variant="ghost" size="xs" className="text-foreground-soft" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        <motion.span className="inline-flex" animate={{ rotate: open ? 90 : 0 }} transition={{ duration: reduce ? 0 : 0.2, ease: "easeOut" }}>
-          <CaretRightIcon aria-hidden />
-        </motion.span>
+        <Caret open={open} />
         New session. Recap of the previous one
       </Button>
-      <AnimatePresence initial={false}>
-        {open ? (
-          <motion.div
-            key="recap"
-            id={id}
-            className="w-full overflow-hidden"
-            initial={{ height: 0 }}
-            animate={{ height: "auto" }}
-            exit={{ height: 0 }}
-            transition={{ duration: reduce ? 0 : 0.32, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <div className="mx-auto max-w-full pt-2 text-left text-body text-foreground">
-              {lines.map((line, i) => (
-                <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.12 } }} transition={{ duration: reduce ? 0 : 0.19, delay: reduce ? 0 : 0.03 + Math.min(i, 10) * 0.015 }}>
-                  <Markdown text={line} />
-                </motion.div>
-              ))}
-            </div>
-          </motion.div>
+      <Unfolded id={id} open={open} body={body} />
+    </div>
+  );
+}
+
+/** What a hand-over note says: a task handed over or the report that came back, from the side of the Clot whose chat it is in. */
+export function handoffLabel(handoff: Handoff): string {
+  const other = labelOfName(handoff.side === "to" ? handoff.to : handoff.from);
+  if (handoff.kind === "report") return handoff.side === "to" ? `Forwarded the report to ${other}` : `${other} replied`;
+  return handoff.side === "to" ? `Handed work off to ${other}` : `${other} gave a task`;
+}
+
+/** The look of the words of a hand-over note, the size of a ghost button's of the same height. */
+const LEAD = "inline-flex h-6 items-center gap-1.5 px-2 text-xs text-foreground-soft";
+
+/**
+ * Work one Clot handed to another, and the report that came back, in the chat of each. It is the recap's note with the other Clot's
+ * icon in place of the info icon: "Handed work off to Truecast" in the giver's chat and "Chief of Staff gave a task" in the receiver's;
+ * "Truecast replied" in the giver's chat and "Forwarded the report to Chief of Staff" in the receiver's. The caret unfolds what was sent,
+ * as the recap's does (not on the note of the Clot that wrote the report: its text is the message above it); the icon and the words open the other Clot's chat.
+ */
+function HandoffNote({ handoff, text }: { handoff: Handoff; text: string }) {
+  const { clots } = useAppState();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const other = handoff.side === "to" ? handoff.to : handoff.from;
+  const clot = clots.find((c) => c.name === other);
+  const label = handoffLabel(handoff);
+  // The Clot that wrote a report has it in its own chat just above: there the note only points at the Clot it went to.
+  const folds = !(handoff.kind === "report" && handoff.side === "to");
+  const lead = (
+    <>
+      <ClotIcon icon={clot?.icon} noRepo={clot !== undefined && clot.repository === null} size={16} tile={16} />
+      {label}
+    </>
+  );
+  return (
+    <div className="flex w-full flex-col items-center text-caption text-muted-foreground" data-handoff={handoff.side}>
+      <div className="flex max-w-full items-center">
+        {clot === undefined ? (
+          // A Clot that was deleted has no chat to open.
+          <span className={LEAD}>{lead}</span>
+        ) : (
+          // The ghost button's look, drawn by hand: a button would shrink the Clot's icon to the caret's size.
+          <Link href={`/c/${encodeURIComponent(other)}`} className={cn(LEAD, "rounded-[min(var(--radius-md),8px)] outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50")}>
+            {lead}
+          </Link>
+        )}
+        {folds ? (
+          <Button variant="ghost" size="icon-xs" className="text-foreground-soft" aria-expanded={open} aria-controls={id} aria-label={open ? "Hide what was sent" : "Show what was sent"} onClick={() => setOpen((o) => !o)}>
+            <Caret open={open} />
+          </Button>
         ) : null}
-      </AnimatePresence>
+      </div>
+      {folds ? <Unfolded id={id} open={open} body={text} /> : null}
     </div>
   );
 }

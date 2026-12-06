@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useMemo } from "react";
-import type { AskSnapshot, MessageView } from "@clots/ui-api-schemas";
+import { handoffOf, type AskSnapshot, type MessageView } from "@clots/ui-api-schemas";
 import { isBrowserActivity, PhoneThumbnail, useLatestFrame } from "@/components/browser/phone-thumbnail";
 import { TeachCard } from "@/components/browser/teach-card";
 import { cn } from "@/lib/utils";
@@ -71,7 +71,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
           case "activity":
             return <Activity key={message.id} message={message} />;
           case "note":
-            return endings.has(message.text) ? null : <Note key={message.id} message={message} />;
+            return endings.has(message.text) && handoffOf(message) === undefined ? null : <Note key={message.id} message={message} />;
           case "workers":
             return item.workers ? <WorkerCard key={message.id} workers={item.workers} /> : null;
           case "teach":

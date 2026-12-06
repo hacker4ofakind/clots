@@ -35,7 +35,7 @@ export const TOOL_AXES: Record<RatedTool, Axes> = {
   standing: REACHES_OTHERS,
   send: LOW,
   routing: LOW,
-  routeCorrect: LOW,
+  handOver: LOW,
   emailDraft: LOW,
   emailSend: REACHES_OTHERS,
   calendarList: LOW,

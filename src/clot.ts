@@ -11,9 +11,11 @@ import type { Conversation } from "./conversation/conversation.js";
 import { digestText, planDrain, type DigestEntry } from "./digest.js";
 import { describeGate, waitingUntil, type GateState } from "./gates.js";
 import { formatEvent, linkTo } from "./events/format.js";
+import { handoffData, handoverText, replyText } from "./handoff-note.js";
 import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
 import { OPUS } from "./models.js";
+import type { Handoff } from "./pipeline.js";
 import { REGROUND_FAILED_NOTE, regroundNote, type RegroundOutcome } from "./reground.js";
 import { SessionRoster, type RosterEntry } from "./roster.js";
 import type { BookArgs } from "./spend.js";
@@ -38,6 +40,8 @@ export interface ClotDeps {
   schedule: (ms: number, fn: () => void) => void;
   /** Called when no turn is running any more: after each turn, with whether its row was an outsider's, and once at startup. */
   onTurnEnd?: (clot: string, turn: { outsider: boolean }) => Promise<void>;
+  /** Sends what a turn for a hand-over said back to the Clot that handed the work over. Never rejects. */
+  reportHandoff?: (handoffId: string, text: string, outsider: boolean) => Promise<void>;
   /** Makes the daemon's tools for one turn. */
   makeTools?: (ctx: TurnContext) => DaemonTools;
   /** The standing rules that apply to an event, with their text filled in. */
@@ -612,17 +616,41 @@ export class Clot {
    * notice. With kick false the caller is the Clot's own after-turn hook, and the
    * drain that called it carries on by itself.
    */
-  async queueEvent(event: ClotEvent, notice: string, kick = true): Promise<void> {
+  async queueEvent(event: ClotEvent, notice: string, kick = true, handoff?: Handoff): Promise<void> {
     const { store, conv, name } = this.d;
     // Under a gate an ordinary event waits: it gets its notice now, with when the gate is expected to lift, and arrives later in a digest.
     const gate = this.gateState();
     const waits = gate.holds !== null && store.getEvent(event.id)?.urgent !== true;
     // Named by the Clot as well, so an event handed to another Clot is queued there too.
-    store.enqueue({ id: `event:${name}:${event.id}`, clot: name, text: formatEvent(event, this.d.timeZone), receivedAt: event.receivedAt, kind: "event", eventId: event.id, outsider: event.outsider, gated: waits });
+    const text = formatEvent(event, this.d.timeZone);
+    store.enqueue({ id: `event:${name}:${event.id}`, clot: name, text: handoff === undefined ? text : `${text}
+
+${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.receivedAt, kind: "event", eventId: event.id, outsider: event.outsider, gated: waits, handoffId: handoff?.id ?? null });
     store.setEventStatus(event.id, "queued");
     const until = waits ? waitingUntil(gate, this.d.timeZone, this.d.now().getTime()) : "";
-    await conv.post(name, `${notice}${until}${linkTo(event.url)}`, { kind: "note", holdDuringSetup: true }).catch(() => undefined);
+    const line = `${notice}${until}${linkTo(event.url)}`;
+    // A hand-over note keeps its icon and fold, so it is not held with the plain notices.
+    await (handoff === undefined ? conv.post(name, line, { kind: "note", holdDuringSetup: true }) : conv.post(name, line, { kind: "note", data: handoffData(handoff.from, name, "from") })).catch(() => undefined);
     if (kick) void this.drain().catch((error) => console.error(`[${name}]`, error));
+  }
+
+  /** Puts a task another Clot handed over in the queue, for a turn of its own, and posts the note that shows it here. `id` is the hand-over's. */
+  async queueTask(task: { id: string; from: string; text: string; byRequest: boolean; outsider: boolean }): Promise<void> {
+    const { store, conv, name } = this.d;
+    store.enqueue({ id: `handover:${name}:${task.id}`, clot: name, text: handoverText(task.from, task.text, task.byRequest), receivedAt: this.d.now().getTime(), kind: "handover", outsider: task.outsider, handoffId: task.id });
+    await conv.post(name, task.text, { kind: "note", data: handoffData(task.from, name, "from") }).catch(() => undefined);
+    this.kick();
+  }
+
+  /**
+   * Puts the report of a Clot that was handed work in the queue, for a turn of its own, and posts the note that shows it here. A report
+   * on work this Clot was itself handed (`parent`) goes on to the Clot that handed it that, as this Clot's own turn does.
+   */
+  async queueReply(reply: { id: string; from: string; text: string; parent: string | null; outsider: boolean }): Promise<void> {
+    const { store, conv, name } = this.d;
+    store.enqueue({ id: `reply:${name}:${reply.id}`, clot: name, text: replyText(reply.from, reply.text), receivedAt: this.d.now().getTime(), kind: "reply", outsider: reply.outsider, handoffId: reply.parent });
+    await conv.post(name, reply.text, { kind: "note", data: handoffData(reply.from, name, "from", "report") }).catch(() => undefined);
+    this.kick();
   }
 
   /** Starts draining, so a row the daemon stored for this Clot runs. Does nothing while a drain is active: it picks the row up. */
@@ -738,7 +766,7 @@ export class Clot {
     await this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
     let result: TurnResult;
     try {
-      result = row.kind === "digest" ? await this.runDigestTurn(row, session) : isEvent ? await this.runEventTurn(row, session) : row.kind === "worker" || row.kind === "choice" ? await this.runWorkerTurn(row, session) : await this.runTurn(row, session, command);
+      result = row.kind === "digest" ? await this.runDigestTurn(row, session) : isEvent ? await this.runEventTurn(row, session) : row.kind === "worker" || row.kind === "choice" || row.kind === "handover" || row.kind === "reply" ? await this.runWorkerTurn(row, session) : await this.runTurn(row, session, command);
     } finally {
       this.live = undefined;
       this.liveRow = undefined;
@@ -794,19 +822,26 @@ export class Clot {
               ? "Something went wrong while reading a worker's report. Ask me about the worker to try again."
               : row.kind === "choice"
                 ? "Something went wrong while going on with my pick. Answer the choice here to try again."
-                : "Something went wrong with that. Send your message again to retry.",
+                : row.kind === "handover"
+                  ? "Something went wrong while looking into the task another Clot handed over. Ask me about it to try again."
+                  : row.kind === "reply"
+                    ? "Something went wrong while reading another Clot's report. Ask me about it to try again."
+                    : "Something went wrong with that. Send your message again to retry.",
         { kind: "note" },
       );
+      await this.reportBack(row, true);
       return true;
     }
     conv.setState(name, "idle");
 
     if (result.limit) {
-      store.setInterrupted(session.id, true, row.kind, row.eventId, row.outsider);
+      store.setInterrupted(session.id, true, row.kind, row.eventId, row.outsider, row.handoffId);
       // The limit is the account's: the workers wait for the same reset.
       this.d.onLimit?.(result.limit.resetsAt);
       return (await this.pause(result.limit.resetsAt)) === "resumed";
     }
+
+    await this.reportBack(row, false);
 
     if (result.contextPercent >= this.d.rolloverPercent) {
       const outcome = await this.handoff("context", true);
@@ -843,7 +878,7 @@ export class Clot {
     const session = store.activeSession(name)!;
     // A cut-off digest is always picked up again: its events are no longer waiting rows, so nothing else would look at them.
     if (!session.interrupted || (session.interruptedKind !== "digest" && this.nextRunnable())) return;
-    store.enqueue({ id: `resume-${resetsAt}`, clot: name, text: CONTINUE_TEXT, receivedAt: this.d.now().getTime(), kind: session.interruptedKind, eventId: session.interruptedEvent, outsider: session.interruptedOutsider });
+    store.enqueue({ id: `resume-${resetsAt}`, clot: name, text: CONTINUE_TEXT, receivedAt: this.d.now().getTime(), kind: session.interruptedKind, eventId: session.interruptedEvent, outsider: session.interruptedOutsider, handoffId: session.interruptedHandoff });
   }
 
   /** What a main-session turn does with what the session writes: streamed text, final text and tool calls. */
@@ -902,7 +937,7 @@ export class Clot {
       effort: decision.effort,
       role: "main",
       model: OPUS,
-      tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), event, outsider: row.outsider }),
+      tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), event, outsider: row.outsider, ...this.handoffContext(row) }),
       roster: this.rosterPrompt(session),
       ...this.turnHooks(),
     });
@@ -950,11 +985,24 @@ export class Clot {
       effort: "medium",
       role: "main",
       model: OPUS,
-      tools: this.d.makeTools?.({ clot: name, kind: "worker", turnId: randomUUID(), outsider: row.outsider, ...(row.kind === "choice" ? { fromTimeout: true } : {}) }),
+      tools: this.d.makeTools?.({ clot: name, kind: "worker", turnId: randomUUID(), outsider: row.outsider, ...(row.kind === "choice" ? { fromTimeout: true } : {}), ...this.handoffContext(row) }),
       roster: this.rosterPrompt(session),
       ...this.turnHooks(),
     });
     return this.live.done;
+  }
+
+  /** What a turn knows of the hand-over its row is for: work handed over, or a report on it, is not handed on, and what the turn says goes back. */
+  private handoffContext(row: InboxRow): Pick<TurnContext, "handoff" | "fromHandover"> {
+    return { ...(row.handoffId === null ? {} : { handoff: row.handoffId }), ...(row.handoffId !== null || row.kind === "handover" || row.kind === "reply" ? { fromHandover: true } : {}) };
+  }
+
+  /** The last thing the turn wrote, once it has ended, goes back to the Clot that handed the work over: so does the failure of a turn that wrote nothing. */
+  private async reportBack(row: InboxRow, failed: boolean): Promise<void> {
+    if (row.handoffId === null || this.d.reportHandoff === undefined) return;
+    const last = [...this.turnTexts].filter((text) => text !== "").pop();
+    const text = failed ? "Something went wrong while looking into this, so it is not done." : last;
+    if (text !== undefined) await this.d.reportHandoff(row.handoffId, text, row.outsider);
   }
 
   private workerLines(): string[] {

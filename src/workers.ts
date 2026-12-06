@@ -128,7 +128,7 @@ export class Workers {
   }
 
   /** The main session's start_session. Returns the text the tool gives back. */
-  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; id?: string }): Promise<string> {
+  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; handoffId?: string; id?: string }): Promise<string> {
     const { store } = this.d;
     const title = a.title.trim();
     if (title.length < 3 || title.length > 80) return "Refused: the title must be 3 to 80 characters.";
@@ -149,7 +149,7 @@ export class Workers {
     const id = a.id ?? this.d.newId();
     const noRepo = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
-    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null });
+    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null });
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
@@ -605,7 +605,7 @@ ${WORKER_WIDGET_LINE}`;
     const session = store.activeSession(w.clot);
     store.inTransaction(() => {
       store.setWorker(w.id, change);
-      if (session) store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider });
+      if (session) store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider, handoffId: store.getWorker(w.id)!.handoffId });
     });
     this.d.kick(w.clot);
   }
@@ -614,7 +614,7 @@ ${WORKER_WIDGET_LINE}`;
   private tellMain(w: WorkerRow, rowId: string, text: string): void {
     const { store } = this.d;
     if (!store.activeSession(w.clot)) return;
-    store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider });
+    store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider, handoffId: store.getWorker(w.id)!.handoffId });
     this.d.kick(w.clot);
   }
 

@@ -820,7 +820,7 @@ describe("Clot, stage 2b", () => {
   let contexts: TurnContext[];
   let closed: { clot: string; session: string }[];
 
-  const fakeTools: DaemonTools = { show: async () => "", prefilter: async () => "", guidance: async () => "", standing: async () => "", send: async () => "", routing: async () => "", routeCorrect: async () => "", watch: async () => "", webhook: async () => "", startSession: async () => "", messageWorker: async () => "", stopWorker: async () => "", askChoice: async () => "" };
+  const fakeTools: DaemonTools = { show: async () => "", prefilter: async () => "", guidance: async () => "", standing: async () => "", send: async () => "", routing: async () => "", handOver: async () => "", watch: async () => "", webhook: async () => "", startSession: async () => "", messageWorker: async () => "", stopWorker: async () => "", askChoice: async () => "" };
 
   /** Builds the Clot again, with the daemon's tools and whatever else the test adds. */
   async function rebuild(more: Partial<ClotDeps> = {}): Promise<void> {
@@ -1081,7 +1081,7 @@ describe("Clot and its workers", () => {
   const LINE = '- 1a2b3c4d "Fix X": idle, Sonnet 5.5 high, branch clot/fix-x-1a2b, pull request none yet';
 
   /** Stores a worker's row as the workers do, and kicks the drain. */
-  function fromWorker(row: { id: string; text: string; workerId: string; outsider?: boolean }): void {
+  function fromWorker(row: { id: string; text: string; workerId: string; outsider?: boolean; handoffId?: string }): void {
     store.enqueue({ ...row, clot: "graphite", receivedAt: 0, kind: "worker" });
     clot.kick();
   }
@@ -1095,6 +1095,75 @@ describe("Clot and its workers", () => {
     expect(runner.calls[0]).toMatchObject({ effort: "medium", role: "main" });
     expect(runner.calls[0].prompt).toContain("[The user did not answer your choice]");
     expect(contexts[0]).toEqual({ clot: "graphite", kind: "worker", turnId: expect.any(String), outsider: true, fromTimeout: true });
+  });
+
+  it("runs a task another Clot handed over as a worker's turn that may not hand it on, and shows it in a note", async () => {
+    const contexts = await withWorkers();
+    await clot.queueTask({ id: "t1", from: "shop", text: "Draft the launch post.", byRequest: true, outsider: false });
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(conv.posts).toContainEqual({ clot: "graphite", text: "Draft the launch post.", kind: "note", id: expect.any(String), data: { handoff: { from: "shop", to: "graphite", side: "from", kind: "task" } } });
+    expect(router.inputs).toHaveLength(0);
+    expect(runner.calls[0].prompt).toContain("Handed over by shop, because the user asked for it");
+    expect(runner.calls[0].prompt).toContain("Draft the launch post.");
+    expect(contexts[0]).toEqual({ clot: "graphite", kind: "worker", turnId: expect.any(String), outsider: false, fromHandover: true, handoff: "t1" });
+  });
+
+  it("carries an outsider's flag into the task it was handed, and says when no one asked for it", async () => {
+    const contexts = await withWorkers();
+    await clot.queueTask({ id: "t2", from: "shop", text: "Reply to Alice.", byRequest: false, outsider: true });
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(runner.calls[0].prompt).toContain("Handed over by shop, on its own judgment");
+    expect(contexts[0]).toMatchObject({ outsider: true, fromHandover: true });
+  });
+
+  it("queues an event handed over with its task: the task is what the note shows and what the Clot is told", async () => {
+    await withWorkers();
+    await clot.queueEvent(event("d-1"), "Jane asks for a refund.", true, { id: "h1", from: "shop", byRequest: false });
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(conv.posts.find((p) => p.data)).toMatchObject({ clot: "graphite", kind: "note", data: { handoff: { from: "shop", to: "graphite", side: "from", kind: "task" } } });
+    expect(runner.calls[0].prompt).toContain("title: Issue #7 opened: Login fails");
+    expect(runner.calls[0].prompt).toContain("Handed over by shop, on its own judgment");
+    expect(runner.calls[0].prompt).toContain("Jane asks for a refund.");
+  });
+
+  it("sends the last thing a turn for a hand-over wrote back to the giver, after the turn, and not for any other turn", async () => {
+    const reports: { id: string; text: string; outsider: boolean }[] = [];
+    await withWorkers({ reportHandoff: async (id, text, outsider) => void reports.push({ id, text, outsider }) });
+    runner.script = [{ say: ["Looking.", "A worker is on it."] }, { say: ["Plain turn."] }];
+    await clot.queueTask({ id: "t1", from: "shop", text: "Draft the post.", byRequest: true, outsider: true });
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    expect(reports).toEqual([{ id: "t1", text: "A worker is on it.", outsider: true }]);
+    await clot.onMessage(msg("hello"));
+    expect(reports).toHaveLength(1);
+  });
+
+  it("sends a worker's later report back too, when the worker was started for a hand-over", async () => {
+    const reports: { id: string; text: string }[] = [];
+    const contexts = await withWorkers({ reportHandoff: async (id, text) => void reports.push({ id, text }) });
+    runner.script = [{ say: ["Merged, so it is done."] }];
+    fromWorker({ id: "worker:w1:1", text: "report", workerId: "w1", handoffId: "t1" });
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    expect(reports).toEqual([{ id: "t1", text: "Merged, so it is done." }]);
+    expect(contexts[0]).toMatchObject({ kind: "worker", handoff: "t1", fromHandover: true });
+  });
+
+  it("tells the giver when the turn for a hand-over failed", async () => {
+    const reports: { id: string; text: string }[] = [];
+    await withWorkers({ reportHandoff: async (id, text) => void reports.push({ id, text }) });
+    runner.script = [{ ok: false, say: [], contextPercent: 0 }];
+    await clot.queueTask({ id: "t9", from: "shop", text: "Draft the post.", byRequest: false, outsider: false });
+    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    expect(reports[0]).toEqual({ id: "t9", text: expect.stringContaining("not done") });
+  });
+
+  it("runs another Clot's report on work it handed over as a turn that may not hand it on, and shows it in a note", async () => {
+    const contexts = await withWorkers();
+    await clot.queueReply({ id: "r1", from: "shop", text: "Done: pull request #3.", parent: null, outsider: false });
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(conv.posts).toContainEqual({ clot: "graphite", text: "Done: pull request #3.", kind: "note", id: expect.any(String), data: { handoff: { from: "shop", to: "graphite", side: "from", kind: "report" } } });
+    expect(runner.calls[0].prompt).toContain("shop's report on the work you handed over");
+    expect(runner.calls[0].prompt).toContain("Done: pull request #3.");
+    expect(contexts[0]).toEqual({ clot: "graphite", kind: "worker", turnId: expect.any(String), outsider: false, fromHandover: true });
   });
 
   it("gives a turn the outsider flag its row carries", async () => {

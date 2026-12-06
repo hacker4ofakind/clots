@@ -19,6 +19,7 @@ import { parseComposioRecipe, parseWatch, parseWebhook, problemText, type Prefil
 import type { ComposioAuthoring } from "./composio/authoring.js";
 import { tryRecipe, type Hub } from "./watch.js";
 import { checkSend, matchStanding, MAX_CHANGED_WORDS, mentionsNotify } from "./standing.js";
+import type { HandOverRequest } from "./hand-over.js";
 import type { CalendarChangeRow, Store } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
 import type { Workers } from "./workers.js";
@@ -45,6 +46,10 @@ export interface TurnContext {
   outsider: boolean;
   /** The turn carries out a choice the user did not answer in time. */
   fromTimeout?: boolean;
+  /** The turn is for work another Clot handed over, or for that Clot's report: it is not handed on. */
+  fromHandover?: boolean;
+  /** The hand-over the turn is for, when it is: what the turn says goes back to the Clot that handed the work over, and so do the reports of the workers it starts. */
+  handoff?: string;
   /** A chat turn only: the user's own message that started it, and any they fed into it since. The one text the write reviewer may trust. */
   userText?: string;
 }
@@ -110,7 +115,7 @@ export interface DaemonTools {
   standing(a: { action: "set" | "remove"; file: RuleScope; name: string; trigger?: StandingRule["trigger"]; via?: StandingRule["via"]; template?: string }): Promise<string>;
   send(a: { rule: string; text?: string; event?: string }): Promise<string>;
   routing(a: { action: "add" | "remove"; rule: RoutingRule }): Promise<string>;
-  routeCorrect(a: { event: string; clot: string }): Promise<string>;
+  handOver(a: { clot: string; task: string; event?: string }): Promise<string>;
   /** Only when email is set up. */
   emailDraft?(a: { event?: string; account?: string; to?: string[]; subject?: string; text: string }): Promise<string>;
   /** The email accounts the Clot may write from, as a sentence for the email tools' descriptions. Only when email is set up. */
@@ -172,8 +177,8 @@ export interface ToolDeps {
   senders: Partial<Record<StandingRule["via"], Sender>>;
   /** Posts in a Clot's live channel. Never throws. */
   say: (clot: string, text: string) => Promise<void>;
-  /** Moves an event to another Clot. byRequest: the user asked for it, in a turn their message started. */
-  handOver: (from: string, eventId: string, to: string, byRequest: boolean) => Promise<string>;
+  /** Hands a task, and the event it is about if any, to another Clot. byRequest: the user asked for it, in a turn their message started. */
+  handOver: (r: HandOverRequest) => Promise<string>;
   /** The email accounts and a way to put a draft in one's Drafts folder. Absent when no email is set up. */
   email?: { accounts: EmailAccount[]; save(account: EmailAccount, mail: OutgoingMail): Promise<{ mailbox: string }> };
   /** The calendars, read through their feeds. Absent when no calendar is set up. */
@@ -313,11 +318,13 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
     // Routing decides between Clots, so its rules are in the file they share.
     routing: ({ action, rule }) => submit("routing", "global", { op: action === "add" ? "add_routing" : "remove_routing", rule }),
 
-    // Outside a turn the user's message started, an event is handed over once: two Clots cannot pass it back and forth.
-    routeCorrect: async ({ event, clot }) =>
-      gate(ctx, "routeCorrect", async () => {
-        if (ctx.kind !== "chat" && d.store.getState(handedOverKey(event)) !== undefined) return "Refused: this event has already been handed over once. Say in your reply where you think it belongs.";
-        return d.handOver(ctx.clot, event, clot, ctx.kind === "chat");
+    // No ask: any Clot may hand work to any other. Work that was itself handed over is not handed on, and outside a turn the user's
+    // message started an event is handed over once, so two Clots cannot pass it back and forth.
+    handOver: async ({ clot, task, event }) =>
+      gate(ctx, "handOver", async () => {
+        if (ctx.fromHandover === true) return "Refused: this came from another Clot's hand-over. Do it, or say in your reply why it cannot be done here.";
+        if (event !== undefined && ctx.kind !== "chat" && d.store.getState(handedOverKey(event)) !== undefined) return "Refused: this event has already been handed over once. Say in your reply where you think it belongs.";
+        return d.handOver({ from: ctx.clot, to: clot, task, event, byRequest: ctx.kind === "chat", outsider: ctx.outsider, ...(ctx.handoff === undefined ? {} : { parent: ctx.handoff }) });
       }),
 
     ...(d.email === undefined ? {} : { emailDraft: (a: EmailArgs) => gate(ctx, "emailDraft", () => emailDraft(d, ctx, a)), emailAccounts: describeEmailAccounts(usable(d.email.accounts, ctx.clot)) }),
@@ -408,7 +415,7 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         if (!d.workers) return "Refused: workers are not available.";
         const urgent = ctx.kind === "event" && ctx.event !== undefined && d.store.getEvent(ctx.event.id)?.urgent === true;
         // Decided here, from the turn that asked, never by the model: under a gate only the user's own turns and urgent events may start a worker.
-        return d.workers.start(ctx.clot, { ...a, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId });
+        return d.workers.start(ctx.clot, { ...a, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff });
       }),
     messageWorker: async ({ id, text }) => gate(ctx, "messageWorker", async () => (d.workers ? d.workers.message(ctx.clot, id, text, ctx.outsider) : "Refused: workers are not available.")),
     stopWorker: async ({ id }) => gate(ctx, "stopWorker", async () => (d.workers ? d.workers.stop(ctx.clot, id) : "Refused: workers are not available.")),

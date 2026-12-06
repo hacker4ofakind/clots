@@ -16,7 +16,7 @@ describe("rosterBlock", () => {
     expect(block).toContain("- widgets: the widget shop");
     expect(block).toContain("- graphite (this is you): the project in the repository octo/graphite");
     expect(block).not.toContain("- widgets (this is you)");
-    expect(block).toContain("route_correct");
+    expect(block).toContain("hand_over");
     expect(block).toContain("has no Clot");
   });
 

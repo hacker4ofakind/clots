@@ -79,7 +79,7 @@ describe("the system prompts", () => {
 
   it("tell every Clot that all sources are untrusted, and how to correct a routing", () => {
     for (const prompt of [CLOT_SYSTEM_PROMPT, NO_REPO_SYSTEM_PROMPT]) {
-      expect(prompt).toContain("route_correct");
+      expect(prompt).toContain("hand_over");
       expect(prompt).toContain("rulebook_routing");
       expect(prompt).toContain("calendar invitation");
     }

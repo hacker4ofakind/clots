@@ -98,7 +98,7 @@ import { notionCommentSender, notionEnricher, notionHandler } from "./sources/no
 import { emailReplySender, mailer, smtpTransport } from "./sources/smtp.js";
 import { stripeEnricher, stripeMapper } from "./sources/stripe.js";
 import { GlobalMemory } from "./global-memory.js";
-import { handOver } from "./hand-over.js";
+import { handOver, reportHandoff } from "./hand-over.js";
 import { Supervisor } from "./listeners.js";
 import { githubHandler, startIntake, type Handler, type PullRequestChange } from "./intake.js";
 import { Pipeline } from "./pipeline.js";
@@ -327,6 +327,10 @@ const drafts = new DraftTracker({ store, accounts: config.sources.email, lookup:
 /** Posts a note in a Clot's chat. What the daemon says there never enters the Clot's session. */
 const say = async (clot: string, text: string): Promise<void> => {
   await conv.post(clot, text, { kind: "note" }).catch(() => undefined);
+};
+/** Like say, with what the UI draws the note from: a hand-over note shows the other Clot's icon. */
+const sayWith = async (clot: string, text: string, data: Record<string, unknown>): Promise<void> => {
+  await conv.post(clot, text, { kind: "note", data }).catch(() => undefined);
 };
 /** Like say, but a failed post throws: the spend warning is tried again when it fails. */
 const postLive = async (clot: string, text: string): Promise<void> => {
@@ -757,7 +761,7 @@ const toolDeps: ToolDeps = {
   store,
   senders: { github_comment: githubCommentSender(githubToken) },
   say,
-  handOver: (from, eventId, to, byRequest) => handOver({ store, clots, say }, from, eventId, to, byRequest),
+  handOver: (request) => handOver({ store, clots, note: sayWith }, request),
   daemonConfig: daemonConfigTools(),
   workers,
 };
@@ -1183,6 +1187,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
+    reportHandoff: (id, text, outsider) => reportHandoff({ store, clots, note: sayWith }, id, text, outsider).catch((error) => console.error(`[${c.name}] reporting a hand-over failed:`, error)),
     roster,
     standingFor: (name, event) => matchStanding(rulebook.standingFor(name), event, event.kind === "batch" ? store.eventsMergedInto(event.id) : []),
     rules: {

@@ -6,7 +6,7 @@ import type { TurnActivity } from "../../src/types.js";
 
 /** A conversation that records what was said, for tests. Same recording style as the old fake chat, keyed by Clot. */
 export class FakeConversation implements Conversation {
-  posts: { clot: string; text: string; kind: "clot" | "note" | "onboarding" | "setup"; id?: string; recap?: boolean }[] = [];
+  posts: { clot: string; text: string; kind: "clot" | "note" | "onboarding" | "setup"; id?: string; recap?: boolean; data?: Record<string, unknown> }[] = [];
   activities: { clot: string; activity: TurnActivity }[] = [];
   lines: { clot: string; line: ActivityLine }[] = [];
   asksPosted: { clot: string; askId: number }[] = [];
@@ -25,7 +25,7 @@ export class FakeConversation implements Conversation {
   async post(clot: string, text: string, o: PostOptions = {}): Promise<string> {
     this.counter += 1;
     const id = o.id ?? `m${this.counter}`;
-    this.posts.push({ clot, text, kind: o.kind ?? "clot", id, ...(o.recap ? { recap: true } : {}) });
+    this.posts.push({ clot, text, kind: o.kind ?? "clot", id, ...(o.recap ? { recap: true } : {}), ...(o.data ? { data: o.data } : {}) });
     this.texts_.set(id, text);
     return id;
   }

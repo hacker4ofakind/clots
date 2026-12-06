@@ -153,6 +153,10 @@ The Clot you talk to doesn't change code itself. It reads, investigates and deci
 
 The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed.
 
+### Handing work to another Clot
+
+Any Clot can hand work to any other, with no yes from you: ask one ("tell Truecast to draft the launch post"), or let it decide when something that reached it belongs elsewhere. The Clot that got the work reports back to the one that gave it, again when its workers finish, and both chats show a note that opens the other Clot.
+
 A Clot without a repository can be given one later from Settings, Manage Clots, Edit. Its files and memory come along.
 
 ### Stop and rewind

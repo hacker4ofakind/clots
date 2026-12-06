@@ -1,3 +1,4 @@
+import type { InboxKind } from "./store.js";
 import { clockLabel, localDayAt, localParts, weekdayAfter, type Weekday } from "./time.js";
 
 /** A window in minutes after local midnight: from `start` up to, not including, `end`. */
@@ -100,7 +101,7 @@ export function gateAt(now: number, cfg: GateConfig, timeZone: string, usage: Us
  * run; a digest only exists once its gate has lifted; a resume row continues a turn that was cut
  * off. An event runs when triage marked it urgent.
  */
-export function mayRunUnderGate(row: { id: string; kind: "message" | "event" | "worker" | "choice" | "digest" }, urgent: boolean): boolean {
+export function mayRunUnderGate(row: { id: string; kind: InboxKind }, urgent: boolean): boolean {
   if (row.id.startsWith("resume-")) return true;
   return row.kind === "event" ? urgent : true;
 }

@@ -119,6 +119,28 @@ export const widgetBlockSchema = z.object({
 });
 export type WidgetBlock = z.infer<typeof widgetBlockSchema>;
 
+/**
+ * What a hand-over note is drawn from (`data.handoff` of a `note` message): the Clot that sent, the Clot that got, which of the two
+ * chats this note is in, and whether it is a task or the report on one. The note's text is what was sent.
+ */
+export const handoffNoteSchema = z.object({
+  /** The Clot that sent what the note shows, and the Clot that got it. */
+  from: z.string(),
+  to: z.string(),
+  /** Which of the two chats the note is in: "to" in the sender's, "from" in the receiver's. */
+  side: z.enum(["to", "from"]),
+  /** A task handed over, or the report that came back on one. Notes stored before reports existed are tasks. */
+  kind: z.enum(["task", "report"]).default("task"),
+});
+export type HandoffNote = z.infer<typeof handoffNoteSchema>;
+
+/** The hand-over a message is the note of, when it is one. */
+export function handoffOf(message: { kind: string; data: Record<string, unknown> | null }): HandoffNote | undefined {
+  if (message.kind !== "note") return undefined;
+  const parsed = handoffNoteSchema.safeParse(message.data?.handoff);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const messageViewSchema = z.object({
   id: z.string(),
   clot: z.string(),

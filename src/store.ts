@@ -29,6 +29,8 @@ export interface SessionRow {
   interruptedEvent: string | null;
   /** The cut-off turn came from an outsider's text, so its continuation does too. */
   interruptedOutsider: boolean;
+  /** The hand-over the cut-off turn was for, so that its continuation reports back too. */
+  interruptedHandoff: string | null;
   active: boolean;
 }
 
@@ -37,10 +39,10 @@ export type InboxStatus = "pending" | "running" | "done" | "digested";
 
 /**
  * A message from the user, an event waiting for its own turn, a worker's report, question or
- * failure, or a choice the user did not answer in time, which runs as a worker's turn does.
- * A digest is several events that waited behind a gate, looked into in one turn.
+ * failure, or a choice the user did not answer in time, which runs as a worker's turn does, as does
+ * a task another Clot handed over and another Clot's report on one this Clot handed over. A digest is several events that waited behind a gate, looked into in one turn.
  */
-export type InboxKind = "message" | "event" | "worker" | "choice" | "digest";
+export type InboxKind = "message" | "event" | "worker" | "choice" | "handover" | "reply" | "digest";
 
 export type WorkerStatus = "queued" | "running" | "idle" | "stopped" | "closed" | "failed";
 
@@ -81,6 +83,8 @@ export interface WorkerRow {
   outsider: boolean;
   /** The main-session turn that started it: the chat's worker card groups workers by it. Null for one started before 4a. */
   turnId: string | null;
+  /** The hand-over the turn that started it was for: its reports go back to the Clot that handed the work over. */
+  handoffId: string | null;
 }
 
 export type WorkerChange = Partial<Pick<WorkerRow, "status" | "started" | "interrupted" | "asked" | "prUrl" | "prNumber" | "prRepo" | "lastStep" | "turnSeq" | "failure" | "retries" | "idleSince" | "base" | "outsider">>;
@@ -130,6 +134,7 @@ function toWorker(r: any): WorkerRow {
     idleSince: r.idle_since,
     outsider: r.outsider === 1,
     turnId: r.turn_id ?? null,
+    handoffId: r.handoff_id ?? null,
   };
 }
 
@@ -145,6 +150,8 @@ export interface InboxInsert {
   outsider?: boolean;
   /** An event held back by a gate: it waits for the gate to lift, and is then delivered with the others as a digest. */
   gated?: boolean;
+  /** The hand-over this row's turn is for: what that turn says goes back to the Clot that handed the work over. */
+  handoffId?: string | null;
 }
 
 export interface InboxRow {
@@ -164,6 +171,21 @@ export interface InboxRow {
   gated: boolean;
   /** Triage marked the row's event urgent. Only filled in by pendingRows. */
   urgent: boolean;
+  /** The hand-over this row's turn is for, when it is. */
+  handoffId: string | null;
+}
+
+/** Work one Clot handed to another. What the receiving Clot says on it goes back to the giver. */
+export interface HandoffRow {
+  id: string;
+  /** The Clot that handed the work over, and gets the reports. */
+  giver: string;
+  /** The Clot that got it. */
+  receiver: string;
+  /** The user asked for it, in a turn their message started. */
+  byRequest: boolean;
+  /** The hand-over the giver's own turn was for, when it was: a report on this one is a report on that one too. */
+  parent: string | null;
 }
 
 /** Thrown inside a transaction to roll it back when an inbox row is there already. */
@@ -272,6 +294,13 @@ CREATE TABLE IF NOT EXISTS inbox (
   text TEXT NOT NULL,
   received_at INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending'
+);
+CREATE TABLE IF NOT EXISTS handoffs (
+  id TEXT PRIMARY KEY,
+  giver TEXT NOT NULL,
+  receiver TEXT NOT NULL,
+  by_request INTEGER NOT NULL DEFAULT 0,
+  parent TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
@@ -423,12 +452,13 @@ function toSession(r: any): SessionRow {
     interruptedKind: r.interrupted_kind,
     interruptedEvent: r.interrupted_event ?? null,
     interruptedOutsider: r.interrupted_outsider === 1,
+    interruptedHandoff: r.interrupted_handoff ?? null,
     active: r.active === 1,
   };
 }
 
 function toInbox(r: any): InboxRow {
-  return { id: r.id, clot: r.clot, text: r.text, receivedAt: r.received_at, status: r.status, kind: r.kind, eventId: r.event_id ?? null, workerId: r.worker_id ?? null, outsider: r.outsider === 1, gated: r.gated === 1, urgent: r.ev_urgent === 1 };
+  return { id: r.id, clot: r.clot, text: r.text, receivedAt: r.received_at, status: r.status, kind: r.kind, eventId: r.event_id ?? null, workerId: r.worker_id ?? null, outsider: r.outsider === 1, gated: r.gated === 1, urgent: r.ev_urgent === 1, handoffId: r.handoff_id ?? null };
 }
 
 function toAsk(r: any): AskRow {
@@ -530,6 +560,9 @@ export class Store {
     this.addColumn("sessions", "interrupted_outsider", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("workers", "outsider", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("workers", "turn_id", "TEXT");
+    this.addColumn("workers", "handoff_id", "TEXT");
+    this.addColumn("inbox", "handoff_id", "TEXT");
+    this.addColumn("sessions", "interrupted_handoff", "TEXT");
     this.addColumn("rule_edits", "edit", "TEXT");
     this.addColumn("calendar_changes", "confirmed", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("calendar_changes", "restored", "INTEGER NOT NULL DEFAULT 0");
@@ -646,11 +679,20 @@ export class Store {
     if (worker) for (const fn of this.workerListeners) fn(worker);
   }
 
-  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { outsider?: boolean; gateOk?: boolean; turnId?: string | null }): void {
+  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null }): void {
     this.db
-      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null);
+      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null);
     this.workerChanged(w.id);
+  }
+
+  createHandoff(h: HandoffRow): void {
+    this.db.prepare("INSERT INTO handoffs (id, giver, receiver, by_request, parent) VALUES (?, ?, ?, ?, ?)").run(h.id, h.giver, h.receiver, h.byRequest ? 1 : 0, h.parent);
+  }
+
+  getHandoff(id: string): HandoffRow | undefined {
+    const r = this.db.prepare("SELECT * FROM handoffs WHERE id = ?").get(id) as { id: string; giver: string; receiver: string; by_request: number; parent: string | null } | undefined;
+    return r === undefined ? undefined : { id: r.id, giver: r.giver, receiver: r.receiver, byRequest: r.by_request === 1, parent: r.parent };
   }
 
   /** The workers a main-session turn started, in the order they were made. */
@@ -807,16 +849,16 @@ export class Store {
     this.db.prepare("UPDATE sessions SET started = 0, seed = first_seed, first_seed = NULL, interrupted = 0, interrupted_kind = 'message', interrupted_event = NULL, interrupted_outsider = 0 WHERE id = ?").run(id);
   }
 
-  setInterrupted(id: string, interrupted: boolean, kind: InboxKind = "message", eventId: string | null = null, outsider = false): void {
+  setInterrupted(id: string, interrupted: boolean, kind: InboxKind = "message", eventId: string | null = null, outsider = false, handoffId: string | null = null): void {
     this.db
-      .prepare("UPDATE sessions SET interrupted = ?, interrupted_kind = ?, interrupted_event = ?, interrupted_outsider = ? WHERE id = ?")
-      .run(interrupted ? 1 : 0, interrupted ? kind : "message", interrupted ? eventId : null, interrupted && outsider ? 1 : 0, id);
+      .prepare("UPDATE sessions SET interrupted = ?, interrupted_kind = ?, interrupted_event = ?, interrupted_outsider = ?, interrupted_handoff = ? WHERE id = ?")
+      .run(interrupted ? 1 : 0, interrupted ? kind : "message", interrupted ? eventId : null, interrupted && outsider ? 1 : 0, interrupted ? handoffId : null, id);
   }
 
   enqueue(m: InboxInsert): boolean {
     const info = this.db
-      .prepare("INSERT OR IGNORE INTO inbox (id, clot, text, received_at, kind, event_id, worker_id, outsider, gated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(m.id, m.clot, m.text, m.receivedAt, m.kind ?? "message", m.eventId ?? null, m.workerId ?? null, m.outsider ? 1 : 0, m.gated ? 1 : 0);
+      .prepare("INSERT OR IGNORE INTO inbox (id, clot, text, received_at, kind, event_id, worker_id, outsider, gated, handoff_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(m.id, m.clot, m.text, m.receivedAt, m.kind ?? "message", m.eventId ?? null, m.workerId ?? null, m.outsider ? 1 : 0, m.gated ? 1 : 0, m.handoffId ?? null);
     return info.changes === 1;
   }
 

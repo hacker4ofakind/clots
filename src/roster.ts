@@ -24,14 +24,14 @@ export function rosterBlock(own: string, roster: RosterEntry[]): string {
 
 The Clots. You are one of several agents the user runs side by side: one for each project, and others for what belongs to no project. These are all of them, you included, with what each looks after:
 ${lines(own, roster).join("\n")}
-- An event or request that belongs to one of the others goes to it, with route_correct. A project that is not listed has no Clot: never offer to hand anything to one. Say that no Clot exists for it, and deal with the matter yourself or tell the user.`;
+- An event or request that belongs to one of the others goes to it, with hand_over. A project that is not listed has no Clot: never offer to hand anything to one. Say that no Clot exists for it, and deal with the matter yourself or tell the user.`;
 }
 
 /** The note a Clot gets when the Clots changed after its session began, which its system prompt cannot show. */
 export function rosterChangeNote(own: string, roster: RosterEntry[]): string {
   return !hasOthers(own, roster)
-    ? "The Clots have changed since your session began: you are now the only Clot. Nothing can be handed over with route_correct."
-    : `The Clots are not as your instructions say, or your instructions do not list them. These are all the Clots now, you included, and they replace any list of Clots you have been given:\n${lines(own, roster).join("\n")}\nAn event or request that belongs to one of the others goes to it, with route_correct. A project that is not listed has no Clot: never offer to hand anything to one.`;
+    ? "The Clots have changed since your session began: you are now the only Clot. Nothing can be handed over with hand_over."
+    : `The Clots are not as your instructions say, or your instructions do not list them. These are all the Clots now, you included, and they replace any list of Clots you have been given:\n${lines(own, roster).join("\n")}\nAn event or request that belongs to one of the others goes to it, with hand_over. A project that is not listed has no Clot: never offer to hand anything to one.`;
 }
 
 export interface RosterDeps {

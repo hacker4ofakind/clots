@@ -8,10 +8,19 @@ import type { Route } from "./routing.js";
 import type { Store } from "./store.js";
 import type { Triage } from "./triage.js";
 
+/** Where an event or task came from, when another Clot handed it over. */
+export interface Handoff {
+  /** The hand-over's own ID. */
+  id: string;
+  from: string;
+  byRequest: boolean;
+}
+
 /** The part of a Clot that the pipeline and hand-overs need. */
 export interface ClotPort {
   isBusy(): boolean;
-  queueEvent(event: ClotEvent, notice: string, kick?: boolean): Promise<void>;
+  /** With `handoff`, the event was handed over by another Clot: `notice` is the task, shown in a hand-over note, and the Clot reads who gave it. */
+  queueEvent(event: ClotEvent, notice: string, kick?: boolean, handoff?: Handoff): Promise<void>;
 }
 
 export interface PipelineDeps {
