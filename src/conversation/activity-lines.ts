@@ -78,7 +78,10 @@ export function browserActivityLine(tool: string, input: Record<string, unknown>
 const DAEMON_LINES: Record<string, (input: Record<string, unknown>) => ActivityLine> = {
   email_send: () => ({ icon: "EnvelopeSimple", text: "Asking to send an email" }),
   email_draft: () => ({ icon: "EnvelopeSimple", text: "Saving an email draft" }),
-  ask_choice: (i) => ({ icon: "ListChecks", text: `Putting a choice to you: ${clip(str(i.question))}` }),
+  ask_choice: (i) => {
+    const questions = Array.isArray(i.questions) ? (i.questions as { question?: unknown }[]) : [];
+    return { icon: "ListChecks", text: questions.length > 1 ? `Putting ${questions.length} questions to you` : `Putting a choice to you: ${clip(str(questions[0]?.question))}` };
+  },
   merge_pull_request: (i) => ({ icon: "GitMerge", text: `Asking to merge #${str(i.number) || String(i.number ?? "")}` }),
   start_session: () => ({ icon: "UsersThree", text: "Starting a worker" }),
   message_worker: () => ({ icon: "ChatCircle", text: "Messaging a worker" }),

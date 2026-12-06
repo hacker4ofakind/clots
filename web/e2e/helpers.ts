@@ -4,7 +4,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 const CONTROL = `http://127.0.0.1:${Number(process.env.E2E_DAEMON_PORT ?? 8791) + 1}`;
 
 /** Opens an ask through the fake daemon's own controls. */
-export async function openAsk(request: APIRequest, body: { kind: "email" | "choice" | "intervention"; clot?: string; text?: string }): Promise<void> {
+export async function openAsk(request: APIRequest, body: { kind: "email" | "choice" | "intervention"; clot?: string; text?: string; several?: boolean }): Promise<void> {
   await request.post(`${CONTROL}/ask`, { data: body });
 }
 type APIRequest = APIRequestContext;
@@ -40,9 +40,9 @@ export async function gotoLive(page: Page, path: string): Promise<void> {
 export async function clearAsks(page: Page): Promise<void> {
   await page.goto("/waiting");
   await page.evaluate(async () => {
-    const asks: { id: number; view: { options?: unknown } }[] = await (await fetch("/api/d/asks")).json();
+    const asks: { id: number; view: { questions?: { picks: number[] }[] } }[] = await (await fetch("/api/d/asks")).json();
     for (const ask of asks) {
-      const answer = ask.view.options ? { action: "pick", option: 0 } : { action: "block" };
+      const answer = ask.view.questions ? { action: "pick", picks: ask.view.questions.map((q) => q.picks) } : { action: "block" };
       await fetch(`/api/d/asks/${ask.id}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer }) });
     }
   });

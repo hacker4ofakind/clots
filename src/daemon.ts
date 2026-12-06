@@ -756,7 +756,7 @@ const toolDeps: ToolDeps = {
     email: (clot: string, req: SendRequest, outsider: boolean) => askEmail(asks, emailAsk, config.maxProposals, clot, req, outsider),
     merge: (clot, a, outsider) =>
       askMerge(asks, mergeAsk, { token: githubToken(), repoOf: (name) => repoOf.get(name) ?? null, workerRepos: (name) => [...new Set(store.workersOf(name).flatMap((w) => (w.prRepo === null ? [] : [w.prRepo])))] }, clot, a, outsider),
-    choice: (clot, a, outsider) => askChoice(asks, choiceAsk, clot, a, outsider),
+    choice: (clot, a, outsider, signal) => askChoice(asks, choiceAsk, clot, a, outsider, signal),
   },
   store,
   senders: { github_comment: githubCommentSender(githubToken) },

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowBendUpLeftIcon, ChatCircleIcon, CheckCircleIcon, ClockCountdownIcon, SpinnerIcon, WarningCircleIcon, XCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { AskCard as AskCardData, AskResult, AskSnapshot } from "@clots/ui-api-schemas";
 import { OpenBrowserButton } from "@/components/browser/open-browser-button";
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
 import { Timer, useNow } from "./timer";
 import { timerView } from "@/lib/timer";
+import { CHOICE_CARD_RADIUS, ChoiceForm } from "./choice-form";
 import { CodeBlock } from "./code-block";
 import { InlineCode } from "./inline-code";
 import { useAnswer } from "./use-answer";
@@ -75,7 +76,8 @@ function Details({ view }: { view: AskSnapshot["view"] }) {
 }
 
 /**
- * An ask in a Clot's chat. Open, it shows what the Clot wants to do, how long it has before it is blocked, and buttons;
+ * An ask in a Clot's chat. Open, it shows what the Clot wants to do, how long it has before it is blocked, and buttons (a choice: its
+ * questions, and how long before the Clot's picks are taken);
  * an email's text can be changed in the card. Answered, it folds into one line saying how it ended. A failed answer keeps the
  * card, with Retry; an edited email that finds the ask closed keeps its text and shows how it ended.
  */
@@ -99,15 +101,61 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
 
   const allow = () => void send(edited ? { action: "edit", body } : { action: "allow" });
 
-  return (
+  const status = (
+    <>
+      {outcome !== undefined ? <p className="text-body text-muted-foreground"><InlineCode text={outcome} /></p> : null}
+      {closing && outcome === undefined ? (
+        <p role="status" data-ask-closing className="flex items-center gap-2 text-body text-muted-foreground">
+          <SpinnerIcon className="size-4 animate-spin" aria-hidden /> Closing…
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="flex flex-wrap items-center gap-x-3 text-body text-primary-ink">
+          <span><InlineCode text={error} /></span>
+          <Button type="button" variant="link" size="xs" disabled={connection === "down" || working} onClick={() => void retry()} className="h-auto p-0 text-primary-ink">
+            Retry
+          </Button>
+        </p>
+      ) : null}
+    </>
+  );
+
+  const card = (children: ReactNode, className?: string) => (
     <Card
       role="region"
       aria-label={view.heading}
       data-ask-id={snapshot.id}
       data-ask-state={snapshot.state}
       tabIndex={-1}
-      className={cn("gap-3 px-4 py-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring md:gap-3.5 md:px-5 md:py-5", focus && "ring-2 ring-ring")}
+      className={cn("gap-3 px-4 py-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring md:gap-3.5 md:px-5 md:py-5", focus && "ring-2 ring-ring", className)}
     >
+      {children}
+    </Card>
+  );
+
+  // A choice is its own form: its questions, the countdown to the Clot's picks, and Ok.
+  if (view.questions) {
+    return card(
+      <ChoiceForm
+        snapshot={snapshot}
+        off={off}
+        working={working}
+        send={(answer) => void send(answer)}
+        notes={
+          view.warning || outcome !== undefined || closing || error ? (
+            <div className="flex flex-col gap-2">
+              {view.warning ? <p className="text-caption text-muted-foreground">{view.warning}</p> : null}
+              {status}
+            </div>
+          ) : undefined
+        }
+      />,
+      CHOICE_CARD_RADIUS,
+    );
+  }
+
+  return card(
+    <>
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-dialog-title text-pretty md:text-section md:leading-normal">
           <span className="max-md:hidden">{view.heading}</span>
@@ -138,30 +186,8 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
           <CodeBlock>{view.body}</CodeBlock>
         ) : null}
       </div>
-      {outcome !== undefined ? <p className="text-body text-muted-foreground"><InlineCode text={outcome} /></p> : null}
-      {closing && outcome === undefined ? (
-        <p role="status" data-ask-closing className="flex items-center gap-2 text-body text-muted-foreground">
-          <SpinnerIcon className="size-4 animate-spin" aria-hidden /> Closing…
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="flex flex-wrap items-center gap-x-3 text-body text-primary-ink">
-          <span><InlineCode text={error} /></span>
-          <Button type="button" variant="link" size="xs" disabled={connection === "down" || working} onClick={() => void retry()} className="h-auto p-0 text-primary-ink">
-            Retry
-          </Button>
-        </p>
-      ) : null}
-      {view.options ? (
-        <div className="flex flex-col gap-2 md:flex-row md:justify-between">
-          {view.options.map((option, i) => (
-            <Button key={option} variant="outline" size="lg" disabled={off} onClick={() => void send({ action: "pick", option: i as 0 | 1 })} className={cn("h-auto min-h-11 whitespace-normal py-2 text-balance md:min-h-9", view.pick === i && "border-primary")}>
-              <span className="min-w-0 [overflow-wrap:anywhere]">{option}</span>
-              {view.pick === i ? <span className="text-muted-foreground">· the Clot&apos;s pick</span> : null}
-            </Button>
-          ))}
-        </div>
-      ) : view.openBrowser ? (
+      {status}
+      {view.openBrowser ? (
         // An intervention's one button: Done is in the live view's frame, so the card has no Done or Not now.
         <div className="flex">
           <OpenBrowserButton clot={snapshot.clot} askId={snapshot.id} disabled={off} />
@@ -178,6 +204,6 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
           </Button>
         </div>
       )}
-    </Card>
+    </>,
   );
 }

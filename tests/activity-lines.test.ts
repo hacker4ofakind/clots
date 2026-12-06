@@ -12,7 +12,8 @@ describe("activityLine", () => {
 
   it("puts the daemon's own tools in plain words", () => {
     expect(activityLine({ name: "mcp__clots__email_send", input: {} })).toEqual({ icon: "EnvelopeSimple", text: "Asking to send an email" });
-    expect(activityLine({ name: "mcp__clots__ask_choice", input: { question: "Which runner?" } }).text).toBe("Putting a choice to you: Which runner?");
+    expect(activityLine({ name: "mcp__clots__ask_choice", input: { questions: [{ question: "Which runner?" }] } }).text).toBe("Putting a choice to you: Which runner?");
+    expect(activityLine({ name: "mcp__clots__ask_choice", input: { questions: [{ question: "a?" }, { question: "b?" }] } }).text).toBe("Putting 2 questions to you");
     expect(activityLine({ name: "mcp__clots__rulebook_prefilter", input: {} }).text).toBe("Working on the rulebook");
     expect(activityLine({ name: "mcp__notion__search", input: {} }).text).toBe("Used search");
   });

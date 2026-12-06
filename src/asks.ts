@@ -16,8 +16,8 @@ export interface HandOver {
   outsider: boolean;
 }
 
-/** What the user answers an ask with. A choice's options are 0 and 1 here; the stored pick is 1 or 2. */
-export type AskAnswer = { action: "allow" } | { action: "block" } | { action: "edit"; body: string } | { action: "pick"; option: 0 | 1 };
+/** What the user answers an ask with. A choice's answer is the options taken in each question, by index. */
+export type AskAnswer = { action: "allow" } | { action: "block" } | { action: "edit"; body: string } | { action: "pick"; picks: number[][] };
 
 export type AskTimer = "calm" | "calling" | "urgent";
 
@@ -37,9 +37,9 @@ export interface AskView {
   bodyEditable?: boolean;
   /** The buttons' words, when they are not Approve and Decline. */
   labels?: { allow: string; block: string };
-  /** A choice's two options, and the Clot's pick (0 or 1). */
-  options?: [string, string];
-  pick?: 0 | 1;
+  /** A choice's questions, each with its options and the Clot's picks (by index), and how the picks are labelled ("Nadia's pick"). */
+  questions?: { question: string; multiSelect: boolean; options: { punchline: string; description?: string }[]; picks: number[] }[];
+  pickLabel?: string;
   /** The card has an Open browser button (an intervention): it opens the live view with control already the user's. */
   openBrowser?: boolean;
   /** A line above the card's details, such as "From an outsider's report.". */
@@ -73,6 +73,8 @@ export interface AskKind<P> {
   texts: { filed: string; already: string; full(open: number): string; notAsked(reason?: string): string };
   /** Which answers this kind takes. */
   answers: AskAnswer["action"][];
+  /** Why an answer of a kind it takes cannot be used (a choice's picks that do not fit its questions); undefined when it can. */
+  check?(ask: AskRow<P>, answer: AskAnswer): string | undefined;
   /** Called when the user answers with a button. */
   onAnswer(ask: AskRow<P>, answer: AskAnswer, io: AskIo<P>): Promise<void>;
   /**
@@ -88,7 +90,10 @@ export interface AskKind<P> {
   stale?(ask: AskRow<P>, now: number): string | undefined;
   /** Store writes that go with a withdrawal, in its transaction: a stop cannot fall between them. */
   withdrawn?(ask: AskRow<P>, reason: string): void;
-  /** The ask belongs to a worker, not to the Clot's main session: no note is left for the session when it closes, and `closed` tells the worker. */
+  /**
+   * Someone other than the main session's next turn waits on the ask (a worker, or a tool call held open): no note is left for the
+   * session when it closes, and `closed` tells the one waiting.
+   */
   forWorker?: boolean | ((payload: P) => boolean);
   /**
    * Once, after the ask closed, however it did (answered, a typed reply, a deadline, a withdrawal, a restart). `told` is the note the
@@ -260,6 +265,8 @@ export class Asks {
     const kind = this.kinds.get(ask.kind);
     if (!kind) return { status: "missing" };
     if (!kind.answers.includes(answer.action)) return { status: "invalid", reason: "That answer is not available for this question." };
+    const wrong = kind.check?.(ask, answer);
+    if (wrong !== undefined) return { status: "invalid", reason: wrong };
     const reason = kind.stale?.(ask, this.d.now());
     if (reason !== undefined) {
       await this.withdraw(ask.id, reason);

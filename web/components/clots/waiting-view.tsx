@@ -57,7 +57,7 @@ function AskRow({ ask, clot }: { ask: AskSnapshot; clot: ClotSummary }) {
   const isEmail = ask.kind === "email";
   const title = <span className="block min-w-0 truncate text-chat font-[550] max-md:text-base">{isEmail ? <EmailSubject ask={ask} /> : ask.summary}</span>;
   const disabled = connection === "down" || outcome !== undefined;
-  const actions = { ask, busy: busy || ask.state === "busy", disabled, onAllow: () => void send({ action: "allow" }), onBlock: () => void send({ action: "block" }), onPick: (option: 0 | 1) => void send({ action: "pick", option }), onOpen: open };
+  const actions = { ask, busy: busy || ask.state === "busy", disabled, onAllow: () => void send({ action: "allow" }), onBlock: () => void send({ action: "block" }), onOpen: open };
 
   return (
     <li

@@ -136,7 +136,7 @@ describe("Asks", () => {
   it("says an ask being carried out is in progress, and refuses an answer its kind does not take", async () => {
     await open("x");
     const [ask] = store.openAsks();
-    expect(await asks.answer(ask.id, { action: "pick", option: 0 })).toMatchObject({ status: "invalid" });
+    expect(await asks.answer(ask.id, { action: "pick", picks: [[0]] })).toMatchObject({ status: "invalid" });
     await asks.answer(ask.id, { action: "block" });
     expect(await asks.answer(ask.id, { action: "allow" })).toEqual({ status: "busy", outcome: "in progress" });
   });

@@ -185,8 +185,9 @@ export const askViewSchema = z.object({
   body: z.string().optional(),
   bodyEditable: z.boolean().optional(),
   labels: z.object({ allow: z.string(), block: z.string() }).optional(),
-  options: z.tuple([z.string(), z.string()]).optional(),
-  pick: z.union([z.literal(0), z.literal(1)]).optional(),
+  /** A choice's questions, each with its options and the Clot's picks (by index), and how a pick is labelled ("Nadia's pick"). */
+  questions: z.array(z.object({ question: z.string(), multiSelect: z.boolean(), options: z.array(z.object({ punchline: z.string(), description: z.string().optional() })), picks: z.array(z.number().int()) })).optional(),
+  pickLabel: z.string().optional(),
   warning: z.string().optional(),
   image: z.object({ file: z.string(), alt: z.string() }).optional(),
   openBrowser: z.boolean().optional(),
@@ -210,12 +211,12 @@ export const askSnapshotSchema = z.object({
 });
 export type AskSnapshot = z.infer<typeof askSnapshotSchema>;
 
-/** The answer to an ask. A choice's options are numbered 0 and 1 here. */
+/** The answer to an ask. A choice's is the options taken in each of its questions, by index. */
 export const askAnswerSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("allow") }),
   z.object({ action: z.literal("block") }),
   z.object({ action: z.literal("edit"), body: z.string().max(200_000) }),
-  z.object({ action: z.literal("pick"), option: z.union([z.literal(0), z.literal(1)]) }),
+  z.object({ action: z.literal("pick"), picks: z.array(z.array(z.number().int().min(0).max(9)).max(10)).min(1).max(10) }),
 ]);
 export type AskAnswerBody = z.infer<typeof askAnswerSchema>;
 

@@ -179,9 +179,9 @@ Anything a Clot needs your yes for shows up as a card in its chat and as a row i
 | Change a standing rule | Apply or Decline |
 | Change `clots.config.json` | Save or Decline |
 | A risky click in the browser (Send, Buy, Delete and the like) | Allow or Block |
-| A choice between two options | One button per option, with the Clot's pick marked |
+| A choice: up to four questions, each with two to four options (pick one, or tick any number) | Ok, after choosing; the Clot's picks start selected and marked with its name. With several questions, Ok moves to the next and the last one sends them all. |
 
-Every ask expires after `askTimeoutMinutes` (10 by default; change it in Settings, General). An expired choice goes with the Clot's pick; anything else is blocked. If you type a message while an ask is open, it goes to the Clot as feedback on that ask.
+Every ask expires after `askTimeoutMinutes` (10 by default; change it in Settings, General). An expired choice goes with the Clot's picks; anything else is blocked. A Clot usually carries on while a choice waits, but it can also ask and wait in the same turn, picking up from your answer. If you type a message while an ask is open, it goes to the Clot as feedback on that ask.
 
 Things that are low-risk on all four counts (undoable, private, cheap, no commitment) happen at once and are posted with an undo command.
 

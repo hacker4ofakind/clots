@@ -23,7 +23,10 @@ test("asks are grouped under each Clot, the summary counts them, and an answer f
   await expect(page.getByRole("region", { name: "Home" })).toHaveCount(0);
   const sent = await control(request, "/sent");
   expect(sent.length).toBeGreaterThan(0);
-  await page.getByRole("region", { name: "Truecast" }).getByRole("button", { name: /Jest/ }).click();
+  // A choice is answered in its card: the row opens it.
+  await page.getByRole("region", { name: "Truecast" }).getByRole("button", { name: "Answer in chat" }).click();
+  await page.getByRole("region", { name: "Which test runner?" }).getByRole("button", { name: "Ok" }).click();
+  await page.goto("/waiting");
   await expect(page.getByText("Continue with your life!")).toBeVisible();
 });
 

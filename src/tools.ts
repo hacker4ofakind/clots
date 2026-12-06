@@ -25,6 +25,7 @@ import type { Effort, WorkerModel } from "./types.js";
 import type { Workers } from "./workers.js";
 import type { BrowserToolSet } from "./browser/tools.js";
 import type { Caller } from "./browser/tabs.js";
+import type { ChoiceRequest } from "./asks/choice.js";
 
 /**
  * A turn the user's message started, the investigation of an event, or a turn for a worker's
@@ -154,7 +155,8 @@ export interface DaemonTools {
   configGet?(a: { key?: string }): Promise<string>;
   configSet?(a: { key: string; value: unknown }): Promise<string>;
   daemonRestart?(a: { reason: string }): Promise<string>;
-  askChoice(a: { question: string; options: [string, string]; pick: 1 | 2 }): Promise<string>;
+  /** `signal` stops a call that waits for the answer. */
+  askChoice(a: ChoiceRequest, signal?: AbortSignal): Promise<string>;
 }
 
 export interface ToolDeps {
@@ -166,7 +168,7 @@ export interface ToolDeps {
     /** Only when email is set up and send review is on. */
     email?(clot: string, req: SendRequest, outsider: boolean): Promise<string>;
     merge?(clot: string, a: { number: number; repo?: string }, outsider: boolean): Promise<string>;
-    choice?(clot: string, a: { question: string; options: [string, string]; pick: 1 | 2 }, outsider: boolean): Promise<string>;
+    choice?(clot: string, a: ChoiceRequest, outsider: boolean, signal?: AbortSignal): Promise<string>;
   };
   store: Store;
   /** Clapboards: published from a file in the container, edited live. Absent: no Clapboard tools. */
@@ -430,11 +432,11 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         }),
     ...(d.asks.merge === undefined ? {} : { mergePullRequest: (a: { number: number; repo?: string }) => gate(ctx, "mergePullRequest", undefined, () => d.asks.merge!(ctx.clot, a, ctx.outsider)) }),
     // Choosing between two ways commits no one to anything: the axes hold at each later step instead.
-    askChoice: (a) =>
+    askChoice: (a, signal) =>
       gate(ctx, "askChoice", async () => {
         if (ctx.fromTimeout) return "Refused: this turn carries out a choice the user did not answer. Go on with your pick; do not put another choice.";
         if (d.asks.choice === undefined) return "Refused: choices are not available.";
-        return d.asks.choice(ctx.clot, a, ctx.outsider);
+        return d.asks.choice(ctx.clot, a, ctx.outsider, signal);
       }),
     ...(d.calendar?.call === undefined
       ? {}

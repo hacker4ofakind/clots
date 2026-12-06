@@ -45,13 +45,59 @@ test("an email ask is answered from its card in the chat, after the user edits t
   expect(sent).toContain("Edited test.");
 });
 
-test("a choice shows its two options with the Clot's pick marked, and a pick settles it", async ({ page, request }) => {
+test("a choice starts on the Clot's pick, and Ok on its only question settles it", async ({ page, request }) => {
   await gotoLive(page, "/c/home");
   await openAsk(request, { kind: "choice", clot: "home" });
   const card = page.getByRole("region", { name: "Which test runner?" });
-  await expect(card.getByRole("button", { name: /Vitest.*pick/ })).toBeVisible();
-  await card.getByRole("button", { name: "Jest" }).click();
-  await expect(page.locator("[data-ask-outcome]").last()).toContainText("You picked 2");
+  await expect(card.getByRole("radio", { name: /Keep Vitest/ })).toBeChecked();
+  await expect(card.locator("label", { hasText: "Keep Vitest" })).toContainText("(Home's pick)");
+  await expect(card.locator("[data-timer]")).toContainText("Auto-picks in");
+  // Every option's description shows on a wide screen, under its punchline.
+  await expect(card.getByText("Its snapshot tooling is more familiar")).toBeVisible();
+  await expect(card.locator("[data-choice-nav]")).toHaveCount(0);
+  await card.getByRole("radio", { name: /Move the new tests to Jest/ }).check();
+  await card.getByRole("button", { name: "Ok" }).click();
+  await expect(page.locator("[data-ask-outcome]").last()).toContainText("You picked: Move the new tests to Jest.");
+});
+
+test("a choice of several questions goes through them with Ok and the arrows, and sends every answer at the end", async ({ page, request }) => {
+  await gotoLive(page, "/c/home");
+  await openAsk(request, { kind: "choice", clot: "home", several: true });
+  const card = page.getByRole("region", { name: "Which test runner?" });
+  const nav = card.locator("[data-choice-nav]:visible");
+  await expect(nav).toContainText("1/3");
+  await card.getByRole("radio", { name: /Ask the maintainers first/ }).check();
+  // Moving on keeps the card's height through the switch: it never drops towards empty between the two questions.
+  const heights = await page.evaluate(async () => {
+    const form = document.querySelector("[data-choice-form]")!;
+    const ok = [...form.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Ok")!;
+    const seen: number[] = [form.getBoundingClientRect().height];
+    ok.click();
+    const start = performance.now();
+    await new Promise<void>((done) => {
+      const frame = () => {
+        seen.push(form.getBoundingClientRect().height);
+        if (performance.now() - start < 600) requestAnimationFrame(frame);
+        else done();
+      };
+      requestAnimationFrame(frame);
+    });
+    return seen;
+  });
+  expect(heights.length).toBeGreaterThan(10);
+  expect(Math.min(...heights)).toBeGreaterThan(Math.min(heights[0]!, heights.at(-1)!) - 2);
+  await expect(nav).toContainText("2/3");
+  await expect(card.getByRole("checkbox", { name: /Unit tests/ })).toBeChecked();
+  await expect(card.getByRole("checkbox", { name: /Typecheck/ })).toBeChecked();
+  await card.getByRole("checkbox", { name: /Typecheck/ }).uncheck();
+  await card.getByRole("checkbox", { name: /End-to-end tests/ }).check();
+  await nav.getByRole("button", { name: "Previous question" }).click();
+  await expect(card.getByRole("radio", { name: /Ask the maintainers first/ })).toBeChecked();
+  await nav.getByRole("button", { name: "Next question" }).click();
+  await nav.getByRole("button", { name: "Next question" }).click();
+  await expect(nav).toContainText("3/3");
+  await card.getByRole("button", { name: "Ok" }).click();
+  await expect(page.locator("[data-ask-outcome]").last()).toContainText("Which checks should run before the pull request? Unit tests. End-to-end tests.");
 });
 
 test("an ended ask's icon says how it ended: approved, declined, timed out", async ({ page, request }) => {

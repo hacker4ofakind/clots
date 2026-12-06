@@ -5,7 +5,6 @@ import type { AskSnapshot } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 
 export interface AskActionsProps {
   ask: AskSnapshot;
@@ -13,7 +12,6 @@ export interface AskActionsProps {
   disabled: boolean;
   onAllow: () => void;
   onBlock: () => void;
-  onPick: (option: 0 | 1) => void;
   onOpen: () => void;
   /** Email only: go to the card with its text open for changes. */
   onEdit?: () => void;
@@ -23,27 +21,20 @@ export interface AskActionsProps {
 
 /**
  * The buttons that answer an ask from Waiting for you, in one bordered group with dividers: Decline, Open in chat, Approve, with the approving one
- * last and filled. An email adds Edit first. A choice shows its two options, the Clot's pick marked. Each button names its effect for
- * a screen reader.
+ * last and filled. An email adds Edit first. A choice is answered in its card, so its row has one button that opens it. Each button names its
+ * effect for a screen reader.
  */
-export function AskActions({ ask, busy, disabled, onAllow, onBlock, onPick, onOpen, onEdit, compact }: AskActionsProps) {
+export function AskActions({ ask, busy, disabled, onAllow, onBlock, onOpen, onEdit, compact }: AskActionsProps) {
   const labels = ask.view.labels ?? { allow: "Approve", block: "Decline" };
   const off = disabled || busy;
 
-  if (ask.view.options) {
+  if (ask.view.questions) {
     if (compact) return <CaretRightIcon size={20} className="text-muted-foreground" aria-hidden />;
     return (
-      <div className="flex items-center gap-1.5" role="group" aria-label="Choose">
-        {ask.view.options.map((option, i) => (
-          <Button key={option} variant="outline" size="sm" disabled={off} onClick={() => onPick(i as 0 | 1)} className={cn(ask.view.pick === i && "border-primary text-primary-ink")}>
-            <span className="max-w-48 truncate">{option}</span>
-            {ask.view.pick === i ? <span className="font-medium text-muted-foreground">· pick</span> : null}
-          </Button>
-        ))}
-        <Button variant="ghost" size="icon-sm" aria-label="Open in chat" onClick={onOpen}>
-          <ArrowSquareOutIcon />
-        </Button>
-      </div>
+      <Button variant="outline" size="sm" onClick={onOpen}>
+        Answer in chat
+        <ArrowSquareOutIcon data-icon="inline-end" />
+      </Button>
     );
   }
 

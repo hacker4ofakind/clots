@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { clearAsks, control, expectNoSeriousViolations, openAsk } from "./helpers";
+import { clearAsks, control, expectNoSeriousViolations, gotoLive, openAsk } from "./helpers";
 
 // These run in the "phone" project: a 412 by 915 touch device.
 
@@ -42,6 +42,26 @@ test("a Waiting for you row shows only Block and Allow", async ({ page, request 
   await expect(row.getByRole("button", { name: "Send", exact: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Open in chat" })).toBeHidden();
   await expect(row.getByRole("button", { name: "Edit" })).toBeHidden();
+});
+
+test("a choice is a column of left-aligned punchlines, and only the selected option's description opens", async ({ page, request }) => {
+  await gotoLive(page, "/c/home");
+  await openAsk(request, { kind: "choice", clot: "home" });
+  const card = page.getByRole("region", { name: "Which test runner?" });
+  const vitest = card.locator("label", { hasText: "Keep Vitest" });
+  const jest = card.locator("label", { hasText: "Move the new tests to Jest" });
+  // The wide screen's copy of each description is hidden on a phone; the phone's own opens with its option.
+  const description = (option: typeof vitest) => option.locator("[data-slot=questionnaire-choice-description]:visible");
+  await expect(description(vitest)).toContainText("The daemon and the web app already run on it");
+  await expect(description(jest)).toHaveCount(0);
+  await expect(vitest).toHaveCSS("text-align", "start");
+  await expect(vitest).toHaveCSS("font-size", "16px");
+  await card.getByRole("radio", { name: /Move the new tests to Jest/ }).check();
+  await expect(description(jest)).toContainText("Its snapshot tooling is more familiar");
+  await expect(description(vitest)).toHaveCount(0);
+  const [a, b] = [await vitest.boundingBox(), await jest.boundingBox()];
+  expect(b!.y).toBeGreaterThan(a!.y + a!.height - 1);
+  expect(Math.abs(a!.x - b!.x)).toBeLessThan(1);
 });
 
 test("inputs are at least 16px so the page does not zoom, and the phone has no horizontal scroll", async ({ page }) => {

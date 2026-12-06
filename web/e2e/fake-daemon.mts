@@ -59,6 +59,35 @@ const sent: string[] = [];
 const emailAccount = { account: "tady", shared: true, address: "me@tady.ch", addresses: [], password: "p", imap: { host: "i", port: 993 }, smtp: { host: "s", port: 465 }, mailboxes: ["INBOX"], tellAddress: true };
 const email = emailKind({ store, accounts: () => [emailAccount as never], send: async (_a, mail) => (sent.push(mail.text), { ok: true }) });
 const choice = choiceKind();
+/** The choices the tests open: one radio question, or three questions with a checkbox one among them. */
+const ONE_QUESTION = {
+  questions: [
+    {
+      question: "Which test runner?",
+      options: [
+        { punchline: "Keep Vitest for the new tests.", description: "The daemon and the web app already run on it, so the new tests share its config and CI job." },
+        { punchline: "Move the new tests to Jest.", description: "Its snapshot tooling is more familiar to outside contributors, at the cost of a second runner in CI." },
+        { punchline: "Ask the maintainers first." },
+      ],
+    },
+  ],
+};
+const SEVERAL_QUESTIONS = {
+  questions: [
+    ONE_QUESTION.questions[0]!,
+    {
+      question: "Which checks should run before the pull request?",
+      multiSelect: true,
+      options: [
+        { punchline: "Unit tests.", pick: true },
+        { punchline: "Typecheck.", pick: true },
+        { punchline: "End-to-end tests.", description: "They take about eight minutes locally." },
+        { punchline: "A manual check in the browser." },
+      ],
+    },
+    { question: "Where should the report go?", options: [{ punchline: "In this chat." }, { punchline: "As a comment on the issue." }] },
+  ],
+};
 // An intervention's card as the real kind draws it (instruction, site, Open browser); the live view's own state is the test's to set.
 const intervention: AskKind<{ instruction: string }> = {
   kind: "intervention",
@@ -414,7 +443,7 @@ const control = http.createServer(async (req, res) => {
   let out: unknown = { ok: true };
   if (url === "/ask") {
     if (data.kind === "intervention") out = await asks.open(intervention, data.clot ?? "Truecast", { instruction: data.text ?? "Tick the box and solve the captcha" }, { summary: "Intervention", dedupe: "intervention", max: 1, outsider: false });
-    else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", { question: "Which test runner?", options: ["Vitest", "Jest"], pick: 1 }, false);
+    else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", data.several ? SEVERAL_QUESTIONS : ONE_QUESTION, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");
   // A worker the Clot started, with its card in the chat: { clot, id, title, status?, pr? }. The card is the worker's own turn, so a rewind from before it stops the worker.

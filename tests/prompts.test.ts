@@ -43,7 +43,7 @@ describe("the system prompts", () => {
   it("put the event note's three outcomes in an event's prompt, and nothing about brainstorming", () => {
     const prompt = buildPrompt({ ...base, text: "<event>", event: true });
     expect(prompt).toContain("start a worker right away");
-    expect(prompt).toContain("put two to the user with ask_choice, naming your pick, and do not wait");
+    expect(prompt).toContain("put them to the user with ask_choice, your pick first, and do not wait");
     expect(prompt).not.toContain("rainstorm");
     expect(prompt).not.toContain("Act on what was agreed");
   });
