@@ -148,15 +148,18 @@ export function recapPrompt(reason: SeedReason, workers: string[] = [], notes: s
   return `${since === undefined ? "" : `${since}\n\n`}${block === undefined ? "" : `${block}\n\n`}${RECAP_OPENING[reason]} ${RECAP_BODY}`;
 }
 
-const RECAP_BODY = `Write a recap for it, as plain text under these headings:
+const RECAP_BODY = `Write a recap for it, as plain text under these headings. Write it as a brief to a colleague who starts cold: they cannot see this conversation, so put in what they cannot cheaply find out themselves, and point to exact files, branches, pull requests, rules and memories for anything kept elsewhere instead of retelling it.
 
+Goal (what the user wants, and what counts as finished)
+Next step (the first thing to do, and what to check first because it may have changed)
 What happened (including how each question put to the user ended: allowed, declined, blocked because no answer came in time, answered in the app, or withdrawn)
-What was done
-What was declined, and the user's reason
+What was done, and how you know (the checks you ran and what they showed; mark what you only expect or were told as such)
+Decisions, with the reason for each (including what was declined and the user's reason, and anything still undecided)
 Asks and choices still awaiting an answer
-Workers running or waiting to be resumed (each with its brief in a line, its branch and its pull request)
+Workers running or waiting to be resumed (each with its brief in a line, its branch and its pull request, and what its result should look like)
+What the user has held back or not yet approved
 
-Be specific and complete. Do not use any tools. Reply with the recap only.`;
+Be specific and complete. Leave out how full this session is. Do not use any tools. Reply with the recap only.`;
 
 const SEED_OPENING: Record<SeedReason, string> = {
   context: "You are starting a new session because the previous one reached its context limit.",
@@ -165,7 +168,7 @@ const SEED_OPENING: Record<SeedReason, string> = {
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {
-  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it.]\n\n${seed}`;
+  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Check what its Next step depends on before you act on it, and do not repeat anything it says was done or declined.]\n\n${seed}`;
 }
 
 function workersBlock(lines: string[]): string | undefined {

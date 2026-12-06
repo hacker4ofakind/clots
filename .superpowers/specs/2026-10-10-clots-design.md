@@ -457,14 +457,25 @@ named trigger, an exact template and a way of sending.
 - The new session is told why it was started: the context limit, or the user's
   request.
 
-The recap covers:
+The recap is a brief to a reader who starts cold and cannot see the old
+conversation. It points to exact files, branches, pull requests, rules and
+memories instead of retelling them, and leaves out how full the old session was.
+It covers:
 
+- the goal, and what counts as finished;
+- the next step, and what to check first because it may have changed;
 - what happened;
-- what was done;
-- what was declined, and the user's reason;
+- what was done, and how it is known: the checks run and their results, with
+  expected or reported outcomes marked as such;
+- decisions, each with its reason, including what was declined and the user's
+  reason, and anything still undecided;
 - asks and choices still awaiting an answer;
 - workers running or waiting to be resumed, each with its brief in a line, its
-  branch and its pull request.
+  branch, its pull request and what its result should look like;
+- what the user has held back or not yet approved.
+
+The new session is told to check what the next step depends on before acting
+and not to repeat what the recap says was done or declined.
 
 Workers are not rolled over: each ends with its pull request.
 
