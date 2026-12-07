@@ -1,146 +1,234 @@
-/** What Settings shows for a Clot's Claude login. `email` is empty when the CLI reports the login but not whose it is. */
+/** What Settings shows for the Claude sign-in. `email` is empty when the CLI left a login but not whose it is. */
 export type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
 
-export const DEAD_LOGIN_MESSAGE = "My Claude sign-in stopped working. Sign in again in Settings › General.";
+export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › General.";
 /** Stands in for the CLI's own error when a session on the `.env` token cannot authenticate: its text says to run `/login`, which a Clots user cannot. */
-export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign me in under Settings › General, or replace the token in the server's `.env` file.";
+export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file.";
 
-/** The state read from the container is trusted for this long. */
-const STATUS_TTL_MS = 10 * 60_000;
+/** The access token is renewed when it has less than this left. */
+const RENEW_AHEAD_MS = 30 * 60_000;
+/** What failed is not tried again sooner than this: a renewal that could not be made, a copy a Clot's container did not take. */
+const RETRY_MS = 5 * 60_000;
+
+/** What a Clot's container gets of the login: never the refresh token. */
+export interface LoginCopy {
+  credentials: { accessToken: string; expiresAt: number; scopes?: string[]; subscriptionType?: string; rateLimitTier?: string };
+  /** Whose login it is, as the CLI records it (the email, the organization). */
+  account?: Record<string, unknown>;
+}
+
+/** The one place the whole login is kept (see login-container.ts). */
+export interface LoginHome {
+  ensure(): Promise<void>;
+  /** `login` is absent when nobody is signed in. `expired`: the refresh token was rejected. */
+  read(): Promise<{ expired?: boolean; login?: LoginCopy }>;
+  /** Exchanges the refresh token for a new access token. `rejected`: the login is dead. `failed`: it could not be asked. */
+  renew(): Promise<"renewed" | "rejected" | "failed">;
+  markExpired(): Promise<void>;
+}
 
 /**
- * Which Clots run on a Claude login of their own, as opposed to the `.env` token.
+ * The one Claude login, which every Clot uses. It belongs to no Clot: the whole of it, refresh token included, stays in the login home, and
+ * each Clot's container gets a copy with the access token alone. Only one place may use a refresh token, since the exchange replaces it, so
+ * the daemon renews the login there before the access token runs out and hands the new copy to every Clot. A running session reads the
+ * replaced file by itself.
  *
- * A login is made in the Clot's container (see claude-login.ts), so signing in only has to tell the Clot's
- * runner to stop passing the token (`setEnv`), which sessions started afterwards obey. The other way round,
- * a turn on the login that ends in an authentication error moves the Clot back to the token at once and says
- * so in its chat, once. The state Settings shows is re-read from the container (`claude auth status`) when it is over
- * 10 minutes old; a login that has come back (someone signed in by hand) clears the expiry.
+ * A Clot that holds the copy runs on it (`setEnv` drops the `.env` token for sessions started afterwards); any other runs on the token. A
+ * turn that ends in an authentication error has the login renewed; a rejected renewal means the login is dead, which moves every Clot back
+ * to the token and is said once in a chat.
  *
- * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter, the sweep).
+ * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter, the sweep). Everything that changes the
+ * login or a copy runs one at a time.
  */
-export class ClaudeAccounts {
-  private readonly ownLogins: Set<string>;
-  private readonly expired = new Set<string>();
-  /** Expiries already announced in a chat: one post per expiry. */
-  private readonly told = new Set<string>();
-  private readonly cache = new Map<string, { readAt: number; email?: string }>();
-  /** Counts each Clot's sign-ins, expiries and recoveries: a status read that began before one of them is out of date. */
-  private readonly changes = new Map<string, number>();
+export class ClaudeAccount {
+  private readonly clots = new Set<string>();
+  private status: "unread" | ClaudeAccountState["state"] = "unread";
+  private copy?: LoginCopy;
+  /** When the login may next be read or renewed, and when a missing copy may next be handed out: each backs off on its own. */
+  private renewFrom = 0;
+  private handFrom = 0;
+  /** The copy in force was made because a turn failed: another failure on it means the login does not work, whatever the exchange said. */
+  private forced = false;
+  private queue: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
   constructor(
     private readonly o: {
+      /** The Clots whose container holds the current copy. */
       ownLogins: Set<string>;
+      home: LoginHome;
+      /** Puts the copy into a Clot's container, or takes the login out of it (`null`). */
+      writeCopy: (clot: string, login: LoginCopy | null) => Promise<void>;
       runnerOf: (clot: string) => { setEnv(env: Record<string, string>): void } | undefined;
-      /** The secrets a session gets, with or without a login of its own. */
+      /** The secrets a session gets, with or without the login. */
       envFor: (ownLogin: boolean) => Record<string, string>;
-      authStatus: (clot: string) => Promise<{ loggedIn: boolean; email?: string }>;
-      post: (clot: string, text: string) => void;
+      /** `clot` is the one whose turn found the login dead, when a turn did. */
+      post: (clot: string | undefined, text: string) => void;
       /** The daemon's log. */
       log?: (text: string) => void;
       now?: () => number;
     },
   ) {
-    this.ownLogins = o.ownLogins;
     this.now = o.now ?? Date.now;
   }
 
-  async account(clot: string): Promise<ClaudeAccountState> {
-    // A Clot that never had a login has nothing to read, and its container may not even be running.
-    if (!this.ownLogins.has(clot) && !this.expired.has(clot)) return { state: "signed-out" };
-    const cached = this.cache.get(clot);
-    if (!cached || this.now() - cached.readAt >= STATUS_TTL_MS) await this.refresh(clot, true);
-    if (this.ownLogins.has(clot)) return { state: "signed-in", email: this.cache.get(clot)?.email ?? "" };
-    return this.expired.has(clot) ? { state: "expired" } : { state: "signed-out" };
+  state(): ClaudeAccountState {
+    if (this.status === "signed-in") {
+      const email = this.copy?.account?.emailAddress;
+      return { state: "signed-in", email: typeof email === "string" ? email : "" };
+    }
+    return { state: this.status === "expired" ? "expired" : "signed-out" };
   }
 
-  /** The email last read for the Clot's login, without asking the container: the checklist's detail line. */
-  cachedEmail(clot: string): string | undefined {
-    return this.ownLogins.has(clot) ? this.cache.get(clot)?.email : undefined;
+  /** The login home is up, and what it holds has been read. */
+  prepare(): Promise<void> {
+    return this.serial(async () => {
+      if (this.status === "unread") {
+        await this.read();
+        await this.handAll();
+      } else await this.o.home.ensure();
+    });
   }
 
-  /** A login was made in the Clot's container. Returns the account's email, when it can be read. */
-  async onSignedIn(clot: string): Promise<string | undefined> {
-    this.changed(clot);
-    this.ownLogins.add(clot);
-    this.expired.delete(clot);
-    this.told.delete(clot);
-    this.o.runnerOf(clot)?.setEnv(this.o.envFor(true));
-    const before = this.changes.get(clot);
-    const status = await this.o.authStatus(clot).catch(() => undefined);
-    // Found dead while its email was read: the expiry stands.
-    if (this.changes.get(clot) !== before) return undefined;
-    this.cache.set(clot, { readAt: this.now(), ...(status?.email === undefined ? {} : { email: status.email }) });
-    return status?.email;
+  /** A Clot's container has started: it gets the copy, or has what it held taken out. */
+  attach(clot: string): Promise<void> {
+    return this.serial(async () => {
+      this.clots.add(clot);
+      await this.hand(clot);
+    });
   }
 
-  /** A turn or one-off run on the Clot's own login ended in an authentication error (the runner reports no others). */
+  /** The Clot is gone. */
+  detach(clot: string): void {
+    this.clots.delete(clot);
+    this.o.ownLogins.delete(clot);
+  }
+
+  /** A login was made in the login home. Returns the account's email, when it is known. */
+  onSignedIn(): Promise<string | undefined> {
+    return this.serial(async () => {
+      this.forced = false;
+      this.renewFrom = 0;
+      await this.read();
+      await this.handAll();
+      const state = this.state();
+      return state.state === "signed-in" && state.email !== "" ? state.email : undefined;
+    });
+  }
+
+  /** Called every minute and before each turn: renews a login that is running out, and hands out what did not arrive. */
+  keepFresh(): Promise<void> {
+    // Asked before queueing, so a turn does not wait behind a sign-in when there is nothing to do.
+    if (!this.due()) return Promise.resolve();
+    return this.serial(async () => {
+      if (!this.due()) return;
+      if (this.status === "unread") {
+        await this.read().catch((error) => this.failed("the sign-in could not be read", error));
+        if (this.state().state !== "signed-in") return this.handAll();
+      }
+      if (this.expiring() && this.now() >= this.renewFrom) {
+        if (await this.renew()) this.forced = false;
+        return;
+      }
+      if (this.now() < this.handFrom) return;
+      // Only the Clots that are missing it: handing it to the others again would discount their running sessions' failures.
+      for (const clot of this.clots) if (!this.o.ownLogins.has(clot)) await this.hand(clot);
+      if (this.o.ownLogins.size < this.clots.size) this.handFrom = this.now() + RETRY_MS;
+    });
+  }
+
+  /** A turn or one-off run on the login ended in an authentication error (the runner reports no others, and none of an earlier copy's). */
   onAuthError(clot: string): void {
-    if (this.ownLogins.has(clot)) this.expire(clot, true);
-    // The check at start-up drops a dead login without a word; a turn that began on it still ends here, and the chat then says why.
-    else if (this.expired.has(clot)) this.tell(clot);
+    const seen = this.copy;
+    void this.serial(async () => {
+      // Renewed, replaced or found dead since: the failure was of what is no longer in force.
+      if (this.status !== "signed-in" || this.copy !== seen) return;
+      if (this.forced) return this.expire(clot);
+      if (this.now() >= this.renewFrom && (await this.renew(clot))) this.forced = true;
+    }).catch((error) => this.failed("handling a failed sign-in", error));
   }
 
-  /** The Clot's container has started: when it holds a login, its email is read in the background and a login that no longer works is dropped. */
-  noteStarted(clot: string, ownLogin: boolean): void {
-    if (!ownLogin) return;
-    this.ownLogins.add(clot);
-    void this.refresh(clot, false);
+  private due(): boolean {
+    const renewable = this.now() >= this.renewFrom;
+    if (this.status === "unread") return renewable;
+    return this.status === "signed-in" && ((this.expiring() && renewable) || (this.o.ownLogins.size < this.clots.size && this.now() >= this.handFrom));
   }
 
-  private changed(clot: string): void {
-    this.changes.set(clot, (this.changes.get(clot) ?? 0) + 1);
+  private expiring(): boolean {
+    return this.copy !== undefined && this.copy.credentials.expiresAt - this.now() < RENEW_AHEAD_MS;
   }
 
-  private expire(clot: string, post: boolean): void {
-    this.changed(clot);
-    this.ownLogins.delete(clot);
-    this.o.runnerOf(clot)?.setEnv(this.o.envFor(false));
-    this.expired.add(clot);
-    this.cache.set(clot, { readAt: this.now() });
-    this.o.log?.(`[${clot}] the container's own login stopped working: signing in with the token from .env`);
-    if (post) this.tell(clot);
+  private async read(): Promise<void> {
+    await this.o.home.ensure();
+    const stored = await this.o.home.read();
+    this.copy = stored.expired ? undefined : stored.login;
+    this.status = stored.expired ? "expired" : stored.login ? "signed-in" : "signed-out";
   }
 
-  private tell(clot: string): void {
-    if (this.told.has(clot)) return;
-    this.told.add(clot);
+  private async renew(clot?: string): Promise<boolean> {
+    const result = await this.o.home.renew().catch(() => "failed" as const);
+    if (result === "rejected") {
+      await this.expire(clot);
+      return false;
+    }
+    if (result === "renewed") {
+      await this.read();
+      await this.handAll();
+      return true;
+    }
+    this.failed("the sign-in could not be renewed; trying again in 5 minutes");
+    // One that has run out is no use to a session: the Clots run on the token until it can be renewed.
+    if (this.copy !== undefined && this.copy.credentials.expiresAt <= this.now()) await this.handAll();
+    return false;
+  }
+
+  private async expire(clot?: string): Promise<void> {
+    this.status = "expired";
+    this.copy = undefined;
+    await this.o.home.markExpired().catch((error) => this.failed("the expiry could not be recorded", error));
+    this.o.log?.("[claude] the sign-in stopped working: signing in with the token from .env");
+    await this.handAll();
     this.o.post(clot, DEAD_LOGIN_MESSAGE);
   }
 
-  private async refresh(clot: string, post: boolean): Promise<void> {
-    let status: { loggedIn: boolean; email?: string };
-    const before = this.changes.get(clot);
-    try {
-      status = await this.o.authStatus(clot);
-    } catch {
-      if (this.changes.get(clot) !== before) return;
-      // The container could not be asked: keep what is known, and try again after the next interval.
-      const known = this.cache.get(clot);
-      this.cache.set(clot, { readAt: this.now(), ...(known?.email === undefined ? {} : { email: known.email }) });
-      return;
-    }
-    if (this.changes.get(clot) !== before) return;
-    if (status.loggedIn) {
-      if (!this.ownLogins.has(clot)) {
-        this.changed(clot);
-        this.ownLogins.add(clot);
-        this.expired.delete(clot);
-        this.told.delete(clot);
-        this.o.runnerOf(clot)?.setEnv(this.o.envFor(true));
+  private async handAll(): Promise<void> {
+    for (const clot of this.clots) await this.hand(clot);
+  }
+
+  private async hand(clot: string): Promise<void> {
+    let written = false;
+    // Nothing is taken out of a container before the login home has been read.
+    if (this.status !== "unread") {
+      try {
+        await this.o.writeCopy(clot, this.copy ?? null);
+        written = true;
+      } catch (error) {
+        this.o.log?.(`[${clot}] the Claude sign-in could not be put into its container: ${error instanceof Error ? error.message : String(error)}`);
       }
-      this.cache.set(clot, { readAt: this.now(), ...(status.email === undefined ? {} : { email: status.email }) });
-    } else if (this.ownLogins.has(clot)) {
-      this.expire(clot, post);
-    } else {
-      this.cache.set(clot, { readAt: this.now() });
     }
+    // The Clot may have been removed while its copy was written.
+    if (!this.clots.has(clot)) return;
+    const usable = written && this.copy !== undefined && this.copy.credentials.expiresAt > this.now();
+    if (usable) this.o.ownLogins.add(clot);
+    else this.o.ownLogins.delete(clot);
+    // Set even when nothing changed: the runner then ignores failures of sessions that began on the earlier copy.
+    this.o.runnerOf(clot)?.setEnv(this.o.envFor(usable));
+  }
+
+  private failed(what: string, error?: unknown): void {
+    this.renewFrom = this.now() + RETRY_MS;
+    this.o.log?.(`[claude] ${what}${error === undefined ? "" : `: ${error instanceof Error ? error.message : String(error)}`}`);
+  }
+
+  private serial<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(job, job);
+    this.queue = run.catch(() => undefined);
+    return run;
   }
 }
 
 /**
- * The sweep's `run`: a one-off session in the first Clot that has a login of its own, looked up at each call so a
+ * The sweep's `run`: a one-off session in the first Clot that holds the login, looked up at each call so a
  * sign-in takes effect without a restart. With none, it skips.
  */
 export function accountRun<Req, Res extends { ok: boolean; error?: string }>(o: {

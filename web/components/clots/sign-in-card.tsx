@@ -15,7 +15,6 @@ const isActive = (a: ClaudeLoginAttempt | null | undefined): boolean => a?.state
 const isClaudeUrl = (url: string): boolean => url.startsWith("https://claude.ai/") || url.startsWith("https://console.anthropic.com/");
 
 interface Props {
-  clot: string;
   /** Called once when a sign-in made in this card finishes, with the account's email ("" when it is not known). */
   onSignedIn?: (email: string) => void;
   /** True while an attempt is starting, waiting for its code or checking it: closing a dialog around the card then asks first. */
@@ -25,12 +24,12 @@ interface Props {
 }
 
 /**
- * Signs one Clot in to Claude: open claude.ai, sign in, paste the code it shows. The daemon runs the CLI's login in the Clot's container;
+ * Signs in to Claude, once for every Clot: open claude.ai, sign in, paste the code it shows. The daemon runs the CLI's login in the login's own container;
  * the card polls its attempt while one is under way. It is an app card, not Claritee, because it carries a code. The code is never kept:
  * the field is cleared as soon as Finish is pressed. There is no form here, so Enter in the field calls Finish itself, and nothing in the
  * card can submit a form it sits inside (Settings, General).
  */
-export function SignInCard({ clot, onSignedIn, onBusyChange, children }: Props) {
+export function SignInCard({ onSignedIn, onBusyChange, children }: Props) {
   const [status, setStatus] = useState<ClaudeLoginStatus>();
   const [failed, setFailed] = useState(false);
   const [code, setCode] = useState("");
@@ -42,13 +41,12 @@ export function SignInCard({ clot, onSignedIn, onBusyChange, children }: Props) 
   const seen = useRef(new Set<string>());
   const reported = useRef<string | undefined>(undefined);
   const fieldId = useId();
-  const path = `/claude-login/${encodeURIComponent(clot)}`;
 
   const call = useCallback(
     async (suffix: string, body?: unknown): Promise<boolean> => {
       const n = ++seq.current;
       try {
-        const next = await apiParsed(claudeLoginStatusSchema, `${path}${suffix}`, body === undefined ? {} : { method: "POST", body });
+        const next = await apiParsed(claudeLoginStatusSchema, `/claude-login${suffix}`, body === undefined ? {} : { method: "POST", body });
         // An answer that arrives after a newer one is out of date.
         if (n < applied.current) return true;
         applied.current = n;
@@ -62,7 +60,7 @@ export function SignInCard({ clot, onSignedIn, onBusyChange, children }: Props) 
         return false;
       }
     },
-    [path],
+    [],
   );
   const poll = useCallback(() => call(""), [call]);
 
@@ -116,7 +114,7 @@ export function SignInCard({ clot, onSignedIn, onBusyChange, children }: Props) 
   const stateLine = pending === "starting" || shown?.state === "starting" ? "Starting sign-in…" : pending === "checking" || shown?.state === "checking" ? "Checking the code…" : shown?.state === "failed" ? shown.error : "";
 
   return (
-    <div className="flex flex-col gap-3" data-sign-in={clot}>
+    <div className="flex flex-col gap-3" data-sign-in>
       {accountLine ? (
         <p data-account className="text-label font-normal text-muted-foreground">
           {accountLine}

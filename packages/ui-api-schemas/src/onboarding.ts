@@ -113,8 +113,7 @@ const cardState = {
 
 /** The `data` of a `setup` message: which card it draws, and where that card stands. Its words are the message's text. */
 export const setupCardSchema = z.discriminatedUnion("card", [
-  /** `secondary`: the project Clot's own sign-in, which is not a step. */
-  z.object({ card: z.literal("sign-in"), clot: z.string(), secondary: z.literal(true).optional(), ...cardState }),
+  z.object({ card: z.literal("sign-in"), ...cardState }),
   /** `unreachable`: GitHub could not be asked about the token there is, so the card only checks again. */
   z.object({ card: z.literal("github-key"), unreachable: z.literal(true).optional(), ...cardState }),
   /** `account`: the GitHub login the Clots act as. */

@@ -40,22 +40,22 @@ class FakeProcess implements LoginProcess {
 
 function setup(over: { move?: boolean; email?: string | undefined; timeouts?: { urlMs: number; finishMs: number; checkingMs: number } } = {}) {
   const procs: FakeProcess[] = [];
-  const spawned: { container: string; dir: string }[] = [];
+  const spawned: { dir: string }[] = [];
   const calls: string[] = [];
   const exec: LoginExec = {
-    killLoginProcesses: vi.fn(async (c: string) => void calls.push(`pkill:${c}`)),
-    moveAttemptCredentials: vi.fn(async (c: string, d: string) => {
-      calls.push(`move:${c}:${d}`);
+    killLoginProcesses: vi.fn(async () => void calls.push("pkill")),
+    moveAttemptCredentials: vi.fn(async (d: string) => {
+      calls.push(`move:${d}`);
       return over.move ?? true;
     }),
-    removeAttemptFolder: vi.fn(async (c: string, d: string) => void calls.push(`rm:${c}:${d}`)),
+    removeAttemptFolder: vi.fn(async (d: string) => void calls.push(`rm:${d}`)),
   };
   const onSignedIn = vi.fn(async () => ("email" in over ? over.email : "owner@example.com"));
   const login = new ClaudeLogin({
-    spawn: (container, dir) => {
+    spawn: (dir) => {
       const p = new FakeProcess();
       procs.push(p);
-      spawned.push({ container, dir });
+      spawned.push({ dir });
       return p;
     },
     exec,
@@ -69,11 +69,11 @@ function setup(over: { move?: boolean; email?: string | undefined; timeouts?: { 
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 async function toWaiting(s: ReturnType<typeof setup>) {
-  s.login.start("Test", "clot-test");
+  s.login.start();
   await settle();
   s.procs[0]!.print(URL_PROMPT);
   await settle();
-  return s.login.attempt("Test")!;
+  return s.login.attempt()!;
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -103,101 +103,101 @@ describe("extractLoginUrl", () => {
 describe("ClaudeLogin", () => {
   it("starts, spawns in a fresh folder after clearing stray logins, and captures the URL", async () => {
     const s = setup();
-    const first = s.login.start("Test", "clot-test");
+    const first = s.login.start();
     expect(first.state).toBe("starting");
     await settle();
-    expect(s.calls[0]).toBe("pkill:clot-test");
+    expect(s.calls[0]).toBe("pkill");
     expect(s.spawned).toHaveLength(1);
     expect(s.spawned[0]!.dir).toMatch(/^\/home\/clot\/\.claude-login-[a-z0-9]+$/);
     s.procs[0]!.print(URL_PROMPT);
     await settle();
-    expect(s.login.attempt("Test")).toEqual({ id: first.id, state: "waiting", url: URL_IN_PROMPT });
+    expect(s.login.attempt()).toEqual({ id: first.id, state: "waiting", url: URL_IN_PROMPT });
   });
 
   it("captures a URL that arrives split across chunks", async () => {
     const s = setup();
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
     const cut = URL_PROMPT.indexOf("?z-") + 10;
     s.procs[0]!.print(URL_PROMPT.slice(0, cut));
     await settle();
-    expect(s.login.attempt("Test")!.state).toBe("starting");
+    expect(s.login.attempt()!.state).toBe("starting");
     s.procs[0]!.print(URL_PROMPT.slice(cut));
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "waiting", url: URL_IN_PROMPT });
+    expect(s.login.attempt()).toMatchObject({ state: "waiting", url: URL_IN_PROMPT });
   });
 
   it("captures the URL from the tty capture", async () => {
     const s = setup();
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
     s.procs[0]!.print(URL_TTY);
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "waiting", url: expect.stringMatching(/^https:\/\/claude\.ai\/oauth\/authorize\?z-/) });
+    expect(s.login.attempt()).toMatchObject({ state: "waiting", url: expect.stringMatching(/^https:\/\/claude\.ai\/oauth\/authorize\?z-/) });
   });
 
   it("accepts console.anthropic.com too", async () => {
     const s = setup();
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
     s.procs[0]!.print("visit:\nhttps://console.anthropic.com/oauth/authorize?z-x\n> ");
     await settle();
-    expect(s.login.attempt("Test")!.state).toBe("waiting");
+    expect(s.login.attempt()!.state).toBe("waiting");
   });
 
   it.each(["https://evil.example/oauth/authorize?z-x", "https://claude.ai.evil.example/x", "http://claude.ai/x", "https://claude.ai@evil.example/x"])(
     "ends the attempt, kills it and never sends the URL when it is %s",
     async (url) => {
       const s = setup();
-      s.login.start("Test", "clot-test");
+      s.login.start();
       await settle();
       s.procs[0]!.print(`visit:\n${url}\n> `);
       await settle();
-      const a = s.login.attempt("Test")!;
+      const a = s.login.attempt()!;
       expect(a).toMatchObject({ state: "failed", error: GENERIC });
       expect(JSON.stringify(a)).not.toContain("evil");
       expect(s.procs[0]!.killed).toBe(1);
-      expect(s.calls.filter((c) => c === "pkill:clot-test")).toHaveLength(2);
+      expect(s.calls.filter((c) => c === "pkill")).toHaveLength(2);
       expect(s.calls.some((c) => c.startsWith("rm:"))).toBe(true);
     },
   );
 
   it("times out without a URL, with a kill and a pkill", async () => {
     const s = setup();
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: GENERIC });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: GENERIC });
     expect(s.procs[0]!.killed).toBe(1);
-    expect(s.calls.filter((c) => c === "pkill:clot-test")).toHaveLength(2);
+    expect(s.calls.filter((c) => c === "pkill")).toHaveLength(2);
   });
 
   it("times out 10 minutes after the URL", async () => {
     const s = setup();
     await toWaiting(s);
     await vi.advanceTimersByTimeAsync(599_000);
-    expect(s.login.attempt("Test")!.state).toBe("waiting");
+    expect(s.login.attempt()!.state).toBe("waiting");
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: GENERIC });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: GENERIC });
     expect(s.procs[0]!.killed).toBe(1);
-    expect(s.calls.filter((c) => c === "pkill:clot-test")).toHaveLength(2);
+    expect(s.calls.filter((c) => c === "pkill")).toHaveLength(2);
   });
 
   it("times out a check that lasts over 60 seconds", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
-    expect(s.login.attempt("Test")!.state).toBe("checking");
+    s.login.submitCode(a.id, CODE);
+    expect(s.login.attempt()!.state).toBe("checking");
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: GENERIC });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: GENERIC });
     expect(s.procs[0]!.killed).toBe(1);
-    expect(s.calls.filter((c) => c === "pkill:clot-test")).toHaveLength(2);
+    expect(s.calls.filter((c) => c === "pkill")).toHaveLength(2);
   });
 
   it("writes the code as one line and moves to checking", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    const after = s.login.submitCode("Test", a.id, CODE);
+    const after = s.login.submitCode(a.id, CODE);
     expect(after).toEqual({ id: a.id, state: "checking" });
     expect(s.procs[0]!.written.join("")).toBe(`${CODE}\n`);
   });
@@ -205,152 +205,150 @@ describe("ClaudeLogin", () => {
   it("writes a double Finish once", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
-    const again = s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
+    const again = s.login.submitCode(a.id, CODE);
     expect(again.state).toBe("checking");
     expect(s.procs[0]!.written).toHaveLength(1);
   });
 
   it("ignores a code for another attempt id, or while not waiting", async () => {
     const s = setup();
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
-    const starting = s.login.attempt("Test")!;
-    expect(s.login.submitCode("Test", starting.id, CODE)).toEqual(starting);
+    const starting = s.login.attempt()!;
+    expect(s.login.submitCode(starting.id, CODE)).toEqual(starting);
     s.procs[0]!.print(URL_PROMPT);
     await settle();
-    const waiting = s.login.attempt("Test")!;
-    expect(s.login.submitCode("Test", "stale", CODE)).toEqual(waiting);
+    const waiting = s.login.attempt()!;
+    expect(s.login.submitCode("stale", CODE)).toEqual(waiting);
     expect(s.procs[0]!.written).toHaveLength(0);
-    expect(s.login.submitCode("Nobody", waiting.id, CODE).state).toBe("failed");
-    expect(s.procs[0]!.written).toHaveLength(0);
+    expect(setup().login.submitCode(waiting.id, CODE).state).toBe("failed");
   });
 
   it("gives the rejected-code text when the CLI rejects the code", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.print(fixture("code-rejected.txt"));
     s.procs[0]!.exit(1);
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: REJECTED });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: REJECTED });
     expect(s.calls.some((c) => c.startsWith("move:"))).toBe(false);
   });
 
   it("gives the rejected-code text, and kills, when the CLI says the code is not whole and waits again", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, "nohash");
+    s.login.submitCode(a.id, "nohash");
     s.procs[0]!.print(fixture("code-format-error.txt"));
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: REJECTED });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: REJECTED });
     expect(s.procs[0]!.killed).toBe(1);
-    expect(s.calls.filter((c) => c === "pkill:clot-test")).toHaveLength(2);
+    expect(s.calls.filter((c) => c === "pkill")).toHaveLength(2);
   });
 
   it("recognises the rejection when its text is split across chunks", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     const text = fixture("code-rejected.txt");
     s.procs[0]!.print(text.slice(0, 20));
     await settle();
     s.procs[0]!.print(text.slice(20));
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: REJECTED });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: REJECTED });
   });
 
   it("gives the generic text for any other non-zero exit", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.print("something unexpected\n");
     s.procs[0]!.exit(2);
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: GENERIC });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: GENERIC });
   });
 
   it("fails on exit 0 with no valid credentials", async () => {
     const s = setup({ move: false });
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.print(fixture("success.txt"));
     s.procs[0]!.exit(0);
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: GENERIC });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: GENERIC });
     expect(s.onSignedIn).not.toHaveBeenCalled();
   });
 
   it("signs in on exit 0 with valid credentials: moves them, calls onSignedIn once, reports the email", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.print(fixture("success.txt"));
     s.procs[0]!.exit(0);
     await settle();
-    expect(s.login.attempt("Test")).toEqual({ id: a.id, state: "done", email: "owner@example.com" });
+    expect(s.login.attempt()).toEqual({ id: a.id, state: "done", email: "owner@example.com" });
     expect(s.onSignedIn).toHaveBeenCalledTimes(1);
-    expect(s.onSignedIn).toHaveBeenCalledWith("Test");
-    expect(s.exec.moveAttemptCredentials).toHaveBeenCalledWith("clot-test", s.spawned[0]!.dir);
+    expect(s.exec.moveAttemptCredentials).toHaveBeenCalledWith(s.spawned[0]!.dir);
   });
 
   it("is done without an email when onSignedIn finds none", async () => {
     const s = setup({ email: undefined });
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.exit(0);
     await settle();
-    expect(s.login.attempt("Test")).toEqual({ id: a.id, state: "done" });
+    expect(s.login.attempt()).toEqual({ id: a.id, state: "done" });
   });
 
   it("fails when onSignedIn throws", async () => {
     const s = setup();
     s.onSignedIn.mockRejectedValueOnce(new Error("boom"));
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.exit(0);
     await settle();
-    expect(s.login.attempt("Test")).toMatchObject({ state: "failed", error: GENERIC });
+    expect(s.login.attempt()).toMatchObject({ state: "failed", error: GENERIC });
   });
 
   it("removes the attempt folder on success, failure, timeout and cancel", async () => {
     // success
     let s = setup();
     let a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.exit(0);
     await settle();
-    expect(s.calls).toContain(`rm:clot-test:${s.spawned[0]!.dir}`);
+    expect(s.calls).toContain(`rm:${s.spawned[0]!.dir}`);
     // failure
     s = setup();
     a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.print(fixture("code-rejected.txt"));
     s.procs[0]!.exit(1);
     await settle();
-    expect(s.calls).toContain(`rm:clot-test:${s.spawned[0]!.dir}`);
+    expect(s.calls).toContain(`rm:${s.spawned[0]!.dir}`);
     // timeout
     s = setup();
     await toWaiting(s);
     await vi.advanceTimersByTimeAsync(601_000);
-    expect(s.calls).toContain(`rm:clot-test:${s.spawned[0]!.dir}`);
+    expect(s.calls).toContain(`rm:${s.spawned[0]!.dir}`);
     // cancel
     s = setup();
     a = await toWaiting(s);
-    s.login.cancel("Test", a.id);
+    s.login.cancel(a.id);
     await settle();
-    expect(s.calls).toContain(`rm:clot-test:${s.spawned[0]!.dir}`);
+    expect(s.calls).toContain(`rm:${s.spawned[0]!.dir}`);
     expect(s.procs[0]!.killed).toBe(1);
-    expect(s.calls.filter((c) => c === "pkill:clot-test")).toHaveLength(2);
+    expect(s.calls.filter((c) => c === "pkill")).toHaveLength(2);
   });
 
   it("clears the attempt on cancel and ignores a cancel for another id", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    s.login.cancel("Test", "stale");
-    expect(s.login.attempt("Test")!.state).toBe("waiting");
-    s.login.cancel("Test", a.id);
-    expect(s.login.attempt("Test")).toBeNull();
+    s.login.cancel("stale");
+    expect(s.login.attempt()!.state).toBe("waiting");
+    s.login.cancel(a.id);
+    expect(s.login.attempt()).toBeNull();
     s.procs[0]!.exit(0);
     await settle();
     expect(s.onSignedIn).not.toHaveBeenCalled();
@@ -361,16 +359,16 @@ describe("ClaudeLogin", () => {
     let release!: (moved: boolean) => void;
     vi.mocked(s.exec.moveAttemptCredentials).mockImplementation(() => new Promise<boolean>((resolve) => (release = resolve)));
     const a = await toWaiting(s);
-    s.login.submitCode("Test", a.id, CODE);
+    s.login.submitCode(a.id, CODE);
     s.procs[0]!.exit(0);
     await settle();
-    s.login.cancel("Test", a.id);
+    s.login.cancel(a.id);
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(s.login.attempt("Test")).toEqual({ id: a.id, state: "checking" });
+    expect(s.login.attempt()).toEqual({ id: a.id, state: "checking" });
     release(true);
     await settle();
     expect(s.onSignedIn).toHaveBeenCalledTimes(1);
-    expect(s.login.attempt("Test")).toEqual({ id: a.id, state: "done", email: "owner@example.com" });
+    expect(s.login.attempt()).toEqual({ id: a.id, state: "done", email: "owner@example.com" });
   });
 
   it("starts the next login only after the old one's cleanup has finished", async () => {
@@ -378,8 +376,8 @@ describe("ClaudeLogin", () => {
     const a = await toWaiting(s);
     let release!: () => void;
     vi.mocked(s.exec.killLoginProcesses).mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
-    s.login.cancel("Test", a.id);
-    s.login.start("Test", "clot-test");
+    s.login.cancel(a.id);
+    s.login.start();
     await settle();
     expect(s.spawned).toHaveLength(1);
     release();
@@ -390,14 +388,14 @@ describe("ClaudeLogin", () => {
   it("returns the running attempt for a second start, without spawning", async () => {
     const s = setup();
     const a = await toWaiting(s);
-    const again = s.login.start("Test", "clot-test");
+    const again = s.login.start();
     expect(again).toEqual(a);
     await settle();
     expect(s.spawned).toHaveLength(1);
     // also while still starting
     const t = setup();
-    const one = t.login.start("Test", "clot-test");
-    const two = t.login.start("Test", "clot-test");
+    const one = t.login.start();
+    const two = t.login.start();
     await settle();
     expect(two.id).toBe(one.id);
     expect(t.spawned).toHaveLength(1);
@@ -407,53 +405,44 @@ describe("ClaudeLogin", () => {
     const s = setup();
     let release!: () => void;
     vi.mocked(s.exec.killLoginProcesses).mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)));
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await vi.advanceTimersByTimeAsync(25_000);
     release();
     await settle();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(s.login.attempt("Test")!.state).toBe("starting");
+    expect(s.login.attempt()!.state).toBe("starting");
     await vi.advanceTimersByTimeAsync(11_000);
-    expect(s.login.attempt("Test")!.state).toBe("failed");
+    expect(s.login.attempt()!.state).toBe("failed");
   });
 
   it("still ends an attempt whose cleanup never returns", async () => {
     const s = setup();
     vi.mocked(s.exec.killLoginProcesses).mockImplementationOnce(() => new Promise<void>(() => undefined));
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(s.login.attempt("Test")!.state).toBe("failed");
+    expect(s.login.attempt()!.state).toBe("failed");
     expect(s.spawned).toHaveLength(0);
   });
 
   it("keeps a failed attempt readable, and a new start replaces it", async () => {
     const s = setup();
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
     await vi.advanceTimersByTimeAsync(31_000);
-    const failed = s.login.attempt("Test")!;
+    const failed = s.login.attempt()!;
     expect(failed.state).toBe("failed");
-    expect(s.login.attempt("Test")).toEqual(failed);
-    const next = s.login.start("Test", "clot-test");
+    expect(s.login.attempt()).toEqual(failed);
+    const next = s.login.start();
     expect(next.state).toBe("starting");
     expect(next.id).not.toBe(failed.id);
   });
 
-  it("runs one attempt per Clot independently", async () => {
-    const s = setup();
-    const a = s.login.start("Test", "clot-test");
-    const b = s.login.start("Home", "clot-home");
-    await settle();
-    expect(a.id).not.toBe(b.id);
-    expect(s.spawned.map((x) => x.container)).toEqual(["clot-test", "clot-home"]);
-  });
-
   it("uses shorter timeouts when given", async () => {
     const s = setup({ timeouts: { urlMs: 1000, finishMs: 2000, checkingMs: 500 } });
-    s.login.start("Test", "clot-test");
+    s.login.start();
     await settle();
     await vi.advanceTimersByTimeAsync(1100);
-    expect(s.login.attempt("Test")!.state).toBe("failed");
+    expect(s.login.attempt()!.state).toBe("failed");
   });
 
   it("never lets the code reach a console call or an error", async () => {
@@ -462,19 +451,19 @@ describe("ClaudeLogin", () => {
     try {
       const s = setup();
       const a = await toWaiting(s);
-      s.login.submitCode("Test", a.id, CODE);
+      s.login.submitCode(a.id, CODE);
       // The CLI's echo of the code (a tty prints it) and a rejection.
       s.procs[0]!.print(`${CODE}\r\n`);
       s.procs[0]!.print(fixture("code-rejected.txt"));
       s.procs[0]!.exit(1);
       await settle();
       const b = await (async () => {
-        s.login.start("Test", "clot-test");
+        s.login.start();
         await settle();
-        return s.login.attempt("Test")!;
+        return s.login.attempt()!;
       })();
       expect(JSON.stringify(b)).not.toContain(CODE);
-      expect(JSON.stringify(s.login.attempt("Test"))).not.toContain("SECRETCODE");
+      expect(JSON.stringify(s.login.attempt())).not.toContain("SECRETCODE");
     } finally {
       spies.forEach((x) => x.mockRestore());
     }

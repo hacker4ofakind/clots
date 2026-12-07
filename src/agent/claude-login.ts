@@ -2,12 +2,12 @@ import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 
 /**
- * Signs one Clot's container in to Claude with `claude auth login --claudeai`, from the web UI.
+ * Signs the login container in to Claude with `claude auth login --claudeai`, from the web UI: the one sign-in every Clot uses.
  *
  * The CLI prints a sign-in URL and waits for the code claude.ai shows after sign-in. The daemon
  * hands the URL to the UI (it never opens it) and writes the user's code to the login's stdin.
  * Each attempt signs in to a fresh config folder in the container: only an attempt that exits
- * cleanly and leaves valid credentials there replaces the Clot's login (`moveAttemptCredentials`),
+ * cleanly and leaves valid credentials there replaces the login (`moveAttemptCredentials`),
  * so a failed or abandoned attempt never touches a working one.
  *
  * The code is never logged, stored or put in an error: the output after the code is only matched
@@ -30,11 +30,11 @@ export interface LoginProcess {
 }
 
 export interface LoginExec {
-  /** Stops any `claude auth login` in the container: killing the `docker exec` client leaves the process inside running. */
-  killLoginProcesses(container: string): Promise<void>;
+  /** Stops any sign-in in the container: killing the `docker exec` client leaves the process inside running. */
+  killLoginProcesses(): Promise<void>;
   /** Moves a valid attempt's credentials (and account) into place. False when the attempt left none, or invalid ones. */
-  moveAttemptCredentials(container: string, attemptDir: string): Promise<boolean>;
-  removeAttemptFolder(container: string, attemptDir: string): Promise<void>;
+  moveAttemptCredentials(attemptDir: string): Promise<boolean>;
+  removeAttemptFolder(attemptDir: string): Promise<void>;
 }
 
 export interface LoginTimeouts {
@@ -48,7 +48,7 @@ export const LOGIN_TIMEOUTS: LoginTimeouts = { urlMs: 30_000, finishMs: 10 * 60_
 export const LOGIN_FAILED = "Sign-in didn't finish. Try again.";
 export const CODE_REJECTED = "That code didn't work. Start over and try again.";
 
-/** Where an attempt signs in: a folder of its own on the Clot's home volume, so the final move is a rename. */
+/** Where an attempt signs in: a folder of its own on the login's volume, so the final move is a rename. */
 export const attemptDirOf = (id: string): string => `/home/clot/.claude-login-${id}`;
 
 const MAX_BUFFER = 64 * 1024;
@@ -82,8 +82,6 @@ function isAllowedUrl(url: string): boolean {
 }
 
 interface Entry {
-  clot: string;
-  container: string;
   dir: string;
   attempt: LoginAttempt;
   proc?: LoginProcess;
@@ -97,35 +95,35 @@ interface Entry {
 }
 
 export class ClaudeLogin {
-  private entries = new Map<string, Entry>();
-  /** The latest cleanup of each container's login processes: they run one after another. */
-  private cleanups = new Map<string, Promise<void>>();
+  private entry?: Entry;
+  /** The latest cleanup of the login processes: they run one after another. */
+  private cleanup: Promise<void> = Promise.resolve();
   private readonly timeouts: LoginTimeouts;
 
   constructor(
     private readonly o: {
-      spawn: (container: string, attemptDir: string) => LoginProcess;
+      spawn: (attemptDir: string) => LoginProcess;
       exec: LoginExec;
       /** Called once a login has been moved into place. Returns the account's email, when it can be read. */
-      onSignedIn: (clot: string) => Promise<string | undefined>;
+      onSignedIn: () => Promise<string | undefined>;
       timeouts?: LoginTimeouts;
     },
   ) {
     this.timeouts = o.timeouts ?? LOGIN_TIMEOUTS;
   }
 
-  /** The Clot's latest attempt: the running one, or the last one that finished (until the next start). */
-  attempt(clot: string): LoginAttempt | null {
-    return this.entries.get(clot)?.attempt ?? null;
+  /** The latest attempt: the running one, or the last one that finished (until the next start). */
+  attempt(): LoginAttempt | null {
+    return this.entry?.attempt ?? null;
   }
 
   /** Starts an attempt, or returns the one already running. */
-  start(clot: string, container: string): LoginAttempt {
-    const running = this.entries.get(clot);
+  start(): LoginAttempt {
+    const running = this.entry;
     if (running && !running.finished) return running.attempt;
     const id = randomBytes(8).toString("hex");
-    const entry: Entry = { clot, container, dir: attemptDirOf(id), attempt: { id, state: "starting" }, buffer: "", after: "", finished: false };
-    this.entries.set(clot, entry);
+    const entry: Entry = { dir: attemptDirOf(id), attempt: { id, state: "starting" }, buffer: "", after: "", finished: false };
+    this.entry = entry;
     // Bounds the wait for earlier cleanups; the new process then gets the whole URL window.
     this.arm(entry, 2 * this.timeouts.urlMs);
     void this.launch(entry);
@@ -133,8 +131,8 @@ export class ClaudeLogin {
   }
 
   /** Hands the user's code to the login. Does nothing for a stale attempt id or an attempt that is not waiting for one. */
-  submitCode(clot: string, attemptId: string, code: string): LoginAttempt {
-    const entry = this.entries.get(clot);
+  submitCode(attemptId: string, code: string): LoginAttempt {
+    const entry = this.entry;
     if (!entry) return { id: attemptId, state: "failed", error: LOGIN_FAILED };
     if (entry.finished || entry.committing || entry.attempt.id !== attemptId || entry.attempt.state !== "waiting" || !entry.proc) return entry.attempt;
     // The output so far holds the URL; what follows may echo the code, so it is only ever matched, never kept.
@@ -147,20 +145,20 @@ export class ClaudeLogin {
   }
 
   /** Start over, or Stop signing in. Ends the attempt and clears it, unless its login is already being moved into place. */
-  cancel(clot: string, attemptId: string): void {
-    const entry = this.entries.get(clot);
+  cancel(attemptId: string): void {
+    const entry = this.entry;
     if (!entry || entry.attempt.id !== attemptId || (entry.committing && !entry.finished)) return;
     if (!entry.finished) this.fail(entry, LOGIN_FAILED, true);
-    this.entries.delete(clot);
+    this.entry = undefined;
   }
 
   private async launch(entry: Entry): Promise<void> {
     try {
       // What a crashed daemon left running would answer the new URL's code too.
-      await this.killStrays(entry.container);
+      await this.killStrays();
       if (entry.finished) return;
       this.arm(entry, this.timeouts.urlMs);
-      const proc = this.o.spawn(entry.container, entry.dir);
+      const proc = this.o.spawn(entry.dir);
       entry.proc = proc;
       const decoder = new StringDecoder("utf8");
       proc.stdout.on("data", (chunk: Buffer | string) => this.onOutput(entry, typeof chunk === "string" ? chunk : decoder.write(chunk)));
@@ -180,7 +178,7 @@ export class ClaudeLogin {
         this.fail(entry, LOGIN_FAILED, true);
         return;
       }
-      console.log(`[${entry.clot}] sign-in URL captured`);
+      console.log("[claude] sign-in URL captured");
       entry.attempt = { id: entry.attempt.id, state: "waiting", url };
       this.arm(entry, this.timeouts.finishMs);
     } else if (entry.attempt.state === "checking") {
@@ -194,24 +192,23 @@ export class ClaudeLogin {
     const rejected = REJECTION_LINES.some((re) => re.test(entry.after));
     if (code !== 0) return this.fail(entry, rejected ? CODE_REJECTED : LOGIN_FAILED, false);
     try {
-      // Once the move starts the live login may already be replaced, so the outcome has to reach the Clot's runner.
+      // Once the move starts the live login may already be replaced, so the outcome has to reach the Clots.
       entry.committing = true;
       clearTimeout(entry.timer);
       // Exit 0 alone proves nothing (Ctrl-C also exits 0): the credentials the attempt left decide.
-      if (!(await this.o.exec.moveAttemptCredentials(entry.container, entry.dir))) return this.fail(entry, LOGIN_FAILED, false);
-      const email = await this.o.onSignedIn(entry.clot);
+      if (!(await this.o.exec.moveAttemptCredentials(entry.dir))) return this.fail(entry, LOGIN_FAILED, false);
+      const email = await this.o.onSignedIn();
       this.finish(entry, email === undefined ? { id: entry.attempt.id, state: "done" } : { id: entry.attempt.id, state: "done", email });
-      void this.o.exec.removeAttemptFolder(entry.container, entry.dir).catch(() => undefined);
+      void this.o.exec.removeAttemptFolder(entry.dir).catch(() => undefined);
     } catch {
       this.fail(entry, LOGIN_FAILED, false);
     }
   }
 
-  /** A pkill matches every login in the container, so each one waits for the one before: a late one would end a newer attempt's login. */
-  private killStrays(container: string): Promise<void> {
-    const next = (this.cleanups.get(container) ?? Promise.resolve()).then(() => this.o.exec.killLoginProcesses(container)).catch(() => undefined);
-    this.cleanups.set(container, next);
-    return next;
+  /** A pkill matches every sign-in, so each one waits for the one before: a late one would end a newer attempt's login. */
+  private killStrays(): Promise<void> {
+    this.cleanup = this.cleanup.then(() => this.o.exec.killLoginProcesses()).catch(() => undefined);
+    return this.cleanup;
   }
 
   /** (Re)starts the one timer an attempt has: no URL, no code, or no verdict in time. */
@@ -238,8 +235,8 @@ export class ClaudeLogin {
       } catch {
         // already gone
       }
-      void this.killStrays(entry.container);
+      void this.killStrays();
     }
-    void this.o.exec.removeAttemptFolder(entry.container, entry.dir).catch(() => undefined);
+    void this.o.exec.removeAttemptFolder(entry.dir).catch(() => undefined);
   }
 }

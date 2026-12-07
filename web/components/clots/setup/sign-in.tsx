@@ -10,30 +10,29 @@ import { SignInCard } from "../sign-in-card";
 import { AnswerError, type CardProps } from "./frame";
 import { useSetupAnswer } from "./use-setup-answer";
 
-const CAPTION = "I recommend signing in. Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits. You can sign in later in Settings › General.";
+const CAPTION = "I recommend signing in. Without it your Clots can't use your claude.ai connectors or Artifacts, and they run on the server's token instead of your plan's limits. You can sign in later in Settings › General.";
 
 /** The browser's zone, which every way past the welcome card sends. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /**
- * The Sign-in card of the setup chat, for the first Clot or (`secondary`) the project Clot, with the way past it on the server's
- * token. A Clot already signed in when the card appears (a reload after the code, a sign-in from Settings) gets "Continue": the
+ * The Sign-in card of the setup chat, with the way past it on the server's token. Someone already signed in when the card appears (a reload after the code, a sign-in from Settings) gets "Continue": the
  * Sign-in card only reports a sign-in it saw happen.
  */
-export function SignInSetup({ messageId, data }: CardProps<"sign-in">) {
+export function SignInSetup({ messageId }: CardProps<"sign-in">) {
   const { send, retry, pending, error } = useSetupAnswer(messageId);
   // Null: it could not be read, and the Sign-in card says so itself.
   const [account, setAccount] = useState<ClaudeAccountState | null>();
   useEffect(() => {
     let live = true;
-    void apiParsed(claudeLoginStatusSchema, `/claude-login/${encodeURIComponent(data.clot)}`).then(
+    void apiParsed(claudeLoginStatusSchema, "/claude-login").then(
       (status) => live && setAccount(status.account),
       () => live && setAccount(null),
     );
     return () => {
       live = false;
     };
-  }, [data.clot]);
+  }, []);
 
   const answer = (signedIn: boolean) => void send({ step: "sign-in", signedIn, zone: browserZone() }, signedIn ? "signed-in" : "token");
   const busy = pending !== undefined;
@@ -53,7 +52,7 @@ export function SignInSetup({ messageId, data }: CardProps<"sign-in">) {
       ) : (
         <>
           <div className="flex flex-col gap-1.5">
-            <SignInCard clot={data.clot} onSignedIn={() => answer(true)}>
+            <SignInCard onSignedIn={() => answer(true)}>
               <Button type="button" variant="outline" disabled={busy} onClick={() => answer(false)}>
                 {pending === "token" ? <Spinner /> : null}
                 Use the server&apos;s token for now

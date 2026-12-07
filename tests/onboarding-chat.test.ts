@@ -22,7 +22,7 @@ describe("when it runs", () => {
     expect(h.chat().status()).toMatchObject({ running: true, clot: "home", step: "sign-in", card: "onboarding:sign-in:1", composio: false });
     expect(h.messages()).toEqual([]);
     await h.chat().start();
-    expect(h.messages()).toMatchObject([{ id: "onboarding:sign-in:1", kind: "setup", data: { card: "sign-in", clot: "home", state: "live" } }]);
+    expect(h.messages()).toMatchObject([{ id: "onboarding:sign-in:1", kind: "setup", data: { card: "sign-in", state: "live" } }]);
     expect(h.chat().running()).toBe(true);
     expect(h.chat().running("home")).toBe(true);
     expect(h.chat().running("Test")).toBe(false);
@@ -168,12 +168,12 @@ describe("answers", () => {
     expect(h.snapshot().answers.zone).toBe("UTC");
   });
 
-  it("takes a sign-in only when the Clot is signed in", async () => {
+  it("takes a sign-in only when signed in", async () => {
     h.chat().decide();
     await h.chat().start();
     const welcome = h.chat().status().card!;
     expect(await h.answer({ step: "sign-in", signedIn: true })).toEqual({ ok: false, status: 400, error: "Sign-in didn't finish. Try again." });
-    h.signedIn.add("home");
+    h.claude.signedIn = true;
     expect(await h.answer({ step: "sign-in", signedIn: true })).toEqual({ ok: true });
     expect(h.cardData(welcome)).toMatchObject({ state: "answered", outcome: "Signed in as me@tady.ch" });
   });
@@ -238,37 +238,12 @@ describe("the project Clot", () => {
     expect(live).toEqual(["project-build"]);
   });
 
-  it("gets its own sign-in card once it runs, only while onboarding does", async () => {
+  it("has its build card done once it runs, and asks for no sign-in of its own", async () => {
     await h.walk("project", "projects");
     await h.answer({ step: "project", name: "Test", repo: "o/chess" });
     await h.finishBuilds();
-    const secondary = h.messages().filter((m) => (m.data as { secondary?: true } | null)?.secondary === true);
-    expect(secondary).toMatchObject([{ text: "Test has to be signed in to Claude as well. Each Clot signs in on its own.", data: { card: "sign-in", clot: "Test", state: "live" } }]);
     expect(h.messages().find((m) => (m.data as { card?: string } | null)?.card === "project-build")!.data).toMatchObject({ state: "answered" });
-    await h.chat().onClotReady("Test");
-    expect(h.messages().filter((m) => (m.data as { secondary?: true } | null)?.secondary === true)).toHaveLength(1);
-
-    h.close();
-    h = onboardingHarness();
-    await h.walk("project", "projects");
-    await h.answer({ step: "project", name: "Test", repo: "o/chess" });
-    await h.chat().skip();
-    await h.finishBuilds();
-    expect(h.messages().some((m) => (m.data as { secondary?: true } | null)?.secondary === true)).toBe(false);
-  });
-
-  it("takes the secondary sign-in card's answer after the end", async () => {
-    await h.walk("project", "projects");
-    await h.answer({ step: "project", name: "Test", repo: "o/chess" });
-    await h.finishBuilds();
-    const secondary = h.projectSignIn()!.id;
-    await h.chat().skip();
-    expect(h.chat().running()).toBe(false);
-    expect(await h.answer({ step: "sign-in", signedIn: true }, secondary)).toMatchObject({ ok: false, status: 400 });
-    h.signedIn.add("Test");
-    expect(await h.answer({ step: "sign-in", signedIn: true }, secondary)).toEqual({ ok: true });
-    expect(h.cardData(secondary)).toMatchObject({ state: "answered", outcome: "Signed in as me@tady.ch" });
-    expect(await h.answer({ step: "sign-in", signedIn: false }, secondary)).toMatchObject({ ok: false, status: 409 });
+    expect(h.messages().filter((m) => (m.data as { card?: string } | null)?.card === "sign-in")).toHaveLength(1);
   });
 
   it("says in the done copy that it is still building", async () => {
@@ -489,55 +464,17 @@ describe("the Composio key ahead of the import", () => {
     expect(importCard()).toHaveLength(1);
   });
 
-  it("stays above the project Clot's sign-in card over a restart, and the import comes below both", async () => {
-    await h.walk("composio", "projects");
-    await h.finishBuilds();
-    h.fresh().decide();
-    await h.chat().start();
-    const live = h.messages().filter((m) => m.data !== null && "card" in m.data && (m.data as { state: string }).state === "live");
-    expect(live.map((m) => (m.data as SetupCard).card)).toEqual(["composio", "sign-in"]);
-    await h.answer({ step: "composio", skip: true });
-    expect(importCard()).toHaveLength(0);
-    await h.answer({ step: "sign-in", signedIn: false }, live[1]!.id);
-    expect(h.messages().at(-1)).toMatchObject({ data: { card: "import", state: "live" } });
-  });
 });
 
-describe("the import waiting for the project Clot's sign-in", () => {
-  const cards = () => h.messages().flatMap((m) => (m.data !== null && "card" in m.data ? [m.data.card] : []));
-  const signIn = () => h.messages().find((m) => m.data !== null && "card" in m.data && m.data.card === "sign-in" && "secondary" in m.data)!;
+describe("the import's card for a project", () => {
   beforeEach(() => {
     h.close();
     h = onboardingHarness({ composio: { key: "ak_wired" } });
   });
 
-  it("posts the import only once that card is answered, and says there is no card meanwhile", async () => {
+  it("is posted at once, while the project Clot is still building", async () => {
     await h.walk("composio", "projects");
-    expect(h.chat().status()).toMatchObject({ step: "import" });
-    expect(h.chat().status().card).toBeUndefined();
-    await h.finishBuilds();
-    expect(cards()).not.toContain("import");
-    // A restart while it waits posts nothing either.
-    h.fresh().decide();
-    await h.chat().start();
-    expect(cards()).not.toContain("import");
-    await h.answer({ step: "sign-in", signedIn: false }, signIn().id);
-    expect(h.chat().status().card).toBe(h.messages().at(-1)!.id);
-    expect(h.card()).toMatchObject({ data: { card: "import", state: "live" } });
-  });
-
-  it("waits for no sign-in after a failed build", async () => {
-    await h.walk("composio", "projects");
-    await h.finishBuilds(new Error("clone failed"));
-    expect(h.card()).toMatchObject({ data: { card: "import", state: "live" } });
-  });
-
-  it("waits for none after a restart that lost the build", async () => {
-    await h.walk("composio", "projects");
-    await h.config.save({ clots: [{ name: "home" }] });
-    h.creator.building.clear();
-    h.fresh().decide();
-    await h.chat().start();
+    expect(h.chat().status()).toMatchObject({ step: "import", card: h.messages().at(-1)!.id });
     expect(h.card()).toMatchObject({ data: { card: "import", state: "live" } });
   });
 });

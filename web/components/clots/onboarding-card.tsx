@@ -140,7 +140,7 @@ export function OnboardingCard({ message }: { message: MessageView }) {
               </div>
               {step.id === "claude" && !step.done ? (
                 <div className="ml-8">
-                  <SignInCard clot={message.clot} onSignedIn={() => void load()} />
+                  <SignInCard onSignedIn={() => void load()} />
                 </div>
               ) : null}
               {step.id === "webhook" && !step.done && data.webhookUrl && address === null ? (

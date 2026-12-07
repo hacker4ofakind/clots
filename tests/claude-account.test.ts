@@ -1,265 +1,240 @@
 import { describe, expect, it, vi } from "vitest";
-import { accountRun, ClaudeAccounts, DEAD_LOGIN_MESSAGE } from "../src/agent/claude-account.js";
+import { accountRun, ClaudeAccount, DEAD_LOGIN_MESSAGE, type LoginCopy, type LoginHome } from "../src/agent/claude-account.js";
 
 const TOKEN_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "tok", GH_TOKEN: "g" };
 const LOGIN_ENV = { GH_TOKEN: "g" };
-type Status = { loggedIn: boolean; email?: string } | Error;
+const HOUR = 60 * 60_000;
+const MINUTE = 60_000;
+type Result = { ok: boolean; error?: string };
 
-function setup(over: { own?: string[]; status?: Status } = {}) {
-  const ownLogins = new Set<string>(over.own ?? []);
-  const envs: Record<string, Record<string, string>[]> = {};
-  const posts: [string, string][] = [];
-  const logs: string[] = [];
+function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } = {}) {
   let now = 1_000_000;
-  let status: Status = over.status ?? { loggedIn: true, email: "owner@example.com" };
-  const authStatus = vi.fn(async () => {
-    if (status instanceof Error) throw status;
-    return status;
-  });
-  const accounts = new ClaudeAccounts({
+  let issued = 0;
+  const copyOf = (expiresIn: number): LoginCopy => ({ credentials: { accessToken: `access-${(issued += 1)}`, expiresAt: now + expiresIn }, account: { emailAddress: "owner@example.com" } });
+  const stored: { expired?: boolean; login?: LoginCopy } = o.expired ? { expired: true } : o.signedIn === false ? {} : { login: copyOf(o.expiresIn ?? 8 * HOUR) };
+  let renewal: "renewed" | "rejected" | "failed" = "renewed";
+  const home: LoginHome = {
+    ensure: vi.fn(async () => undefined),
+    read: vi.fn(async () => ({ ...stored })),
+    renew: vi.fn(async () => {
+      if (renewal === "renewed") stored.login = copyOf(8 * HOUR);
+      return renewal;
+    }),
+    markExpired: vi.fn(async () => {
+      stored.expired = true;
+    }),
+  };
+  /** What each Clot's container holds, and the ones that cannot be written to. */
+  const held: Record<string, string | null> = {};
+  const down = new Set<string>();
+  const writes: string[] = [];
+  const ownLogins = new Set<string>();
+  const envs: Record<string, Record<string, string>[]> = {};
+  const posts: [string | undefined, string][] = [];
+  const account = new ClaudeAccount({
     ownLogins,
+    home,
+    writeCopy: async (clot, login) => {
+      if (down.has(clot)) throw new Error("container stopped");
+      writes.push(clot);
+      held[clot] = login?.credentials.accessToken ?? null;
+    },
     runnerOf: (clot) => ({ setEnv: (env) => void (envs[clot] ??= []).push(env) }),
     envFor: (own) => (own ? LOGIN_ENV : TOKEN_ENV),
-    authStatus,
     post: (clot, text) => void posts.push([clot, text]),
     now: () => now,
-    log: (text) => void logs.push(text),
   });
   return {
-    accounts,
+    account,
+    home,
+    held,
+    down,
+    writes,
     ownLogins,
     envs,
     posts,
-    logs,
-    authStatus,
+    stored,
+    copyOf,
     advance: (ms: number) => void (now += ms),
-    setStatus: (s: Status) => void (status = s),
+    renewalIs: (r: typeof renewal) => void (renewal = r),
+    /** Waits for everything queued before it. */
+    settle: () => account.attach("settle").then(() => account.detach("settle")),
+    async ready(...clots: string[]) {
+      await account.prepare();
+      for (const clot of clots) await account.attach(clot);
+    },
   };
 }
-const TEN_MIN = 10 * 60_000;
-type Result = { ok: boolean; error?: string };
 
-describe("ClaudeAccounts", () => {
-  it("reports a Clot with no login as signed out, without asking the container", async () => {
+describe("ClaudeAccount", () => {
+  it("gives every Clot a copy of the one login, and runs them on it", async () => {
     const s = setup();
-    expect(await s.accounts.account("Home")).toEqual({ state: "signed-out" });
-    expect(s.authStatus).not.toHaveBeenCalled();
-  });
-
-  it("onSignedIn adds the Clot to ownLogins, switches its runner off the token, and returns the email", async () => {
-    const s = setup();
-    expect(await s.accounts.onSignedIn("Test")).toBe("owner@example.com");
-    expect(s.ownLogins.has("Test")).toBe(true);
-    expect(s.envs.Test).toEqual([LOGIN_ENV]);
-    expect(await s.accounts.account("Test")).toEqual({ state: "signed-in", email: "owner@example.com" });
-    expect(s.envs.Home).toBeUndefined();
-  });
-
-  it("onSignedIn still signs in when the email cannot be read", async () => {
-    const s = setup({ status: new Error("down") });
-    expect(await s.accounts.onSignedIn("Test")).toBeUndefined();
-    expect(s.ownLogins.has("Test")).toBe(true);
+    await s.ready("Home", "Test");
+    expect(s.account.state()).toEqual({ state: "signed-in", email: "owner@example.com" });
+    expect(s.held).toEqual({ Home: "access-1", Test: "access-1" });
+    expect([...s.ownLogins]).toEqual(["Home", "Test"]);
     expect(s.envs.Test).toEqual([LOGIN_ENV]);
   });
 
-  it("onSignedIn clears an expiry", async () => {
-    const s = setup({ own: ["Test"] });
-    s.accounts.onAuthError("Test");
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-    await s.accounts.onSignedIn("Test");
-    expect(await s.accounts.account("Test")).toEqual({ state: "signed-in", email: "owner@example.com" });
+  it("takes any login out of a Clot's container when nobody is signed in", async () => {
+    const s = setup({ signedIn: false });
+    await s.ready("Home");
+    expect(s.account.state()).toEqual({ state: "signed-out" });
+    expect(s.held).toEqual({ Home: null });
+    expect(s.ownLogins.size).toBe(0);
+    expect(s.envs.Home).toEqual([TOKEN_ENV]);
   });
 
-  it("onAuthError removes the Clot from ownLogins, puts the token back in the env, marks it expired and posts once, even when fired twice", async () => {
-    const s = setup({ own: ["Test"] });
-    s.accounts.onAuthError("Test");
-    s.accounts.onAuthError("Test");
+  it("takes nothing out of a container while the login cannot be read, and reads it again later", async () => {
+    const s = setup();
+    vi.mocked(s.home.read).mockRejectedValueOnce(new Error("docker is down"));
+    await expect(s.account.prepare()).rejects.toThrow();
+    await s.account.attach("Home");
+    expect(s.writes).toEqual([]);
+    expect(s.envs.Home).toEqual([TOKEN_ENV]);
+    await s.account.keepFresh();
+    expect(s.held.Home).toBe("access-1");
+    expect(s.envs.Home!.at(-1)).toEqual(LOGIN_ENV);
+  });
+
+  it("a sign-in reaches every Clot at once, and gives the email", async () => {
+    const s = setup({ signedIn: false });
+    await s.ready("Home", "Test");
+    s.stored.login = s.copyOf(8 * HOUR);
+    expect(await s.account.onSignedIn()).toBe("owner@example.com");
+    expect(s.held).toEqual({ Home: "access-1", Test: "access-1" });
+    expect([...s.ownLogins]).toEqual(["Home", "Test"]);
+  });
+
+  it("renews the login half an hour before it runs out, and not before", async () => {
+    const s = setup();
+    await s.ready("Home", "Test");
+    s.advance(7 * HOUR);
+    await s.account.keepFresh();
+    expect(s.home.renew).not.toHaveBeenCalled();
+    s.advance(31 * MINUTE);
+    await s.account.keepFresh();
+    await s.account.keepFresh();
+    expect(s.home.renew).toHaveBeenCalledTimes(1);
+    expect(s.held).toEqual({ Home: "access-2", Test: "access-2" });
+  });
+
+  it("keeps the Clots on a login that could not be renewed while it lasts, then on the token until it can", async () => {
+    const s = setup();
+    await s.ready("Home");
+    s.renewalIs("failed");
+    s.advance(7 * HOUR + 40 * MINUTE);
+    await s.account.keepFresh();
+    await s.account.keepFresh();
+    expect(s.home.renew).toHaveBeenCalledTimes(1);
+    expect(s.ownLogins.has("Home")).toBe(true);
+    s.advance(21 * MINUTE);
+    await s.account.keepFresh();
+    expect(s.ownLogins.has("Home")).toBe(false);
+    expect(s.envs.Home!.at(-1)).toEqual(TOKEN_ENV);
+    expect(s.posts).toEqual([]);
+    s.renewalIs("renewed");
+    s.advance(6 * MINUTE);
+    await s.account.keepFresh();
+    expect(s.ownLogins.has("Home")).toBe(true);
+    expect(s.account.state().state).toBe("signed-in");
+  });
+
+  it("a rejected renewal ends the sign-in: every Clot goes back to the token and it is said once", async () => {
+    const s = setup();
+    await s.ready("Home", "Test");
+    s.renewalIs("rejected");
+    s.account.onAuthError("Test");
+    s.account.onAuthError("Home");
+    await s.settle();
+    expect(s.account.state()).toEqual({ state: "expired" });
+    expect(s.home.markExpired).toHaveBeenCalledTimes(1);
+    expect(s.held).toMatchObject({ Home: null, Test: null });
+    expect(s.ownLogins.size).toBe(0);
+    expect(s.envs.Home!.at(-1)).toEqual(TOKEN_ENV);
+    expect(s.posts).toEqual([["Test", DEAD_LOGIN_MESSAGE]]);
+  });
+
+  it("says nothing at start of a login already found dead", async () => {
+    const s = setup({ expired: true });
+    await s.ready("Home");
+    expect(s.account.state()).toEqual({ state: "expired" });
+    expect(s.posts).toEqual([]);
+  });
+
+  it("renews after a failed turn, and ends the sign-in when the renewed one fails too", async () => {
+    const s = setup();
+    await s.ready("Home");
+    s.account.onAuthError("Home");
+    await s.settle();
+    expect(s.held.Home).toBe("access-2");
+    expect(s.account.state().state).toBe("signed-in");
+    expect(s.posts).toEqual([]);
+    s.account.onAuthError("Home");
+    await s.settle();
+    expect(s.account.state()).toEqual({ state: "expired" });
+    expect(s.posts).toEqual([["Home", DEAD_LOGIN_MESSAGE]]);
+  });
+
+  it("ignores a failure that a renewal has overtaken", async () => {
+    const s = setup();
+    await s.ready("Home");
+    s.advance(8 * HOUR);
+    const renewing = s.account.keepFresh();
+    s.account.onAuthError("Home");
+    await renewing;
+    await s.settle();
+    expect(s.home.renew).toHaveBeenCalledTimes(1);
+    expect(s.account.state().state).toBe("signed-in");
+  });
+
+  it("hands the copy again, later, to a container that would not take it", async () => {
+    const s = setup();
+    s.down.add("Test");
+    await s.ready("Home", "Test");
     expect(s.ownLogins.has("Test")).toBe(false);
     expect(s.envs.Test).toEqual([TOKEN_ENV]);
-    expect(s.posts).toEqual([["Test", DEAD_LOGIN_MESSAGE]]);
-    expect(DEAD_LOGIN_MESSAGE).toBe("My Claude sign-in stopped working. Sign in again in Settings › General.");
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-  });
-
-  it("ignores an auth error from a Clot that runs on the token", () => {
-    const s = setup();
-    s.accounts.onAuthError("Home");
-    expect(s.posts).toEqual([]);
-    expect(s.envs.Home).toBeUndefined();
-  });
-
-  it("posts again for a second expiry after signing in again", async () => {
-    const s = setup({ own: ["Test"] });
-    s.accounts.onAuthError("Test");
-    await s.accounts.onSignedIn("Test");
-    s.accounts.onAuthError("Test");
-    expect(s.posts).toHaveLength(2);
-  });
-
-  it("uses the cache for 10 minutes, then re-reads", async () => {
-    const s = setup({ own: ["Test"] });
-    expect(await s.accounts.account("Test")).toEqual({ state: "signed-in", email: "owner@example.com" });
-    expect(s.authStatus).toHaveBeenCalledTimes(1);
-    s.advance(TEN_MIN - 1000);
-    await s.accounts.account("Test");
-    expect(s.authStatus).toHaveBeenCalledTimes(1);
-    s.advance(2000);
-    await s.accounts.account("Test");
-    expect(s.authStatus).toHaveBeenCalledTimes(2);
-  });
-
-  it("a recovered status clears expired and brings the login back", async () => {
-    const s = setup({ own: ["Test"] });
-    s.accounts.onAuthError("Test");
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-    s.advance(TEN_MIN + 1);
-    s.setStatus({ loggedIn: true, email: "owner@example.com" });
-    expect(await s.accounts.account("Test")).toEqual({ state: "signed-in", email: "owner@example.com" });
+    s.down.clear();
+    await s.account.keepFresh();
+    expect(s.held.Test).toBe("access-1");
     expect(s.ownLogins.has("Test")).toBe(true);
-    expect(s.envs.Test).toEqual([TOKEN_ENV, LOGIN_ENV]);
+    // The Clot that had it is left alone.
+    expect(s.writes).toEqual(["Home", "Test"]);
   });
 
-  it("an expired Clot stays expired while the container is still logged out", async () => {
-    const s = setup({ own: ["Test"] });
-    s.accounts.onAuthError("Test");
-    s.advance(TEN_MIN + 1);
-    s.setStatus({ loggedIn: false });
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-  });
-
-  it("a signed-in Clot whose re-read says logged out falls back to the token, and says so once", async () => {
-    const s = setup({ own: ["Test"] });
-    await s.accounts.account("Test");
-    s.advance(TEN_MIN + 1);
-    s.setStatus({ loggedIn: false });
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-    expect(s.envs.Test).toEqual([TOKEN_ENV]);
-    expect(s.posts).toEqual([["Test", DEAD_LOGIN_MESSAGE]]);
-  });
-
-  it("keeps what it knew when the container cannot be asked", async () => {
-    const s = setup({ own: ["Test"] });
-    await s.accounts.account("Test");
-    s.advance(TEN_MIN + 1);
-    s.setStatus(new Error("container stopped"));
-    expect(await s.accounts.account("Test")).toEqual({ state: "signed-in", email: "owner@example.com" });
-    expect(s.ownLogins.has("Test")).toBe(true);
-  });
-
-  it("noteStarted with a login reads the email in the background", async () => {
+  it("a container that will not take the copy holds up no renewal", async () => {
     const s = setup();
-    s.accounts.noteStarted("Test", true);
-    await vi.waitFor(() => expect(s.authStatus).toHaveBeenCalled());
-    expect(s.ownLogins.has("Test")).toBe(true);
-    expect(await s.accounts.account("Test")).toEqual({ state: "signed-in", email: "owner@example.com" });
-    expect(s.authStatus).toHaveBeenCalledTimes(1);
+    s.down.add("Test");
+    await s.ready("Home", "Test");
+    await s.account.keepFresh();
+    s.account.onAuthError("Home");
+    await s.settle();
+    expect(s.home.renew).toHaveBeenCalledTimes(1);
+    expect(s.held.Home).toBe("access-2");
   });
 
-  it("a Clot started with a credentials file but a logged-out status is expired and on the token, with no post", async () => {
-    const s = setup({ status: { loggedIn: false } });
-    s.accounts.noteStarted("Test", true);
-    await vi.waitFor(() => expect(s.envs.Test).toEqual([TOKEN_ENV]));
-    expect(s.ownLogins.has("Test")).toBe(false);
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-    expect(s.posts).toEqual([]);
-  });
-
-  const FOUND_DEAD = "[Test] the container's own login stopped working: signing in with the token from .env";
-
-  it("logs an expiry once, however it is found", async () => {
-    const byTurn = setup({ own: ["Test"] });
-    byTurn.accounts.onAuthError("Test");
-    byTurn.accounts.onAuthError("Test");
-    expect(byTurn.logs).toEqual([FOUND_DEAD]);
-
-    const byReread = setup({ own: ["Test"], status: { loggedIn: false } });
-    await byReread.accounts.account("Test");
-    expect(byReread.logs).toEqual([FOUND_DEAD]);
-
-    const atStart = setup({ status: { loggedIn: false } });
-    atStart.accounts.noteStarted("Test", true);
-    await vi.waitFor(() => expect(atStart.logs).toEqual([FOUND_DEAD]));
-  });
-
-  it("posts the notice for a turn on the dead login that ends after the start-up check had already dropped it", async () => {
-    const s = setup({ status: { loggedIn: false } });
-    s.accounts.noteStarted("Test", true);
-    await vi.waitFor(() => expect(s.envs.Test).toEqual([TOKEN_ENV]));
-    s.accounts.onAuthError("Test");
-    s.accounts.onAuthError("Test");
-    expect(s.posts).toEqual([["Test", DEAD_LOGIN_MESSAGE]]);
-    expect(s.logs).toHaveLength(1);
-  });
-
-  it.each([{ loggedIn: false }, { loggedIn: true, email: "old@example.com" }])("ignores a status read that began before a new sign-in (%o)", async (old) => {
-    const s = setup({ own: ["Test"] });
-    let answer!: (status: { loggedIn: boolean; email?: string }) => void;
-    s.authStatus.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
-    const reading = s.accounts.account("Test");
-    await s.accounts.onSignedIn("Test");
-    answer(old);
-    expect(await reading).toEqual({ state: "signed-in", email: "owner@example.com" });
-    expect(s.envs.Test).toEqual([LOGIN_ENV]);
-    expect(s.posts).toEqual([]);
-  });
-
-  it("ignores a status read that began before the login was found dead", async () => {
-    const s = setup({ own: ["Test"] });
-    let answer!: (status: { loggedIn: boolean }) => void;
-    s.authStatus.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
-    const reading = s.accounts.account("Test");
-    s.accounts.onAuthError("Test");
-    answer({ loggedIn: true });
-    expect(await reading).toEqual({ state: "expired" });
-    expect(s.ownLogins.has("Test")).toBe(false);
-  });
-
-  it("gives no email, and keeps the expiry, when the new login is found dead while its email is read", async () => {
+  it("forgets a Clot that is removed", async () => {
     const s = setup();
-    let answer!: (status: { loggedIn: boolean; email?: string }) => void;
-    s.authStatus.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
-    const signing = s.accounts.onSignedIn("Test");
-    s.accounts.onAuthError("Test");
-    answer({ loggedIn: true, email: "owner@example.com" });
-    expect(await signing).toBeUndefined();
-    expect(await s.accounts.account("Test")).toEqual({ state: "expired" });
-    expect(s.accounts.cachedEmail("Test")).toBeUndefined();
-  });
-
-  it("ignores an older signed-out read that arrives after a newer one restored the login", async () => {
-    const s = setup({ own: ["Test"] });
-    s.accounts.onAuthError("Test");
-    s.advance(TEN_MIN + 1);
-    const answers: ((status: { loggedIn: boolean }) => void)[] = [];
-    s.authStatus.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
-    const older = s.accounts.account("Test");
-    const newer = s.accounts.account("Test");
-    answers[1]!({ loggedIn: true });
-    await newer;
-    answers[0]!({ loggedIn: false });
-    expect(await older).toEqual({ state: "signed-in", email: "" });
-    expect(s.envs.Test).toEqual([TOKEN_ENV, LOGIN_ENV]);
-  });
-
-  it("noteStarted without a login does nothing", async () => {
-    const s = setup();
-    s.accounts.noteStarted("Home", false);
-    expect(s.authStatus).not.toHaveBeenCalled();
-    expect(await s.accounts.account("Home")).toEqual({ state: "signed-out" });
+    await s.ready("Home", "Test");
+    s.account.detach("Test");
+    s.writes.length = 0;
+    await s.account.onSignedIn();
+    expect(s.writes).toEqual(["Home"]);
+    expect([...s.ownLogins]).toEqual(["Home"]);
   });
 });
 
 describe("accountRun (the sweep's run)", () => {
   const request = { kind: "sweep" } as never;
 
-  it("skips when no Clot has a login of its own", async () => {
+  it("skips when no Clot holds the login", async () => {
     const run = accountRun({ names: () => ["Home", "Test"], ownLogins: new Set<string>(), runnerOf: () => ({ runOneOff: async (): Promise<Result> => ({ ok: true }) }) });
     const result = await run(request);
     expect(result.ok).toBe(false);
     expect(result.error).toBe("no claude.ai login");
   });
 
-  it("runs in the first Clot that has a login, looked up at each call, with no restart", async () => {
+  it("runs in the first Clot that holds the login, looked up at each call, with no restart", async () => {
     const ownLogins = new Set<string>();
     const ran: string[] = [];
     const told: string[] = [];

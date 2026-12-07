@@ -21,8 +21,6 @@ export interface Answers {
   /** Why the address card is shown, and the port Funnel is to serve. */
   funnel?: { problem?: FunnelProblem; port: number };
   project?: { name: string; repo: string; icon?: ClotIcon };
-  /** The message that holds the project Clot's own sign-in card, once posted: the import waits for its answer. */
-  signInCard?: string;
   /** From the import's own record, once it has posted its summary. */
   imported?: { importId: string; summary: string };
   services?: string[];
@@ -73,7 +71,7 @@ export const NOT_SIGNED_IN = "Sign-in didn't finish. Try again.";
 export const GITHUB_UNREACHABLE = "GitHub could not be reached. Check the internet connection.";
 export const NO_ADDRESS_YET = "Tailscale still gives no address.";
 
-const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account.";
+const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign in to your Claude account. All your Clots will use that one sign-in.";
 const zoneText = (zone: string) => `You're in ${zoneName(zone)}, going by your browser. I'll use that for schedules and quiet hours.`;
 const ZONE_PICK = "Which time zone are you in?";
 const WHAT_FOR = "What will you use Clots for? Pick one or both.";
@@ -95,7 +93,6 @@ const addressText = ({ problem, port }: { problem?: FunnelProblem; port: number 
   ].join("\n");
 const projectText = (account: string) => `What do we call your project Clot? Whichever repository you pick, add ${account} as a collaborator first.`;
 const buildText = (name: string) => `Setting up ${name}.`;
-export const projectSignInText = (name: string) => `${name} has to be signed in to Claude as well. Each Clot signs in on its own.`;
 const COMPOSIO = "A Composio API key lets me connect the services your plugins use.";
 const IMPORT = "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your Claude configuration folder (~/.claude). This is so we can import the configuration.";
 const INBOX = "Want me to watch an email inbox? I can sort mail and draft replies.";
@@ -114,15 +111,12 @@ const setup = (text: string, data: SetupCard): Post => ({ kind: "setup", text, d
 /** The build card of the project Clot: not a step, and posted again after a restart that finds a build to speak of. */
 export const buildCard = (name: string): Post => setup(buildText(name), { card: "project-build", clot: name, state: "live" });
 
-/** The project Clot's own sign-in card: not a step either, and usable after onboarding has ended. */
-export const projectSignInCard = (name: string): Post => setup(projectSignInText(name), { card: "sign-in", clot: name, secondary: true, state: "live" });
-
-/** The card of the step the state is at, as it is posted and posted again; none once done. `clot` is the Clot onboarding runs in. */
-export function cardFor(state: ScriptState, clot: string): Post | undefined {
+/** The card of the step the state is at, as it is posted and posted again; none once done. */
+export function cardFor(state: ScriptState): Post | undefined {
   const { step, answers } = state;
   switch (step) {
     case "sign-in":
-      return setup(WELCOME, { card: "sign-in", clot, state: "live" });
+      return setup(WELCOME, { card: "sign-in", state: "live" });
     case "time-zone":
       return widget(zoneText(answers.zone ?? "UTC"), ["Options switch name=choice value=right gap=2 {", "  Item value=right { That's right }", "  Item value=change { Change }", "}", "Button submit { Next }"]);
     case "time-zone-pick": {
@@ -149,9 +143,9 @@ export function cardFor(state: ScriptState, clot: string): Post | undefined {
   }
 }
 
-export function start(clot: string): { state: ScriptState; posts: Post[] } {
+export function start(): { state: ScriptState; posts: Post[] } {
   const state: ScriptState = { step: "sign-in", answers: {} };
-  return { state, posts: [cardFor(state, clot)!] };
+  return { state, posts: [cardFor(state)!] };
 }
 
 // ---------------------------------------------------------------- answers
@@ -161,8 +155,7 @@ const invalid = (error: string): ScriptResult => ({ ok: false, reason: "invalid"
 /** Moves to a step and posts its card, with what comes before it. */
 function to(step: Step, answers: Answers, o: { before?: Post[]; outcome?: string } = {}): ScriptResult {
   const state = { step, answers };
-  // The only card that names the first Clot is the first, which `start` posts: no answer leads back to it.
-  const card = cardFor(state, "");
+  const card = cardFor(state);
   return { ok: true, state, posts: [...(o.before ?? []), ...(card === undefined ? [] : [card])], ...(o.outcome === undefined ? {} : { outcome: o.outcome }) };
 }
 
@@ -225,7 +218,7 @@ export function answer(state: ScriptState, a: ScriptAnswer): ScriptResult {
   }
 }
 
-/** What a sign-in card says once answered. `email` is empty or absent when the CLI does not say whose the login is. */
+/** What the sign-in card says once answered. `email` is empty or absent when the CLI does not say whose the login is. */
 export const signInOutcome = (signedIn: boolean, email?: string): string => (!signedIn ? "Uses the server's token" : email ? `Signed in as ${email}` : "Signed in");
 
 /** What the user's bubble says for an answer given in a widget. */

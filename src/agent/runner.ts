@@ -249,7 +249,7 @@ export interface RunnerOptions {
   clapboardPathOk?: (path: string) => Promise<boolean>;
   /** Reads and cuts transcripts for `rewindSession`; the Clot's container by default. */
   sessionIo?: SessionIo;
-  /** Called once for each turn or one-off run on the Clot's own login that ends in an authentication error: that login no longer works. */
+  /** Called once for each turn or one-off run on the Claude sign-in that ends in an authentication error: that sign-in may no longer work. */
   onAuthError?: () => void;
   /** The imported plugins synced into this Clot's container, for main sessions and workers. One-off sessions get none. */
   pluginDirs?: () => string[];
@@ -421,7 +421,7 @@ export class TextStreams {
 export class SdkRunner implements AgentRunner {
   private graceMs: number;
   private stopKillMs: number;
-  /** How many times the sessions have been switched to a login of the Clot's own: a failure counts only against the login its session started on. */
+  /** How many times the sessions have been given the Claude sign-in, renewals included: a failure counts only against the one its session started on. */
   private logins = 0;
 
   constructor(private o: RunnerOptions) {
@@ -436,14 +436,14 @@ export class SdkRunner implements AgentRunner {
   }
 
   /**
-   * Whether a session started now runs on the Clot's own login: it is given no token. Read as a session starts, since the failure of such a
+   * Whether a session started now runs on the Claude sign-in: it is given no token. Read as a session starts, since the failure of such a
    * session puts the token back (setEnv) while it still runs.
    */
   private onOwnLogin(): boolean {
     return this.o.env.CLAUDE_CODE_OAUTH_TOKEN === undefined;
   }
 
-  /** Tells the owner of this runner, once per turn or run, that the Clot's own login failed. A failing hook never reaches the turn. */
+  /** Tells the owner of this runner, once per turn or run, that the Claude sign-in failed. A failing hook never reaches the turn. */
   private authFailed(): void {
     try {
       this.o.onAuthError?.();
@@ -511,7 +511,7 @@ export class SdkRunner implements AgentRunner {
             const delta = streams.observe(message.event);
             if (delta) req.onTextDelta(delta.key, delta.text);
           }
-          // The CLI's auth error text ("Please run /login") is never a reply. On the Clot's own login the sign-in notice explains the failure
+          // The CLI's auth error text ("Please run /login") is never a reply. On the Claude sign-in its own notice explains the failure
           // (onAuthError); on the server's token there is no notice, so the reply says what the user can do.
           // Said once: by the assistant message that carries the error, or by the result when it alone does.
           if (authError && !ownLogin && !toldDeadToken && (message.type === "result" || (message.type === "assistant" && message.parent_tool_use_id === null))) {

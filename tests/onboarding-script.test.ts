@@ -9,7 +9,7 @@ const sources = (posts: Post[]): string[] => posts.flatMap((p) => findFences(p.t
 
 /** Answers in turn from the start. Returns the last state, and everything posted. */
 function run(...answers: ScriptAnswer[]): { state: ScriptState; posts: Post[] } {
-  const begun = start("home");
+  const begun = start();
   let state = begun.state;
   const posts = [...begun.posts];
   for (const a of answers) {
@@ -32,9 +32,9 @@ const cards = (posts: Post[]): string[] => posts.map((p) => (p.kind === "setup" 
 
 describe("the script", () => {
   it("starts with the welcome card", () => {
-    const { state, posts } = start("home");
+    const { state, posts } = start();
     expect(state).toEqual({ step: "sign-in", answers: {} });
-    expect(posts).toEqual([{ kind: "setup", text: "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account.", data: { card: "sign-in", clot: "home", state: "live" } }]);
+    expect(posts).toEqual([{ kind: "setup", text: "Hi, I'm your first Clot. Let's get you set up. First, sign in to your Claude account. All your Clots will use that one sign-in.", data: { card: "sign-in", state: "live" } }]);
   });
 
   it("walks Personal through to done", () => {
@@ -122,7 +122,7 @@ describe("the script", () => {
       const next = answer(state, a);
       return next.ok ? next.outcome : next.error;
     };
-    const begun = start("home").state;
+    const begun = start().state;
     expect(outcome(begun, signIn)).toBe("Signed in as me@tady.ch");
     expect(outcome(begun, { step: "sign-in", signedIn: true, zone: "UTC" })).toBe("Signed in");
     expect(outcome(begun, { step: "sign-in", signedIn: false, zone: "UTC" })).toBe("Uses the server's token");
@@ -146,10 +146,10 @@ describe("the script", () => {
 
   it("gives the card of every step again, for a restart", () => {
     const { state } = run(signIn, right, uses(["projects"]));
-    expect(cardFor(state, "home")).toMatchObject({ kind: "setup", data: { card: "project", account: "clots-dot-dev" } });
-    expect(cardFor({ step: "done", answers: {} }, "home")).toBeUndefined();
+    expect(cardFor(state)).toMatchObject({ kind: "setup", data: { card: "project", account: "clots-dot-dev" } });
+    expect(cardFor({ step: "done", answers: {} })).toBeUndefined();
     for (const step of ["sign-in", "time-zone", "time-zone-pick", "what-for", "github-key", "project", "import", "inbox"] as const) {
-      expect(cardFor({ step, answers: { zone: "UTC", account: "a" } }, "home")).toBeDefined();
+      expect(cardFor({ step, answers: { zone: "UTC", account: "a" } })).toBeDefined();
     }
   });
 

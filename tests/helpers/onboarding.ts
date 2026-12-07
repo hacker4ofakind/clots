@@ -69,9 +69,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
           },
         });
       }),
-    emit: (e) => {
-      if (e.step === "failed") chat.onClotsChanged();
-    },
+    emit: () => undefined,
     onReady: (name) => chat.onClotReady(name),
   });
   /** Ends every build under way, and waits for what follows. */
@@ -80,8 +78,9 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     await new Promise((resolve) => setTimeout(resolve, 20));
   };
 
-  const signedIn = new Set<string>();
-  const accounts = { account: async (clot: string): Promise<ClaudeAccountState> => (signedIn.has(clot) ? { state: "signed-in", email: "me@tady.ch" } : { state: "signed-out" }) };
+  /** Whether the one Claude sign-in is made. */
+  const claude = { signedIn: false };
+  const account = { state: (): ClaudeAccountState => (claude.signedIn ? { state: "signed-in", email: "me@tady.ch" } : { state: "signed-out" }) };
   const kicked: string[] = [];
   const tokens: string[] = [];
   const logins: string[] = [];
@@ -98,7 +97,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     address,
     liveEnv,
     creator,
-    accounts,
+    account,
     clots: () => config.current.clots.map((c) => c.name),
     isUp: (name) => up.has(name),
     kick: (name) => void kicked.push(name),
@@ -114,9 +113,6 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
   /** A chat over the same state: the first one, or the one after a restart. */
   const fresh = () => (chat = new OnboardingChat(deps));
   fresh();
-  // As the daemon wires it: every change of the Clots, also the one an answer's own save makes.
-  config.onChange(["clots"], async () => void (await chat.onClotsChanged()));
-
   const messages = (clot = "home"): MessageRow[] => store.conversation.list(clot, undefined, 500).reverse();
   const snapshot = () => JSON.parse(store.getState("onboarding:chat") ?? "null");
   /** The message that holds the live card. */
@@ -127,13 +123,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     chat.answerWidget({ clot: "home", id: over.id ?? `bubble-${(sent += 1)}`, messageId: over.messageId ?? chat.status().card!, block: 0, values, at: Date.now() });
   const answer = (a: Parameters<OnboardingChat["answer"]>[1], messageId = chat.status().card!) => chat.answer(messageId, a);
 
-  /** The project Clot's own sign-in card. */
-  const projectSignIn = () => messages().find((m) => (m.data as { secondary?: true } | null)?.secondary === true && m.data!.state === "live");
-
-  /**
-   * Through the steps up to a named one, for a Clot signed in on the server's token. Past "composio" the key is skipped; for a
-   * project, reaching the import's card also ends the build and answers the project Clot's sign-in, which the card waits for.
-   */
+  /** Through the steps up to a named one, on the server's token. Past "composio" the key is skipped; for a project, reaching the import's card also ends the build. */
   const walk = async (to: "time-zone" | "what-for" | "project" | "composio" | "import" | "inbox", use = "personal") => {
     chat.decide();
     await chat.start();
@@ -146,10 +136,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     if (use.includes("projects")) await answer({ step: "project", name: "Test", repo: "o/chess" });
     if (to === "composio") return;
     if (chat.status().step === "composio") await answer({ step: "composio", skip: true });
-    if (use.includes("projects")) {
-      await finishBuilds();
-      await answer({ step: "sign-in", signedIn: false }, projectSignIn()!.id);
-    }
+    if (use.includes("projects")) await finishBuilds();
     if (to === "import") return;
     await answer({ step: "import", services: [], skipped: true });
   };
@@ -164,7 +151,7 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     liveEnv,
     creator,
     github,
-    signedIn,
+    claude,
     kicked,
     tokens,
     logins,
@@ -182,7 +169,6 @@ export function onboardingHarness(o: { clots?: { name: string; repoUrl?: string 
     widgetAnswer,
     answer,
     walk,
-    projectSignIn,
     finishBuilds,
     envText: () => fs.readFileSync(envFile, "utf8"),
     configJson: () => JSON.parse(fs.readFileSync(configFile, "utf8")),

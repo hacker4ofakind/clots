@@ -41,8 +41,10 @@ if [ -d data/import/memory ]; then mkdir -p "$work/import" && cp -a data/import/
 # The configuration is gitignored and the Clots edit it, so it is kept too. It names .env keys and holds no secret; .env itself is not backed up here.
 if [ -f clots.config.json ]; then cp -a clots.config.json "$work/clots.config.json"; fi
 
-# Each Clot's home volume holds its Claude login and its session transcripts. The work volumes are
-# left out: they are clones GitHub already holds. .credentials.json is mode 600 and owned by the
+# Each Clot's home volume holds its session transcripts and memories. The work volumes are left out:
+# they are clones GitHub already holds. So is the Claude sign-in's volume (clots-claude-home): its refresh
+# token is replaced several times a day, so a backed-up one is dead. Sign in again after a restore.
+# A Clot's .credentials.json (its short-lived copy of the sign-in) is mode 600 and owned by the
 # container's user, so the volume is read as root, and the archive is handed back to this user.
 # The npm and tool caches are left out too: they refill themselves and one npm install made a
 # home tar ten times bigger. A running Clot can write while tar reads; GNU tar then exits 1

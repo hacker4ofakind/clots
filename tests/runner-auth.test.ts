@@ -161,7 +161,7 @@ describe("the CLI's auth error text", () => {
     return posted;
   }
 
-  it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is not a reply of a session on the Clot's own login (%s)", async (file) => {
+  it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is not a reply of a session on the Claude sign-in (%s)", async (file) => {
     // The fallback switches the env as soon as the error is seen: what counts is what the session started with.
     expect(await replies({}, file)).toEqual(["Looking."]);
   });
@@ -170,7 +170,7 @@ describe("the CLI's auth error text", () => {
     expect(await replies({}, "auth-error-expired.jsonl", "worker")).toEqual(["Looking."]);
   });
 
-  const DEAD_TOKEN = "The server's Claude token isn't working. Sign me in under Settings › General, or replace the token in the server's `.env` file.";
+  const DEAD_TOKEN = "The server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file.";
 
   it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is replaced by what the user can do, in a session on the server's token (%s)", async (file) => {
     expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, file)).toEqual(["Looking.", DEAD_TOKEN]);
@@ -196,7 +196,7 @@ describe("the CLI's auth error text", () => {
     expect(result).toMatchObject({ ok: false, error: "the server's Claude token isn't working" });
   });
 
-  it("is not the error of a one-off run on the Clot's own login, which can be posted after repeated failures", async () => {
+  it("is not the error of a one-off run on the Claude sign-in, which can be posted after repeated failures", async () => {
     const runner = new SdkRunner({ clot: "t", env: {} });
     fake.servers = [{ name: "x", status: "connected" }];
     fake.script = lines("auth-error-not-logged-in.jsonl");

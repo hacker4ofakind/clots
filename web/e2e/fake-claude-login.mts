@@ -1,14 +1,14 @@
 /**
- * The Claude sign-in for the end-to-end tests: the real ClaudeLogin, ClaudeAccounts and routes, with a fake process in place of the
- * container's `claude auth login` that replays the captured CLI output (tests/fixtures/claude-login). A code that starts with `good`
- * signs the Clot in as owner@example.com (after a moment, so the "Checking the code…" state can be seen), and one that starts with
+ * The Claude sign-in for the end-to-end tests: the real ClaudeLogin, ClaudeAccount and routes, with a fake process in place of the
+ * login container's `claude auth login` that replays the captured CLI output (tests/fixtures/claude-login). A code that starts with `good`
+ * signs in as owner@example.com (after a moment, so the "Checking the code…" state can be seen), and one that starts with
  * `good-slow` then takes a while to move into place, when the attempt can no longer be cancelled; any other code gets the
  * CLI's rejection. Each attempt prints its own URL, so a test can tell a restart from the same attempt.
  */
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
-import { ClaudeAccounts } from "../../src/agent/claude-account.js";
+import { ClaudeAccount, type LoginCopy } from "../../src/agent/claude-account.js";
 import { ClaudeLogin, type LoginProcess } from "../../src/agent/claude-login.js";
 import { registerClaudeLoginRoutes } from "../../src/ui-api/routes/claude-login.js";
 import type { UiApi } from "../../src/ui-api/server.js";
@@ -25,7 +25,7 @@ const SLOW_MOVE_MS = 3000;
 /** The attempts whose credentials are slow to move. */
 const slowMoves = new Set<string>();
 
-function fakeSpawn(_container: string, dir: string): LoginProcess {
+function fakeSpawn(dir: string): LoginProcess {
   const out = new PassThrough();
   const stdin = new PassThrough();
   const events = new EventEmitter();
@@ -60,53 +60,53 @@ function fakeSpawn(_container: string, dir: string): LoginProcess {
   return { stdout: out, stdin, kill: () => end(null), onExit: (cb) => void events.on("exit", cb) };
 }
 
-export function registerFakeClaudeLogin(api: UiApi, d: { names: () => string[]; ready: (clot: string) => boolean }) {
-  const ownLogins = new Set<string>();
+export function registerFakeClaudeLogin(api: UiApi) {
   const make = () => {
-    const accounts = new ClaudeAccounts({
-      ownLogins,
+    let held: LoginCopy | undefined;
+    const signIn = () => void (held = { credentials: { accessToken: "fake", expiresAt: Date.now() + 8 * 60 * 60_000 }, account: { emailAddress: "owner@example.com" } });
+    const account = new ClaudeAccount({
+      ownLogins: new Set<string>(),
+      home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined },
+      writeCopy: async () => undefined,
       runnerOf: () => undefined,
       envFor: () => ({}),
-      authStatus: async (clot) => ({ loggedIn: ownLogins.has(clot), email: "owner@example.com" }),
       post: () => undefined,
     });
     const login = new ClaudeLogin({
       spawn: fakeSpawn,
-      exec: { killLoginProcesses: async () => undefined, moveAttemptCredentials: async (_c, dir) => {
+      exec: { killLoginProcesses: async () => undefined, moveAttemptCredentials: async (dir) => {
         if (slowMoves.has(dir)) await new Promise((resolve) => setTimeout(resolve, SLOW_MOVE_MS));
+        signIn();
         return true;
       }, removeAttemptFolder: async () => undefined },
-      onSignedIn: (clot) => accounts.onSignedIn(clot),
+      onSignedIn: () => account.onSignedIn(),
     });
-    return { accounts, login };
+    // Read at once, so the first page asks a sign-in that is known to be signed out.
+    void account.prepare();
+    return { account, login, signIn };
   };
   let current = make();
   registerClaudeLoginRoutes(api, {
-    names: d.names,
-    ready: d.ready,
-    containerOf: (clot) => `clot-${clot.toLowerCase()}`,
     login: {
-      attempt: (c) => current.login.attempt(c),
-      start: (c, container) => current.login.start(c, container),
-      submitCode: (c, id, code) => current.login.submitCode(c, id, code),
-      cancel: (c, id) => current.login.cancel(c, id),
+      attempt: () => current.login.attempt(),
+      start: () => current.login.start(),
+      submitCode: (id, code) => current.login.submitCode(id, code),
+      cancel: (id) => current.login.cancel(id),
     },
-    accounts: { account: (c) => current.accounts.account(c) },
+    account: { state: () => current.account.state(), prepare: () => current.account.prepare() },
   });
   return {
-    ownLogins,
-    cachedEmail: (clot: string) => current.accounts.cachedEmail(clot),
-    /** The account as the setup chat asks for it, from whichever fake is current. */
-    account: (clot: string) => current.accounts.account(clot),
-    /** Signs a Clot in without the card, as if it had been done earlier. */
-    signedIn: (clot: string) => current.accounts.onSignedIn(clot),
-    /** Everyone signed out and no attempt under way. */
+    /** The account as the setup chat and the checklist ask for it, from whichever fake is current. */
+    state: () => current.account.state(),
+    /** Signs in without the card, as if it had been done earlier. */
+    signedIn: async () => {
+      current.signIn();
+      await current.account.onSignedIn();
+    },
+    /** Signed out and no attempt under way. */
     reset: () => {
-      for (const clot of d.names()) {
-        const a = current.login.attempt(clot);
-        if (a) current.login.cancel(clot, a.id);
-      }
-      ownLogins.clear();
+      const a = current.login.attempt();
+      if (a) current.login.cancel(a.id);
       current = make();
     },
   };

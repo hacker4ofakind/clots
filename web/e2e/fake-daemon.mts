@@ -214,8 +214,8 @@ registerSettingsRoutes(api, {
 const integrations = registerFakeIntegrations(api, bus, () => configStore.current.publicUrl !== "");
 // The importer and what it brought are fake too.
 const imports = registerFakeImport(api, async () => configStore.current.publicUrl !== "");
-// The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs a Clot in.
-const claudeLogin = registerFakeClaudeLogin(api, { names: () => NAMES, ready: (clot) => clots.has(clot) });
+// The Claude sign-in is the real one over a fake CLI: a code starting with "good" signs in.
+const claudeLogin = registerFakeClaudeLogin(api);
 
 // New Clot: the real creator, with a fake GitHub and a fake Docker. Each build step takes `buildMs`; a repository with "broken" in its name
 // fails its first build, one with "private" is not reachable (the machine account must be invited).
@@ -296,7 +296,6 @@ const creator = new ClotCreator({
   fetchFn: githubFetch,
   emit: (e) => {
     void bus.emit("clot.build", e);
-    if (e.step === "failed") late.onboarding?.chat.onClotsChanged();
   },
   start: async (def, step) => {
     // The creator saved the Clot, icon included, before starting it; the list reads the fake's own copy.
@@ -349,7 +348,7 @@ const onboarding = registerFakeOnboarding({
   config: configStore,
   liveEnv,
   creator: () => creator,
-  account: claudeLogin.account,
+  account: claudeLogin.state,
   clots: () => NAMES,
   isUp: (name) => clots.has(name),
   kick: (name) => clots.get(name)?.kick(),
@@ -383,7 +382,8 @@ registerClotAdminRoutes(api, {
   webhookSecret: () => "whsec_fake_secret",
   retryProject: (name) => onboarding.chat.retryProject(name),
   onboarding: (name) => {
-    const claude = { id: "claude", done: claudeLogin.ownLogins.has(name), detail: claudeLogin.ownLogins.has(name) ? `Signed in as ${claudeLogin.cachedEmail(name) ?? "owner@example.com"}.` : "Uses the server's token until you sign in." };
+    const account = claudeLogin.state();
+    const claude = { id: "claude", done: account.state === "signed-in", detail: account.state === "signed-in" ? `Signed in as ${account.email}.` : "Uses the server's token until you sign in." };
     const tools = { id: "tools", done: onboardingDone.has("tools"), detail: "No tool is connected yet." };
     // A Clot with no repository has no webhook and no branch to push, as the real checklist has it.
     if ((config.clots as { name: string; repoUrl?: string }[]).find((c) => c.name === name)?.repoUrl === undefined) return [claude, tools];
@@ -498,9 +498,9 @@ const control = http.createServer(async (req, res) => {
   } else if (url === "/onboard-done") onboardingDone.add(data.step);
   else if (url === "/integrations/activate") out = integrations.activate(data.jobId);
   else if (url === "/integrations/reset") integrations.reset();
-  // Everyone signed out with no attempt under way; or one Clot signed in without the card.
+  // Signed out with no attempt under way; or signed in without the card.
   else if (url === "/claude-login/reset") claudeLogin.reset();
-  else if (url === "/claude-login/signed-in") await claudeLogin.signedIn(data.clot ?? "Truecast");
+  else if (url === "/claude-login/signed-in") await claudeLogin.signedIn();
   else if (url === "/onboarding/fresh") await onboarding.fresh(data);
   else if (url === "/onboarding/restart") await onboarding.restart();
   else if (url === "/onboarding/funnel") onboarding.funnel(data.url);

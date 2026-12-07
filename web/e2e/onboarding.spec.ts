@@ -7,7 +7,7 @@ import { stubPicker } from "./picker";
 
 test.use({ timezoneId: "Europe/Zurich" });
 
-const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account.";
+const WELCOME = "Hi, I'm your first Clot. Let's get you set up. First, sign in to your Claude account. All your Clots will use that one sign-in.";
 const LOCKED = "Answer above, or skip setup";
 const SKIP_LINE = "Setup skipped. Everything is in Settings when you want it.";
 const PERSONAL_DONE = "That's it. Ask me for anything, like replying to an email or filling in a form in my browser.";
@@ -67,6 +67,9 @@ test("Personal: sign in, the time zone, no import and no inbox, then the box wor
   await expect(composer(page)).toHaveAttribute("placeholder", LOCKED);
   await expect(page.getByRole("button", { name: "Skip setup" })).toBeVisible();
   await expect(page.getByText("I recommend signing in.")).toBeVisible();
+  // The two ways on sit in one row.
+  const [signIn, token] = [await live(page, "sign-in").getByRole("button", { name: "Sign in with Claude" }).boundingBox(), await live(page, "sign-in").getByRole("button", { name: "Use the server's token for now" }).boundingBox()];
+  expect(token!.y).toBe(signIn!.y);
   await expectNoSeriousViolations(page);
 
   await live(page, "sign-in").getByRole("button", { name: "Sign in with Claude" }).click();
@@ -117,20 +120,14 @@ test("Projects with no token: the key card, the project Clot and its build, one 
   await expect(card(page, "project").getByText("Created Widgets")).toBeVisible();
   await expect(card(page, "project-build").locator('[data-build-step="starting"][data-state="done"]')).toBeVisible({ timeout: 15_000 });
   await expect(card(page, "project-build")).toContainText("Widgets is set up.");
-  await expect(live(page, "sign-in")).toContainText("Widgets has to be signed in to Claude as well. Each Clot signs in on its own.");
-  // The two ways on sit in one row.
-  const [signIn, token] = [await live(page, "sign-in").getByRole("button", { name: "Sign in with Claude" }).boundingBox(), await live(page, "sign-in").getByRole("button", { name: "Use the server's token for now" }).boundingBox()];
-  expect(token!.y).toBe(signIn!.y);
 
-  // The import comes below the Composio key and the sign-in, and only once both are settled.
+  // The import comes below the Composio key, once that is settled. The project Clot asks for no sign-in of its own.
   await expect(card(page, "import")).toHaveCount(0);
   await live(page, "composio").getByRole("button", { name: "Skip" }).click();
   await expect(card(page, "composio").getByText("Skipped")).toBeVisible();
-  await expect(card(page, "import")).toHaveCount(0);
-  await withServersToken(page);
   const importCard = live(page, "import");
   await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
-  expect(await page.locator("[data-card]").evaluateAll((cards) => cards.map((c) => c.getAttribute("data-card")))).toEqual(["sign-in", "github-key", "project", "project-build", "composio", "sign-in", "import"]);
+  expect(await page.locator("[data-card]").evaluateAll((cards) => cards.map((c) => c.getAttribute("data-card")))).toEqual(["sign-in", "github-key", "project", "project-build", "composio", "import"]);
   await page.reload();
   await expect(importCard.getByRole("button", { name: "Choose folder" })).toBeVisible();
   await expect(page.getByLabel("Composio API key")).toHaveCount(0);
@@ -181,8 +178,7 @@ test("Both, with the time zone changed: the pick is saved, and Connect one opens
   await live(page, "project").getByLabel("Name").fill("Gadgets");
   await live(page, "project").getByLabel("GitHub repository").fill("octo/gadgets");
   await live(page, "project").getByRole("button", { name: "Create" }).click();
-  // Composio is there already: no key step, and the picker once the project Clot's sign-in is answered.
-  await live(page, "sign-in").getByRole("button", { name: "Use the server's token for now" }).click();
+  // Composio is there already: no key step, and the picker at once.
   await expect(card(page, "composio")).toHaveCount(0);
   await expect(live(page, "import").getByRole("button", { name: "Choose folder" })).toBeVisible();
   await live(page, "import").getByRole("button", { name: "Skip" }).click();
@@ -385,7 +381,7 @@ test("a reload keeps the current card live and the earlier ones as they ended", 
 
 test("a reload after the sign-in finished and before it was answered gets Continue", async ({ page, request }) => {
   await control(request, "/onboarding/fresh");
-  await control(request, "/claude-login/signed-in", { clot: "home" });
+  await control(request, "/claude-login/signed-in");
   await gotoLive(page, "/c/home");
   await expect(live(page, "sign-in").getByText("Signed in as owner@example.com")).toBeVisible();
   await expect(page.getByRole("button", { name: "Use the server's token for now" })).toHaveCount(0);

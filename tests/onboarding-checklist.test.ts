@@ -68,7 +68,7 @@ describe("a new Clot's checklist", () => {
     expect(item(all, "tools")).toMatchObject({ done: true, detail: "1 connected." });
   });
 
-  it("starts with the Claude sign-in, done exactly when the Clot has a login of its own", () => {
+  it("starts with the Claude sign-in, done exactly when signed in", () => {
     const store = new Store(":memory:");
     const out = checklist({ marks: store, repo: "octo/widgets", tools: [], hasPullRequest: false, signedIn: false });
     expect(out[0]).toEqual({ id: "claude", done: false, detail: "Uses the server's token until you sign in." });

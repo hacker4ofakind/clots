@@ -41,7 +41,7 @@ The Claritee catalog e2e spec compares screenshots, with baselines per platform:
 
 The web app reads only its own keys from the repository's `.env` (`CLOTS_UI_SECRET`, `CLOTS_DAEMON_URL`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST`, `CLOTS_UI_DEV_ORIGINS`), never the daemon's credentials, and a variable already in the environment wins. On the server the web service gets its environment from `data/web.env`.
 
-To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `tests/fixtures/claude-login/` in a throwaway container (no account needed).
+To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `tests/fixtures/claude-login/`, how a refused renewal reads, and that a copy with no refresh token still works, in throwaway containers (no account needed).
 
 After a CLI or SDK bump, `pnpm exec tsx scripts/spike-plugins.ts` checks what importing relies on (the managed settings stop file hooks and inline commands while the daemon's own hooks run, a plugin copy loads, and the plugin CLI fetches); it needs `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. `scripts/spike-mcp-container.ts` starts an `npx`, a `uvx` and a `bunx` MCP server in containers; run it after changing the image, and on arm64 at deploy.
 

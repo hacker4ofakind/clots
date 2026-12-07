@@ -1,9 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { browserPorts, recloneWorkspace, stopContainer, addWorktree, authStatus, containerName, defaultBranch, ensureContainer, hasOwnLogin, installPlugin, killLoginProcesses, killStrayClaude, moveAttemptCredentials, prsForBranch, refreshMainCheckout, removeAttemptFolder, removeWorktree, sessionEnv, sessionExistsAsync, spawnLogin, worktreeExists } from "./agent/container.js";
-import { accountRun, ClaudeAccounts } from "./agent/claude-account.js";
+import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
+import { accountRun, ClaudeAccount } from "./agent/claude-account.js";
 import { ClaudeLogin, LOGIN_TIMEOUTS } from "./agent/claude-login.js";
+import { killLoginProcesses, LOGIN_CONTAINER, loginHome, moveAttemptCredentials, removeAttemptFolder, spawnLogin, writeLoginCopy } from "./agent/login-container.js";
 import { slugOf } from "./clot-name.js";
 import { DockerMemoryFolders, memoryDir } from "./agent/memory-folder.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
@@ -285,9 +286,9 @@ const late: { sweeper?: Sweeper; pipeline?: Pipeline; email?: (accounts: EmailAc
 const runners = new Map<string, SdkRunner>();
 const repoOf = new Map(definitions.map((c) => [c.name, c.repoUrl === undefined ? null : (repoSlug(c.repoUrl) ?? null)]));
 
-/** The Clots whose container has a login of its own (made with `claude /login`), which is what brings plan limits and connectors. */
+/** The Clots whose container holds the copy of the Claude sign-in, which is what brings plan limits and connectors. */
 const ownLogins = new Set<string>();
-/** The account's container: the first Clot's that has its own login. */
+/** Where the account is read from: the first Clot that holds the sign-in. */
 const accountClot = (): string | undefined => names.find((name) => ownLogins.has(name));
 
 // Readings of the account's usage. Kept across restarts, and decided from before any Clot drains its queue.
@@ -342,21 +343,29 @@ const postLive = async (clot: string, text: string): Promise<void> => {
   await conv.post(clot, text, { kind: "note" });
 };
 
-/** Each Clot's Claude login: which Clots run on one, and the sign-in from the web UI that makes one. */
-const accounts = new ClaudeAccounts({
+/** The one Claude sign-in: kept in a container of its own, with a copy in each Clot's, and made from the web UI. */
+const account = new ClaudeAccount({
   ownLogins,
+  home: loginHome(() => config.image),
+  writeCopy: (clot, login) => writeLoginCopy(containerName(clot), login),
   runnerOf: (clot) => runners.get(clot),
   envFor: (ownLogin) => sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),
-  authStatus: (clot) => authStatus(containerName(clot)),
-  post: (clot, text) => void say(clot, text),
+  post: (clot, text) => {
+    const to = clot ?? names[0];
+    if (to !== undefined) void say(to, text);
+  },
   log: (text) => console.log(text),
 });
 // CLOTS_DEV_LOGIN_TIMEOUTS_MS="urlMs,finishMs,checkingMs" shortens the sign-in's limits, to check a timeout without waiting 10 minutes.
 const devLoginTimeouts = process.env.CLOTS_DEV_LOGIN_TIMEOUTS_MS?.split(",").map(Number);
 const claudeLogin = new ClaudeLogin({
-  spawn: spawnLogin,
-  exec: { killLoginProcesses, moveAttemptCredentials, removeAttemptFolder },
-  onSignedIn: (clot) => accounts.onSignedIn(clot),
+  spawn: (dir) => spawnLogin(LOGIN_CONTAINER, dir),
+  exec: {
+    killLoginProcesses: () => killLoginProcesses(LOGIN_CONTAINER),
+    moveAttemptCredentials: (dir) => moveAttemptCredentials(LOGIN_CONTAINER, dir),
+    removeAttemptFolder: (dir) => removeAttemptFolder(LOGIN_CONTAINER, dir),
+  },
+  onSignedIn: () => account.onSignedIn(),
   ...(devLoginTimeouts?.length === 3 && devLoginTimeouts.every((n) => n > 0) ? { timeouts: { urlMs: devLoginTimeouts[0]!, finishMs: devLoginTimeouts[1]!, checkingMs: devLoginTimeouts[2]! } } : { timeouts: LOGIN_TIMEOUTS }),
 });
 
@@ -796,7 +805,7 @@ const onboarding = new OnboardingChat({
   liveEnv,
   // The creator is made below, and asked only once the UI's API listens.
   creator: { create: (o) => creator.create(o), isBuilding: (name) => creator.isBuilding(name) },
-  accounts,
+  account,
   clots: () => names,
   isUp: (name) => clots.has(name),
   kick: (name) => clots.get(name)?.kick(),
@@ -854,6 +863,7 @@ async function removeClotLive(name: string): Promise<void> {
   clots.delete(name);
   runners.delete(name);
   repoOf.delete(name);
+  account.detach(name);
   importer.sync.forget(name);
   store.clearInbox(name);
   await stopContainer(containerName(name));
@@ -937,15 +947,12 @@ const creator: ClotCreator = new ClotCreator({
       if (d >= 0) definitions.splice(d, 1);
       clots.delete(def.name);
       repoOf.delete(def.name);
+      account.detach(def.name);
       throw error;
     }
     step("starting");
   },
-  emit: (e) => {
-    void bus.emit("clot.build", e);
-    // A project Clot that failed gets no sign-in card for the setup chat to wait for.
-    if (e.step === "failed") onboarding.onClotsChanged();
-  },
+  emit: (e) => void bus.emit("clot.build", e),
   // Edit with another repository: a fresh workspace volume, the container moved onto it, the Clot started again on it.
   busy: (name) => {
     if (clots.get(name)?.isBusy()) return `${name} is working right now. Try again when its turn has ended.`;
@@ -1016,11 +1023,11 @@ const creator: ClotCreator = new ClotCreator({
       const { text, data } = onboardingMessage({ name, repo, webhookUrl: `${config.publicUrl}/webhooks/github` });
       await conv.post(name, text, { kind: "onboarding", data });
     }
-    // The setup chat's project Clot also gets its sign-in card in that chat.
+    // The setup chat's build card for its project Clot is then done.
     await onboarding.onClotReady(name);
   },
 });
-registerClaudeLoginRoutes(ui, { names: () => names, ready: (clot) => clots.has(clot), containerOf: containerName, login: claudeLogin, accounts });
+registerClaudeLoginRoutes(ui, { login: claudeLogin, account });
 registerGithubSuggestRoutes(ui, { token: githubToken });
 registerClotAdminRoutes(ui, {
   creator,
@@ -1036,7 +1043,8 @@ registerClotAdminRoutes(ui, {
   onboarding: (name) => {
     const repo = repoOf.get(name);
     const tools = config.sources.composio.filter((a) => a.clot === name).map((a) => ({ id: `${a.toolkit}:${a.account}`, active: store.composio.account(composio?.userOf(a) ?? "")?.status === "active" }));
-    return checklist({ marks: store, repo: repo ?? null, tools, hasPullRequest: store.workersOf(name).some((w) => w.prNumber !== null), signedIn: ownLogins.has(name), email: accounts.cachedEmail(name) });
+    const claude = account.state();
+    return checklist({ marks: store, repo: repo ?? null, tools, hasPullRequest: store.workersOf(name).some((w) => w.prNumber !== null), signedIn: claude.state === "signed-in", email: claude.state === "signed-in" ? claude.email : undefined });
   },
 });
 // A Clot added to the file by hand starts; one taken out stops. One made from the UI is started by its create, and one deleted from it was stopped by its delete.
@@ -1058,7 +1066,6 @@ configStore.onChange(["clots"], async (next, prev) => {
     void startClot(c).catch((error) => console.error(`[${c.name}] could not be started:`, error));
   }
   for (const name of [...names]) if (!next.clots.some((c) => c.name === name) && !creator.building.has(name)) await removeClotLive(name);
-  onboarding.onClotsChanged();
 });
 // What a change reaches at once; the rest of the keys are read at startup and the store reports them as waiting for a restart. Registered here,
 // before the parts built later exist: a part that does not exist yet is built from the configuration as it is then, so nothing is missed.
@@ -1131,9 +1138,10 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   if (c.repoUrl !== undefined) repoToClot.set(repoSlug(c.repoUrl)!, c.name);
   // A session a `docker exec` kept alive past the last daemon must not run beside the one resumed now.
   await killStrayClaude(containerName(c.name));
-  const ownLogin = hasOwnLogin(containerName(c.name));
-  if (ownLogin) ownLogins.add(c.name);
-  console.log(`[${c.name}] signing in with ${ownLogin ? "the container's own login" : "the token from .env"}`);
+  // Nothing waits between this and the runner being kept, so a sign-in made meanwhile reaches it.
+  await account.attach(c.name);
+  const ownLogin = ownLogins.has(c.name);
+  console.log(`[${c.name}] signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`);
   const runner = new SdkRunner({
     clot: c.name,
     env: sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),
@@ -1143,12 +1151,11 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     // A Clot with no repository has no clone to start in, and a system prompt that names no project.
     ...(c.repoUrl === undefined ? { cwd: "/workspace", systemPrompt: NO_REPO_SYSTEM_PROMPT + composioNote(config.sources.composio) } : config.sources.composio.length > 0 ? { systemPrompt: CLOT_SYSTEM_PROMPT + composioNote(config.sources.composio) } : {}),
     onRateLimit: (state) => meter.observe(state),
-    onAuthError: () => accounts.onAuthError(c.name),
+    onAuthError: () => account.onAuthError(c.name),
     afterTool: (toolName, toolInput) => clapboards.afterTool(c.name, toolName, toolInput),
     clapboardPathOk: (path) => clapboards.pathOk(c.name, path),
   });
   runners.set(c.name, runner);
-  accounts.noteStarted(c.name, ownLogin);
   let started = false;
   const clot = new Clot({
     name: c.name,
@@ -1182,6 +1189,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
       }
     },
     beforeTurn: async (name) => {
+      await account.keepFresh().catch((error) => console.warn(`[${name}] the Claude sign-in could not be checked:`, error));
       await drafts.check(name);
       await memory.beforeTurn(name);
       await taughtSkills.beforeTurn(name);
@@ -1208,6 +1216,10 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   await clot.init();
   console.log(`[${c.name}] ready`);
 }
+// The sign-in is read, and renewed if it ran out while the daemon was off, before any Clot is given its copy. One that cannot be read is tried again later.
+await account.prepare().catch((error) => console.warn("[claude] the sign-in could not be read:", error));
+await account.keepFresh();
+setInterval(() => void account.keepFresh().catch((error) => console.error("[claude] keeping the sign-in fresh failed:", error)), 60_000);
 for (const c of [...definitions]) {
   await startClot(c);
   // The setup chat posts its card, or posts it again after a restart, once its Clot runs.
@@ -1227,7 +1239,7 @@ browserControl.restore();
 teach.recover();
 
 // The gate's clock: once now, then every minute.
-if (ownLogins.size === 0) console.log("[usage] no container has a claude.ai login, so the five-hour usage is read from turns only, and there are no connectors to sweep");
+if (ownLogins.size === 0) console.log("[usage] no Clot holds a claude.ai sign-in, so the five-hour usage is read from turns only, and there are no connectors to sweep");
 await ticker.tick();
 setInterval(() => void ticker.tick(), 60_000);
 
@@ -1501,7 +1513,7 @@ onEvent = (event) => void pipeline.handle(event);
 
 /** The Clot the latest sweep ran in: a usage limit it hit is that account's. */
 let sweptIn: string | undefined;
-// The sweep: one for the whole daemon, in the first container that has a claude.ai login, looked up at each run (a sign-in from the web UI takes effect without a restart). Its first run is the ticker's next minute.
+// The sweep: one for the whole daemon, in the first Clot that holds the claude.ai sign-in, looked up at each run (a sign-in from the web UI takes effect without a restart). Its first run is the ticker's next minute.
 const sweeper = new Sweeper({
   store,
   now: () => Date.now(),

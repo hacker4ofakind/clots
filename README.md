@@ -85,7 +85,7 @@ sudo tailscale set --hostname=clots
 
 5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet. On a fresh install your first Clot walks you through the rest (see [Setup chat](#setup-chat)).
 
-   An install that already has chats gets no setup chat: sign each Clot in to Claude from Settings, General (a Clot you create in the app also has the sign-in in its setup checklist). A Clot that isn't signed in uses the token from `.env`, without your claude.ai connectors or your plan's limits. Each Clot signs in on its own: open Claude, sign in, and paste the code it shows.
+   An install that already has chats gets no setup chat: sign in to Claude from Settings, General (or from the setup checklist of a Clot you create in the app). You sign in once and every Clot uses it: open Claude, sign in, and paste the code it shows. Until then Clots use the token from `.env`, without your claude.ai connectors or your plan's limits.
 
 ### The public address
 
@@ -134,11 +134,11 @@ Without `tailscale serve` in front, the web app doesn't know who you are and ref
 
 On a fresh install your first Clot takes you through setup with messages and cards in its chat. No model writes them. It asks, in order:
 
-1. To sign it in to Claude, or to use the server's token for now.
+1. To sign in to Claude, once for all your Clots, or to use the server's token for now.
 2. Your time zone, starting from your browser's.
 3. What you'll use Clots for: your personal life, tech projects or both.
-4. For projects: a GitHub token for the Clots' account when none works, [the public address](#the-public-address) if Clots can't read it from Tailscale, then a name, icon and repository for a project Clot, which is built while you carry on. Its own Claude sign-in follows once it runs.
-5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so). **Skip restart** goes on without Composio, and the saved key takes effect at the next restart. For a project, the folder picker comes once the project Clot's sign-in is answered.
+4. For projects: a GitHub token for the Clots' account when none works, [the public address](#the-public-address) if Clots can't read it from Tailscale, then a name, icon and repository for a project Clot, which is built while you carry on.
+5. To [import your Claude Code setup](#importing-your-claude-code-setup). Without a Composio key it asks for one first; saving it restarts Clots (on your own computer, restart the daemon by hand when it says so). **Skip restart** goes on without Composio, and the saved key takes effect at the next restart.
 6. For your personal life: an email inbox to watch.
 
 The chat's own Clot takes no messages until setup ends, and it cannot be deleted meanwhile; the other Clots work as usual. Events for it wait and run afterwards. **Skip setup** in the chat header ends it at any time. Everything it does is also in Settings (Claude sign-in under General, Skills and plugins, Integrations with its [Keys](#keys), Manage Clots), and it never runs again on that install.
@@ -281,7 +281,7 @@ Type `/` in a chat to see them all.
 
 Most settings can be changed in the web app (Settings: General, Manage Clots, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates and `ui`) take effect at the next restart; the app tells you when.
 
-General also has a Claude section with one row per Clot: who it is signed in as, or "Not signed in (uses the server's token)", with a button to sign in or sign in again. When a sign-in stops working, the Clot falls back to the `.env` token and says so in its chat.
+General also has a Claude section: who you are signed in as, or "Not signed in (Clots use the server's token)", with a button to sign in or sign in again. The one sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. To revoke it, revoke that one session at claude.ai. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
 
 `clots.config.example.json` shows every key.
 
@@ -299,7 +299,7 @@ The daemon's own keys (the Claude token, the webhook secret, the UI secret and t
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
-- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home volume, but not `.env`, so keep that in a password manager. They're on the same disk as the data, so copy them somewhere else.
+- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home volume, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. They're on the same disk as the data, so copy them somewhere else.
 - Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your public address and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 

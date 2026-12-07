@@ -5,11 +5,11 @@ Follow-up to the first Clot (`2026-11-30-clots-first-clot-design.md`) and the St
 
 ## 1. What it delivers
 
-Starting with Clots means a terminal step for each Clot (`docker exec … claude /login`). Nothing carries over from
+Starting with Clots means a terminal step (`docker exec … claude /login`). Nothing carries over from
 Claude Code: the skills, plugins, rules and memories someone uses every day stay on their computer. This spec has three stages, built
 in order, each with its own plan:
 
-1. **Claude sign-in from the web UI.** Each Clot signs in from the browser: open Claude, paste the code. No terminal.
+1. **Claude sign-in from the web UI.** One sign-in from the browser, which every Clot uses: open Claude, paste the code. No terminal.
 2. **The importer.** Skills, plugins, rules and project memories come over from the user's `~/.claude`. Plugins with a git
    marketplace keep updating. Settings' Skills page becomes **Skills and plugins**.
 3. **The scripted onboarding chat.** On a fresh install the first Clot talks the user through setup with pre-written messages
@@ -26,16 +26,21 @@ the README and `deploy/setup-pi.sh`. `.env` keeps `CLAUDE_CODE_OAUTH_TOKEN` (the
 `clots.config.json` may be the
 example's minimal form with one Clot and no repository, which is the first Clot.
 
-Signing in needs no terminal. Until there is an onboarding chat, the README's step is to open the web app and sign each Clot in from
+Signing in needs no terminal. Until there is an onboarding chat, the README's step is to open the web app and sign in from
 Settings, General. With the chat it becomes "open the web app; your first Clot walks you through the rest".
 
 ## 3. Stage 1: Claude sign-in from the web UI
 
+The user signs in to Claude once, and every Clot uses that sign-in. It belongs to no Clot, so deleting a Clot, the first one
+included, leaves it in place, and a Clot made later has it from its start. The account holds one entry to revoke, and there is one
+place to sign in again.
+
 ### 3.1 The login, driven by the daemon
 
-`src/agent/claude-login.ts` signs one Clot's container in with the CLI's `claude auth login --claudeai`. The CLI needs no tty: it
-prints the sign-in URL, reads the code as one line from stdin and does not echo it. The daemon reads its stdout and stderr as one
-stream.
+The login has a container of its own, `clots-claude`: made from the Clot image, with its own volume (`clots-claude-home`) and
+network, and running nothing but what the daemon execs in it. `src/agent/claude-login.ts` signs it in with the CLI's
+`claude auth login --claudeai`. The CLI needs no tty: it prints the sign-in URL, reads the code as one line from stdin and does not
+echo it. The daemon reads its stdout and stderr as one stream.
 
 - The daemon captures the sign-in URL and sends it to the UI. It never opens the URL itself. The URL reaches the UI only if it
   starts with `https://claude.ai/` or `https://console.anthropic.com/`.
@@ -46,46 +51,60 @@ stream.
   account they belong to (`oauthAccount`, which holds the email) is merged into `/home/clot/.claude.json`. A failed or abandoned
   attempt never touches a working login.
 - From the clean exit until the attempt has ended, it can no longer be cancelled or time out. The live login may already be
-  replaced, so the Clot has to hear of it.
-- On success the Clot joins `ownLogins` and its next sessions use the login (`sessionEnv`), without a daemon restart.
+  replaced, so the Clots have to hear of it.
+- On success every Clot gets a copy (3.2) and its next sessions use it (`sessionEnv`), without a daemon restart.
 - A login with no URL within 30 seconds, no success within 10 minutes of the URL, or no verdict within 60 seconds of the code is
   ended: "Sign-in didn't finish. Try again." A code the CLI rejects ends it with "That code didn't work. Start over and try again."
-  One login runs per Clot at a time, and a second request for the same Clot gets the running one. Before a login starts, any login
-  left running in the container is stopped.
+  One login runs at a time, and a second request gets the running one. Before a login starts, any login left running in the
+  container is stopped.
 - The code is never logged or stored.
 - Every session's tools are refused the credentials file and the attempts' folders (the main session's lock and the worker guard).
   This checks the names a tool call spells out. It is not a sandbox: the CLI and the commands it runs share one container user, so
   keeping a command from reading the file would need a separate sandbox design.
 
-### 3.2 One login per Clot
+### 3.2 One sign-in for every Clot
 
-Each Clot signs in on its own, as separate computers do with one account. Credentials are never copied between containers: Claude
-Code rotates refresh tokens, so copies of one login fail when any of them refreshes. Signing in is a choice per Clot, which also
-decides which Clots get the account's claude.ai connectors. A Clot that is not signed in uses `CLAUDE_CODE_OAUTH_TOKEN` from `.env`.
+Claude Code replaces a login's refresh token each time it uses it, so copies of a whole login break each other. The whole login
+therefore stays in `clots-claude`, and **a Clot's container gets a copy without the refresh token**: the access token, its expiry,
+scopes and plan, and the account. Nothing else in the login's files leaves its container, and the refresh token never enters a
+Clot's, so what a command in a Clot could read stops working within hours.
 
-**A login that stops working** (a turn ends in an authentication error) moves that Clot back to the `.env` token at once, marks it
-"Sign-in expired", and posts once in its chat: "My Claude sign-in stopped working. Sign in again in Settings › General." The daemon
-logs it. The failed turn is not retried: it ends with the usual "Something went wrong" note, and the next turn runs on the token. The
-CLI's own error text, which says to run `/login`, is never shown as a reply. Only a session that started on the Clot's current login
-can expire it, so a turn that began on the token or on an earlier login never undoes a new sign-in.
+- The copy goes in over stdin, never on a command line, into the Clot's `.credentials.json` (mode 600, replaced by a rename), whose
+  other entries are kept. A Clot gets it at its start, and every running Clot after a sign-in or a renewal.
+- With no sign-in to copy, a Clot's container has any Claude login taken out of it, so no Clot holds one of its own. Nothing is
+  taken out while the daemon cannot read the sign-in.
+- A Clot that holds the copy runs on it. Any other runs on `CLAUDE_CODE_OAUTH_TOKEN` from `.env`, as every Clot does before the
+  user signs in. A container that did not take the copy is tried again after 5 minutes.
 
-The state shown in Settings is re-read from the container (`claude auth status`) when it is more than 10 minutes old, and a login that
-works again clears the expiry. A login already dead when the Clot starts is marked expired without a post. A turn that began on it
-posts the notice.
+**Renewal.** The access token lasts a few hours. Every minute, and before each turn, the daemon renews one that has under 30
+minutes left, with the CLI's own exchange in the login's container: `claude auth login` given the refresh token and its scopes
+(`CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_OAUTH_SCOPES`). The daemon never calls Anthropic's token endpoint itself. The
+exchange goes to a folder of its own and is moved into place only while the live token is still the one it came from, so it never
+undoes a sign-in made meanwhile, and a result a daemon stop left there is moved next time. Every Clot then gets the new copy. A
+running session reads the replaced file by itself, also after the old token is refused. A renewal that could not be made (no
+network) is tried again after 5 minutes. The Clots stay on the copy while it lasts, then run on the `.env` token until one works.
 
-**A `.env` token that stops working** gets no sign-in notice. A session on the token shows, in place of the CLI's text: "The server's
-Claude token isn't working. Sign me in under Settings › General, or replace the token in the server's `.env` file." The usual note
-follows. A worker's failure shows neither: its report to the main session is a fixed reason, and the main session's turn on the same
-token shows the message.
+**A sign-in that stops working** is one whose renewal is refused (status 400 or 401), as after the user revokes it. Every Clot
+moves back to the `.env` token at once, the sign-in is marked "Sign-in expired", and one chat is told, once: "The Claude sign-in
+stopped working. Sign in again in Settings › General." It is the chat of the Clot whose turn found out, or the first Clot's. The
+daemon logs it, and it stays expired over a restart. A turn that ends in an authentication error has the sign-in renewed first;
+when the renewed one fails too, it is treated as refused. The failed turn is not retried: it ends with the usual "Something went
+wrong" note. The CLI's own error text, which says to run `/login`, is never shown as a reply. A session that began on an earlier
+copy never counts against the one in force.
 
-The connector sweep and the usage reading run in the first Clot that has its own login, looked up at each run, so a sign-in takes
-effect without a restart. With no such Clot the sweep waits without counting a run, so the first sweep follows a sign-in. A usage limit
-the sweep hits pauses the Clot it ran in.
+**A `.env` token that stops working** gets no sign-in notice. A session on the token shows, in place of the CLI's text: "The
+server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file." The usual
+note follows. A worker's failure shows neither: its report to the main session is a fixed reason, and the main session's turn on
+the same token shows the message.
+
+The connector sweep and the usage reading run in the first Clot that holds the copy, looked up at each run, so a sign-in takes
+effect without a restart. With no such Clot the sweep waits without counting a run, so the first sweep follows a sign-in. A usage
+limit the sweep hits pauses the Clot it ran in.
 
 ### 3.3 The Sign-in card
 
-The Sign-in card is an app-native card, not Claritee, because it carries a code. It is for one Clot. It shows "Sign in with Claude",
-with "Signed in as {email}" above it when that Clot is already signed in ("Signed in" when the email is not known, "Sign-in expired"
+The Sign-in card is an app-native card, not Claritee, because it carries a code. It shows "Sign in with Claude",
+with "Signed in as {email}" above it when already signed in ("Signed in" when the email is not known, "Sign-in expired"
 when the login has stopped working). Pressing it starts the login and shows:
 - "Open Claude" (the URL, in a new tab);
 - a "Paste the code" field with "Finish", which Enter also presses.
@@ -95,29 +114,29 @@ request that fails shows "Couldn't reach Clots. Check your connection." with "Tr
 it saw that attempt running, so opening it again shows no old error. The card has no button to abandon an attempt: in Settings,
 closing the dialog does that (3.4).
 
-It is used in Settings (3.4), in each Clot's setup checklist (3.5) and in the onboarding chat (5.4).
+It is used in Settings (3.4), in each Clot's setup checklist (3.5) and in the onboarding chat (5.4). Each is the same sign-in.
 
 ### 3.4 Settings
 
-General gets a **Claude** section with one row per Clot. Each row shows "Signed in as {email}" ("Signed in" when the email is not
-known), "Sign-in expired" or "Not signed in (uses the server's token)", with "Sign in" or "Sign in again". The button opens that Clot's
-Sign-in card in a dialog titled "Sign in {Clot} to Claude", which keeps its title while it closes and closes by itself a second after
+General gets a **Claude** section with one row. It shows "Signed in as {email}" ("Signed in" when the email is not known), "Sign-in
+expired" or "Not signed in (Clots use the server's token)", with "One sign-in for all your Clots" under it and "Sign in" or "Sign in
+again". The button opens the Sign-in card in a dialog titled "Sign in to Claude", which closes by itself a second after
 a sign-in. Closing it during a sign-in asks "Stop signing in?" ("Keep going" or "Stop signing in"). A login already being moved into
 place cannot be stopped: the dialog closes, and the row shows the outcome once it is in.
 
-The rows are in General, not Manage Clots. Manage Clots is about what a Clot is (its repository, editing and deleting it), while a
+The row is in General, not Manage Clots. Manage Clots is about what a Clot is (its repository, editing and deleting it), while the
 sign-in is about the user's account.
 
 ### 3.5 The setup checklist
 
-A Clot's onboarding checklist starts with **Sign in to Claude**. The step is done when the Clot has its own login, shows the Sign-in
-card until then, and reads "Signed in as {email}." or "Uses the server's token until you sign in." A Clot with a repository has four
+A Clot's onboarding checklist starts with **Sign in to Claude**. The step is done when the user is signed in, so a Clot made after
+that has it ticked. It shows the Sign-in card until then, and reads "Signed in as {email}." or "Uses the server's token until you sign in." A Clot with a repository has four
 steps: sign in, webhook, tools and push branch. A Clot without a repository has two, sign in and tools, and gets the checklist too.
 The webhook step's Payload URL is the public address (5.8) as it is when the card is read, not as it was when the card was posted;
 while there is none, the step says to set it under Settings, General.
 
 The checklist is posted when New Clot creates a Clot, and again when a Clot without a repository is first given one from Edit. The
-earlier card keeps its two steps. A Clot added through `clots.config.json` gets no checklist and signs in from Settings, General.
+earlier card keeps its two steps. A Clot added through `clots.config.json` gets no checklist.
 
 ## 4. Stage 2: the importer
 
@@ -445,11 +464,11 @@ The copy below is what the messages say.
 
 While the first Clot's container is still starting, its chat says that it is starting, where the first card will be.
 
-1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign me in to your Claude account." followed by
-   the first Clot's Sign-in card and, beside it in the same row, "Use the server's token for now". The caption under them says: "I recommend signing in.
-   Without it I can't use your claude.ai connectors or Artifacts, and I run on the server's token instead of your plan's limits.
-   You can sign in later in Settings › General." A failed sign-in keeps the card. A card whose Clot is already signed in (a reload
-   after the code, a sign-in from Settings) shows "Continue" instead.
+1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign in to your Claude account. All your Clots
+   will use that one sign-in." followed by the Sign-in card and, beside it in the same row, "Use the server's token for now". The
+   caption under them says: "I recommend signing in. Without it your Clots can't use your claude.ai connectors or Artifacts, and they
+   run on the server's token instead of your plan's limits. You can sign in later in Settings › General." A failed sign-in keeps the
+   card. When already signed in (a reload after the code, a sign-in from Settings), it shows "Continue" instead.
 2. **Time zone.** "You're in {zone}, going by your browser. I'll use that for schedules and quiet hours." with `Options`: "That's
    right" / "Change", side by side. "Change" shows a `Select` of time zones. Everywhere the chat speaks of a zone it names the city
    alone ("Johannesburg"; the region too where two share a city), and the list is in that order after the browser's. `{zone}` is the
@@ -485,8 +504,7 @@ While the first Clot's container is still starting, its chat says that it is sta
      A failed build is posted with "Try again" and does not block the next steps: its card says "{project Clot} couldn't be set
      up." in place of "Setting up". The rail and the lists follow the build, so a Clot tried again is in them. The import holds that Clot's
      memories until it starts (4.4). The script records the created Clot's name, so a restart after this point never asks again.
-   - Once its container runs, the project Clot's own Sign-in card is posted here: "{project Clot} has to be signed in to Claude as well.
-     Each Clot signs in on its own." with the same "Use the server's token for now" option. Only the import waits for it (step 6).
+   - The project Clot uses the sign-in of step 1: there is nothing more to sign in to.
    - The key card writes `CLOT_GITHUB_TOKEN` through a daemon route for the account keys (`CLOT_GITHUB_TOKEN`,
      `COMPOSIO_API_KEY`), which the general writing of keys refuses; Settings sets the same two with the same checks (5.7). The
      daemon reads the new value at once (`githubToken()` and each runner's `GH_TOKEN`), so the project Clot clones with it. The
@@ -499,8 +517,7 @@ While the first Clot's container is still starting, its chat says that it is sta
    before the browser holds a scan.
    Then "Now let's bring over your Claude Code setup: skills, plugins, rules and memories. I'm going to ask to look into your Claude
    configuration folder (~/.claude). This is so we can import the configuration." followed by the folder picker card. It is posted
-   only once the Composio card is settled **and** the project Clot's sign-in card is answered, so it stands below both, also after a
-   restart. With no project Clot, or one whose build failed, nothing waits for a sign-in. After the scan, the import dialog of 4.6
+   once the Composio card is settled, while the project Clot may still be building. After the scan, the import dialog of 4.6
    opens, the same as in Settings: the checklist table by kind with master boxes, everything checked by default except snapshot
    plugins, a scope per row ("All Clots" or a Clot; plugins installed for one project default to that project's Clot; rules for all
    Clots) and the project memory rows. "Skip" on the card goes on. Closing the dialog without importing leaves the card open; once
@@ -521,8 +538,7 @@ While the first Clot's container is still starting, its chat says that it is sta
    - Projects: "Here you go: {project Clot} is ready to become a software factory. You can delete me in Manage Clots."
      While the project Clot is still building, "{project Clot} is still being set up. It will be ready in a few minutes." takes the place
      of its "ready" sentence, and "{project Clot} couldn't be set up. Try again from its card above." if its build failed. In the
-     "Both" message the same sentences take the place of "Ask either of us to do anything." Since the import waits for the project
-     Clot's sign-in, it is still building here only after a failed build was tried again.
+     "Both" message the same sentences take the place of "Ask either of us to do anything."
    - Both: "You're done. You have me for your personal life, and {project Clot} for your project. Ask either of us to do anything."
 
 ### 5.5 Answers, restarts and other messages
@@ -606,7 +622,7 @@ no Clot tool or ask reaches them.
 ## 6. Testing
 
 - **Unit (daemon):** the login's URL capture, code write, rejected code and timeouts against a fake login process; a failed re-sign-in
-  keeping the old login; the dead-login fallback; `memoryFolderName` and project matching; manifest classification (git remote
+  keeping the old login; what a Clot's copy holds, the renewal and its refusal, and the dead-login fallback; `memoryFolderName` and project matching; manifest classification (git remote
   found in `.git/config`, MCP servers, hooks, duplicates); the allow-list copy (links and escapes skipped); path and URL checks in
   `POST /import`; rules in the system prompt; `mcp_call`'s rating, asks and per-Clot scope; a command server's container; held project memories merged at the Clot's start; bringing a container to the
   wanted plugin set; held and applied updates; the script's transitions for each branch, a restart mid-step, skip, and the delete
@@ -614,7 +630,8 @@ no Clot tool or ask reaches them.
   reading the address from Tailscale's answers, and its live application; the account keys' checks and the restart wait.
 - **Unit (web):** the scanner against an in-memory directory handle (bounded transcript read, size limits, links skipped).
 - **e2e (fake daemon):** the whole chat for each branch, with `showDirectoryPicker` stubbed by an in-memory folder; Skills and
-  plugins and its import dialog; the Claude rows in General; the checklist's sign-in step.
-- **Live:** the plugin CLI check (4.3); the command-server containers (4.9) with an `npx`, a `uvx` and a `bunx` server; one
+  plugins and its import dialog; the Claude row in General; the checklist's sign-in step.
+- **Live:** the sign-in's assumptions (`scripts/spike-claude-login.ts`: a copy with no refresh token works, and a running session
+  picks up a replaced one); the plugin CLI check (4.3); the command-server containers (4.9) with an `npx`, a `uvx` and a `bunx` server; one
   fresh local install run end to end in Chrome, importing this machine's `~/.claude`
-  (pro-skills from GitHub) and signing in the first Clot and the project Clot.
+  (pro-skills from GitHub) and signing in once.

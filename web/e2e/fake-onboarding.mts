@@ -37,7 +37,7 @@ export function registerFakeOnboarding(d: {
   liveEnv: LiveEnv;
   /** The creator is made after this: asked only once a test runs. */
   creator: () => ClotCreator;
-  account: (clot: string) => Promise<ClaudeAccountState>;
+  account: () => ClaudeAccountState;
   clots: () => string[];
   isUp: (clot: string) => boolean;
   kick: (clot: string) => void;
@@ -56,7 +56,7 @@ export function registerFakeOnboarding(d: {
     address,
     liveEnv: d.liveEnv,
     creator: { create: (o) => d.creator().create(o), isBuilding: (name) => d.creator().isBuilding(name) },
-    accounts: { account: d.account },
+    account: { state: d.account },
     clots: d.clots,
     isUp: d.isUp,
     kick: d.kick,
