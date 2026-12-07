@@ -3,6 +3,8 @@ import type { RateLimitState } from "./agent/usage.js";
 
 /** The minutes to wait after a failed usage call before the next one: 5, 10, 20, then 60. */
 const BACKOFF_MINUTES = [5, 10, 20, 60];
+/** The five-hour utilization at which every Clot starts a fresh session. */
+const ROLLOVER_PERCENT = 90;
 
 interface MeterStore {
   getState(key: string): string | undefined;
@@ -55,6 +57,15 @@ export class UsageMeter {
     return this.seven !== undefined && this.d.now() < this.seven.resetsAt ? this.seven : undefined;
   }
 
+  /**
+   * The reset (ms) of a five-hour window so nearly used up that the Clots start fresh sessions, else undefined. Only a
+   * Claude subscription gives readings, so there is never one without it.
+   */
+  rolloverWindow(): number | undefined {
+    const five = this.fiveHour();
+    return five !== undefined && five.percent >= ROLLOVER_PERCENT ? five.resetsAt : undefined;
+  }
+
   snapshot(): UsageSnapshot {
     const fiveHour = this.fiveHour();
     const sevenDay = this.sevenDay();
@@ -103,12 +114,14 @@ export class UsageMeter {
 
   /**
    * Makes the usage call when the five-hour reading is older than `maxAgeMs` (or there is none).
-   * One call at a time. After a failure the next call waits 5, 10, 20, then 60 minutes, whatever the age.
+   * One call at a time, and not again within `maxAgeMs` of the last: an answer may hold no five-hour window.
+   * After a failure the next call waits 5, 10, 20, then 60 minutes, whatever the age.
    */
   refresh(maxAgeMs: number): Promise<void> {
     if (this.inFlight) return this.inFlight;
     const now = this.d.now();
     if (this.failures > 0 && now - this.lastAttemptAt < BACKOFF_MINUTES[Math.min(this.failures, BACKOFF_MINUTES.length) - 1]! * 60_000) return Promise.resolve();
+    if (now - this.lastAttemptAt < maxAgeMs) return Promise.resolve();
     if (this.five !== undefined && now < this.five.resetsAt && now - this.five.readAt < maxAgeMs) return Promise.resolve();
     this.lastAttemptAt = now;
     this.inFlight = (async () => {

@@ -454,8 +454,16 @@ named trigger, an exact template and a way of sending.
   of the first turn. The new session is saved, with its recap,
   before anything about it is announced, so a failed post or a restart
   mid-handoff loses nothing.
-- The new session is told why it was started: the context limit, or the user's
-  request.
+- **At 90% of the five-hour window** every Clot whose session has run rolls over
+  the same way: at once when idle, otherwise when its turn ends and before what is
+  waiting. The window's reset is usually further off than the prompt cache lives
+  (an hour), and reading a long session uncached costs far more than starting from
+  a recap. Workers are neither waited for nor stopped: those the limit cuts off,
+  like those that finish, reach the new session. It happens once per window for
+  each Clot, so a recap that fails is not retried until the next, and a session
+  that has not run is left alone. Only a subscription gives readings (section 8).
+- The new session is told why it was started: the context limit, the five-hour
+  usage, or the user's request.
 
 The recap is a brief to a reader who starts cold and cannot see the old
 conversation. It points to exact files, branches, pull requests, rules and

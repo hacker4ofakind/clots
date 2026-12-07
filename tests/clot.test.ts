@@ -1332,3 +1332,94 @@ describe("moving onto a repository", () => {
     expect(runner.calls).toHaveLength(1);
   });
 });
+
+describe("Clot, five-hour usage rollover", () => {
+  let window: number | undefined;
+  const key = "usage-rollover:graphite";
+
+  beforeEach(async () => {
+    window = undefined;
+    extra = { usageRollover: () => window };
+    clot = build();
+    await clot.init();
+    await clot.onMessage(msg("do the thing"));
+  });
+
+  const spent = () => (window = now.getTime() + 3 * 3_600_000);
+
+  it("starts a fresh session for an idle Clot, and says why", async () => {
+    runner.script = [{ say: ["RECAP: built the footer."] }];
+    spent();
+
+    clot.kick();
+    await vi.waitFor(() => expect(store.getState(key)).toBe(String(window)));
+
+    expect(runner.calls[1]).toMatchObject({ resume: "sess-1" });
+    expect(runner.calls[1].prompt).toContain("five-hour usage is at 90%");
+    expect(store.activeSession("graphite")).toMatchObject({ id: "sess-2", started: false, seed: "RECAP: built the footer.", seedReason: "usage" });
+    const notes = conv.posts.filter((p) => p.kind === "note").map((p) => p.text);
+    expect(notes[0]).toContain("5-hour usage is at 90%");
+    expect(notes[1]).toContain("started because your 5-hour usage was at 90%");
+  });
+
+  it("rolls over once the running turn has ended, before what is waiting, which runs in the new session", async () => {
+    runner.script = [{ hold: true }, { say: ["RECAP"] }, {}];
+    const turn = clot.onMessage(msg("long job"));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    spent();
+    runner.acceptPushes = false;
+    await clot.onMessage(msg("and then this"));
+    expect(runner.calls).toHaveLength(2);
+
+    runner.release!();
+    await turn;
+
+    expect(runner.calls[2].prompt).toContain("Write a recap");
+    expect(runner.calls[3]).toMatchObject({ newSessionId: "sess-2" });
+    expect(runner.calls[3].prompt).toContain("five-hour usage was at 90%");
+    expect(runner.calls[3].prompt).toContain("and then this");
+  });
+
+  it("does it once per window, however much the new session is used, and again in the next one", async () => {
+    runner.script = [{ say: ["RECAP"] }];
+    spent();
+    await clot.onMessage(msg("first"));
+    await clot.onMessage(msg("second"));
+    expect(store.activeSession("graphite")!.id).toBe("sess-2");
+    expect(runner.calls).toHaveLength(4);
+
+    now = new Date(window! + 60_000);
+    spent();
+    runner.script = [{ say: ["RECAP 2"] }, {}];
+    await clot.onMessage(msg("third"));
+    expect(store.activeSession("graphite")!.id).toBe("sess-3");
+  });
+
+  it("leaves a session that has not run alone, and does not roll it over later in the same window", async () => {
+    await clot.onMessage(msg("/close nosummary"));
+    spent();
+    await clot.onMessage(msg("first"));
+    await clot.onMessage(msg("second"));
+    expect(store.activeSession("graphite")!.id).toBe("sess-2");
+    expect(runner.calls).toHaveLength(3);
+  });
+
+  it("keeps the session when the recap fails, says so, and does not try again in this window", async () => {
+    runner.script = [{ ok: false, say: [] }, {}];
+    spent();
+    await clot.onMessage(msg("carry on"));
+    expect(conv.postsFor("graphite").some((p) => p.includes("this session stays open"))).toBe(true);
+    expect(runner.calls[2]).toMatchObject({ resume: "sess-1" });
+    expect(runner.calls).toHaveLength(3);
+  });
+
+  it("pauses when the recap hits the limit, and what was waiting stays queued", async () => {
+    runner.script = [{ limit: { resetsAt: Math.floor(now.getTime() / 1000) + 3600 }, ok: false, say: [] }];
+    spent();
+    await clot.onMessage(msg("carry on"));
+    expect(runner.calls).toHaveLength(2);
+    expect(store.getClot("graphite")!.pausedUntil).not.toBeNull();
+    expect(store.nextPending("graphite")).toBeDefined();
+    expect(store.activeSession("graphite")!.id).toBe("sess-1");
+  });
+});

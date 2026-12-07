@@ -128,8 +128,10 @@ utilization, each with its reset time:
   (`usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`, with
   `skipBehaviors`) returns both windows. The meter makes it in a short-lived
   process in the account's container (section 6, "Where and how"), without
-  sending a prompt. It does so during a lead-in window when its five-hour reading
-  is older than five minutes, and for `&spend`. After a failed call it waits
+  sending a prompt. It does so when its five-hour reading is older than five
+  minutes, during a lead-in window or while a container has a login the call can
+  answer for (the rollover at 90%, parent section 6, depends on it), and for
+  `&spend`. It is not made again within five minutes of the last. After a failed call it waits
   longer before the next (5, 10, 20, up to 60 minutes), and a call that times out
   has its process stopped inside the container.
 - **Units.** The meter keeps a percentage and a reset time in milliseconds,

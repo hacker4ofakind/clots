@@ -72,6 +72,16 @@ describe("GateTicker", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes the usage outside a lead-in too when the usage call can answer", async () => {
+    let can = false;
+    const { ticker, refresh } = make({ canReadUsage: () => can });
+    await ticker.tick();
+    expect(refresh).not.toHaveBeenCalled();
+    can = true;
+    await ticker.tick();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("catches an error in any step and goes on", async () => {
     const { ticker, d } = make({ sweep: vi.fn(async () => Promise.reject(new Error("sweep"))), kickAll: vi.fn(() => { throw new Error("kick"); }) });
     vi.spyOn(console, "error").mockImplementation(() => undefined);

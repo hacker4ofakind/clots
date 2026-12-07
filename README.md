@@ -258,6 +258,8 @@ If you use Claude yourself during the day, set `gates` in the config. During the
 }
 ```
 
+At 90% of your five-hour usage, every Clot starts a fresh session from a recap, which is cheaper to carry on from after the reset.
+
 `/spend` shows each Clot's estimated spend this week and your current usage. `spend.weeklyWarnUsd` sets a weekly warning.
 
 ### Commands

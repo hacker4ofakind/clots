@@ -60,6 +60,18 @@ describe("observe", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  it("calls for a rollover from 90% of the five-hour window, until it resets", () => {
+    const { meter, clock } = make();
+    const resetsAt = (clock.now + MIN) / 1000;
+    expect(meter.rolloverWindow()).toBeUndefined();
+    meter.observe({ status: "allowed", type: "five_hour", utilization: 89.9, resetsAt });
+    expect(meter.rolloverWindow()).toBeUndefined();
+    meter.observe({ status: "allowed", type: "five_hour", utilization: 90, resetsAt });
+    expect(meter.rolloverWindow()).toBe(resetsAt * 1000);
+    clock.now += MIN;
+    expect(meter.rolloverWindow()).toBeUndefined();
+  });
+
   it("keeps its readings across a restart", () => {
     const { meter, clock, store } = make();
     meter.observe({ status: "allowed", type: "five_hour", utilization: 60, resetsAt: (clock.now + 3_600_000) / 1000 });
@@ -81,6 +93,18 @@ describe("refresh", () => {
     clock.now += 4 * MIN;
     await meter.refresh(5 * MIN);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call again within the age asked for when the answer held no five-hour window", async () => {
+    const read = vi.fn(async () => ({ sevenDay: { percent: 5, resetsAt: clock.now + 86_400_000, readAt: clock.now } }));
+    const { meter, clock } = make(read);
+    await meter.refresh(5 * MIN);
+    clock.now += MIN;
+    await meter.refresh(5 * MIN);
+    expect(read).toHaveBeenCalledTimes(1);
+    clock.now += 4 * MIN;
+    await meter.refresh(5 * MIN);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("makes one call for two at once", async () => {

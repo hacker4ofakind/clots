@@ -64,6 +64,8 @@ export interface ClotDeps {
   keepWarmLog?: (clot: string, text: string) => void;
   /** Called when a turn of this Clot hits the usage limit. resetsAt is in Unix seconds. */
   onLimit?: (resetsAt: number) => void;
+  /** The reset (ms) of a five-hour window nearly used up, which calls for a fresh session; undefined otherwise. Absent: never. */
+  usageRollover?: () => number | undefined;
   /** Called when this Clot's pause ends. */
   onResume?: (clot: string) => void;
   /** What the scarce and lead-in gates say now. Absent: no gate. */
@@ -107,6 +109,11 @@ const HANDOFF_TEXT: Record<SeedReason, { notice: string; failed: string; intro: 
     notice: "Moving to a repository. Writing a recap for the new session...",
     failed: "The recap could not be written, so nothing was moved.",
     intro: "New session, started because I was moved onto a repository. This is the recap of the previous one. Correct anything that is wrong before I continue.",
+  },
+  usage: {
+    notice: "Your 5-hour usage is at 90%, so I'm starting a fresh session, which will be cheaper to carry on from. Writing a recap...",
+    failed: "Your 5-hour usage is at 90%, but the recap for a fresh session could not be written, so this session stays open. Send `/close` to try again.",
+    intro: "New session, started because your 5-hour usage was at 90%. This is the recap of the previous one. Correct anything that is wrong before I continue.",
   },
 };
 
@@ -674,6 +681,12 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         if (this.d.held?.()) return;
         const paused = store.getClot(name)!.pausedUntil;
         if (paused !== null && paused * 1000 > this.d.now().getTime()) return;
+        // Looked at between turns, so a running turn ends first and what is waiting runs in the new session.
+        const spent = this.usageRolloverDue();
+        if (spent !== undefined) {
+          if (!(await this.rolloverForUsage(spent))) return;
+          continue;
+        }
         const plan = planDrain(store.pendingRows(name), this.gateState().holds !== null);
         for (const id of plan.markGated) store.setGated(id, true);
         for (const id of plan.ungate ?? []) store.setGated(id, false);
@@ -692,6 +705,31 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     } finally {
       this.draining = false;
     }
+  }
+
+  /** The five-hour window this Clot has yet to start a fresh session for: each is acted on once. */
+  private usageRolloverDue(): number | undefined {
+    const resetsAt = this.d.usageRollover?.();
+    const done = Number(this.d.store.getState(`usage-rollover:${this.d.name}`) ?? 0);
+    return resetsAt !== undefined && this.d.now().getTime() >= done ? resetsAt : undefined;
+  }
+
+  /**
+   * Starts a fresh session because the five-hour window is nearly used up: its reset is usually further off than the
+   * prompt cache lives, and reading a long session again uncached costs far more than starting from a recap. Workers are
+   * neither waited for nor stopped: how each ends reaches the new session. A session that has not run has nothing to
+   * leave behind. Returns false when draining must stop (the Clot is now paused).
+   */
+  private async rolloverForUsage(resetsAt: number): Promise<boolean> {
+    const { store, name } = this.d;
+    let outcome: Awaited<ReturnType<Clot["handoff"]>> = "done";
+    try {
+      if (store.activeSession(name)!.started) outcome = await this.handoff("usage", true);
+    } finally {
+      // Marked afterwards, so a restart in the middle tries again; marked even on a failure, so it is not tried over and over.
+      store.setState(`usage-rollover:${name}`, String(resetsAt));
+    }
+    return outcome !== "paused" && outcome !== "done-paused";
   }
 
   private async runInstant(id: string, command: InstantCommand): Promise<void> {

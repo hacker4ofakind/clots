@@ -135,6 +135,7 @@ const RECAP_OPENING: Record<SeedReason, string> = {
   context: "This session is about to be replaced by a fresh one that will know only what you write now.",
   user: "The user has asked to close this session and start a fresh one, which will know only what you write now.",
   move: "You are about to be moved onto a GitHub repository: your files, memory and workspace are copied over, but this session cannot go with you. A fresh one will start there and know only what you write now.",
+  usage: "The account's five-hour usage is at 90%, so this session is about to be replaced by a fresh one that will know only what you write now. Workers still running may be cut off before they finish; how each ends reaches the new session.",
 };
 
 /**
@@ -165,6 +166,7 @@ const SEED_OPENING: Record<SeedReason, string> = {
   context: "You are starting a new session because the previous one reached its context limit.",
   user: "You are starting a new session because the user asked for a fresh one.",
   move: "You are starting a new session because you were moved onto a GitHub repository. Your turns now start in its clone, /workspace/repo; the files you had in /workspace were copied to /workspace beside it.",
+  usage: "You are starting a new session because the account's five-hour usage was at 90%.",
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {

@@ -8,6 +8,8 @@ export interface GateTickerDeps {
   gates: GateConfig;
   timeZone: string;
   now: () => number;
+  /** Whether the usage call can answer, so the reading is kept fresh outside lead-in windows too. */
+  canReadUsage?: () => boolean;
   /** Asks every Clot to look at its queue again. */
   kickAll: () => void;
   /** Asks the worker queue to look again. */
@@ -19,7 +21,7 @@ export interface GateTickerDeps {
 }
 
 /**
- * The daemon's one-minute clock. It keeps the usage reading fresh during a lead-in window, notices when
+ * The daemon's one-minute clock. It keeps the usage reading fresh, notices when
  * the gate starts or stops holding and wakes the Clots and the worker queue when it does, starts
  * the sweep when it is due, and pings the Clots whose prompt cache is about to expire. Every step catches its own errors: one that escaped would end the process.
  */
@@ -55,7 +57,8 @@ export class GateTicker {
 
   async tick(): Promise<void> {
     try {
-      if (inLeadIn(this.d.now(), this.d.gates, this.d.timeZone)) await this.d.meter.refresh(FIVE_MINUTES);
+      // The user's own use counts towards the window too, and no turn of a Clot's may be running to report it.
+      if (this.d.canReadUsage?.() || inLeadIn(this.d.now(), this.d.gates, this.d.timeZone)) await this.d.meter.refresh(FIVE_MINUTES);
     } catch (error) {
       console.error("refreshing the usage failed:", error);
     }

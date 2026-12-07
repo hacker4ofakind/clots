@@ -304,6 +304,7 @@ const ticker = new GateTicker({
   gates: config.gates,
   timeZone: config.timeZone,
   now: () => Date.now(),
+  canReadUsage: () => ownLogins.size > 0,
   kickAll: () => {
     for (const clot of clots.values()) clot.kick();
   },
@@ -317,7 +318,11 @@ const keeper = new CacheKeeper({
   lastTurnAt: (name) => clots.get(name)?.lastTurnAt(),
   ping: (name) => clots.get(name)?.keepWarm() ?? Promise.resolve(),
 });
-meter.onChange(() => ticker.recheck());
+meter.onChange(() => {
+  ticker.recheck();
+  // An idle Clot has nothing else to make it look: it starts its fresh session now.
+  if (meter.rolloverWindow() !== undefined) for (const clot of clots.values()) clot.kick();
+});
 
 const spend = new SpendLog({ store, now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter });
 
@@ -1163,6 +1168,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
     reground: makeReground({ run: (name, req) => runners.get(name)!.runOneOff(req), workerLines: (name) => workers.lines(name), book: (a) => spend.book(a) }),
     rolloverPercent: config.rolloverPercent,
+    usageRollover: () => meter.rolloverWindow(),
     now: () => new Date(),
     newId: randomUUID,
     schedule: (ms, fn) => void setTimeout(fn, ms),
