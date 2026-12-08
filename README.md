@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/icons/mark.svg" alt="" width="96" height="96">
+  <img src="apps/web/public/icons/mark.svg" alt="" width="96" height="96">
 </p>
 
 <h1 align="center">Clots</h1>
@@ -107,6 +107,8 @@ In the app, go to Waiting for you and press Turn on to get notifications for new
 ### Updating
 
 Push to `master` and run `pnpm run deploy` from your computer. It runs `deploy/update.sh` on the server over SSH (set `CLOTS_HOST` if the server isn't `clots@clots`): pulls, reinstalls and rebuilds only what changed, rebuilds the web app and restarts both services. A turn that was running when the daemon restarted picks up where it left off.
+
+The deploy does not reinstall the systemd units. When an update changes one (`deploy/*.service` or `*.timer`), log in to the server before deploying and run `cd ~/clots && git pull --ff-only && sudo ./deploy/setup-pi.sh`.
 
 After an update that changes the Clots' instructions, send `/close` in each Clot's chat. A session keeps the instructions it started with.
 

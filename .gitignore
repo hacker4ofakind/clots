@@ -6,11 +6,13 @@ clots.config.json.tmp
 data/
 rulebook/
 .spike-2e/
-web/.next/
-web/next-env.d.ts
-web/test-results/
-web/playwright-report/
-web/.next*/
+# Unanchored, so build output left in a folder's old place (a checkout from before a move) stays ignored
+.next*/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
+.turbo/
 
 # Notes between sessions
 .superpowers/handoffs/

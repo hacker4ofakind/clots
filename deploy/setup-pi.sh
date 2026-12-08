@@ -183,7 +183,7 @@ if as_clots docker image inspect "$IMAGE" >/dev/null 2>&1; then
 else
   started=$(date +%s)
   # shellcheck disable=SC2016
-  as_clots bash -c 'cd "$1" && docker build -t "$2" docker' _ "$CHECKOUT" "$IMAGE"
+  as_clots bash -c 'cd "$1" && docker build -t "$2" apps/daemon/docker' _ "$CHECKOUT" "$IMAGE"
   BUILD_SECONDS=$(( $(date +%s) - started ))
 fi
 

@@ -1,0 +1,14 @@
+{
+  "extends": [
+    "//"
+  ],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/deploy/**",
+        "$TURBO_ROOT$/clots.config.example.json"
+      ]
+    }
+  }
+}

@@ -6,7 +6,7 @@ Wants=clots.service network-online.target
 [Service]
 Type=simple
 User=clots
-WorkingDirectory=/home/clots/clots/web
+WorkingDirectory=/home/clots/clots/apps/web
 # Its own small environment: the shared secret and where the daemon's API is, never the daemon's whole .env.
 # deploy/update.sh writes it from .env.
 EnvironmentFile=/home/clots/clots/data/web.env
