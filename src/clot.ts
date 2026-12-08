@@ -45,7 +45,7 @@ export interface ClotDeps {
   /** Makes the daemon's tools for one turn. */
   makeTools?: (ctx: TurnContext) => DaemonTools;
   /** How the turn's connector calls that may change things are put to the user. Absent: such calls are refused. */
-  connectors?: (clot: string, turn: { outsider: boolean }) => ConnectorGate;
+  connectors?: (clot: string, turn: { outsider: boolean; row: string }) => ConnectorGate;
   /** The standing rules that apply to an event, with their text filled in. */
   standingFor?: (clot: string, event: ClotEvent) => StandingMatch[];
   /** Answers `/rules` and `/rules undo`. */
@@ -311,7 +311,7 @@ export class Clot {
       return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
     }
     // The turn's connector calls that may change things are put to the user, carrying the turn's outsider mark.
-    const gate = this.liveRow === undefined ? undefined : this.d.connectors?.(this.d.name, { outsider: this.liveRow.outsider });
+    const gate = this.liveRow === undefined ? undefined : this.d.connectors?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
     return this.d.runner.startTurn(gate === undefined ? req : { ...req, connectors: gate });
   }
 

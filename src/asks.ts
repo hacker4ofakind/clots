@@ -158,6 +158,12 @@ export type AnswerResult =
   | { status: "invalid"; reason: string };
 
 /**
+ * The name of the inbox row that hands an ask's outcome to its Clot. Ask numbers can start again (a database rebuilt by an update), and
+ * an old row under the same name would make a close do nothing and leave the ask busy for good: so it also names when the ask was opened.
+ */
+export const handOverRowId = (id: string, ask: { openedAt: number }): string => `${id}@${ask.openedAt}`;
+
+/**
  * Every question put to the user: a rule change, an email to send, a merge, a choice, a global memory. Each is a
  * card in the Clot's chat and a row in Waiting for you, answered with buttons. This owns opening them, answering
  * and closing each exactly once, withdrawal, the startup and hourly sweeps, deadlines (which block an ask,
@@ -416,9 +422,7 @@ export class Asks {
       // The worker is told, not the main session: only a message handed to the session (a typed reply) keeps its note.
       if (o.handed !== true) note = null;
     } else if (note === null && o.inbox === undefined && line !== null) note = `Your question to the user (${ask.summary}) ended: ${line}`;
-    // Ask numbers can start again (a database rebuilt by an update), and an old hand-over row under the same name would make this close do
-    // nothing and leave the ask busy for good: the row is named for this ask as it was opened.
-    const inbox = o.inbox === undefined ? undefined : { ...o.inbox, id: `${o.inbox.id}@${ask.openedAt}` };
+    const inbox = o.inbox === undefined ? undefined : { ...o.inbox, id: handOverRowId(o.inbox.id, ask) };
     if (!this.d.store.closeAsk(ask.id, ask.clot, note, { inbox, onlyOpen: o.onlyOpen, also: o.also, history: { view: snapshot?.view ?? null, outcome, result, closedAt, answerKey } })) return false;
     for (const cancel of this.timers.get(ask.id) ?? []) cancel();
     this.timers.delete(ask.id);

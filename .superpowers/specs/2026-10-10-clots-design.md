@@ -789,9 +789,13 @@ naming its own pick.
   or Claude Docs) run inside the session, so the daemon decides on each call in the
   hook that runs before it, for a main session and a worker alike. A tool that
   declares itself read-only and not destructive runs; any other call is an ask
-  showing every argument. A yes is kept for a day: the session that asked (the
-  worker, while it is there; otherwise the main session) is told to make exactly
-  the same call again, and the hook lets it through once.
+  showing every argument. On a yes, the session that asked (the worker, while it
+  is there; otherwise the main session) is told to make exactly the same call
+  again, and the hook lets it through once. The yes belongs to the turn that is
+  told: if that turn ends without making the call (it failed, was stopped or hit
+  the usage limit), an identical call later is a new ask. A turn the daemon's
+  restart cut off is run again and keeps it (a worker's carries on as a new turn,
+  so the worker asks again). A yes whose turn has not run within a day lapses.
 - **No other MCP server.** The managed settings keep out MCP servers from a
   project's `.mcp.json` and the user's own settings: one would start a program in
   the container, and could take the name of the daemon's server and its tools. The

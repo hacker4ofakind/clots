@@ -59,7 +59,7 @@ import { inlineCommentReader } from "./events/review-comments.js";
 import { McpHub, newServerNote, oauthCallbackHandler, sdkOpener } from "./mcp/hub.js";
 import { McpCalls, scopedHub } from "./mcp/calls.js";
 import { mcpKind } from "./asks/mcp.js";
-import { ConnectorCalls, connectorKind } from "./asks/connector.js";
+import { ConnectorCalls, connectorKind, mainTurnKey, workerTurnKey } from "./asks/connector.js";
 import { Watcher, type Hub } from "./watch.js";
 import { composioHub } from "./composio/hub.js";
 import { readEnvFile } from "./env-file.js";
@@ -491,7 +491,7 @@ const browserControl = new BrowserControl({
     if (intervention) void asks.withdrawWhere<InterventionPayload>("intervention", (p) => p.clot === clot, "the user left the browser without pressing Done").catch((error) => console.error("[intervention] withdrawing an ask failed:", error));
   },
   resume: (clot, caller, text) => {
-    if (caller.kind === "worker") return workers.resume(clot, caller.id, text);
+    if (caller.kind === "worker") return resumeWorker(clot, caller.id, text);
     store.enqueue({ id: `browser-control:${randomUUID()}`, clot, text: `[From the daemon] ${text}`, receivedAt: Date.now(), kind: "message" });
     clots.get(clot)?.kick();
     return undefined;
@@ -511,7 +511,7 @@ const workers = new Workers({
   // A worker's tools are its main session's shared ones, made for the turn that started it.
   promptNote: () => composioNote(config.sources.composio),
   tools: (ctx) => makeSharedTools(toolDeps, ctx),
-  connectors: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, worker: { id: w.id, title: w.title } }),
+  connectors: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title } }),
   // A worker writes in its main session's memory folder: what it wrote is checked after its turn, as an outsider's when it or a running main-session turn carries outsider text.
   memory: {
     beforeTurn: (clot) => memory.beforeTurn(clot),
@@ -566,32 +566,31 @@ let memory: GlobalMemory;
 const memoryAsk = memoryKind({ resolve: (clot, payload, answer) => memory.resolve(clot, payload, answer), restore: (clot, payload) => memory.restore(clot, payload), inForce: (payload) => memory.inForce(payload) });
 const mergeAsk = mergeKind(githubAccount);
 const choiceAsk = choiceKind();
+/** Tells a worker that waited on the user how it ended. Its turn's number is only of use to a connector's yes. */
+async function resumeWorker(clot: string, id: string, text: string): Promise<void> {
+  await workers.resume(clot, id, text);
+}
 /** A checked browser action put to the user: Allow makes the daemon do it, and every way it ends resumes the worker that waits on it. */
 const browserAsk = browserKind({
   store: store.browser,
   pending: browserPending,
-  resume: (clot, worker, text) => workers.resume(clot, worker, text),
+  resume: resumeWorker,
   release: (clot, key) => browsers.release(clot, `ask:${key}`),
   say: (clot, line) => conv.activityLine(clot, line),
 });
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
 /** A call on an MCP server that may change things. */
-// Connector calls that may change things: a yes is kept, and the session that asked makes the call again.
+// Connector calls that may change things: on a yes the session that asked makes the call again, in the turn that is told.
 const connectorCalls: ConnectorCalls = new ConnectorCalls({ store, ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }), now: () => Date.now() });
 const connectorAsk = connectorKind({
   calls: connectorCalls,
-  tellWorker: async (clot, id, text) => {
-    const w = store.getWorker(id);
-    if (!w || w.clot !== clot || (w.status !== "queued" && w.status !== "running" && w.status !== "idle")) return false;
-    await workers.resume(clot, id, text);
-    return true;
-  },
+  tellWorker: (clot, id, text) => workers.resume(clot, id, text),
 });
 const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o) } });
 const interventionAsk = interventionKind({
   store: store.browser,
   control: browserControl,
-  resume: (clot, worker, text) => workers.resume(clot, worker, text),
+  resume: resumeWorker,
   release: (clot, key) => browsers.release(clot, `ask:${key}`),
 });
 /** A Clot offering one of its taught skills to every Clot: Allow moves it to all/. */
@@ -1216,7 +1215,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
-    connectors: (name, turn) => connectorCalls.gate(name, turn),
+    connectors: (name, turn) => connectorCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
     reportHandoff: (id, text, outsider) => reportHandoff({ store, clots, note: sayWith }, id, text, outsider).catch((error) => console.error(`[${c.name}] reporting a hand-over failed:`, error)),
     roster,
     standingFor: (name, event) => matchStanding(rulebook.standingFor(name), event, event.kind === "batch" ? store.eventsMergedInto(event.id) : []),

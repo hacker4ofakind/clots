@@ -27,7 +27,7 @@ export interface WorkersDeps {
   /** The daemon's tools a worker shares with its main session, made for one of its turns. Absent in tests that need none. */
   tools?(ctx: TurnContext): SharedTools;
   /** How a worker's connector call that may change things is put to the user. */
-  connectors?(clot: string, worker: { id: string; title: string; outsider: boolean }): ConnectorGate;
+  connectors?(clot: string, worker: { id: string; title: string; outsider: boolean; turn: number }): ConnectorGate;
   /** What the main session's prompt says of the services both reach (the Composio accounts), added to a new worker's. */
   promptNote?(): string;
   /** The Clot's memory folder, which its workers share with its main session: brought up to date before a worker's turn, looked at after it. */
@@ -255,19 +255,21 @@ export class Workers {
   /**
    * What the daemon tells a worker that waited on the user: how the ask ended, or that the browser was given back. It goes the way a
    * message from the main session does: into the running turn, else it starts the worker's next one. Safe to call for a worker that is gone.
+   * Returns the number of the turn that reads it, or undefined for a worker that is gone.
    */
-  async resume(clot: string, id: string, text: string): Promise<void> {
+  async resume(clot: string, id: string, text: string): Promise<number | undefined> {
     const w = this.d.store.getWorker(id);
     if (!w || w.clot !== clot || (w.status !== "queued" && w.status !== "running" && w.status !== "idle")) {
       this.waiting.delete(id);
       this.endsWaiting.delete(id);
-      return;
+      return undefined;
     }
     const note = `${FROM_DAEMON}\n${text}`;
+    const { turnSeq } = w;
     if (this.live.get(id)?.handle?.push(note)) {
       this.waiting.delete(id);
       this.endsWaiting.delete(id);
-      return;
+      return turnSeq;
     }
     this.d.store.addWorkerMessage(id, note);
     // A turn still ending keeps `waiting` for `finish`, which queues the worker for the message; an idle worker starts at once.
@@ -277,6 +279,7 @@ export class Workers {
       this.d.store.queueWorker(id);
       this.dispatch();
     }
+    return turnSeq + 1;
   }
 
   /** Whether a running worker turn of the Clot carries an outsider's text. */
@@ -525,7 +528,7 @@ export class Workers {
         messageWorker: ({ id, text }) => this.messageFrom(w.clot, w.id, id, text),
         ...this.d.tools?.(this.context(worker)),
       },
-      ...(this.d.connectors ? { connectors: this.d.connectors(w.clot, { id: w.id, title: worker.title, outsider: worker.outsider }) } : {}),
+      ...(this.d.connectors ? { connectors: this.d.connectors(w.clot, { id: w.id, title: worker.title, outsider: worker.outsider, turn: seq }) } : {}),
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
       onStep: (step) => {

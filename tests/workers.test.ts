@@ -312,10 +312,24 @@ describe("Workers", () => {
     expect(runner.turns[1].req.prompt).toBe("[From the daemon]\nThe deadline passed.");
   });
 
+  it("says which turn reads what it tells a worker: the running one, else the next", async () => {
+    const id = "00000001-0000-0000-0000-000000000000";
+    await workers.start("graphite", fix);
+    expect(await workers.resume("graphite", id, "pushed in")).toBe(1);
+    runner.turns[0].acceptPushes = false;
+    expect(await workers.resume("graphite", id, "queued behind")).toBe(2);
+    finishTurn(runner.turns[0]);
+    await settle();
+    expect(runner.turns[1].req.prompt).toBe("[From the daemon]\nqueued behind");
+    finishTurn(runner.turns[1]);
+    await settle();
+    expect(await workers.resume("graphite", id, "while idle")).toBe(3);
+  });
+
   it("does nothing for a worker that is gone", async () => {
     await workers.start("graphite", fix);
     await workers.stop("graphite", "00000001");
-    await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "late");
+    expect(await workers.resume("graphite", "00000001-0000-0000-0000-000000000000", "late")).toBeUndefined();
     await settle();
     expect(runner.turns).toHaveLength(1);
   });
@@ -782,11 +796,11 @@ describe("the main session's worker tools", () => {
     expect(runner.turns.at(-1)!.req.prompt).not.toContain("[From the main session]");
   });
 
-  it("gives a worker's turn the connector gate, marked with the worker and its outsider mark", async () => {
+  it("gives a worker's turn the connector gate, marked with the worker, its outsider mark and the turn's number", async () => {
     const asked: unknown[] = [];
     await rebuild({ connectors: (clot, w) => (asked.push({ clot, ...w }), { take: () => false, ask: async () => "" }) });
     await workers.start("graphite", fix);
-    expect(asked).toEqual([{ clot: "graphite", id: "00000001-0000-0000-0000-000000000000", title: "Fix X", outsider: false }]);
+    expect(asked).toEqual([{ clot: "graphite", id: "00000001-0000-0000-0000-000000000000", title: "Fix X", outsider: false, turn: 1 }]);
     expect(runner.turns.at(-1)!.req.connectors).toBeDefined();
   });
 
