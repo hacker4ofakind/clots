@@ -53,14 +53,14 @@ test("Enter on /sp runs /spend in one press; a command that needs an argument is
   const box = page.getByLabel("Message Home");
   await box.fill("/sp");
   await box.press("Enter");
-  await expect(box).toHaveValue("");
+  await expect(box).toHaveText("");
   // It was sent as /spend (a command that takes nothing), so the daemon did not answer that it does not know "/sp".
   const chat = page.locator("[data-chat-scroller]");
   await expect(chat).toContainText(/spend/i);
   await expect(chat.getByText("I don't know '/sp'")).toHaveCount(0);
   await box.fill("/eff");
   await box.press("Enter");
-  await expect(box).toHaveValue("/effort ");
+  await expect(box).toHaveText("/effort ", { useInnerText: true });
 });
 
 test("the Wide chat has the same space at its sides as above and below; Medium keeps its page padding", async ({ page }) => {

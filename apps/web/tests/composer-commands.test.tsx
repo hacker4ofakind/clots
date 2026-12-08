@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitForElementToBeRemoved } from "@testing-library/react";
+import { act, cleanup, render, screen, waitForElementToBeRemoved } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/clots/app-state", () => ({ useAppState: () => ({ connection: "up" }) }));
@@ -11,16 +11,9 @@ vi.mock("@/lib/api-client", async () => {
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 import { Composer } from "@/components/clots/composer";
+import { editor, keys, press, textbox, type, value } from "./composer-box";
 
-const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
-const type = (value: string) => fireEvent.change(textbox(), { target: { value } });
-const mirror = () => document.querySelector('[data-slot="command-mirror"]');
-const mono = () => mirror()?.querySelector("span")?.textContent;
-const caretAt = (start: number, end = start) => {
-  textbox().focus();
-  textbox().setSelectionRange(start, end);
-  fireEvent.select(textbox());
-};
+const mono = () => document.querySelector("[data-command]")?.textContent;
 
 beforeEach(async () => {
   window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
@@ -47,12 +40,11 @@ const show = async (onSend: (draft: { text: string }) => void = () => undefined)
 };
 
 describe("a command in the box", () => {
-  it("is set apart from what follows it, which the mirror draws as typed", async () => {
+  it("is set apart from what follows it, which stays as typed", async () => {
     await show();
     type("/effort low fix the footer");
     expect(mono()).toBe("/effort low");
-    expect(mirror()!.textContent).toBe("/effort low fix the footer");
-    expect(textbox().value).toBe("/effort low fix the footer");
+    expect(value()).toBe("/effort low fix the footer");
   });
 
   it("is a first word the menu still finds, and nothing once it finds none", async () => {
@@ -60,32 +52,13 @@ describe("a command in the box", () => {
     type("/cmp");
     expect(mono()).toBe("/cmp");
     type("/zzz");
-    expect(mirror()).toBeNull();
-    expect(textbox().className).not.toContain("font-mono");
+    expect(mono()).toBeUndefined();
   });
 
-  it("leaves an ordinary message to the textarea", async () => {
+  it("leaves an ordinary message alone", async () => {
     await show();
     type("close the issue");
-    expect(mirror()).toBeNull();
-    expect(textbox().className).not.toContain("text-transparent");
-  });
-
-  it("gives the textarea the command's face only while the caret is inside the command", async () => {
-    await show();
-    type("/effort low fix");
-    expect(textbox().className).not.toContain("font-mono");
-    caretAt(3);
-    expect(textbox().className).toContain("font-mono");
-    caretAt("/effort low".length);
-    expect(textbox().className).not.toContain("font-mono");
-  });
-
-  it("marks the selection in the mirror, across both faces", async () => {
-    await show();
-    type("/spend now");
-    caretAt(2, 9);
-    expect([...mirror()!.querySelectorAll('[class*="Highlight"]')].map((el) => el.textContent)).toEqual(["pend", " no"]);
+    expect(mono()).toBeUndefined();
   });
 });
 
@@ -105,7 +78,42 @@ describe("the slash menu", () => {
     type("/");
     type("/close without summary");
     await waitForElementToBeRemoved(() => screen.queryByRole("listbox", { name: "Commands" }));
-    fireEvent.keyDown(textbox(), { key: "Enter" });
+    press("Enter");
     expect(onSend).toHaveBeenCalledWith({ text: "/close without summary", images: [] });
+  });
+});
+
+describe("a command typed in front of a message", () => {
+  const front = async (onSend?: (draft: { text: string }) => void) => {
+    await show(onSend);
+    keys("**Hello**");
+    act(() => void editor().commands.setTextSelection(1));
+  };
+
+  it("is not formatted like the text after it, and the menu completes it without losing that text", async () => {
+    await front();
+    keys("/eff");
+    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+    expect(mono()).toBe("/eff");
+    press("Enter");
+    expect(value()).toBe("/effort **Hello**");
+    keys("low ");
+    expect(value()).toBe("/effort low **Hello**");
+  });
+
+  it("is completed rather than sent when it needs nothing more, so the message stays", async () => {
+    const onSend = vi.fn();
+    await front(onSend);
+    keys("/spe");
+    press("Enter");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(value()).toBe("/spend **Hello**");
+  });
+
+  it("does not open the menu for a caret moved into a command that is there", async () => {
+    await show();
+    type("/effort low fix");
+    act(() => void editor().commands.setTextSelection(4));
+    expect(screen.queryByRole("option")).toBeNull();
   });
 });

@@ -14,7 +14,7 @@ test("the composer: the send button fills once there is text, Enter sends, Shift
   await expect(send).toBeEnabled();
   await box.press("Shift+Enter");
   await box.pressSequentially("two");
-  await expect(box).toHaveValue("one\ntwo");
+  await expect(box.locator("p")).toHaveText(["one", "two"]);
   await box.press("Enter");
   const mine = page.locator('[data-message-kind="user"]').filter({ hasText: "one" });
   await expect(mine).toHaveCount(1);
@@ -29,7 +29,7 @@ test("the attach button is a plus, and pasting an image attaches it", async ({ p
     const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
     const data = new DataTransfer();
     data.items.add(new File([png], "shot.png", { type: "image/png" }));
-    document.querySelector("textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    document.querySelector('[role="textbox"]')!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await expect(page.getByRole("img", { name: "Attached" })).toBeVisible();
 });
@@ -56,38 +56,56 @@ test("the slash menu is the top of the composer: it grows out of the box without
     await box.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect.poll(async () => (await at()).height).toBe(closed.height);
+    // The draft would otherwise open the menu again on the next visit.
+    await box.fill("");
   }
   await page.goto("/settings/general");
   await page.getByRole("radiogroup", { name: "Content width" }).getByRole("radio", { name: "Wide" }).click();
 });
 
-test("a command is in mono and the rest in sans, with the textarea's own letters kept under the ones that are seen", async ({ page }) => {
+test("a command is in mono and the rest in sans", async ({ page }) => {
   await gotoLive(page, "/c/Truecast");
   const box = page.getByLabel("Message Truecast");
   await box.fill("/effort medium fix the footer");
-  const command = page.locator('[data-slot="command-mirror"] span').first();
+  const command = box.locator("[data-command]");
   await expect(command).toHaveText("/effort medium");
   await expect(command).toHaveCSS("font-family", /Mono/);
   await expect(box).toHaveCSS("font-family", /Rethink Sans/);
-  // Past the command, the textarea's sans letters start where the mirror's do: its indent makes up the difference in width.
-  const drift = () =>
-    box.evaluate((el: HTMLTextAreaElement) => {
-      const mono = document.querySelector('[data-slot="command-mirror"] span')!.getBoundingClientRect().width;
-      const probe = document.createElement("canvas").getContext("2d")!;
-      const style = getComputedStyle(el);
-      probe.font = `${style.fontSize} ${style.fontFamily}`;
-      return Math.abs(parseFloat(style.textIndent) + probe.measureText(el.dataset.command!).width - mono);
-    });
-  await expect.poll(drift).toBeLessThan(0.5);
-  // A click on the command's fifth letter puts the caret there, in mono, and a click past it goes back to sans.
-  const rect = (await command.boundingBox())!;
-  const letter = rect.width / "/effort medium".length;
-  await page.mouse.click(rect.x + letter * 5, rect.y + rect.height / 2);
-  await expect.poll(() => box.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(5);
-  await expect(box).toHaveCSS("font-family", /Mono/);
-  await box.press("End");
-  await expect(box).toHaveCSS("font-family", /Rethink Sans/);
   await box.fill("");
+});
+
+test("a command typed in front of formatted text opens the menu and keeps the text", async ({ page }) => {
+  await gotoLive(page, "/c/Truecast");
+  const box = page.getByLabel("Message Truecast");
+  await box.pressSequentially("**Hello**");
+  await box.press("Home");
+  await box.pressSequentially("/eff");
+  await expect(box.locator("[data-command]")).toHaveText("/eff");
+  await box.press("Enter");
+  await box.pressSequentially("low ");
+  await expect(box.locator("[data-command]")).toHaveText("/effort low");
+  await expect(box).toHaveText("/effort low Hello");
+  await expect(box.locator("strong")).toHaveText("Hello");
+  await box.fill("");
+});
+
+test("Markdown is formatted as it is typed, and in the message once it is sent", async ({ page }) => {
+  await gotoLive(page, "/c/Truecast");
+  const box = page.getByLabel("Message Truecast");
+  const marker = `format ${Date.now()}`;
+  await box.pressSequentially(`**${marker}** `);
+  await expect(box.locator("strong")).toHaveText(marker);
+  await box.press("Shift+Enter");
+  await box.pressSequentially("- one");
+  await box.press("Shift+Enter");
+  await box.pressSequentially("two");
+  await box.press("Tab");
+  await expect(box.locator("ul ul li")).toHaveText("two");
+  await box.press("Enter");
+  await expect(box).toHaveText("");
+  const mine = page.locator('[data-message-kind="user"]').filter({ hasText: marker });
+  await expect(mine.locator("strong")).toHaveText(marker);
+  await expect(mine.locator("ul ul li")).toHaveText("two");
 });
 
 /** The side pane's width in pixels. */

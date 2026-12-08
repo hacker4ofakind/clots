@@ -285,7 +285,8 @@ export function UserBubble({ item, onRetry, dimmed, onRewind, rewinding }: { ite
             ))}
           </div>
         ) : null}
-        {message.text ? <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p> : null}
+        {/* The bubble is the muted fill, so code in it takes the card's. */}
+        {message.text ? <Markdown typed text={message.text} className="[&_code]:bg-card [&_pre]:bg-card [&_pre_code]:bg-transparent" /> : null}
       </div>
       {onRewind ? (
         <Button

@@ -64,7 +64,7 @@ test("Personal: sign in, the time zone, no import and no inbox, then the box wor
   await stubPicker(page, ONE_SKILL);
   await begin(page, request);
   await expect(composer(page)).toBeDisabled();
-  await expect(composer(page)).toHaveAttribute("placeholder", LOCKED);
+  await expect(composer(page)).toHaveAttribute("aria-placeholder", LOCKED);
   await expect(page.getByRole("button", { name: "Skip setup" })).toBeVisible();
   await expect(page.getByText("I recommend signing in.")).toBeVisible();
   // The two ways on sit in one row.

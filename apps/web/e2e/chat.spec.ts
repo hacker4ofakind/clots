@@ -248,15 +248,15 @@ test("a draft stays with its Clot, across chats and reloads, and goes when it is
   await page.getByLabel("Message Truecast").fill("not sent yet");
   await page.getByRole("link", { name: "Encryptify" }).click();
   await expect(page.getByLabel("Message Encryptify")).toBeVisible();
-  await expect(page.getByLabel("Message Encryptify")).toHaveValue("");
+  await expect(page.getByLabel("Message Encryptify")).toHaveText("");
   await page.getByRole("link", { name: "Truecast" }).click();
-  await expect(page.getByLabel("Message Truecast")).toHaveValue("not sent yet");
+  await expect(page.getByLabel("Message Truecast")).toHaveText("not sent yet");
   await page.reload();
-  await expect(page.getByLabel("Message Truecast")).toHaveValue("not sent yet");
+  await expect(page.getByLabel("Message Truecast")).toHaveText("not sent yet");
   await page.getByLabel("Message Truecast").press("Enter");
-  await expect(page.getByLabel("Message Truecast")).toHaveValue("");
+  await expect(page.getByLabel("Message Truecast")).toHaveText("");
   await page.reload();
-  await expect(page.getByLabel("Message Truecast")).toHaveValue("");
+  await expect(page.getByLabel("Message Truecast")).toHaveText("");
 });
 
 test("a message that could not be sent stays in the chat with Retry, and Retry sends it once", async ({ page }) => {
@@ -289,7 +289,7 @@ test("a pasted picture larger than 2048 pixels is shrunk to a JPEG before it is 
     const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
     const data = new DataTransfer();
     data.items.add(new File([blob], "big.png", { type: "image/png" }));
-    document.querySelector("textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    document.querySelector('[role="textbox"]')!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await expect(page.getByRole("img", { name: "Attached" })).toBeVisible();
   const posted = page.waitForRequest((r) => r.url().endsWith("/api/d/clots/home/messages") && r.method() === "POST");

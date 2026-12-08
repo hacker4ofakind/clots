@@ -11,8 +11,8 @@ vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 import { Composer, type ComposerHandle } from "@/components/clots/composer";
 import { readDraft } from "@/lib/draft";
+import { caretAtEnd, type, value } from "./composer-box";
 
-const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 const flush = () => act(async () => void (await Promise.resolve()));
 
 beforeEach(() => {
@@ -44,10 +44,10 @@ describe("the Stop button", () => {
 
   it("gives the arrow back as soon as something is typed, and Stop again when it is deleted", () => {
     show({ working: true, onStop: () => undefined });
-    fireEvent.change(textbox(), { target: { value: "x" } });
+    type("x");
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    fireEvent.change(textbox(), { target: { value: "" } });
+    type("");
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
@@ -73,8 +73,8 @@ describe("restoring a rewound message", () => {
     show({}, ref);
     act(() => ref.current!.restore("Whats the capitl", ["data:image/png;base64,AAA"]));
     await flush();
-    expect(textbox().value).toBe("Whats the capitl");
-    expect(textbox().selectionStart).toBe("Whats the capitl".length);
+    expect(value()).toBe("Whats the capitl");
+    expect(caretAtEnd()).toBe(true);
     expect(readDraft("Home")).toBe("Whats the capitl");
     expect(screen.getAllByRole("button", { name: "Remove image" })).toHaveLength(1);
   });
@@ -82,11 +82,11 @@ describe("restoring a rewound message", () => {
   it("replaces text that was already typed, in the box and in storage", async () => {
     const ref = createRef<ComposerHandle>();
     show({}, ref);
-    fireEvent.change(textbox(), { target: { value: "draft text" } });
+    type("draft text");
     act(() => ref.current!.restore("describe this", []));
     await flush();
-    expect(textbox().value).toBe("describe this");
-    expect(textbox().selectionStart).toBe("describe this".length);
+    expect(value()).toBe("describe this");
+    expect(caretAtEnd()).toBe(true);
     expect(readDraft("Home")).toBe("describe this");
   });
 
@@ -113,7 +113,7 @@ describe("restoring a rewound message", () => {
     act(() => ref.current!.restore("just text", []));
     await flush();
     expect(screen.queryByRole("button", { name: "Remove image" })).toBeNull();
-    expect(textbox().value).toBe("just text");
+    expect(value()).toBe("just text");
   });
 
   it("keeps every restored picture and holds the send back until there are six or fewer", async () => {

@@ -62,7 +62,7 @@ test("rewinding an earlier message removes it and what followed, and puts it bac
   await expect(bubble(page, second)).toHaveCount(0);
   await expect(reply(page, first)).toHaveCount(0);
   await expect(reply(page, second)).toHaveCount(0);
-  await expect(box(page)).toHaveValue(first);
+  await expect(box(page)).toHaveText(first);
 
   // A fixed version gets an ordinary answer.
   const fixed = `What is the capital ${stamp}`;
@@ -96,7 +96,7 @@ test("rewinding past what a worker did asks first and lists it; cancel keeps eve
   await page.getByRole("alertdialog").getByRole("button", { name: "Rewind" }).click();
   await expect(bubble(page, text)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Workers" }).filter({ hasText: "Fix the footer" })).toHaveCount(0);
-  await expect(box(page)).toHaveValue(text);
+  await expect(box(page)).toHaveText(text);
 });
 
 test("a running worker is stopped from its row, after a confirm", async ({ page, request }) => {
