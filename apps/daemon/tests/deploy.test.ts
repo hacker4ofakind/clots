@@ -1,5 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
@@ -54,6 +55,31 @@ describe("deploy and the example configuration", () => {
     for (const file of [daemon, `${web}/package.json`, ...images.map((dir) => `${dir}/Dockerfile`)]) {
       expect(fs.existsSync(path.join(root, file)), file).toBe(true);
     }
+  });
+
+  it("the unit check passes with no units or current ones, and stops on an out-of-date one", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-units-"));
+    const check = () => spawnSync(process.execPath, [path.join(root, "scripts/check-units.mjs")], { env: { ...process.env, CLOTS_UNIT_DIR: dir }, encoding: "utf8" });
+    try {
+      expect(check().status).toBe(0);
+      fs.copyFileSync(path.join(root, "deploy/clots.service"), path.join(dir, "clots.service"));
+      expect(check().status).toBe(0);
+      fs.writeFileSync(path.join(dir, "clots-web.service"), "WorkingDirectory=/home/clots/clots/web\n");
+      const stale = check();
+      expect(stale.status).toBe(1);
+      expect(stale.stderr).toContain("Out-of-date systemd units: clots-web.service.");
+      expect(stale.stderr).toContain("setup-pi.sh");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the update script checks the units after the pull, and the web build it runs checks them too", () => {
+    const script = fs.readFileSync(path.join(root, "deploy/update.sh"), "utf8");
+    expect(script.indexOf("node scripts/check-units.mjs")).toBeGreaterThan(script.indexOf("git pull --ff-only"));
+    expect(script.indexOf("node scripts/check-units.mjs")).toBeLessThan(script.indexOf("pnpm install --frozen-lockfile"));
+    const scripts = (JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
+    expect(scripts["web:build"]).toMatch(/^node scripts\/check-units\.mjs && /);
   });
 
   it("the update script builds the web app, writes web.env from the secret only, and publishes it on 8443", () => {

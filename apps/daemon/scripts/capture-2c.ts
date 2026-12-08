@@ -31,11 +31,17 @@ http
         res.writeHead(200).end("ok");
         return;
       }
-      const type = String(body?.type ?? body?.event ?? "delivery").replace(/[^A-Za-z0-9_.-]/g, "_") + (body?.action ? `.${body.action}` : "");
+      const type = [body?.type ?? body?.event ?? "delivery", body?.action].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]/g, "_");
       count += 1;
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => KEEP.test(name)));
       const file = `${DIR}/${String(count).padStart(2, "0")}-${type}.json`;
-      fs.writeFileSync(file, JSON.stringify({ path: req.url, headers, raw, body }, null, 2));
+      try {
+        fs.writeFileSync(file, JSON.stringify({ path: req.url, headers, raw, body }, null, 2));
+      } catch (error) {
+        console.error(`Could not write ${file}: ${String(error)}`);
+        res.writeHead(500).end("not recorded");
+        return;
+      }
       console.log(`${req.method} ${req.url}  ${type}  ->  ${file}`);
       res.writeHead(200).end("recorded");
     });

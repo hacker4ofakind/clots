@@ -79,7 +79,7 @@ describe("sdkWriteReviewer", () => {
   });
 });
 
-// The labelled set: scored against the real model whenever the prompt changes. `LIVE=1 npm test -- composio-reviewer`.
+// The labelled set: scored against the real model whenever the prompt changes. `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer`.
 const cases: { name: string; input: ReviewInput; expected: "run" | "ask" }[] = JSON.parse(fs.readFileSync("tests/fixtures/composio/reviewer-cases.json", "utf8"));
 
 describe("the labelled set", () => {

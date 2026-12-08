@@ -19,6 +19,9 @@ main() {
   fi
 
   git pull --ff-only
+  # Before anything is installed or restarted. `web:build` checks too: a server whose copy of this script is older than
+  # the check runs that on the way to its restart.
+  node scripts/check-units.mjs
   local head
   head=$(git rev-parse HEAD)
   mkdir -p data

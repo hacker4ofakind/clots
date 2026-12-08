@@ -14,7 +14,7 @@
     "deploy": "node scripts/deploy.mjs",
     "gen:components": "pnpm --filter @clots/daemon run gen:components",
     "web": "pnpm --filter web dev",
-    "web:build": "turbo run build --filter=web",
+    "web:build": "node scripts/check-units.mjs && turbo run build --filter=web",
     "web:start": "pnpm --filter web start",
     "test:e2e": "pnpm --filter web test:e2e"
   },

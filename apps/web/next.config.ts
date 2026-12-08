@@ -10,7 +10,8 @@ const nextConfig: NextConfig = {
   // `next dev` otherwise writes `AGENTS.md` here whenever it detects a coding agent.
   agentRules: false,
   // The e2e run (playwright.config.ts) sets `NEXT_DIST_DIR=.next-e2e`, so its dev server does not share `.next` with the one on port 3000. No other build folders.
-  distDir: process.env.NEXT_DIST_DIR || ".next",
+  // A production build and server ignore it: Turborepo saves and restores `.next` only.
+  distDir: (process.env.NODE_ENV !== "production" && process.env.NEXT_DIST_DIR) || ".next",
   // `next dev` behind `tailscale serve` is reached on the tailnet host, whose dev resources (the HMR socket)
   // Next blocks by default, so the page never hydrates. Comma-separated hosts; development only.
   allowedDevOrigins: (process.env.CLOTS_UI_DEV_ORIGINS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
