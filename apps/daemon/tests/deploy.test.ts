@@ -60,10 +60,15 @@ describe("deploy and the example configuration", () => {
   describe("the unit check", () => {
     const names = fs.readdirSync(path.join(root, "deploy")).filter((name) => /\.(service|timer)$/.test(name));
 
+    // Stands in for systemctl, so the result never depends on this machine's systemd.
+    const standIn = 'console.log(process.argv.at(-1) === process.env.UNLOADED ? "yes" : "no");';
+
     function withUnits(run: (dir: string, check: (env?: NodeJS.ProcessEnv) => ReturnType<typeof spawnSync>) => void) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-units-"));
       try {
-        run(dir, (env) => spawnSync(process.execPath, [path.join(root, "scripts/check-units.mjs")], { env: { ...process.env, CLOTS_UNIT_DIR: dir, ...env }, encoding: "utf8" }));
+        const systemctl = path.join(dir, "systemctl.cjs");
+        fs.writeFileSync(systemctl, standIn);
+        run(dir, (env) => spawnSync(process.execPath, [path.join(root, "scripts/check-units.mjs")], { env: { ...process.env, CLOTS_UNIT_DIR: dir, CLOTS_SYSTEMCTL: systemctl, ...env }, encoding: "utf8" }));
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -91,16 +96,26 @@ describe("deploy and the example configuration", () => {
       });
     });
 
-    // A stand-in `systemctl` on PATH: Windows cannot run a script as one.
-    it.skipIf(process.platform === "win32")("stops while systemd has not reloaded a unit, and setup-pi.sh reloads on every run", () => {
+    it("stops while systemd has not reloaded a unit, and setup-pi.sh reloads on every run", () => {
       withUnits((dir, check) => {
         install(dir);
-        fs.writeFileSync(path.join(dir, "systemctl"), '#!/bin/sh\ncase "$4" in clots.service) echo yes ;; *) echo no ;; esac\n', { mode: 0o755 });
-        const unloaded = check({ PATH: `${dir}:${process.env.PATH}` });
+        const unloaded = check({ UNLOADED: "clots.service" });
         expect(unloaded.status).toBe(1);
         expect(unloaded.stderr).toContain("systemd has not reloaded these units: clots.service.");
       });
       expect(fs.readFileSync(path.join(root, "deploy/setup-pi.sh"), "utf8")).toMatch(/^systemctl daemon-reload$/m);
+    });
+
+    it("stops when systemctl cannot be asked about installed units, and never asks with none installed", () => {
+      withUnits((dir, check) => {
+        const broken = { CLOTS_SYSTEMCTL: path.join(dir, "missing.cjs") };
+        expect(check(broken).status).toBe(0);
+        install(dir);
+        const failed = check(broken);
+        expect(failed.status).toBe(1);
+        expect(failed.stderr).toContain("Could not ask systemctl");
+        expect(failed.stderr).toContain("No service was restarted.");
+      });
     });
   });
 

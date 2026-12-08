@@ -15,13 +15,17 @@ function stop(problem, names) {
   process.exit(1);
 }
 
+// The tests name a Node script to stand in for systemctl.
+const [systemctl, ...standIn] = process.env.CLOTS_SYSTEMCTL ? [process.execPath, process.env.CLOTS_SYSTEMCTL] : ["systemctl"];
+
 // Matching files are not enough: until a daemon-reload, systemd starts what it loaded before.
 function needsReload(name) {
   try {
-    return execFileSync("systemctl", ["show", "--property=NeedDaemonReload", "--value", name], { encoding: "utf8" }).trim() === "yes";
+    return execFileSync(systemctl, [...standIn, "show", "--property=NeedDaemonReload", "--value", name], { encoding: "utf8" }).trim() === "yes";
   } catch (error) {
-    if (error.code === "ENOENT") return false; // No systemd on this machine.
-    throw error;
+    console.error(`Could not ask systemctl whether ${name} is reloaded: ${error.message}`);
+    console.error("No service was restarted. Check that systemctl is on PATH and systemd is running, then deploy again.");
+    process.exit(1);
   }
 }
 

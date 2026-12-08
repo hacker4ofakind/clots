@@ -38,12 +38,17 @@ http
       count += 1;
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => KEEP.test(name)));
       const file = `${DIR}/${String(count).padStart(2, "0")}-${type}.json`;
+      // Written aside, then linked into place: a failed write leaves no half fixture, and a link never replaces a recording.
+      const part = `${file}.part`;
       try {
-        fs.writeFileSync(file, JSON.stringify({ path: req.url, headers, raw, body }, null, 2), { flag: "wx" });
+        fs.writeFileSync(part, JSON.stringify({ path: req.url, headers, raw, body }, null, 2));
+        fs.linkSync(part, file);
       } catch (error) {
         console.error(`Could not write ${file}: ${String(error)}`);
         res.writeHead(500).end("not recorded");
         return;
+      } finally {
+        fs.rmSync(part, { force: true });
       }
       console.log(`${req.method} ${req.url}  ${type}  ->  ${file}`);
       res.writeHead(200).end("recorded");
