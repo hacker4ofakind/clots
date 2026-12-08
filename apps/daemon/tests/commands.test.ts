@@ -18,6 +18,8 @@ describe("parseCommand", () => {
     expect(parseCommand("/close")).toEqual({ kind: "close", summary: true });
     expect(parseCommand("  /close nosummary ")).toEqual({ kind: "close", summary: false });
     expect(parseCommand("/CLOSE NoSummary")).toEqual({ kind: "close", summary: false });
+    expect(parseCommand("/close without summary")).toEqual({ kind: "close", summary: false });
+    expect(parseCommand("/close Without   Summary ")).toEqual({ kind: "close", summary: false });
   });
 
   it("rejects anything else after /close", () => {

@@ -3,17 +3,19 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type Ref } from "react";
 import { ArrowUpIcon, PlusIcon, StopIcon, XIcon } from "@phosphor-icons/react";
 import { MAX_IMAGES, type CommandInfo } from "@clots/ui-api-schemas";
+import { motion, useMotionValue, useTransform } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { api } from "@/lib/api-client";
+import { commandLength } from "@/lib/commands";
 import { readDraft, writeDraft } from "@/lib/draft";
 import { prepareImage } from "@/lib/images";
 import { useViewport } from "@/lib/viewport";
 import { cn } from "@/lib/utils";
 import { useAppState } from "./app-state";
 import { AttachmentThumb } from "./attachment-thumb";
+import { CommandTextarea } from "./command-textarea";
 import { fuzzy, SlashMenu, type Match } from "./slash-menu";
 
 export interface Draft {
@@ -64,12 +66,10 @@ export function Composer({ clot, label, onSend, disabled, locked, placeholder, w
   useEffect(() => {
     void api<CommandInfo[]>("/commands").then(setCommands).catch(() => undefined);
   }, []);
-  useEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+  // How far the slash menu has rolled out of the top of the box. The box is lifted by as much, so it grows over the chat
+  // and nothing else on the page moves.
+  const rolled = useMotionValue(0);
+  const lift = useTransform(rolled, (height) => -height);
 
   const slash = text.startsWith("/") && !text.includes("\n") && !menuClosed;
   const query = text.slice(1);
@@ -84,6 +84,9 @@ export function Composer({ clot, label, onSend, disabled, locked, placeholder, w
         : [],
     [slash, commands, query],
   );
+
+  // A first word the menu still finds (`/cmp`) is a command being typed, although it is no command's start.
+  const command = commandLength(text) || (matches.length > 0 && !/\s/.test(text) ? text.length : 0);
 
   // A message sent while a turn runs is delivered into it, so the arrow comes back as soon as there is something to send.
   const empty = text.trim() === "" && images.length === 0;
@@ -158,49 +161,52 @@ export function Composer({ clot, label, onSend, disabled, locked, placeholder, w
 
   return (
     <div className={cn("chat-gutter px-3 pt-2 md:pb-4 md:pt-0", keyboard ? "pb-2" : "pb-[max(env(safe-area-inset-bottom),34px)]")}>
-      <div className="relative">
-        {matches.length > 0 ? <SlashMenu matches={matches} selected={selected} onSelect={setSelected} onChoose={choose} /> : null}
-        <div className="flex flex-col gap-2 rounded-composer border border-input bg-card p-2 shadow-xs focus-within:ring-2 focus-within:ring-ring">
-          {images.length > 0 ? (
-            <ul className="flex gap-2 px-2 pt-1">
-              {images.map((src, i) => (
-                <li key={i} className="relative">
-                  <AttachmentThumb src={src} sizes="56px" fit="cover" className="size-14" />
-                  <Button type="button" variant="default" size="icon-xs" aria-label="Remove image" onClick={() => setImages((list) => list.filter((_, j) => j !== i))} className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-foreground text-background hover:bg-foreground-soft">
-                    <XIcon size={12} weight="bold" />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="flex items-end gap-2">
-            <Input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => void addFiles([...(e.target.files ?? [])])} />
-            <Button variant="ghost" size="icon" aria-label="Attach an image" disabled={off} onClick={() => file.current?.click()} className="size-9 rounded-full max-md:hidden">
-              <PlusIcon />
-            </Button>
-            <Textarea
-              ref={area}
-              rows={1}
-              value={text}
-              onChange={(e) => edit(e.target.value)}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-              aria-label={`Message ${label}`}
-              placeholder={placeholder ?? `Message ${label}…`}
-              disabled={locked}
-              className={cn("max-h-50 min-h-8.5 flex-1 resize-none self-center rounded-none border-0 bg-transparent px-0 py-1.25 text-base leading-6 shadow-none ring-0 focus-visible:ring-0 md:text-chat max-md:pl-2", text.startsWith("/") && "font-mono md:text-body")}
-            />
-            {showStop ? (
-              <Button type="button" variant="outline" size="icon" aria-label="Stop" onClick={onStop} className="size-8.5 rounded-full max-md:size-9 [&_svg:not([class*='size-'])]:size-4">
-                <StopIcon weight="fill" />
+      <div className="flex flex-col">
+        <motion.div style={{ marginTop: lift }} className={cn("relative z-20 rounded-composer border border-input bg-popover text-popover-foreground shadow-xs transition-shadow duration-300 focus-within:ring-2 focus-within:ring-ring", matches.length > 0 && "shadow-menu")}>
+          <SlashMenu height={rolled} short={keyboard} matches={matches} selected={selected} onSelect={setSelected} onChoose={choose} />
+          <div className="flex flex-col gap-2 p-2">
+            {images.length > 0 ? (
+              <ul className="flex gap-2 px-2 pt-1">
+                {images.map((src, i) => (
+                  <li key={i} className="relative">
+                    <AttachmentThumb src={src} sizes="56px" fit="cover" className="size-14" />
+                    <Button type="button" variant="default" size="icon-xs" aria-label="Remove image" onClick={() => setImages((list) => list.filter((_, j) => j !== i))} className="absolute -right-1.5 -top-1.5 size-5 rounded-full bg-foreground text-background hover:bg-foreground-soft">
+                      <XIcon size={12} weight="bold" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="flex items-end gap-2">
+              <Input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => void addFiles([...(e.target.files ?? [])])} />
+              <Button variant="ghost" size="icon" aria-label="Attach an image" disabled={off} onClick={() => file.current?.click()} className="size-9 rounded-full max-md:hidden">
+                <PlusIcon />
               </Button>
-            ) : (
-              <Button type="button" size="icon" aria-label="Send" disabled={!canSend} onClick={() => send()} className={cn("size-8.5 rounded-full border-0 max-md:size-9 [&_svg:not([class*='size-'])]:size-4", !canSend && "bg-muted-strong text-muted-foreground disabled:opacity-100")}>
-                <ArrowUpIcon weight="bold" />
-              </Button>
-            )}
+              <CommandTextarea
+                ref={area}
+                command={command}
+                rows={1}
+                value={text}
+                onChange={(e) => edit(e.target.value)}
+                onKeyDown={onKeyDown}
+                onPaste={onPaste}
+                aria-label={`Message ${label}`}
+                placeholder={placeholder ?? `Message ${label}…`}
+                disabled={locked}
+                className="max-h-50 min-h-8.5 flex-1 resize-none rounded-none border-0 bg-transparent px-0 shadow-none ring-0 focus-visible:ring-0"
+              />
+              {showStop ? (
+                <Button type="button" variant="outline" size="icon" aria-label="Stop" onClick={onStop} className="size-8.5 rounded-full max-md:size-9 [&_svg:not([class*='size-'])]:size-4">
+                  <StopIcon weight="fill" />
+                </Button>
+              ) : (
+                <Button type="button" size="icon" aria-label="Send" disabled={!canSend} onClick={() => send()} className={cn("size-8.5 rounded-full border-0 max-md:size-9 [&_svg:not([class*='size-'])]:size-4", !canSend && "bg-muted-strong text-muted-foreground disabled:opacity-100")}>
+                  <ArrowUpIcon weight="bold" />
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
+        </motion.div>
       </div>
     </div>
   );

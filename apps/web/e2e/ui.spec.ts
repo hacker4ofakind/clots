@@ -34,19 +34,60 @@ test("the attach button is a plus, and pasting an image attaches it", async ({ p
   await expect(page.getByRole("img", { name: "Attached" })).toBeVisible();
 });
 
-test("the slash menu is exactly as wide as the composer, wherever the content width is set", async ({ page }) => {
+test("the slash menu is the top of the composer: it grows out of the box without moving its bottom, and goes back", async ({ page }) => {
   for (const width of ["Wide", "Narrow"]) {
     await page.goto("/settings/general");
     await page.getByRole("radiogroup", { name: "Content width" }).getByRole("radio", { name: width }).click();
     await gotoLive(page, "/c/Truecast");
-    await page.getByLabel("Message Truecast").fill("/");
-    const menu = await page.locator('[data-slot="command"]').boundingBox();
-    const composer = await page.getByLabel("Message Truecast").locator("xpath=ancestor::div[contains(@class,'rounded-composer')]").boundingBox();
-    expect(Math.abs(menu!.width - composer!.width)).toBeLessThan(2);
-    expect(Math.abs(menu!.x - composer!.x)).toBeLessThan(2);
+    const box = page.getByLabel("Message Truecast");
+    const composer = box.locator("xpath=ancestor::div[contains(@class,'rounded-composer')]");
+    const at = async () => (await composer.boundingBox())!;
+    const closed = await at();
+    await box.fill("/");
+    const menu = page.locator('[data-slot="command"]');
+    await expect.poll(async () => (await at()).height).toBeGreaterThan(closed.height + 200);
+    await expect.poll(async () => Math.abs((await menu.boundingBox())!.y - (await at()).y)).toBeLessThan(2);
+    const open = await at();
+    expect(Math.abs(open.y + open.height - (closed.y + closed.height))).toBeLessThan(2);
+    expect(Math.abs((await menu.boundingBox())!.width - open.width)).toBeLessThan(3);
+    // Fewer matches, a lower box.
+    await box.fill("/sp");
+    await expect.poll(async () => (await at()).height).toBeLessThan(closed.height + 80);
+    await box.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect.poll(async () => (await at()).height).toBe(closed.height);
   }
   await page.goto("/settings/general");
   await page.getByRole("radiogroup", { name: "Content width" }).getByRole("radio", { name: "Wide" }).click();
+});
+
+test("a command is in mono and the rest in sans, with the textarea's own letters kept under the ones that are seen", async ({ page }) => {
+  await gotoLive(page, "/c/Truecast");
+  const box = page.getByLabel("Message Truecast");
+  await box.fill("/effort medium fix the footer");
+  const command = page.locator('[data-slot="command-mirror"] span').first();
+  await expect(command).toHaveText("/effort medium");
+  await expect(command).toHaveCSS("font-family", /Mono/);
+  await expect(box).toHaveCSS("font-family", /Rethink Sans/);
+  // Past the command, the textarea's sans letters start where the mirror's do: its indent makes up the difference in width.
+  const drift = () =>
+    box.evaluate((el: HTMLTextAreaElement) => {
+      const mono = document.querySelector('[data-slot="command-mirror"] span')!.getBoundingClientRect().width;
+      const probe = document.createElement("canvas").getContext("2d")!;
+      const style = getComputedStyle(el);
+      probe.font = `${style.fontSize} ${style.fontFamily}`;
+      return Math.abs(parseFloat(style.textIndent) + probe.measureText(el.dataset.command!).width - mono);
+    });
+  await expect.poll(drift).toBeLessThan(0.5);
+  // A click on the command's fifth letter puts the caret there, in mono, and a click past it goes back to sans.
+  const rect = (await command.boundingBox())!;
+  const letter = rect.width / "/effort medium".length;
+  await page.mouse.click(rect.x + letter * 5, rect.y + rect.height / 2);
+  await expect.poll(() => box.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(5);
+  await expect(box).toHaveCSS("font-family", /Mono/);
+  await box.press("End");
+  await expect(box).toHaveCSS("font-family", /Rethink Sans/);
+  await box.fill("");
 });
 
 /** The side pane's width in pixels. */

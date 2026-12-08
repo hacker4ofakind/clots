@@ -272,7 +272,7 @@ Type `/` in a chat to see them all.
 
 | Command | What it does |
 |---|---|
-| `/close` | Starts a fresh session from a recap. `/close nosummary` starts with no recap. |
+| `/close` | Starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
 | `/effort low` or `/effort medium` | Sets the effort for your next message. |
 | `/rules`, `/rules undo` | Lists the rules in force, or reverts the last edit from chat. |
 | `/memory`, `/memory undo` | Lists global memories, or reverts the last change. |
