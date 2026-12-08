@@ -25,7 +25,7 @@ let store: Store;
 let runner: FakeRunner;
 let enqueued: InboxInsert[];
 let removed: string[];
-let toolTurns: { caller: unknown; turn: { dryRun?: boolean } }[];
+let toolTurns: { worker: unknown; turn: { dryRun?: boolean } }[];
 let reports: { id: string; ok: boolean; text: string }[];
 let stopped: string[];
 let teachRows: Set<string>;
@@ -54,8 +54,9 @@ beforeEach(async () => {
       report: async (id, o) => void (reports.push({ id, ...o }), teachRows.delete(id)),
       workerStopped: (id) => void stopped.push(id),
     },
+    // A worker's browser is made from its turn's context: a Teach writer's first turn is a dry run.
+    tools: (ctx) => (toolTurns.push({ worker: ctx.worker, turn: { dryRun: ctx.worker?.dryRun === true } }), {}),
     browser: {
-      tools: (_clot, caller, turn) => (toolTurns.push({ caller, turn }), {} as never),
       closeOwner: async () => undefined,
       removeChecks: async () => undefined,
     },

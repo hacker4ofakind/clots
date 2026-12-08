@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, ConnectorGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
 import { promptIdOf } from "./agent/rewind.js";
 import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
@@ -44,6 +44,8 @@ export interface ClotDeps {
   reportHandoff?: (handoffId: string, text: string, outsider: boolean) => Promise<void>;
   /** Makes the daemon's tools for one turn. */
   makeTools?: (ctx: TurnContext) => DaemonTools;
+  /** How the turn's connector calls that may change things are put to the user. Absent: such calls are refused. */
+  connectors?: (clot: string, turn: { outsider: boolean }) => ConnectorGate;
   /** The standing rules that apply to an event, with their text filled in. */
   standingFor?: (clot: string, event: ClotEvent) => StandingMatch[];
   /** Answers `/rules` and `/rules undo`. */
@@ -308,7 +310,9 @@ export class Clot {
       this.turnNotStarted = true;
       return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
     }
-    return this.d.runner.startTurn(req);
+    // The turn's connector calls that may change things are put to the user, carrying the turn's outsider mark.
+    const gate = this.liveRow === undefined ? undefined : this.d.connectors?.(this.d.name, { outsider: this.liveRow.outsider });
+    return this.d.runner.startTurn(gate === undefined ? req : { ...req, connectors: gate });
   }
 
   /** The router's decision for a turn that is being prepared. A stop asked for meanwhile does not wait for it: the turn is not going to start, so any effort will do. */
@@ -514,6 +518,11 @@ export class Clot {
   /** Whether a turn is running. */
   isBusy(): boolean {
     return this.live !== undefined;
+  }
+
+  /** Whether the turn running now carries an outsider's text. */
+  outsiderTurnRunning(): boolean {
+    return this.liveRow?.outsider === true;
   }
 
   /**

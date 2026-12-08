@@ -1,17 +1,13 @@
 import { CONTINUE_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
-import type { AgentRunner, TurnHandle, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, ConnectorGate, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
 import { modelLabel, WORKER_MODELS } from "./models.js";
 import type { BookArgs } from "./spend.js";
 import { demoteFences, WORKER_WIDGET_LINE } from "@clots/claritee";
-import type { Store, WorkerRow } from "./store.js";
+import type { Store, WorkerOrigin, WorkerRow } from "./store.js";
 import type { Effort, WorkerModel } from "./types.js";
-import type { ClapboardService } from "./clapboards/tools.js";
-import type { WorkerTools } from "./tools.js";
-import type { Caller } from "./browser/tabs.js";
-import type { BrowserToolSet } from "./browser/tools.js";
-import { clapboardTools } from "./tools.js";
-import { FROM_DAEMON, FROM_MAIN, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
+import type { SharedTools, TurnContext } from "./tools.js";
+import { FROM_DAEMON, FROM_MAIN, fromWorker, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
 
 const MINUTE = 60_000;
 const TIME_LIMIT_MS = 90 * MINUTE;
@@ -23,14 +19,21 @@ const MAX_LISTED = 20;
 /** The state key that keeps the usage limit's reset, in Unix milliseconds, across a restart. */
 const PAUSE_KEY = "workers-paused-until";
 const MAX_BRIEF = 20_000;
+/** How many messages a worker may send to other workers in a day. */
+export const PEER_MESSAGES_PER_DAY = 20;
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
 
 export interface WorkersDeps {
-  /** Clapboards: a worker may publish and edit them too. */
-  clapboards?: ClapboardService;
-  /** The browser: its tools for a worker, and what goes when the worker does (its tabs and its saved screenshots). */
+  /** The daemon's tools a worker shares with its main session, made for one of its turns. Absent in tests that need none. */
+  tools?(ctx: TurnContext): SharedTools;
+  /** How a worker's connector call that may change things is put to the user. */
+  connectors?(clot: string, worker: { id: string; title: string; outsider: boolean }): ConnectorGate;
+  /** What the main session's prompt says of the services both reach (the Composio accounts), added to a new worker's. */
+  promptNote?(): string;
+  /** The Clot's memory folder, which its workers share with its main session: brought up to date before a worker's turn, looked at after it. */
+  memory?: { beforeTurn(clot: string): Promise<void>; afterTurn(clot: string, turn: { outsider: boolean }): Promise<void> };
+  /** What goes when a worker does: its browser tabs and its saved screenshots. */
   browser?: {
-    tools(clot: string, caller: Caller, turn: { dryRun?: boolean }): BrowserToolSet;
     closeOwner(clot: string, owner: string): Promise<void>;
     removeChecks(clot: string, id: string): Promise<void>;
   };
@@ -43,8 +46,6 @@ export interface WorkersDeps {
   store: Store;
   /** The Clot's SdkRunner. */
   runnerFor(clot: string): AgentRunner;
-  /** The MCP tools for a worker's turn: its Clot's servers, read-only calls only. Absent when the daemon has no server. */
-  mcp?(clot: string, o: { outsider: boolean }): Pick<WorkerTools, "mcpList" | "mcpCall"> | undefined;
   /** The worktree steps in a Clot's container (container.ts), injectable for tests. */
   container: {
     defaultBranch(clot: string): Promise<string>;
@@ -128,7 +129,7 @@ export class Workers {
   }
 
   /** The main session's start_session. Returns the text the tool gives back. */
-  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; handoffId?: string; id?: string }): Promise<string> {
+  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; handoffId?: string; id?: string; origin?: WorkerOrigin }): Promise<string> {
     const { store } = this.d;
     const title = a.title.trim();
     if (title.length < 3 || title.length > 80) return "Refused: the title must be 3 to 80 characters.";
@@ -149,7 +150,7 @@ export class Workers {
     const id = a.id ?? this.d.newId();
     const noRepo = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
-    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null });
+    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null, origin: a.origin ?? null });
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
@@ -175,20 +176,51 @@ export class Workers {
     return { started: /^(Started|Queued) worker/.test(text), text };
   }
 
-  /** The main session's message_worker. A message from an outsider's turn marks the worker as an outsider's for good. */
-  async message(clot: string, id: string, text: string, outsider = false): Promise<string> {
+  /**
+   * The main session's message_worker, and a worker's (`from`, a worker of the same Clot). A message from an outsider's turn, or from a
+   * worker that carries an outsider's text, marks the worker as an outsider's for good.
+   */
+  async message(clot: string, id: string, text: string, outsider = false, from?: WorkerRow): Promise<string> {
     const w = this.find(clot, id);
     if (typeof w === "string") return w;
     if (w.status !== "queued" && w.status !== "running" && w.status !== "idle") return `Refused: worker ${shortId(w.id)} is ${w.status}; start a new one instead.`;
     if (outsider && !w.outsider) this.d.store.setWorker(w.id, { outsider: true });
+    // A worker's message carries its sender on its first line; the main session's gets its own when the turn is built.
+    const stored = from === undefined ? text : `${fromWorker(shortId(from.id), from.title)}\n${text}`;
     const handle = this.live.get(w.id)?.handle;
-    if (handle?.push(`${FROM_MAIN}\n${text}`)) return `Delivered to worker ${shortId(w.id)}, into its running turn.`;
-    this.d.store.addWorkerMessage(w.id, text);
+    if (handle?.push(from === undefined ? `${FROM_MAIN}\n${text}` : stored)) return `Delivered to worker ${shortId(w.id)}, into its running turn.`;
+    this.d.store.addWorkerMessage(w.id, stored);
     if (this.d.store.getWorker(w.id)!.status === "idle") {
       this.d.store.queueWorker(w.id);
       this.dispatch();
     }
     return `Sent to worker ${shortId(w.id)}. It reads it at the start of its next turn.`;
+  }
+
+  /**
+   * A worker's message_worker: a note to another worker of its own Clot, to share what one learned or settle an overlap. It goes the way
+   * the main session's does. A worker sends at most PEER_MESSAGES_PER_DAY a day, so two workers cannot keep each other running.
+   */
+  async messageFrom(clot: string, fromId: string, id: string, text: string): Promise<string> {
+    const from = this.d.store.getWorker(fromId);
+    if (!from || from.clot !== clot) return "Refused: you are not a worker of this Clot.";
+    const to = this.find(clot, id);
+    if (typeof to === "string") return `${to} list_workers shows the workers you can message.`;
+    if (to.id === from.id) return "Refused: that is you.";
+    const key = `worker-messages:${from.id}:${new Date(this.d.now()).toISOString().slice(0, 10)}`;
+    const sent = Number(this.d.store.getState(key) ?? "0");
+    if (sent >= PEER_MESSAGES_PER_DAY) return `Refused: you sent ${PEER_MESSAGES_PER_DAY} messages to other workers today, which is the limit. Say what is left in your report.`;
+    const answer = await this.message(clot, to.id, text, from.outsider, from);
+    if (!answer.startsWith("Refused")) this.d.store.setState(key, String(sent + 1));
+    return answer;
+  }
+
+  /** A worker's list_workers: its Clot's listed workers, itself marked. */
+  listFor(clot: string, self: string): string {
+    const lines = this.d.store
+      .listedWorkers(clot)
+      .map((w) => `- ${shortId(w.id)} "${w.title}"${w.id === self ? " (you)" : ""}: ${w.status}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
+    return lines.length === 0 ? "No workers are listed." : `The workers of ${clot}. message_worker takes the id.\n${lines.join("\n")}`;
   }
 
   /** The main session's stop_worker. Its branch and pull request stay. */
@@ -245,6 +277,14 @@ export class Workers {
       this.d.store.queueWorker(id);
       this.dispatch();
     }
+  }
+
+  /** Whether a running worker turn of the Clot carries an outsider's text. */
+  outsiderRunning(clot: string): boolean {
+    return [...this.live.keys()].some((id) => {
+      const w = this.d.store.getWorker(id);
+      return w?.clot === clot && w.outsider;
+    });
   }
 
   /** A worker's ask_main. */
@@ -467,6 +507,9 @@ export class Workers {
     store.setWorker(w.id, { asked: null, interrupted: false, turnSeq: seq, idleSince: null });
     const repo = this.d.repoOf(w.clot);
     const branch = worker.branch ?? "";
+    // The worker shares the main session's memory folder, which the daemon writes between turns: brought up to date first.
+    await this.d.memory?.beforeTurn(w.clot).catch((error) => console.error(`[${w.clot}] syncing global memories failed:`, error));
+    if (await cancelled(false)) return undefined;
     slot.handle = this.d.runnerFor(w.clot).startTurn({
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
@@ -474,14 +517,15 @@ export class Workers {
       effort: worker.effort,
       model: WORKER_MODELS[worker.model],
       cwd: worker.worktree,
-      systemPrompt: repo === null ? noRepoWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch),
+      systemPrompt: (repo === null ? noRepoWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch)) + (this.d.promptNote?.() ?? ""),
       guard: { branch: worker.branch, base: worker.base, repo },
       workerTools: {
         askMain: async ({ question }) => this.askMain(w.id, question),
-        ...this.d.mcp?.(w.clot, { outsider: worker.outsider }),
-        ...(this.d.clapboards ? { clapboards: clapboardTools(this.d.clapboards, w.clot) } : {}),
-        ...(this.d.browser ? { browser: this.d.browser.tools(w.clot, { kind: "worker", id: w.id, title: worker.title }, { dryRun: this.d.teach?.owns(w.id) === true }) } : {}),
+        listWorkers: async () => this.listFor(w.clot, w.id),
+        messageWorker: ({ id, text }) => this.messageFrom(w.clot, w.id, id, text),
+        ...this.d.tools?.(this.context(worker)),
       },
+      ...(this.d.connectors ? { connectors: this.d.connectors(w.clot, { id: w.id, title: worker.title, outsider: worker.outsider }) } : {}),
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
       onStep: (step) => {
@@ -503,6 +547,21 @@ export class Workers {
     return undefined;
   }
 
+  /**
+   * The turn a worker's tools are made for: the kind and events of the main-session turn that started it, and its own outsider mark (it
+   * carries any outsider text it was told since). One started before workers kept their origin counts as a worker-report turn.
+   */
+  private context(w: WorkerRow): TurnContext {
+    const events = (w.origin?.events ?? []).flatMap((id) => this.d.store.getEvent(id) ?? []);
+    return {
+      clot: w.clot,
+      kind: w.origin?.kind ?? "worker",
+      outsider: w.outsider,
+      ...(events.length === 1 ? { event: events[0] } : events.length > 1 ? { digest: events } : {}),
+      worker: { id: w.id, title: w.title, ...(this.d.teach?.owns(w.id) ? { dryRun: true } : {}) },
+    };
+  }
+
   /** Writes what a turn's end means, in one transaction with the row for the main session, then starts the next worker. */
   private async finish(id: string, seq: number, slot: Slot, result: TurnResult, messages: string[]): Promise<void> {
     const { store } = this.d;
@@ -512,6 +571,8 @@ export class Workers {
     const w = store.getWorker(id)!;
     // Booked first: the turn cost what it cost whatever became of the worker.
     await this.d.book?.({ clot: w.clot, who: `worker:${id}`, sessionId: id, total: result.totalCostUsd }).catch((error) => console.error(`[${w.clot}] booking worker ${id}'s cost failed:`, error));
+    // A global memory the worker wrote spreads, or is asked about when it carries outsider text, as one from a main-session turn does.
+    await this.d.memory?.afterTurn(w.clot, { outsider: w.outsider }).catch((error) => console.error(`[${w.clot}] checking global memories after worker ${id} failed:`, error));
     try {
       if (w.status !== "running") return;
       const started = w.started || result.responded === true || result.ok;

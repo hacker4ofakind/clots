@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { query, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type McpServerStatus, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Effort, LimitInfo, TurnActivity } from "../types.js";
 import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
 import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
-import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, lockHookAnswer, mentionsCredentials, regroundDecision, sweepDecision, type Verdict } from "./command-check.js";
-import { connectorTools, settledStatus, type Connectors } from "./connectors.js";
-import { toolServer, WORKER_TOOL_PREFIX, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
+import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, mentionsCredentials, regroundDecision, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
+import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, waitForConnectors, type Connectors } from "./connectors.js";
+import { memoryDir } from "./memory-folder.js";
+import { toolServer, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
 import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
 import { planCut } from "./rewind.js";
 import { CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "./prompts.js";
@@ -42,6 +43,29 @@ interface TurnBase {
   images?: ImageInput[];
   /** The UUID the first prompt is sent under (`promptIdOf` of its chat message), which the transcript keeps. */
   promptId?: string;
+  /** How a call of a claude.ai connector tool that may change things is put to the user. Without it such a call is refused. */
+  connectors?: ConnectorGate;
+}
+
+/** A call of a claude.ai connector's tool, exactly as the session made it. */
+export interface ConnectorCall {
+  /** The name the session calls it by: `mcp__<server>__<tool>`. */
+  name: string;
+  server: string;
+  tool: string;
+  args: Record<string, unknown>;
+  description: string;
+}
+
+/**
+ * The user's say over connector calls that may change things. The connectors run in the session, under the Claude sign-in, so the
+ * daemon cannot run an allowed call itself: the session calls again, with the same arguments, and the yes is taken then.
+ */
+export interface ConnectorGate {
+  /** Takes the user's yes to exactly this call, if there is one: it may then run, once. */
+  take(call: ConnectorCall): boolean;
+  /** Puts the call to the user. Returns what the session is told. */
+  ask(call: ConnectorCall): Promise<string>;
 }
 
 /** An image the user attached. */
@@ -211,22 +235,58 @@ export function stepOf(block: { name: string; input: unknown }): string {
 
 type HookAnswer = { hookSpecificOutput?: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 
+/** The tools that run a shell command line given as `command`: each goes to the worker guard. */
+const SHELL_TOOLS = new Set(["Bash", "Monitor"]);
+
 /**
- * The answer of the hook that runs before every tool call of a worker. Shell commands go to the
- * guard. MCP tools other than the worker's own are refused: the container's login and copied setup
- * can bring connectors (mail, Slack) that would send without any check.
+ * The answer of the hook that runs before every tool call of a worker, apart from MCP tools (`mcpDecision`): shell command lines,
+ * from Bash or Monitor, go to the guard, and no tool may name the Claude sign-in files.
  */
 export function workerHookAnswer(toolName: string, input: unknown, guard: GuardContext): HookAnswer {
-  const deny = (reason: string): HookAnswer => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
-  if (mentionsCredentials(input)) return deny(CREDENTIALS_REFUSAL);
-  if (toolName === "Bash") {
+  if (mentionsCredentials(input)) return hookAnswer({ ok: false, reason: CREDENTIALS_REFUSAL });
+  if (SHELL_TOOLS.has(toolName)) {
     const command = (input as { command?: unknown } | null)?.command;
-    if (typeof command !== "string") return deny("Refused: the command could not be read.");
-    const verdict = guardCommand(command, guard);
-    return verdict.ok ? {} : deny(verdict.reason);
+    if (typeof command !== "string") return hookAnswer({ ok: false, reason: "Refused: the command could not be read." });
+    return hookAnswer(guardCommand(command, guard));
   }
-  if (toolName.startsWith("mcp__") && !toolName.startsWith(WORKER_TOOL_PREFIX)) return deny(`Refused: ${toolName} is not available to a worker. Say what is needed in your report.`);
   return {};
+}
+
+/** Reads a turn's MCP status once, and again when a tool is not in it (a connector that finished connecting since). */
+export class McpStatusCache {
+  private last: Promise<McpServerStatus[]> | undefined;
+
+  constructor(private read: () => Promise<McpServerStatus[]>) {}
+
+  get(fresh = false): Promise<McpServerStatus[]> {
+    if (fresh || this.last === undefined) this.last = this.read().catch(() => []);
+    return this.last;
+  }
+}
+
+/**
+ * The verdict on an MCP tool call, main session's or worker's alike; undefined for a tool that is not an MCP tool. The session's own
+ * daemon server (`own`) runs, unless another server shares its name. A claude.ai connector's tool that declares itself read-only runs;
+ * any other is put to the user through `gate`, and runs once they allowed exactly that call. Any other MCP server's tool is refused.
+ * `granted` keeps, for the turn, the ids of the calls a yes let through, so the permission callback that may follow for the same
+ * call (`callId`) does not ask again: a yes is taken once.
+ */
+export async function mcpDecision(toolName: string, input: Record<string, unknown>, o: { own: string; status: McpStatusCache; gate?: ConnectorGate; granted: Set<string>; callId?: string }): Promise<Verdict | undefined> {
+  if (!toolName.startsWith("mcp__")) return undefined;
+  if (toolName.startsWith(`mcp__${o.own}__`)) {
+    return ownServerAlone(await o.status.get(), o.own) ? { ok: true } : { ok: false, reason: `Refused: another MCP server is named ${o.own}, so none of its tools is called. Tell the user.` };
+  }
+  const found = findConnectorTool(await o.status.get(), toolName) ?? findConnectorTool(await o.status.get(true), toolName);
+  if (!found) return { ok: false, reason: `Refused: ${toolName} is not available. Only the daemon's tools and those of the user's claude.ai connectors are.` };
+  if (found.readOnly) return { ok: true };
+  const call: ConnectorCall = { name: toolName, server: found.server, tool: found.tool, args: input, description: found.description };
+  if (o.callId !== undefined && o.granted.has(o.callId)) return { ok: true };
+  if (o.gate?.take(call)) {
+    if (o.callId !== undefined) o.granted.add(o.callId);
+    return { ok: true };
+  }
+  if (!o.gate) return { ok: false, reason: `Refused: ${found.tool} on ${found.server} may change things, and it cannot be put to the user from this turn.` };
+  return { ok: false, reason: await o.gate.ask(call) };
 }
 
 export interface RunnerOptions {
@@ -281,13 +341,23 @@ async function postToolAnswer(o: RunnerOptions, hook: { tool_name: string; tool_
   return context === undefined ? {} : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } };
 }
 
-/** The SDK options for a turn, apart from its input and session ID. */
-export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
+/** What a turn's hooks read from its running session: its MCP status, and the connector calls a yes let through. */
+export interface TurnLive {
+  status: McpStatusCache;
+  granted: Set<string>;
+}
+
+const asRecord = (input: unknown): Record<string, unknown> => (typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {});
+
+/** The SDK options for a turn, apart from its input and session ID. `live` is read by its hooks; without it no connector tool is found. */
+export function turnOptions(req: TurnRequest, o: RunnerOptions, live: TurnLive = { status: new McpStatusCache(async () => []), granted: new Set() }): Options {
   const cwd = req.cwd ?? o.cwd ?? CWD;
   const container = containerName(o.clot);
   const roster = req.role === "main" ? (req.roster ?? "") : "";
   const rules = o.userRules?.() ?? "";
   const imported = (o.pluginDirs?.() ?? []).map((path) => ({ type: "local" as const, path }));
+  const mcp = (toolName: string, input: unknown, callId: string | undefined) =>
+    mcpDecision(toolName, asRecord(input), { own: req.role === "main" ? DAEMON_TOOL_SERVER : WORKER_TOOL_SERVER, status: live.status, gate: req.connectors, granted: live.granted, callId });
   const common = {
     model: req.model,
     effort: req.effort,
@@ -298,30 +368,48 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions): Options {
 ${rules}`) },
     // A main session's text is streamed to the chat as it is written; workers are not streamed.
     ...(req.role === "main" && req.onTextDelta ? { includePartialMessages: true } : {}),
+    // The daemon's own skills, installed into the container at its start, and the imported plugins. Skills in ~/.claude and the
+    // project's .claude load too, from the settings Claude Code reads by default; MCP servers from a project or the user's own
+    // settings do not (the managed settings keep them out), and a hook decides on every MCP tool.
+    plugins: [{ type: "local" as const, path: PLUGIN_DIR }, ...imported],
   };
   if (req.role === "worker") {
-    const env = { ...o.env, ...req.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+    const env = { ...o.env, ...req.env };
     return {
       ...common,
       mcpServers: { [WORKER_TOOL_SERVER]: workerToolServer(req.workerTools) },
       permissionMode: "bypassPermissions",
-      ...(imported.length > 0 ? { plugins: imported } : {}),
-      // Workers keep no memory of their own: the main session's is the one it trusts.
-      settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryEnabled: false } as Options["settings"],
-      // AskUserQuestion cannot reach chat. A worker asks the main session with ask_main.
-      disallowedTools: ["AskUserQuestion"],
+      // A worker keeps its memory in the main session's folder: one memory per Clot, which the daemon looks at after every turn.
+      settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryDirectory: memoryDir(o.cwd ?? CWD) } as Options["settings"],
+      // A worker asks the main session with ask_main.
+      disallowedTools: REMOVED_TOOLS,
       hooks: {
-        PreToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PreToolUse" ? workerHookAnswer(hook.tool_name, hook.tool_input, req.guard) : {})] }],
+        PreToolUse: [
+          {
+            hooks: [
+              async (hook, callId) => {
+                if (hook.hook_event_name !== "PreToolUse") return {};
+                const answer = workerHookAnswer(hook.tool_name, hook.tool_input, req.guard);
+                if (answer.hookSpecificOutput) return answer;
+                const verdict = await mcp(hook.tool_name, hook.tool_input, callId);
+                return verdict === undefined ? {} : hookAnswer(verdict);
+              },
+            ],
+          },
+        ],
         PostToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PostToolUse" ? postToolAnswer(o, hook) : {})] }],
       },
       spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
     };
   }
+  // The lock's verdict on a call: an MCP tool's from mcpDecision, any other's from the lock's rules.
+  const decide = async (toolName: string, input: unknown, callId: string | undefined): Promise<Verdict> => {
+    if (req.noTools) return { ok: false, reason: KEEP_WARM_REFUSAL };
+    return (await mcp(toolName, input, callId)) ?? lockDecision(toolName, asRecord(input), o.testCommand);
+  };
   return {
     ...common,
     ...(req.tools ? { mcpServers: { [DAEMON_TOOL_SERVER]: toolServer(req.tools) } } : {}),
-    // The daemon's own skills, installed into the container at its start (the sessions load no settings, so a skill in ~/.claude would not be found).
-    plugins: [{ type: "local" as const, path: PLUGIN_DIR }, ...imported],
     // The lock has two parts. The hook below is asked before every tool call, ahead of any
     // permission rule, and refuses what the lock does not approve: an allow rule in a settings
     // file cannot get past it. What it lets through goes on to the usual check, where in the
@@ -330,15 +418,14 @@ ${rules}`) },
     permissionMode: "default",
     settings: { attribution: { pr: PR_ATTRIBUTION } },
     // AskUserQuestion: its prompts cannot be shown in chat; the Clot asks in plain text instead.
-    disallowedTools: ["AskUserQuestion", ...LOCK_REMOVED_TOOLS],
+    disallowedTools: [...REMOVED_TOOLS, ...LOCK_REMOVED_TOOLS],
     hooks: {
       PreToolUse: [
         {
           hooks: [
-            async (hook) => {
+            async (hook, callId) => {
               if (hook.hook_event_name !== "PreToolUse") return {};
-              if (req.noTools) return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: KEEP_WARM_REFUSAL } };
-              const answer = lockHookAnswer(hook.tool_name, hook.tool_input, o.testCommand);
+              const answer = hookAnswer(await decide(hook.tool_name, hook.tool_input, callId));
               if (answer.hookSpecificOutput) return answer;
               // A file in ~/clapboards/ may be a link to somewhere else, made by a worker: it is written only when it is what it says it is.
               const target = (hook.tool_input as { file_path?: unknown } | null)?.file_path;
@@ -371,9 +458,8 @@ ${rules}`) },
           }
         : {}),
     },
-    canUseTool: async (toolName: string, toolInput: Record<string, unknown>) => {
-      if (req.noTools) return { behavior: "deny" as const, message: KEEP_WARM_REFUSAL };
-      const verdict = lockDecision(toolName, toolInput, o.testCommand);
+    canUseTool: async (toolName: string, toolInput: Record<string, unknown>, options: { toolUseID?: string }) => {
+      const verdict = await decide(toolName, toolInput, options?.toolUseID);
       return verdict.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: verdict.reason };
     },
     spawnClaudeCodeProcess: makeSpawn({ container, cwd, env: o.env }),
@@ -423,6 +509,8 @@ export class SdkRunner implements AgentRunner {
   private stopKillMs: number;
   /** How many times the sessions have been given the Claude sign-in, renewals included: a failure counts only against the one its session started on. */
   private logins = 0;
+  /** Whether the last session to wait for the account's connectors found any: undefined before the first, and after a sign-in. */
+  private connectorsSeen: boolean | undefined;
 
   constructor(private o: RunnerOptions) {
     this.graceMs = o.graceMs ?? 15_000;
@@ -432,6 +520,7 @@ export class SdkRunner implements AgentRunner {
   /** The secrets sessions get, changed by a sign-in or a dead login: sessions started from now on use them, and a running one keeps what it started with. */
   setEnv(env: Record<string, string>): void {
     this.o = { ...this.o, env };
+    this.connectorsSeen = undefined;
     if (this.onOwnLogin()) this.logins++;
   }
 
@@ -458,7 +547,9 @@ export class SdkRunner implements AgentRunner {
   }
 
   startTurn(req: TurnRequest): TurnHandle {
-    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId)]);
+    // On the Claude sign-in the session has the account's connectors, which connect after it starts: its first message waits for them.
+    const waitForLogin = this.onOwnLogin();
+    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId)], { held: waitForLogin });
     const finish = () => input.close();
 
     // A first turn cut off by a daemon restart leaves its transcript behind, and
@@ -468,12 +559,17 @@ export class SdkRunner implements AgentRunner {
     const cwd = req.cwd ?? this.o.cwd ?? CWD;
     const resume = req.resume ?? (req.role === "main" && req.newSessionId && sessionExists(container, req.newSessionId) ? req.newSessionId : undefined);
 
-    const ownLogin = this.onOwnLogin();
+    const ownLogin = waitForLogin;
     const login = this.logins;
+    // The hooks read the session's MCP status, which exists once the query does.
+    let running: Query | undefined;
+    const live: TurnLive = { status: new McpStatusCache(async () => (running ? running.mcpServerStatus() : [])), granted: new Set() };
     const session = query({
       prompt: input,
-      options: { ...turnOptions(req, this.o), ...(resume ? { resume } : { sessionId: req.newSessionId }) },
+      options: { ...turnOptions(req, this.o, live), ...(resume ? { resume } : { sessionId: req.newSessionId }) },
     });
+    running = session;
+    if (waitForLogin) void this.connectorsReady(session).finally(() => input.release());
 
     let stopTimer: NodeJS.Timeout | undefined;
     // An interrupt sent before the session has begun (before its init message) finds no turn to end and is lost: it waits for the init.
@@ -579,6 +675,16 @@ export class SdkRunner implements AgentRunner {
     };
   }
 
+  /**
+   * Waits for a new session's claude.ai connectors, so its first request carries their tools: one sent before they connect tells the
+   * model they were removed. An account with none is waited for only briefly once that is known.
+   */
+  private async connectorsReady(session: Query): Promise<void> {
+    const appearMs = this.connectorsSeen === undefined ? 3_000 : this.connectorsSeen ? 5_000 : 1_000;
+    const status = await waitForConnectors(() => session.mcpServerStatus(), { appearMs, settleMs: 10_000 }).catch(() => undefined);
+    if (status !== undefined) this.connectorsSeen = status.some(isClaudeAiConnector);
+  }
+
   async rewindSession(sessionId: string, promptId: string): Promise<RewindResult> {
     const container = containerName(this.o.clot);
     const io: SessionIo = this.o.sessionIo ?? { read: readSession, truncate: truncateSession };
@@ -642,7 +748,7 @@ export class SdkRunner implements AgentRunner {
         settings: { autoMemoryEnabled: false } as Options["settings"],
         // The sweep has no built-in tool at all; re-grounding has the lock's.
         ...(req.kind === "sweep" ? { tools: [] } : {}),
-        disallowedTools: ["AskUserQuestion", ...LOCK_REMOVED_TOOLS],
+        disallowedTools: [...REMOVED_TOOLS, ...LOCK_REMOVED_TOOLS],
         hooks: {
           PreToolUse: [
             {

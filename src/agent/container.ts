@@ -332,8 +332,12 @@ export async function installPlugin(container: string, source: string): Promise<
 /** Where the imported plugins are in every container: outside the home volume, and the root user's. */
 export const PLUGINS_DIR = "/opt/clots/plugins";
 
-/** Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the lock. */
-export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true });
+/**
+ * Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the
+ * lock. No MCP server from a project's `.mcp.json` or the user's own settings loads: one would start a program in the container and
+ * could take the name of the daemon's server. The claude.ai connectors and the servers the SDK passes still load.
+ */
+export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true, strictPluginOnlyCustomization: ["mcp"] });
 
 /**
  * Run as `node -e <script> <file> <settings>`: puts the settings into the managed settings file, keeping whatever else an

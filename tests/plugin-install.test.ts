@@ -31,12 +31,12 @@ describe("which sessions load the plugin", () => {
     expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
   });
 
-  it("does not give a worker the plugin", () => {
+  it("gives a worker the plugin too", () => {
     const options = turnOptions(
       { role: "worker", ...req, cwd: "/workspace/worktrees/w1", systemPrompt: "x", guard: { worktree: "/workspace/worktrees/w1" } as never, workerTools: { askMain: async () => "" }, onStep: () => undefined },
       { clot: "graphite", env: {} },
     );
-    expect(options.plugins).toBeUndefined();
+    expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
   });
 });
 

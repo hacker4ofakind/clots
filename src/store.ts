@@ -85,6 +85,15 @@ export interface WorkerRow {
   turnId: string | null;
   /** The hand-over the turn that started it was for: its reports go back to the Clot that handed the work over. */
   handoffId: string | null;
+  /** The kind of the main-session turn that started it, and the events that turn was looking into: its tools hold it to what that turn could do. Null for one started before workers had them. */
+  origin: WorkerOrigin | null;
+}
+
+/** What a worker carries of the main-session turn that started it. */
+export interface WorkerOrigin {
+  kind: "chat" | "event" | "worker";
+  /** The ids of the event, or of a digest's events, the turn was looking into. */
+  events: string[];
 }
 
 export type WorkerChange = Partial<Pick<WorkerRow, "status" | "started" | "interrupted" | "asked" | "prUrl" | "prNumber" | "prRepo" | "lastStep" | "turnSeq" | "failure" | "retries" | "idleSince" | "base" | "outsider">>;
@@ -135,6 +144,7 @@ function toWorker(r: any): WorkerRow {
     outsider: r.outsider === 1,
     turnId: r.turn_id ?? null,
     handoffId: r.handoff_id ?? null,
+    origin: r.origin_kind ? { kind: r.origin_kind, events: JSON.parse(r.origin_events ?? "[]") } : null,
   };
 }
 
@@ -561,6 +571,8 @@ export class Store {
     this.addColumn("workers", "outsider", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("workers", "turn_id", "TEXT");
     this.addColumn("workers", "handoff_id", "TEXT");
+    this.addColumn("workers", "origin_kind", "TEXT");
+    this.addColumn("workers", "origin_events", "TEXT");
     this.addColumn("inbox", "handoff_id", "TEXT");
     this.addColumn("sessions", "interrupted_handoff", "TEXT");
     this.addColumn("rule_edits", "edit", "TEXT");
@@ -679,10 +691,10 @@ export class Store {
     if (worker) for (const fn of this.workerListeners) fn(worker);
   }
 
-  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null }): void {
+  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null; origin?: WorkerOrigin | null }): void {
     this.db
-      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null);
+      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id, origin_kind, origin_events) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null, w.origin?.kind ?? null, w.origin ? JSON.stringify(w.origin.events) : null);
     this.workerChanged(w.id);
   }
 

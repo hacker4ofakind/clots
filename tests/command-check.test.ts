@@ -252,6 +252,11 @@ describe("the lock with connector tools", () => {
     expect(lockHookAnswer("mcp__claude_ai_Docs__search", {}, undefined, connectors)).toEqual({});
   });
 
+  it("lets a locked turn list and read MCP resources, and nothing else that runs or writes", () => {
+    for (const name of ["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"]) expect(lockDecision(name, { server: "claude.ai Docs", uri: "docs://x" }).ok).toBe(true);
+    for (const name of ["Monitor", "CronCreate", "NotebookEdit"]) expect(lockDecision(name, { command: "ls" }).ok).toBe(false);
+  });
+
   it("sweeps with a connector tool and the answer tool, and nothing else", () => {
     expect(sweepDecision("mcp__claude_ai_Docs__search", connectors).ok).toBe(true);
     expect(sweepDecision("StructuredOutput", connectors).ok).toBe(true);

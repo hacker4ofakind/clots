@@ -59,6 +59,7 @@ import { inlineCommentReader } from "./events/review-comments.js";
 import { McpHub, newServerNote, oauthCallbackHandler, sdkOpener } from "./mcp/hub.js";
 import { McpCalls, scopedHub } from "./mcp/calls.js";
 import { mcpKind } from "./asks/mcp.js";
+import { ConnectorCalls, connectorKind } from "./asks/connector.js";
 import { Watcher, type Hub } from "./watch.js";
 import { composioHub } from "./composio/hub.js";
 import { readEnvFile } from "./env-file.js";
@@ -108,7 +109,7 @@ import { RuleWriter } from "./rule-writer.js";
 import { Rulebook, watchTarget } from "./rulebook.js";
 import { matchStanding } from "./standing.js";
 import { Store } from "./store.js";
-import { makeTools, showRules, type ToolDeps } from "./tools.js";
+import { makeSharedTools, makeTools, showRules, type ToolDeps } from "./tools.js";
 import { SdkTriage } from "./triage.js";
 import { Workers } from "./workers.js";
 import { connectCdp } from "./browser/cdp.js";
@@ -507,7 +508,15 @@ const browserFor = {
 
 const workers = new Workers({
   store,
-  clapboards,
+  // A worker's tools are its main session's shared ones, made for the turn that started it.
+  promptNote: () => composioNote(config.sources.composio),
+  tools: (ctx) => makeSharedTools(toolDeps, ctx),
+  connectors: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, worker: { id: w.id, title: w.title } }),
+  // A worker writes in its main session's memory folder: what it wrote is checked after its turn, as an outsider's when it or a running main-session turn carries outsider text.
+  memory: {
+    beforeTurn: (clot) => memory.beforeTurn(clot),
+    afterTurn: (clot, turn) => memory.afterTurn(clot, { outsider: turn.outsider || clots.get(clot)?.outsiderTurnRunning() === true }),
+  },
   browser: browserFor,
   // A Teach writer: its first turn is a dry run, and its report goes to its card, never to the main session.
   teach: { owns: (id) => teach.owns(id), report: (id, outcome) => teach.report(id, outcome), workerStopped: (id) => teach.workerStopped(id) },
@@ -521,12 +530,6 @@ const workers = new Workers({
   },
   prsForBranch: (clot, branch, repo) => prsForBranch(containerName(clot), { branch, repo, githubToken: githubToken() }),
   knows: (clot) => runners.has(clot),
-  // The worker's own turn is the one that counts: its calls are limited as a turn of the main session's are.
-  mcp: (clot, o) => {
-    if (Object.keys(config.mcpServers).length === 0) return undefined;
-    const turn = { clot, kind: "worker" as const, outsider: o.outsider, worker: true };
-    return { mcpList: () => mcp.describe(clot), mcpCall: (a) => mcpCalls.call(turn, a) };
-  },
   repoOf: (clot) => repoOf.get(clot) ?? null,
   limit: config.maxWorkers,
   now: () => Date.now(),
@@ -573,6 +576,17 @@ const browserAsk = browserKind({
 });
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
 /** A call on an MCP server that may change things. */
+// Connector calls that may change things: a yes is kept, and the session that asked makes the call again.
+const connectorCalls: ConnectorCalls = new ConnectorCalls({ store, ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }), now: () => Date.now() });
+const connectorAsk = connectorKind({
+  calls: connectorCalls,
+  tellWorker: async (clot, id, text) => {
+    const w = store.getWorker(id);
+    if (!w || w.clot !== clot || (w.status !== "queued" && w.status !== "running" && w.status !== "idle")) return false;
+    await workers.resume(clot, id, text);
+    return true;
+  },
+});
 const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o) } });
 const interventionAsk = interventionKind({
   store: store.browser,
@@ -689,7 +703,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -1181,7 +1195,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     schedule: (ms, fn) => void setTimeout(fn, ms),
     // After each Clot's turns, and once at its start, its global memories are looked at.
     onTurnEnd: async (name: string, turn: { outsider: boolean }) => {
-      await memory.afterTurn(name, turn);
+      // Its workers write in the same memory folder: a change is an outsider's when a running worker carries outsider text too.
+      await memory.afterTurn(name, { outsider: turn.outsider || workers.outsiderRunning(name) });
       // Project memories held for this Clot go in once at its start, after its global memories; later ones before its next turn.
       if (!started) {
         started = true;
@@ -1201,6 +1216,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
+    connectors: (name, turn) => connectorCalls.gate(name, turn),
     reportHandoff: (id, text, outsider) => reportHandoff({ store, clots, note: sayWith }, id, text, outsider).catch((error) => console.error(`[${c.name}] reporting a hand-over failed:`, error)),
     roster,
     standingFor: (name, event) => matchStanding(rulebook.standingFor(name), event, event.kind === "batch" ? store.eventsMergedInto(event.id) : []),

@@ -157,8 +157,8 @@ describe("PluginSync", () => {
 });
 
 describe("the container side", () => {
-  it("writes the managed settings that stop file hooks and inline commands", () => {
-    expect(JSON.parse(MANAGED_SETTINGS)).toEqual({ allowManagedHooksOnly: true, disableSkillShellExecution: true });
+  it("writes the managed settings that stop file hooks, inline commands and MCP servers from a project or the user's settings", () => {
+    expect(JSON.parse(MANAGED_SETTINGS)).toEqual({ allowManagedHooksOnly: true, disableSkillShellExecution: true, strictPluginOnlyCustomization: ["mcp"] });
   });
 
   it("keeps what an image's managed settings already hold, and fails on a file it cannot read", () => {

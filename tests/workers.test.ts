@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult, WorkerTurnRequest } from "../src/agent/runner.js";
 import { Store, type InboxInsert } from "../src/store.js";
-import { makeTools, type ToolDeps } from "../src/tools.js";
+import { makeSharedTools, makeTools, type ToolDeps, type TurnContext } from "../src/tools.js";
 import type { TurnActivity } from "../src/types.js";
-import { Workers, type WorkersDeps } from "../src/workers.js";
+import { PEER_MESSAGES_PER_DAY, Workers, type WorkersDeps } from "../src/workers.js";
 
 /** A live worker turn the test ends by hand. */
 interface Live {
@@ -138,6 +138,13 @@ function build(overrides: Partial<WorkersDeps> = {}): Workers {
     ...overrides,
   };
   return new Workers(deps);
+}
+
+/** Workers made again with other dependencies, started as the suite's are. */
+async function rebuild(overrides: Partial<WorkersDeps>): Promise<void> {
+  workers = build(overrides);
+  workers.recover();
+  await workers.startUp();
 }
 
 const fix = { title: "Fix X", brief: "Fix X in a.ts. Done when npm test passes.", model: "sonnet" as const, effort: "high" as const, urgent: false, gateOk: true };
@@ -713,6 +720,74 @@ describe("the main session's worker tools", () => {
     expect(store.getWorker(id)!.outsider).toBe(false);
     await makeTools(toolDeps(), { clot: "graphite", kind: "event", outsider: true }).messageWorker({ id: id.slice(0, 8), text: "also this" });
     expect(store.getWorker(id)!.outsider).toBe(true);
+  });
+
+  it("gives a worker the kind and events of the turn that started it, and its tools hold it to that turn", async () => {
+    const contexts: TurnContext[] = [];
+    await rebuild({ tools: (ctx) => (contexts.push(ctx), makeSharedTools(toolDeps(), ctx)) });
+    store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "high" });
+    expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.origin).toEqual({ kind: "event", events: ["e1"] });
+    expect(store.getWorker("00000002-0000-0000-0000-000000000000")!.origin).toEqual({ kind: "chat", events: [] });
+    expect(contexts.map((c) => [c.kind, c.event?.id, c.worker?.id.slice(0, 8)])).toEqual([["event", "e1", "00000001"], ["chat", undefined, "00000002"]]);
+    // The worker an event turn started may send under that event's standing rules; one a chat turn started may not.
+    const [eventWorker, chatWorker] = runner.turns.map((t) => t.req.workerTools);
+    expect(await eventWorker!.send!({ rule: "ack" })).toContain('no standing rule named "ack"');
+    expect(await chatWorker!.send!({ rule: "ack" })).toContain("only while working on the event");
+  });
+
+  it("brings the shared memory folder up to date before a worker's turn, and looks at it after, as an outsider's for an outsider's worker", async () => {
+    const steps: string[] = [];
+    await rebuild({ memory: { beforeTurn: async (clot) => void steps.push(`before ${clot}`), afterTurn: async (clot, turn) => void steps.push(`after ${clot} ${turn.outsider}`) } });
+    await workers.start("graphite", { ...fix, outsider: true });
+    expect(steps).toEqual(["before graphite"]);
+    expect(workers.outsiderRunning("graphite")).toBe(true);
+    expect(workers.outsiderRunning("shop")).toBe(false);
+    finishTurn(runner.turns.at(-1)!);
+    await settle();
+    expect(steps).toEqual(["before graphite", "after graphite true"]);
+    expect(workers.outsiderRunning("graphite")).toBe(false);
+  });
+
+  it("lets a worker list its Clot's workers and message another, never itself, a worker of another Clot or past the day's limit", async () => {
+    await workers.start("graphite", fix);
+    await workers.start("graphite", { ...fix, title: "Fix Y", outsider: true });
+    await workers.start("shop", { ...fix, title: "Fix Z" });
+    const [x, y] = runner.turns.map((t) => t.req.workerTools);
+    const list = await x!.listWorkers!();
+    expect(list).toContain('00000001 "Fix X" (you)');
+    expect(list).toContain('00000002 "Fix Y": running');
+    expect(list).not.toContain("Fix Z");
+    expect(await x!.messageWorker!({ id: "00000001", text: "hi" })).toBe("Refused: that is you.");
+    expect(await x!.messageWorker!({ id: "00000003", text: "hi" })).toContain("No worker 00000003 here.");
+    // Into the running turn, with its sender's line; an outsider's worker marks the one it messages.
+    expect(await x!.messageWorker!({ id: "00000002", text: "I take a.ts" })).toContain("into its running turn");
+    expect(runner.turns[1]!.pushes.at(-1)).toBe('[From worker 00000001 "Fix X"]\nI take a.ts');
+    expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.outsider).toBe(false);
+    expect(await y!.messageWorker!({ id: "00000001", text: "ok" })).toContain("Delivered");
+    expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.outsider).toBe(true);
+    for (let i = 1; i < PEER_MESSAGES_PER_DAY; i += 1) await x!.messageWorker!({ id: "00000002", text: `n${i}` });
+    expect(await x!.messageWorker!({ id: "00000002", text: "one more" })).toContain("which is the limit");
+  });
+
+  it("keeps a worker's message for an idle worker's next turn, sender first", async () => {
+    await workers.start("graphite", fix);
+    await workers.start("graphite", { ...fix, title: "Fix Y" });
+    finishTurn(runner.turns[1]!);
+    await settle();
+    expect(await runner.turns[0]!.req.workerTools.messageWorker!({ id: "00000002", text: "rebase on mine" })).toContain("next turn");
+    await settle();
+    expect(runner.turns.at(-1)!.req.prompt).toContain('[From worker 00000001 "Fix X"]\nrebase on mine');
+    expect(runner.turns.at(-1)!.req.prompt).not.toContain("[From the main session]");
+  });
+
+  it("gives a worker's turn the connector gate, marked with the worker and its outsider mark", async () => {
+    const asked: unknown[] = [];
+    await rebuild({ connectors: (clot, w) => (asked.push({ clot, ...w }), { take: () => false, ask: async () => "" }) });
+    await workers.start("graphite", fix);
+    expect(asked).toEqual([{ clot: "graphite", id: "00000001-0000-0000-0000-000000000000", title: "Fix X", outsider: false }]);
+    expect(runner.turns.at(-1)!.req.connectors).toBeDefined();
   });
 
   it("lets calendar_write run in a worker's turn", async () => {

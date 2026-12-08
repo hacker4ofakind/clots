@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Asks } from "../src/asks.js";
-import { mcpKind } from "../src/asks/mcp.js";
+import { MCP_FILED, mcpKind } from "../src/asks/mcp.js";
 import type { McpServer } from "../src/config.js";
 import { ConfigStore } from "../src/config-store.js";
 import { LiveEnv } from "../src/live-env.js";
@@ -73,7 +73,7 @@ beforeEach(() => {
   calls = new McpCalls({ servers: () => servers, hub, store, ask: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), now: () => clock });
 });
 
-const ctx = (clot = "Home", o: Partial<{ worker: boolean; outsider: boolean }> = {}) => ({ clot, kind: "chat" as const, outsider: false, ...o });
+const ctx = (clot = "Home", o: Partial<{ kind: "chat" | "event" | "worker"; outsider: boolean }> = {}) => ({ clot, kind: "chat" as "chat" | "event" | "worker", outsider: false, ...o });
 const call = (server: string, tool: string, args: Record<string, unknown> = {}, c = ctx()) => calls.call(c, { server, tool, args });
 const open = () => store.openAsks("Home").filter((a) => a.kind === "mcp");
 
@@ -124,11 +124,11 @@ describe("mcp_call", () => {
     expect(open()).toEqual([]);
   });
 
-  it("refuses a worker anything but reads, and tells it to ask the main session", async () => {
-    expect(await call("docs", "write", {}, ctx("Home", { worker: true }))).toContain("ask_main");
-    expect(await call("docs", "search", {}, ctx("Home", { worker: true, outsider: true }))).toContain("<mcp_result>");
+  it("treats a worker's calls as a main session's: a read runs, any other call is put to the user", async () => {
+    expect(await call("docs", "search", {}, ctx("Home", { kind: "worker", outsider: true }))).toContain("<mcp_result>");
+    expect(await call("docs", "write", {}, ctx("Home", { kind: "worker" }))).toBe(MCP_FILED);
     expect(ran.map((r) => r.tool)).toEqual(["search"]);
-    expect(open()).toEqual([]);
+    expect(open().map((a) => a.kind)).toEqual(["mcp"]);
   });
 
   it("lists and watches a server without the callable mark, but does not call it", async () => {

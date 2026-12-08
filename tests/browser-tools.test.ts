@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { browserToolList } from "../src/agent/browser-tool-list.js";
-import { workerHookAnswer } from "../src/agent/runner.js";
-import { WORKER_TOOL_PREFIX } from "../src/agent/tool-server.js";
+import { McpStatusCache, mcpDecision } from "../src/agent/runner.js";
+import { WORKER_TOOL_PREFIX, WORKER_TOOL_SERVER } from "../src/agent/tool-server.js";
 import { type ActionContext, type BrowserToolsDeps, BrowserTools, DRY_RUN_NOTE, ASKED_NOTE, PASSWORD_REFUSAL, USER_HAS_CONTROL, isCheckedKey, isRefusedUploadPath, normalizeUrl } from "../src/browser/tools.js";
 import { browserActivityLine, activityLine } from "../src/conversation/activity-lines.js";
 
@@ -88,10 +88,10 @@ describe("which tools each caller gets", () => {
     );
   });
 
-  it("is admitted by the worker's MCP filter, which refuses other servers' tools", () => {
-    const guard = { branch: "b", base: "main", repo: "o/r" };
-    for (const t of browserToolList(set, { access: "worker" })) expect(workerHookAnswer(`${WORKER_TOOL_PREFIX}${t.name}`, {}, guard)).toEqual({});
-    expect(workerHookAnswer("mcp__other__browser_click", {}, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
+  it("is admitted by the worker's MCP decision, which refuses other servers' tools", async () => {
+    const o = { own: WORKER_TOOL_SERVER, status: new McpStatusCache(async () => [{ name: WORKER_TOOL_SERVER, scope: "dynamic", status: "connected" }] as never), granted: new Set<string>() };
+    for (const t of browserToolList(set, { access: "worker" })) expect(await mcpDecision(`${WORKER_TOOL_PREFIX}${t.name}`, {}, o)).toEqual({ ok: true });
+    expect((await mcpDecision("mcp__other__browser_click", {}, o))?.ok).toBe(false);
   });
 
   it("adds no tools when there is no browser", () => {

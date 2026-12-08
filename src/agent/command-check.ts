@@ -205,12 +205,26 @@ export const CREDENTIALS_REFUSAL = "Refused: the Claude sign-in files are not av
 /** Tools a locked turn may use without a further check: they read, search or look things up. */
 const LOCKED_TOOLS = new Set([
   ...["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Task", "Agent", "Skill", "ToolSearch"],
+  // The resources of the MCP servers the session has (the daemon's and the claude.ai connectors; a project's own are never loaded): they only read.
+  ...["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"],
   // Claude Code's own bookkeeping: its to-do list, and watching or stopping what it started itself.
   ...["TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "BashOutput", "KillShell"],
 ]);
 
-/** Tools removed from a locked turn altogether, so the model does not reach for them. */
-export const LOCK_REMOVED_TOOLS = ["NotebookEdit"];
+/**
+ * Tools no Clot session has, main or worker. AskUserQuestion cannot reach the chat. The clock is the daemon's: a schedule or wake-up
+ * made in a session dies with its process at the end of the turn. The rest reach past the container (cloud routines on the user's
+ * account, other sessions, Claude Design, a host's review pane), run a fleet of agents, or wait for a person who is not there to approve a plan.
+ */
+export const REMOVED_TOOLS = [
+  "AskUserQuestion",
+  ...["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger"],
+  ...["SendMessage", "ListAgents", "DesignSync", "ReportFindings", "Workflow"],
+  ...["EnterWorktree", "ExitWorktree", "EnterPlanMode", "ExitPlanMode"],
+];
+
+/** Tools removed from a locked turn on top of those, so the model does not reach for them: they write or run commands. */
+export const LOCK_REMOVED_TOOLS = ["NotebookEdit", "Monitor"];
 
 /** A Markdown file directly in a session's memory folder, where Claude Code keeps its auto memory. */
 const MEMORY_FILE = /^\/home\/clot\/\.claude\/projects\/[^/]+\/memory\/[^/]+\.md$/;

@@ -11,21 +11,22 @@ import type { McpHub, ToolInfo } from "./hub.js";
 
 /**
  * `mcp_call`: a Clot runs a tool of one of the daemon's MCP servers, so the server and its keys stay with the daemon and every
- * call is rated in code. A tool its server declares read-only (and not destructive) runs; any other call from a main session is
- * an ask showing exactly what would run; a worker is refused it. The claim of being read-only is the server's own.
+ * call is rated in code. A tool its server declares read-only (and not destructive) runs; any other call, from a main session or a
+ * worker, is an ask showing exactly what would run. The claim of being read-only is the server's own.
  */
 
 export const MCP_LIMITS = { argsChars: 6_000, perTurn: 30, perClotDay: 300, resultChars: 20_000 };
 
 /** A turn that calls: a main session's, or a worker's. */
-export type McpActionContext = ActionContext & { worker?: boolean };
+export type McpActionContext = ActionContext;
 
 /** Whether a Clot may use a server: one that names a Clot is that Clot's alone. */
 export const mayUse = (server: McpServer, clot: string): boolean => server.clot === undefined || sameClot(server.clot, clot);
 
 const readOnly = (tool: ToolInfo): boolean => tool.readOnly && !tool.destructive;
 
-function stable(value: unknown): string {
+/** JSON with the keys of every object sorted, so two equal values always give the same text. */
+export function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
   if (value !== null && typeof value === "object") {
     return `{${Object.keys(value)
@@ -105,7 +106,6 @@ export class McpCalls {
     const tool = tools.find((t) => t.name === a.tool);
     if (!tool) return `Refused: ${a.server} has no tool named ${a.tool}. Its tools are: ${tools.map((t) => t.name).join(", ") || "none"}.`;
     if (readOnly(tool)) return (await this.execute({ clot: ctx.clot, server: a.server, tool: a.tool, args })).text;
-    if (ctx.worker) return `Refused: ${a.tool} may change things, and a worker only reads. Ask your main session with ask_main, giving the server, the tool and the arguments.`;
     const payload: McpPayload = { server: a.server, tool: a.tool, args, hash: entryHash(server), description: tool.description, outsider: ctx.outsider };
     return this.d.ask(ctx.clot, payload, { summary: `${a.tool} on ${a.server}`, dedupe: `mcp:${a.server}:${a.tool}:${stable(args)}`, outsider: ctx.outsider });
   }

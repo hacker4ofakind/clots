@@ -11,7 +11,7 @@ import type { ImportStore, Wanted } from "./store.js";
  */
 
 export interface PluginContainers {
-  /** Writes `/etc/claude-code/managed-settings.json`, which stops hooks from files and inline commands in skills. */
+  /** Writes `/etc/claude-code/managed-settings.json`, which stops hooks from files, inline commands in skills and MCP servers from a project's or the user's settings. */
   managedSettings(clot: string): Promise<void>;
   /** The plugin folders in the container, each with the hash its copy holds ("" when it holds none). */
   hashes(clot: string): Promise<Map<string, string>>;

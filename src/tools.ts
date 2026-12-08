@@ -53,6 +53,12 @@ export interface TurnContext {
   handoff?: string;
   /** A chat turn only: the user's own message that started it, and any they fed into it since. The one text the write reviewer may trust. */
   userText?: string;
+  /**
+   * Set for a worker's turn. Its kind, event and digest are then those of the main-session turn that started it, so the tools hold it
+   * to what that turn could do: a worker an event turn started may answer that event, and only one the user's message started acts
+   * for the user. dryRun: a Teach writer's first turn, whose browser clicks are described, not made.
+   */
+  worker?: { id: string; title: string; dryRun?: boolean };
 }
 
 /**
@@ -85,7 +91,6 @@ export const UNDONE_REFUSAL = "Not applied: the user undid this rule. Ask them i
 
 const isAdd = (edit: RuleEdit) => edit.op.startsWith("add_") || edit.op.startsWith("set_");
 
-/** A worker's tools. Each returns the text the worker is given as the tool's result. */
 /** The tools of Clapboards, for the Clot that owns them: the same on a main session and on a worker. */
 export interface ClapboardTools {
   publish(slug: string): Promise<string>;
@@ -95,28 +100,16 @@ export interface ClapboardTools {
   versions(slug: string): Promise<string>;
 }
 
-export interface WorkerTools {
-  askMain(a: { question: string }): Promise<string>;
-  /** The MCP servers the worker's Clot may use, and their read-only tools run; only when the daemon has servers. */
-  mcpList?(): Promise<string>;
-  mcpCall?(a: { server: string; tool: string; args: Record<string, unknown> }): Promise<string>;
+/**
+ * The daemon's tools a main session and a worker both have, made for one turn. Each rates its own calls in code, the same for both:
+ * what is low on the four axes runs, anything else is put to the user. Each returns the text the session is given as the tool's result.
+ */
+export interface SharedTools {
   clapboards?: ClapboardTools;
-  /** The browser's tools: all of them, in the worker's own tabs. */
+  /** The browser's tools: a main session's looks and never acts, a worker's acts in its own tabs. */
   browser?: BrowserToolSet;
-}
-
-/** The daemon's tools for one turn. Each returns the text the Clot is given as the tool's result. */
-export interface DaemonTools {
-  clapboards?: ClapboardTools;
-  /** The browser's tools, read-only: the main session looks and never acts. */
-  browser?: BrowserToolSet;
-  show(): Promise<string>;
-  prefilter(a: { action: "add" | "remove"; file: RuleScope; rule: Prefilter }): Promise<string>;
-  guidance(a: { action: "add" | "remove"; file: RuleScope; line: string }): Promise<string>;
-  standing(a: { action: "set" | "remove"; file: RuleScope; name: string; trigger?: StandingRule["trigger"]; via?: StandingRule["via"]; template?: string }): Promise<string>;
-  send(a: { rule: string; text?: string; event?: string }): Promise<string>;
-  routing(a: { action: "add" | "remove"; rule: RoutingRule }): Promise<string>;
-  handOver(a: { clot: string; task: string; event?: string }): Promise<string>;
+  /** Sends a standing rule's message, while working on the event it applies to. Absent only for a worker made without the daemon's tools (in tests). */
+  send?(a: { rule: string; text?: string; event?: string }): Promise<string>;
   /** Only when email is set up. */
   emailDraft?(a: { event?: string; account?: string; to?: string[]; subject?: string; text: string }): Promise<string>;
   /** The email accounts the Clot may write from, as a sentence for the email tools' descriptions. Only when email is set up. */
@@ -132,6 +125,30 @@ export interface DaemonTools {
   composioFind?(a: { account: string; query: string }): Promise<string>;
   /** Rates each call itself, in code: a read runs, a write runs, is reviewed or becomes an ask. */
   composioRun?(a: { account: string; tool: string; args: Record<string, unknown> }): Promise<string>;
+  /** Only when the daemon has MCP servers. */
+  mcpList?(): Promise<string>;
+  /** Rates each call itself, in code: a read-only tool runs, any other is put to the user. */
+  mcpCall?(a: { server: string; tool: string; args: Record<string, unknown> }): Promise<string>;
+}
+
+/** A worker's tools: the shared ones, and its question to the main session. */
+export interface WorkerTools extends SharedTools {
+  askMain(a: { question: string }): Promise<string>;
+  /** The other workers of its Clot. Absent in tests that need none. */
+  listWorkers?(): Promise<string>;
+  /** A note to another worker of its Clot. */
+  messageWorker?(a: { id: string; text: string }): Promise<string>;
+}
+
+/** The main session's tools for one turn: the shared ones, and those that start and steer work, set rules and change the daemon. */
+export interface DaemonTools extends SharedTools {
+  send(a: { rule: string; text?: string; event?: string }): Promise<string>;
+  show(): Promise<string>;
+  prefilter(a: { action: "add" | "remove"; file: RuleScope; rule: Prefilter }): Promise<string>;
+  guidance(a: { action: "add" | "remove"; file: RuleScope; line: string }): Promise<string>;
+  standing(a: { action: "set" | "remove"; file: RuleScope; name: string; trigger?: StandingRule["trigger"]; via?: StandingRule["via"]; template?: string }): Promise<string>;
+  routing(a: { action: "add" | "remove"; rule: RoutingRule }): Promise<string>;
+  handOver(a: { clot: string; task: string; event?: string }): Promise<string>;
   /** The four tools that extend a Composio integration; only when a Composio account is configured. Main session only. */
   composioToolkit?(a: { toolkit: string; trigger?: string }): Promise<string>;
   composioSamples?(a: { account: string; trigger?: string }): Promise<string>;
@@ -139,10 +156,6 @@ export interface DaemonTools {
   composioRecipeTry?(a: { recipe: unknown; account: string; sample?: string; payload?: unknown; trigger?: string }): Promise<string>;
   /** Sets or removes a Composio recipe: `name` is the toolkit. */
   composioRecipe?(a: { action: "set" | "remove"; file: RuleScope; recipe?: unknown; name?: string }): Promise<string>;
-  /** Only when the daemon has MCP servers. */
-  mcpList?(): Promise<string>;
-  /** Rates each call itself, in code: a read-only tool runs, any other is put to the user. */
-  mcpCall?(a: { server: string; tool: string; args: Record<string, unknown> }): Promise<string>;
   watchTry?(recipe: WatchRecipe): Promise<string>;
   watch(a: { action: "set" | "remove"; file: RuleScope; recipe?: WatchRecipe; name?: string }): Promise<string>;
   webhook(a: { action: "set" | "remove"; file: RuleScope; recipe?: WebhookRecipe; name?: string }): Promise<string>;
@@ -254,42 +267,21 @@ export function showRules(d: Pick<ToolDeps, "rulebook" | "store">, clot: string)
   ].join("\n\n");
 }
 
-export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
-  // A rule the user undid is never added again unasked. In an outsider's turn every edit is asked,
-  // so a stranger's text cannot silence the alerts the user relies on.
-  const submit = async (tool: RatedTool, file: RuleScope, edit: RuleEdit): Promise<string> => {
-    if ((ctx.kind !== "chat" || ctx.outsider) && isAdd(edit) && d.writer.wasUndone(ctx.clot, file, edit)) return UNDONE_REFUSAL;
-    const ask = () => d.asks.rule(ctx.clot, file, edit, ctx.outsider);
-    if (ctx.outsider) return `${OUTSIDER_ASKED}${await ask()}`;
-    return gate(ctx, tool, async () => {
-      const done = d.writer.apply(ctx.clot, file, edit);
-      if (!done.ok) return `Not applied: ${done.reason}.`;
-      const caveat = done.unlogged ? `\n${UNLOGGED_NOTE}` : "";
-      await d.say(ctx.clot, `Rule change for ${rulesOf(done.file)}: ${done.summary}\n\`/rules undo\` takes it back.${caveat}`);
-      return `Applied, and in force now. The user has been shown it: ${done.summary}${caveat}`;
-    }, ask);
-  };
-
+/**
+ * The tools a main session and a worker share, for one turn. Each holds the session to the turn it was made for (ctx): a worker's turn
+ * carries the kind, event and outsider mark of the main-session turn that started it. A worker's browser acts in its own tabs.
+ */
+export function makeSharedTools(d: ToolDeps, ctx: TurnContext): SharedTools & Required<Pick<SharedTools, "send">> {
+  const caller: Caller = ctx.worker ? { kind: "worker", id: ctx.worker.id, title: ctx.worker.title } : { kind: "main" };
   return {
     ...(d.clapboards ? { clapboards: clapboardTools(d.clapboards, ctx.clot) } : {}),
-    ...(d.browser ? { browser: d.browser.tools(ctx.clot, { kind: "main" }, {}) } : {}),
-    show: async () => showRules(d, ctx.clot),
-
-    prefilter: ({ action, file, rule }) => submit("prefilter", file, { op: action === "add" ? "add_prefilter" : "remove_prefilter", rule }),
-
-    guidance: ({ action, file, line }) => submit("guidance", file, { op: action === "add" ? "add_guidance" : "remove_guidance", line }),
-
-    standing: async ({ action, file, name, trigger, via, template }) => {
-      if (action === "remove") return submit("standing", file, { op: "remove_standing", name });
-      if (trigger === undefined || template === undefined) return "Not asked: a standing rule needs a trigger and a template.";
-      return submit("standing", file, { op: "set_standing", rule: { name, trigger, via: via ?? "github_comment", template } });
-    },
-
-    // A standing rule's own scope, not a permission: it is used in the turn of the event its trigger matched.
+    ...(d.browser ? { browser: d.browser.tools(ctx.clot, caller, ctx.worker?.dryRun ? { dryRun: true } : {}) } : {}),
+    // A standing rule's own scope, not a permission: it is used while working on the event its trigger matched, in the turn that looks
+    // into it or by a worker that turn started.
     send: ({ rule, text, event: eventId }) => gate(ctx, "send", async () => {
       const event = ctx.digest === undefined ? ctx.event : turnEvent(ctx.digest, eventId);
       if (typeof event === "string") return event;
-      if (ctx.kind !== "event" || event === undefined) return "Refused: a standing rule can be used only while looking into the event that triggered it.";
+      if (ctx.kind !== "event" || event === undefined) return "Refused: a standing rule can be used only while working on the event that triggered it: in the turn that looks into it, or by a worker that turn started.";
       const parts = event.kind === "batch" ? d.store.eventsMergedInto(event.id) : [];
       const match = matchStanding(d.rulebook.standingFor(ctx.clot), event, parts).find((candidate) => candidate.rule.name === rule);
       if (!match) return `Refused: no standing rule named "${rule}" applies to the event this turn is looking into.`;
@@ -317,6 +309,58 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
       return `Sent${sent.url ? `: ${sent.url}` : "."}`;
     }),
 
+    ...(d.email === undefined ? {} : { emailDraft: (a: EmailArgs) => gate(ctx, "emailDraft", () => emailDraft(d, ctx, a)), emailAccounts: describeEmailAccounts(usable(d.email.accounts, ctx.clot)) }),
+    ...(d.email === undefined || d.asks.email === undefined ? {} : { emailSend: (a: EmailArgs) => gate(ctx, "emailSend", undefined, () => emailSend(d, ctx, a)) }),
+    ...(d.calendar === undefined ? {} : { calendarList: (a: { from?: string; to?: string }) => calendarList(d, a) }),
+    // Both go through the gate as low: composio_run rates each call itself, in code, like the calendar tools enforce their own rules. A read works under the lock.
+    ...(d.composio === undefined
+      ? {}
+      : {
+          composioFind: (a: { account: string; query: string }) => gate(ctx, "composioFind", () => d.composio!.find(ctx, a)),
+          composioRun: (a: { account: string; tool: string; args: Record<string, unknown> }) => gate(ctx, "composioRun", () => d.composio!.run(ctx, a)),
+        }),
+    // mcp_list only reads; mcp_call rates each call itself.
+    ...(d.mcp === undefined ? {} : { mcpList: () => d.mcp!.describe(ctx.clot) }),
+    ...(d.mcp?.calls === undefined ? {} : { mcpCall: (a: { server: string; tool: string; args: Record<string, unknown> }) => gate(ctx, "mcpCall", () => d.mcp!.calls!.call(ctx, a)) }),
+    ...(d.calendar?.call === undefined
+      ? {}
+      : {
+          calendarWrite: (a: Parameters<NonNullable<DaemonTools["calendarWrite"]>>[0]) => gate(ctx, "calendarWrite", () => calendarWrite(d, ctx, a)),
+          calendarRemove: (a: { account?: string; uid: string }) => gate(ctx, "calendarRemove", () => calendarRemove(d, ctx, a)),
+        }),
+  };
+}
+
+export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
+  // A rule the user undid is never added again unasked. In an outsider's turn every edit is asked,
+  // so a stranger's text cannot silence the alerts the user relies on.
+  const submit = async (tool: RatedTool, file: RuleScope, edit: RuleEdit): Promise<string> => {
+    if ((ctx.kind !== "chat" || ctx.outsider) && isAdd(edit) && d.writer.wasUndone(ctx.clot, file, edit)) return UNDONE_REFUSAL;
+    const ask = () => d.asks.rule(ctx.clot, file, edit, ctx.outsider);
+    if (ctx.outsider) return `${OUTSIDER_ASKED}${await ask()}`;
+    return gate(ctx, tool, async () => {
+      const done = d.writer.apply(ctx.clot, file, edit);
+      if (!done.ok) return `Not applied: ${done.reason}.`;
+      const caveat = done.unlogged ? `\n${UNLOGGED_NOTE}` : "";
+      await d.say(ctx.clot, `Rule change for ${rulesOf(done.file)}: ${done.summary}\n\`/rules undo\` takes it back.${caveat}`);
+      return `Applied, and in force now. The user has been shown it: ${done.summary}${caveat}`;
+    }, ask);
+  };
+
+  return {
+    ...makeSharedTools(d, ctx),
+    show: async () => showRules(d, ctx.clot),
+
+    prefilter: ({ action, file, rule }) => submit("prefilter", file, { op: action === "add" ? "add_prefilter" : "remove_prefilter", rule }),
+
+    guidance: ({ action, file, line }) => submit("guidance", file, { op: action === "add" ? "add_guidance" : "remove_guidance", line }),
+
+    standing: async ({ action, file, name, trigger, via, template }) => {
+      if (action === "remove") return submit("standing", file, { op: "remove_standing", name });
+      if (trigger === undefined || template === undefined) return "Not asked: a standing rule needs a trigger and a template.";
+      return submit("standing", file, { op: "set_standing", rule: { name, trigger, via: via ?? "github_comment", template } });
+    },
+
     // Routing decides between Clots, so its rules are in the file they share.
     routing: ({ action, rule }) => submit("routing", "global", { op: action === "add" ? "add_routing" : "remove_routing", rule }),
 
@@ -329,16 +373,6 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         return d.handOver({ from: ctx.clot, to: clot, task, event, byRequest: ctx.kind === "chat", outsider: ctx.outsider, ...(ctx.handoff === undefined ? {} : { parent: ctx.handoff }) });
       }),
 
-    ...(d.email === undefined ? {} : { emailDraft: (a: EmailArgs) => gate(ctx, "emailDraft", () => emailDraft(d, ctx, a)), emailAccounts: describeEmailAccounts(usable(d.email.accounts, ctx.clot)) }),
-    ...(d.email === undefined || d.asks.email === undefined ? {} : { emailSend: (a: EmailArgs) => gate(ctx, "emailSend", undefined, () => emailSend(d, ctx, a)) }),
-    ...(d.calendar === undefined ? {} : { calendarList: (a: { from?: string; to?: string }) => calendarList(d, a) }),
-    // Both go through the gate as low: composio_run rates each call itself, in code, like the calendar tools enforce their own rules. A read works under the lock.
-    ...(d.composio === undefined
-      ? {}
-      : {
-          composioFind: (a: { account: string; query: string }) => gate(ctx, "composioFind", () => d.composio!.find(ctx, a)),
-          composioRun: (a: { account: string; tool: string; args: Record<string, unknown> }) => gate(ctx, "composioRun", () => d.composio!.run(ctx, a)),
-        }),
     // What Composio says of a toolkit and what was delivered only read, so they work under the lock too. Trying a draft runs its reads on the account, counted like composio_run's; setting a recipe is a rulebook edit, applied or put to the user as the others are.
     ...(d.composioAuthoring === undefined
       ? {}
@@ -361,9 +395,6 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
             }
           },
         }),
-    // These only read, so they work under the lock too. Trying a recipe refuses a tool that may change things.
-    ...(d.mcp === undefined ? {} : { mcpList: () => d.mcp!.describe(ctx.clot) }),
-    ...(d.mcp?.calls === undefined ? {} : { mcpCall: (a: { server: string; tool: string; args: Record<string, unknown> }) => gate(ctx, "mcpCall", () => d.mcp!.calls!.call(ctx, a)) }),
     ...(d.mcp?.listTools === undefined && d.composioHub === undefined
       ? {}
       : {
@@ -417,7 +448,9 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         if (!d.workers) return "Refused: workers are not available.";
         const urgent = ctx.kind === "event" && ctx.event !== undefined && d.store.getEvent(ctx.event.id)?.urgent === true;
         // Decided here, from the turn that asked, never by the model: under a gate only the user's own turns and urgent events may start a worker.
-        return d.workers.start(ctx.clot, { ...a, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff });
+        // The worker works for the same turn: it gets its kind and events, so its tools hold it to what the turn could do.
+        const events = (ctx.digest ?? (ctx.event === undefined ? [] : [ctx.event])).map((event) => event.id);
+        return d.workers.start(ctx.clot, { ...a, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
       }),
     messageWorker: async ({ id, text }) => gate(ctx, "messageWorker", async () => (d.workers ? d.workers.message(ctx.clot, id, text, ctx.outsider) : "Refused: workers are not available.")),
     stopWorker: async ({ id }) => gate(ctx, "stopWorker", async () => (d.workers ? d.workers.stop(ctx.clot, id) : "Refused: workers are not available.")),
@@ -438,12 +471,6 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         if (d.asks.choice === undefined) return "Refused: choices are not available.";
         return d.asks.choice(ctx.clot, a, ctx.outsider, signal);
       }),
-    ...(d.calendar?.call === undefined
-      ? {}
-      : {
-          calendarWrite: (a: Parameters<NonNullable<DaemonTools["calendarWrite"]>>[0]) => gate(ctx, "calendarWrite", () => calendarWrite(d, ctx, a)),
-          calendarRemove: (a: { account?: string; uid: string }) => gate(ctx, "calendarRemove", () => calendarRemove(d, ctx, a)),
-        }),
   };
 }
 

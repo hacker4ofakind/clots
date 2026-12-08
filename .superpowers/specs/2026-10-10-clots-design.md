@@ -306,6 +306,12 @@ The main session's daemon tools:
 - **Asking**: a worker that is stuck calls `ask_main(question)`, which ends its
   turn. The main session answers with `message_worker`, or turns the question into
   a choice for the user (section 7).
+- **Workers among themselves**: a worker sees its own Clot's workers with
+  `list_workers` and sends one a note with `message_worker`, to share what the other
+  needs from its work or to split files both touch. A note goes the way the main
+  session's does (into the running turn, or it starts the next), headed with the
+  sender, and carries the sender's outsider mark to the worker it reaches. A worker
+  sends at most 20 a day, so two workers cannot keep each other running.
 - **Report**: a worker ends with what changed, the checks it ran and their
   results, the pull request's link and anything it is unsure of. The report is
   queued as a turn for the main session, which tells the user in a line or two.
@@ -492,6 +498,11 @@ Workers are not rolled over: each ends with its pull request.
 Each Clot keeps Claude Code's own auto memory in its container: one file per
 memory and a `MEMORY.md` index, written by the Clot and read by every session,
 including one that is resumed.
+Its workers keep their memory in the same folder (Claude Code's `autoMemoryDirectory`
+points there from each worktree), so there is one memory per Clot. The daemon
+looks at the folder after a worker's turn as after a main-session turn, and counts
+a change as an outsider's when the worker, or a main-session turn running at the
+same time, carries an outsider's text.
 
 Global memories apply to every Clot, as `global.yaml` does for rules. The full
 design is in `.superpowers/specs/2026-10-14-clots-global-memory-design.md`.
@@ -762,8 +773,38 @@ naming its own pick.
 - **Privileged actions** (sending from a template, editing the rulebook, posting to
   chat, saving an email draft, asking to send an email, changing the calendar,
   handing an event to another Clot, starting and messaging workers, asking a
-  choice, acting through Composio) exist only as daemon tools, outside the container, each with its rating
-  on the axes. They are the main session's; a worker has only `ask_main`.
+  choice, acting through Composio, calling an MCP server) exist only as daemon tools,
+  outside the container, each with its rating on the axes.
+- **One tool set, two jobs.** A main session and a worker share the daemon's tools
+  for email, the calendar, Composio, MCP servers, Clapboards and sending from a
+  template, rated the same way in code for both. A worker's tools are made for the
+  main-session turn that started it: they carry that turn's kind, the event or
+  digest it was looking into, and its outsider mark, so a worker an event turn
+  started may answer that event, and only one a turn of the user's own started
+  acts with the user's authority. Only the main session starts, steers and stops
+  workers, hands work to another Clot, asks a choice, edits the rulebook, changes
+  the configuration and merges; only a worker has `ask_main`, `list_workers` and
+  the browser tools that act. The outcome of an ask a worker opens reaches the main session.
+- **Claude.ai connectors** (the tools the container's login brings, such as Gmail
+  or Claude Docs) run inside the session, so the daemon decides on each call in the
+  hook that runs before it, for a main session and a worker alike. A tool that
+  declares itself read-only and not destructive runs; any other call is an ask
+  showing every argument. A yes is kept for a day: the session that asked (the
+  worker, while it is there; otherwise the main session) is told to make exactly
+  the same call again, and the hook lets it through once.
+- **No other MCP server.** The managed settings keep out MCP servers from a
+  project's `.mcp.json` and the user's own settings: one would start a program in
+  the container, and could take the name of the daemon's server and its tools. The
+  hook also refuses the daemon's tool names when its status shows another server
+  under the same name, and any MCP tool that is neither the daemon's nor a
+  connector's.
+- **Tools no session has**: `AskUserQuestion` (it cannot reach the chat); the
+  schedules and wake-ups (`CronCreate`, `CronDelete`, `CronList`,
+  `ScheduleWakeup`), which die with the session's process at the end of its turn,
+  since the clock is the daemon's; and the tools that reach past the container or
+  wait for a person who is not there (`RemoteTrigger`, `SendMessage`,
+  `ListAgents`, `DesignSync`, `ReportFindings`, `Workflow`, `EnterWorktree`,
+  `ExitWorktree`, `EnterPlanMode`, `ExitPlanMode`).
 
 ### The worker guard
 
@@ -782,8 +823,8 @@ A command it must read closely has to be written plainly: a wrapper such as `env
 or `sudo` with options of its own, or a pull request named on `gh pr edit` or
 `gh pr close`, wherever it stands among the flags, is refused.
 
-It also refuses every MCP tool other than the worker's own `ask_main`, since a
-connector brought in by the container's login could send unchecked.
+It reads a command given to `Monitor` as one given to `Bash`. MCP tools go to the
+decision every session's hook makes on them (section 7, Claude.ai connectors).
 
 A refusal tells the worker why and that the action belongs to the main session.
 The guard's lists, and the ways of hiding a command it refuses, are tested against
@@ -806,12 +847,16 @@ instruction hidden in that text can do.
   whatever the lock does not approve. Nothing can pre-approve a call past it: not
   an allow rule in the repository's settings, and not Claude Code's own list of
   commands it considers read-only. The turn also runs in the default permission
-  mode with a callback that gives the same answer, and the tools that edit and
-  write files are removed from it.
+  mode with a callback that gives the same answer, and the tools that edit
+  notebooks or run a command in the background (`NotebookEdit`, `Monitor`) are
+  removed from it.
 - **What is approved**: reading, searching and listing files; writing and editing
   files inside the Clot's own memory folder, and nowhere else, so the Clot keeps its
   memory (section 6); web search and web fetch; subagents and skills; the daemon's
-  own tools, each of which enforces its own rating on the axes; and a
+  own tools, each of which enforces its own rating on the axes; the claude.ai
+  connectors' tools that only read, and the resources of the MCP servers the
+  session has (the daemon's and the connectors'), while a connector call that may
+  change things is put to the user and runs once on their yes; and a
   fixed list of shell commands that only read, plus the project's own test
   command, given exactly. The list, and the flags and
   shell features that are refused because they would make a reader write or run

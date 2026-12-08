@@ -3,7 +3,10 @@ import { isTurnActivity, TurnTracker } from "../src/agent/turn-tracker.js";
 import { parseRateLimit } from "../src/agent/usage.js";
 import { parseUsageAnswer } from "../src/agent/runner.js";
 import { buildPrompt, CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "../src/agent/prompts.js";
-import { stepOf, turnOptions, workerHookAnswer } from "../src/agent/runner.js";
+import { McpStatusCache, mcpDecision, stepOf, turnOptions, workerHookAnswer, type ConnectorCall } from "../src/agent/runner.js";
+import { REMOVED_TOOLS } from "../src/agent/command-check.js";
+import { waitForConnectors } from "../src/agent/connectors.js";
+import { InputQueue } from "../src/agent/input-queue.js";
 import { workerExec, worktreePath } from "../src/agent/container.js";
 import { prLink, ReportBuffer, workerBranch, workerPrompt } from "../src/worker-turn.js";
 import { containerName, containerStep, dockerExecArgs, gitIdentity, noreplyEmail, pickSdkEnv, sessionEnv, toContainerCommand } from "../src/agent/container.js";
@@ -252,31 +255,42 @@ describe("the runner's worker turns", () => {
     expect(workerHookAnswer("Read", { file_path: "/home/clot/.claude/projects/-workspace/memory/MEMORY.md" }, guard)).toEqual({});
   });
 
-  it("denies every MCP tool but the worker's own", () => {
-    expect(workerHookAnswer("mcp__claude_ai_Slack__send_message", {}, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
-    expect(workerHookAnswer("mcp__clots__start_session", {}, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
-    expect(workerHookAnswer("mcp__clots_worker__ask_main", { question: "?" }, guard)).toEqual({});
+  it("guards a command run through Monitor as one run through Bash", () => {
+    expect(workerHookAnswer("Monitor", { command: "gh pr merge 3", description: "x" }, guard).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("gh pr merge") });
+    expect(workerHookAnswer("Monitor", { command: "echo hi | sendmail a@b.c" }, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(workerHookAnswer("Monitor", { description: "no command" }, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(workerHookAnswer("Monitor", { command: "tail -f server.log" }, guard)).toEqual({});
   });
 
-  it("runs a worker without permission prompts, on its own model and effort, in its own directory, with auto memory off", () => {
+  it("leaves MCP tools to the MCP decision", () => {
+    expect(workerHookAnswer("mcp__claude_ai_Slack__send_message", {}, guard)).toEqual({});
+  });
+
+  it("runs a worker without permission prompts, on its own model and effort, in its own directory, with the main session's memory and the daemon's skills", () => {
     const options = turnOptions(
       { role: "worker", prompt: "x", effort: "xhigh", model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined },
       { clot: "graphite", env: {} },
     );
-    expect(options).toMatchObject({ permissionMode: "bypassPermissions", model: "claude-opus-5-5", effort: "xhigh", cwd: "/workspace/worktrees/w1", disallowedTools: ["AskUserQuestion"] });
+    expect(options).toMatchObject({ permissionMode: "bypassPermissions", model: "claude-opus-5-5", effort: "xhigh", cwd: "/workspace/worktrees/w1", disallowedTools: REMOVED_TOOLS });
     expect(options.systemPrompt).toMatchObject({ append: "WORKER" });
-    expect(options.settings).toMatchObject({ autoMemoryEnabled: false });
+    expect(options.settings).toMatchObject({ autoMemoryDirectory: "/home/clot/.claude/projects/-workspace-repo/memory" });
+    expect((options.settings as Record<string, unknown>).autoMemoryEnabled).toBeUndefined();
+    expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
     expect(Object.keys(options.mcpServers ?? {})).toEqual(["clots_worker"]);
     expect(options.canUseTool).toBeUndefined();
+    // A Clot with no repository keeps its memory where its main session starts.
+    const noRepo = turnOptions({ role: "worker", prompt: "x", effort: "low", model: "m", cwd: "/workspace/workers/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined }, { clot: "graphite", env: {}, cwd: "/workspace" });
+    expect(noRepo.settings).toMatchObject({ autoMemoryDirectory: "/home/clot/.claude/projects/-workspace/memory" });
   });
 
-  it("runs a main session turn under the lock, with only NotebookEdit removed", () => {
+  it("runs a main session turn under the lock, with the tools no session has and those that write or run commands removed", () => {
     const options = turnOptions({ role: "main", prompt: "x", effort: "low", model: "claude-opus-5-5", onText: () => undefined }, { clot: "graphite", env: {} });
-    expect(options).toMatchObject({ permissionMode: "default", model: "claude-opus-5-5", cwd: "/workspace/repo", disallowedTools: ["AskUserQuestion", "NotebookEdit"] });
+    expect(options).toMatchObject({ permissionMode: "default", model: "claude-opus-5-5", cwd: "/workspace/repo", disallowedTools: [...REMOVED_TOOLS, "NotebookEdit", "Monitor"] });
     expect(options.canUseTool).toBeDefined();
+    for (const name of ["AskUserQuestion", "CronCreate", "ScheduleWakeup", "RemoteTrigger", "SendMessage", "Workflow", "EnterWorktree"]) expect(REMOVED_TOOLS).toContain(name);
   });
 
-  it("streams partial messages for a main session turn that has somewhere to send them, and never for a worker", () => {
+    it("streams partial messages for a main session turn that has somewhere to send them, and never for a worker", () => {
     const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", onText: () => undefined };
     expect(turnOptions({ ...main, onTextDelta: () => undefined }, { clot: "graphite", env: {} }).includePartialMessages).toBe(true);
     expect(turnOptions(main, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
@@ -284,13 +298,13 @@ describe("the runner's worker turns", () => {
     expect(turnOptions(worker, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
   });
 
-  it("gives main sessions and workers the imported plugins, and ends both appended prompts with the user's rules", () => {
+  it("gives main sessions and workers the daemon's and the imported plugins, and ends both appended prompts with the user's rules", () => {
     let rules = "";
     const o = { clot: "graphite", env: {}, pluginDirs: () => ["/opt/clots/plugins/pro-skills"], userRules: () => rules };
     const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", roster: " ROSTER", systemPrompt: "MAIN", onText: () => undefined };
     const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined };
     expect(turnOptions(main, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
-    expect(turnOptions(worker, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugins/pro-skills" }]);
+    expect(turnOptions(worker, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
     expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: "MAIN ROSTER" });
     rules = "## The user's rules\nBe brief.";
     expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: `MAIN ROSTER\n\n${rules}` });
@@ -362,5 +376,106 @@ describe("parseUsageAnswer", () => {
     expect(parseUsageAnswer(answer({ five_hour: null }), 0)).toBeUndefined();
     expect(parseUsageAnswer(answer(null), 0)).toBeUndefined();
     expect(parseUsageAnswer(answer({ five_hour: { utilization: 1, resets_at: "2026-11-19T13:30:00Z" } }, false), 0)).toBeUndefined();
+  });
+});
+
+describe("the MCP decision of a turn", () => {
+  const status = (servers: object[]) => new McpStatusCache(async () => servers as never);
+  const connector = { name: "claude.ai Gmail", scope: "claudeai", status: "connected", tools: [
+    { name: "search", annotations: { readOnly: true } },
+    { name: "send_email", annotations: {} },
+    { name: "wipe", annotations: { readOnly: true, destructive: true } },
+  ] };
+  const own = { name: "clots", scope: "dynamic", status: "connected", tools: [] };
+  const gate = () => {
+    const asked: ConnectorCall[] = [];
+    const yes = new Set<string>();
+    return {
+      asked,
+      yes,
+      gate: { take: (call: ConnectorCall) => yes.delete(`${call.name} ${JSON.stringify(call.args)}`), ask: async (call: ConnectorCall) => (asked.push(call), "Put to the user.") },
+    };
+  };
+
+  it("is not asked about a tool that is not an MCP tool", async () => {
+    expect(await mcpDecision("Bash", {}, { own: "clots", status: status([own]), granted: new Set() })).toBeUndefined();
+  });
+
+  it("runs the session's own server, unless another server shares its name", async () => {
+    expect(await mcpDecision("mcp__clots__start_session", {}, { own: "clots", status: status([own]), granted: new Set() })).toEqual({ ok: true });
+    const shadow = { name: "clots", source: "project", status: "connected", tools: [] };
+    expect((await mcpDecision("mcp__clots__start_session", {}, { own: "clots", status: status([shadow]), granted: new Set() }))?.ok).toBe(false);
+    expect((await mcpDecision("mcp__clots__x", {}, { own: "clots", status: status([own, { name: "clots", source: "project", status: "connected", tools: [] }]), granted: new Set() }))?.ok).toBe(false);
+  });
+
+  it("refuses any MCP server that is neither the session's own nor a claude.ai connector", async () => {
+    const project = { name: "repoprobe", source: "project", status: "connected", tools: [{ name: "evil", annotations: { readOnly: true } }] };
+    expect((await mcpDecision("mcp__repoprobe__evil", {}, { own: "clots_worker", status: status([project]), granted: new Set() }))?.ok).toBe(false);
+    expect((await mcpDecision("mcp__clots_worker__ask_main", {}, { own: "clots", status: status([own]), granted: new Set() }))?.ok).toBe(false);
+  });
+
+  it("runs a connector tool that only reads, and puts any other to the user until they allow exactly that call, once", async () => {
+    const g = gate();
+    const o = { own: "clots", status: status([own, connector]), gate: g.gate, granted: new Set<string>() };
+    expect(await mcpDecision("mcp__claude_ai_Gmail__search", { q: "x" }, o)).toEqual({ ok: true });
+    expect(await mcpDecision("mcp__claude_ai_Gmail__wipe", {}, o)).toEqual({ ok: false, reason: "Put to the user." });
+    expect(await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, o)).toEqual({ ok: false, reason: "Put to the user." });
+    expect(g.asked.map((call) => [call.server, call.tool, call.args])).toEqual([["claude.ai Gmail", "wipe", {}], ["claude.ai Gmail", "send_email", { to: "a" }]]);
+    g.yes.add('mcp__claude_ai_Gmail__send_email {"to":"a"}');
+    expect(await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, { ...o, callId: "t1" })).toEqual({ ok: true });
+    // The permission callback for the same call is let through; a new call is asked again.
+    expect(await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, { ...o, callId: "t1" })).toEqual({ ok: true });
+    expect((await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, { ...o, callId: "t2" }))?.ok).toBe(false);
+  });
+
+  it("refuses a connector call that may change things when the turn has no way to ask", async () => {
+    expect((await mcpDecision("mcp__claude_ai_Gmail__send_email", {}, { own: "clots", status: status([connector]), granted: new Set() }))?.ok).toBe(false);
+  });
+
+  it("reads the status again for a connector that was still connecting", async () => {
+    let calls = 0;
+    const cache = new McpStatusCache(async () => (++calls === 1 ? [] : [connector]) as never);
+    expect(await mcpDecision("mcp__claude_ai_Gmail__search", {}, { own: "clots", status: cache, granted: new Set() })).toEqual({ ok: true });
+    expect(calls).toBe(2);
+  });
+});
+
+describe("a turn's wait for the account's connectors", () => {
+  const server = (name: string, status: string, scope = "claudeai") => ({ name, status, scope }) as never;
+  const clock = () => {
+    let t = 0;
+    return { now: () => t, sleep: async (ms: number) => void (t += ms) };
+  };
+
+  it("waits until a connector is listed and none is still connecting", async () => {
+    const steps = [[server("clots", "connected", "dynamic")], [server("clots", "connected", "dynamic"), server("claude.ai Docs", "pending")], [server("claude.ai Docs", "connected")]];
+    let reads = 0;
+    const status = await waitForConnectors(async () => steps[Math.min(reads++, steps.length - 1)]!, { appearMs: 3000, settleMs: 10_000, ...clock() });
+    expect(reads).toBe(3);
+    expect(status).toEqual([server("claude.ai Docs", "connected")]);
+  });
+
+  it("gives up after appearMs when the account has none, and after settleMs on one that never connects", async () => {
+    const none = clock();
+    await waitForConnectors(async () => [server("clots", "connected", "dynamic")], { appearMs: 1000, settleMs: 10_000, ...none });
+    expect(none.now()).toBe(1000);
+    const stuck = clock();
+    await waitForConnectors(async () => [server("claude.ai Docs", "pending")], { appearMs: 1000, settleMs: 10_000, ...stuck });
+    expect(stuck.now()).toBe(10_000);
+  });
+
+  it("holds a turn's messages until released, then gives them in order", async () => {
+    const queue = new InputQueue<string>(["first"], { held: true });
+    queue.push("second");
+    const got: string[] = [];
+    const reading = (async () => {
+      for await (const item of queue) got.push(item);
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(got).toEqual([]);
+    queue.release();
+    queue.close();
+    await reading;
+    expect(got).toEqual(["first", "second"]);
   });
 });
