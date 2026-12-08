@@ -57,21 +57,51 @@ describe("deploy and the example configuration", () => {
     }
   });
 
-  it("the unit check passes with no units or current ones, and stops on an out-of-date one", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-units-"));
-    const check = () => spawnSync(process.execPath, [path.join(root, "scripts/check-units.mjs")], { env: { ...process.env, CLOTS_UNIT_DIR: dir }, encoding: "utf8" });
-    try {
-      expect(check().status).toBe(0);
-      fs.copyFileSync(path.join(root, "deploy/clots.service"), path.join(dir, "clots.service"));
-      expect(check().status).toBe(0);
-      fs.writeFileSync(path.join(dir, "clots-web.service"), "WorkingDirectory=/home/clots/clots/web\n");
-      const stale = check();
-      expect(stale.status).toBe(1);
-      expect(stale.stderr).toContain("Out-of-date systemd units: clots-web.service.");
-      expect(stale.stderr).toContain("setup-pi.sh");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+  describe("the unit check", () => {
+    const names = fs.readdirSync(path.join(root, "deploy")).filter((name) => /\.(service|timer)$/.test(name));
+
+    function withUnits(run: (dir: string, check: (env?: NodeJS.ProcessEnv) => ReturnType<typeof spawnSync>) => void) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-units-"));
+      try {
+        run(dir, (env) => spawnSync(process.execPath, [path.join(root, "scripts/check-units.mjs")], { env: { ...process.env, CLOTS_UNIT_DIR: dir, ...env }, encoding: "utf8" }));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     }
+    const install = (dir: string) => names.forEach((name) => fs.copyFileSync(path.join(root, "deploy", name), path.join(dir, name)));
+
+    it("passes with no units installed, and with all of them current", () => {
+      withUnits((dir, check) => {
+        expect(check().status).toBe(0);
+        install(dir);
+        expect(check().status).toBe(0);
+      });
+    });
+
+    it("stops on an out-of-date unit and on one missing from a partial installation", () => {
+      withUnits((dir, check) => {
+        install(dir);
+        fs.writeFileSync(path.join(dir, "clots-web.service"), "WorkingDirectory=/home/clots/clots/web\n");
+        const stale = check();
+        expect(stale.status).toBe(1);
+        expect(stale.stderr).toContain("Missing or out-of-date systemd units: clots-web.service.");
+        expect(stale.stderr).toContain("setup-pi.sh");
+        fs.rmSync(path.join(dir, "clots-web.service"));
+        expect(check().stderr).toContain("Missing or out-of-date systemd units: clots-web.service.");
+      });
+    });
+
+    // A stand-in `systemctl` on PATH: Windows cannot run a script as one.
+    it.skipIf(process.platform === "win32")("stops while systemd has not reloaded a unit, and setup-pi.sh reloads on every run", () => {
+      withUnits((dir, check) => {
+        install(dir);
+        fs.writeFileSync(path.join(dir, "systemctl"), '#!/bin/sh\ncase "$4" in clots.service) echo yes ;; *) echo no ;; esac\n', { mode: 0o755 });
+        const unloaded = check({ PATH: `${dir}:${process.env.PATH}` });
+        expect(unloaded.status).toBe(1);
+        expect(unloaded.stderr).toContain("systemd has not reloaded these units: clots.service.");
+      });
+      expect(fs.readFileSync(path.join(root, "deploy/setup-pi.sh"), "utf8")).toMatch(/^systemctl daemon-reload$/m);
+    });
   });
 
   it("the update script checks the units after the pull, and the web build it runs checks them too", () => {

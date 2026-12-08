@@ -204,11 +204,9 @@ if [ ! -f /etc/sudoers.d/clots ] || ! cmp -s "$SCRIPT_DIR/clots-sudoers" /etc/su
 else
   done_already "sudoers rule"
 fi
-if [ "$UNITS_CHANGED" -eq 1 ]; then
-  systemctl daemon-reload
-else
-  done_already "units"
-fi
+if [ "$UNITS_CHANGED" -eq 0 ]; then done_already "units"; fi
+# Every run: one cut off after the copy leaves the new files in place and systemd still on the old ones.
+systemctl daemon-reload
 
 systemctl is-enabled --quiet clots || systemctl enable clots
 systemctl is-enabled --quiet clots-web || systemctl enable clots-web

@@ -11,7 +11,8 @@ const DIR = `${import.meta.dirname}/../tests/fixtures/${source}`;
 fs.mkdirSync(DIR, { recursive: true });
 // Headers worth keeping: the ones that sign a delivery or name it. Nothing else is written down.
 const KEEP = /signature|delivery|event|timestamp|hook|request-id|content-type/i;
-let count = fs.readdirSync(DIR).length;
+// From the highest number taken, not the number of files: a failed write leaves a gap.
+let count = Math.max(0, ...fs.readdirSync(DIR).map((name) => Number.parseInt(name, 10) || 0));
 
 http
   .createServer((req, res) => {
@@ -31,12 +32,14 @@ http
         res.writeHead(200).end("ok");
         return;
       }
-      const type = [body?.type ?? body?.event ?? "delivery", body?.action].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]/g, "_");
+      // Both go into the file's name, so only strings count.
+      const [name, action] = [body?.type ?? body?.event, body?.action].map((value) => (typeof value === "string" ? value : ""));
+      const type = [name || "delivery", action].filter(Boolean).join(".").replace(/[^A-Za-z0-9_.-]/g, "_");
       count += 1;
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => KEEP.test(name)));
       const file = `${DIR}/${String(count).padStart(2, "0")}-${type}.json`;
       try {
-        fs.writeFileSync(file, JSON.stringify({ path: req.url, headers, raw, body }, null, 2));
+        fs.writeFileSync(file, JSON.stringify({ path: req.url, headers, raw, body }, null, 2), { flag: "wx" });
       } catch (error) {
         console.error(`Could not write ${file}: ${String(error)}`);
         res.writeHead(500).end("not recorded");

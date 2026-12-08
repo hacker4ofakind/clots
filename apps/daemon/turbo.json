@@ -8,6 +8,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/deploy/**",
         "$TURBO_ROOT$/clots.config.example.json",
+        "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/scripts/check-units.mjs"
       ]
     }
