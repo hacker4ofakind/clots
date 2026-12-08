@@ -2,6 +2,10 @@
 
 [CLAUDE.md](CLAUDE.md) describes the architecture, the commands and the project's conventions. The design and the stage-by-stage plans are in `.superpowers/specs/` and `.superpowers/plans/`; start with `2026-10-10-clots-design.md`.
 
+## Layout
+
+`apps/daemon` (with its Clot image and plugin), `apps/web`, the shared `packages/`, and `deploy/` for the server. Run the commands below from the repository root.
+
 ## Setup
 
 Node 22.22.3 or later, the pnpm version in `package.json`'s `packageManager`, and Docker Desktop (open it first).
@@ -19,15 +23,17 @@ pnpm run web
 ```bash
 pnpm test
 pnpm run typecheck
-pnpm --filter web run typecheck
-pnpm --filter web run lint
-pnpm --filter web run test
+pnpm run lint
 pnpm run test:e2e
 ```
 
+The first three run through Turborepo, which skips a package whose inputs have not changed since it last passed (add `--force` to run it anyway).
+
+Two sets of daemon tests are opt-in and are run without Turborepo, so that a saved result is never reported for them: `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test browser` (real containers from the Clot image, or from `CLOTS_TEST_IMAGE`) and `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer` (scores the reviewer against the real model). Setting those variables on `pnpm test` does nothing.
+
 The e2e tests run the web app against a fake daemon with a fake GitHub and a fake Docker, so they need no Docker or secrets. `pnpm --filter @clots/claritee test` tests the Claritee language on its own.
 
-After changing the Claritee catalog in `packages/claritee/src/catalog/`, run `pnpm run gen:components` to regenerate `plugin/skills/clapboards/components.md`.
+After changing the Claritee catalog in `packages/claritee/src/catalog/`, run `pnpm run gen:components` to regenerate `apps/daemon/plugin/skills/clapboards/components.md`.
 
 ## CI
 
@@ -41,10 +47,10 @@ The Claritee catalog e2e spec compares screenshots, with baselines per platform:
 
 The web app reads only its own keys from the repository's `.env` (`CLOTS_UI_SECRET`, `CLOTS_DAEMON_URL`, `CLOTS_UI_DEV_OWNER`, `CLOTS_UI_DEV_HOST`, `CLOTS_UI_DEV_ORIGINS`), never the daemon's credentials, and a variable already in the environment wins. On the server the web service gets its environment from `data/web.env`.
 
-To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `tests/fixtures/claude-login/`, how a refused renewal reads, and that a copy with no refresh token still works, in throwaway containers (no account needed).
+To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx apps/daemon/scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `apps/daemon/tests/fixtures/claude-login/`, how a refused renewal reads, and that a copy with no refresh token still works, in throwaway containers (no account needed).
 
-After a CLI or SDK bump, `pnpm exec tsx scripts/spike-plugins.ts` checks what importing relies on (the managed settings stop file hooks and inline commands while the daemon's own hooks run, a plugin copy loads, and the plugin CLI fetches); it needs `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. `scripts/spike-mcp-container.ts` starts an `npx`, a `uvx` and a `bunx` MCP server in containers; run it after changing the image, and on arm64 at deploy.
+After a CLI or SDK bump, `pnpm exec tsx apps/daemon/scripts/spike-plugins.ts` checks what importing relies on (the managed settings stop file hooks and inline commands while the daemon's own hooks run, a plugin copy loads, and the plugin CLI fetches); it needs `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. `apps/daemon/scripts/spike-mcp-container.ts` starts an `npx`, a `uvx` and a `bunx` MCP server in containers; run it after changing the image, and on arm64 at deploy.
 
 ## Checking a source against the real service
 
-`scripts/spike-*.ts` and `scripts/capture-*.ts` check assumptions against real services and are not part of the test suite: `spike-2c-email.ts`, `spike-2c-watch.ts`, `spike-2e.ts` (Composio; see its header), and `capture-2c.ts <source>` or `capture-2e.ts` to watch deliveries arrive.
+`apps/daemon/scripts/spike-*.ts` and `capture-*.ts` check assumptions against real services and are not part of the test suite: `spike-2c-email.ts`, `spike-2c-watch.ts`, `spike-2e.ts` (Composio; see its header), and `capture-2c.ts <source>` or `capture-2e.ts` to watch deliveries arrive.

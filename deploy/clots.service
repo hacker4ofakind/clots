@@ -7,7 +7,7 @@ Wants=docker.service network-online.target
 Type=simple
 User=clots
 WorkingDirectory=/home/clots/clots
-ExecStart=/usr/bin/node --env-file=.env --import tsx src/daemon.ts
+ExecStart=/usr/bin/node --env-file=.env --import tsx apps/daemon/src/daemon.ts
 Restart=always
 RestartSec=5
 

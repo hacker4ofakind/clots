@@ -47,10 +47,12 @@ jobs:
           files=$(git diff --name-only "$BASE" "$HEAD")
           echo "$files"
           # Docs and tooling that no check reads.
-          ignored='^(\.claude/|\.impeccable/|\.superpowers/|sketches/)|(^|/)[^/]*\.md$|^(LICENSE|\.gitignore|\.gitattributes|\.env\.example|clots\.config\.example\.json)$'
-          # What the e2e stack (the web app, the packages and the fake daemon, which imports from src/) is built from.
-          e2e='^(web/|packages/|src/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.json$|\.github/workflows/)'
-          if echo "$files" | grep -Evq "$ignored"; then echo "checks=true" >> "$GITHUB_OUTPUT"; else echo "checks=false" >> "$GITHUB_OUTPUT"; fi
+          ignored='^(\.claude/|\.impeccable/|\.superpowers/|sketches/)|(^|/)[^/]*\.md$|^(LICENSE|\.gitignore|\.gitattributes|\.env\.example)$'
+          # Read by the daemon's tests, though they look like docs: the plugin's skills.
+          tested='^apps/daemon/plugin/'
+          # What the e2e stack (the web app, the packages and the fake daemon, which imports from apps/daemon/src/) is built from.
+          e2e='^(apps/web/|apps/daemon/(src/|tests/fixtures/|package\.json$)|packages/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|tsconfig\.base\.json$|turbo\.json$|\.github/workflows/)'
+          if echo "$files" | grep -Evq "$ignored" || echo "$files" | grep -Eq "$tested"; then echo "checks=true" >> "$GITHUB_OUTPUT"; else echo "checks=false" >> "$GITHUB_OUTPUT"; fi
           if echo "$files" | grep -Eq "$e2e"; then echo "e2e=true" >> "$GITHUB_OUTPUT"; else echo "e2e=false" >> "$GITHUB_OUTPUT"; fi
 
   fast:
@@ -62,9 +64,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Typecheck, run: "pnpm run typecheck && pnpm --filter web run typecheck" }
-          - { name: Lint, run: "pnpm --filter web run lint" }
-          - { name: Unit tests, run: "pnpm test && pnpm --filter web run test" }
+          - { name: Typecheck, run: "pnpm run typecheck" }
+          - { name: Lint, run: "pnpm run lint" }
+          - { name: Unit tests, run: "pnpm test" }
           - { name: Build, run: "pnpm run web:build" }
     steps:
       - uses: actions/checkout@v5
@@ -77,8 +79,8 @@ jobs:
       - if: matrix.name == 'Build'
         uses: actions/cache@v4
         with:
-          path: web/.next/cache
-          key: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('web/**/*.ts', 'web/**/*.tsx') }}
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('apps/web/**/*.ts', 'apps/web/**/*.tsx') }}
           restore-keys: next-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: ${{ matrix.run }}
 
@@ -109,7 +111,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-traces
-          path: web/test-results
+          path: apps/web/test-results
           retention-days: 7
 
   gate:

@@ -1,4 +1,4 @@
 *.sh text eol=lf
 deploy/* text eol=lf
-docker/browser/* text eol=lf
-tests/fixtures/claude-login/* -text
+apps/daemon/docker/browser/* text eol=lf
+apps/daemon/tests/fixtures/claude-login/* -text

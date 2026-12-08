@@ -19,6 +19,9 @@ main() {
   fi
 
   git pull --ff-only
+  # Before anything is installed or restarted. `web:build` checks too: a server whose copy of this script is older than
+  # the check runs that on the way to its restart.
+  node scripts/check-units.mjs
   local head
   head=$(git rev-parse HEAD)
   mkdir -p data
@@ -41,7 +44,7 @@ main() {
   local changed
   if [ -z "$last" ]; then
     echo "No successful deploy recorded: running every step."
-    changed=$'pnpm-lock.yaml\ndocker/'
+    changed=$'pnpm-lock.yaml\napps/daemon/docker/'
   else
     changed=$(git diff --name-only "$last" HEAD)
   fi
@@ -64,7 +67,7 @@ main() {
   fi
 
   # The web app is built on the server, and only when what it is made of changed (or was never built).
-  if grep -qE '^(web/|packages/|pnpm-lock.yaml)' <<< "$changed" || [ ! -d web/.next ]; then
+  if grep -qE '^(apps/web/|packages/|pnpm-lock.yaml|turbo.json)' <<< "$changed" || [ ! -d apps/web/.next ]; then
     echo "web: building"
     pnpm run web:build
   else
@@ -77,12 +80,12 @@ main() {
   week=$(date +%G-W%V)
   if [ -f data/.browser-refresh ]; then week_recorded=$(cat data/.browser-refresh); fi
 
-  if grep -q '^docker/' <<< "$changed" || ! docker image inspect "$IMAGE" >/dev/null 2>&1 || [ "$week_recorded" != "$week" ]; then
+  if grep -q '^apps/daemon/docker/' <<< "$changed" || ! docker image inspect "$IMAGE" >/dev/null 2>&1 || [ "$week_recorded" != "$week" ]; then
     echo "image: rebuilding $IMAGE (browser refresh $week)"
-    docker build -t "$IMAGE" --build-arg "BROWSER_REFRESH=$week" docker
+    docker build -t "$IMAGE" --build-arg "BROWSER_REFRESH=$week" apps/daemon/docker
     refreshed="$week"
   else
-    echo "image: docker/ unchanged and this week's browser refresh done, skipped"
+    echo "image: apps/daemon/docker/ unchanged and this week's browser refresh done, skipped"
   fi
 
   echo "service: restarting"

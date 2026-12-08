@@ -183,7 +183,7 @@ if as_clots docker image inspect "$IMAGE" >/dev/null 2>&1; then
 else
   started=$(date +%s)
   # shellcheck disable=SC2016
-  as_clots bash -c 'cd "$1" && docker build -t "$2" docker' _ "$CHECKOUT" "$IMAGE"
+  as_clots bash -c 'cd "$1" && docker build -t "$2" apps/daemon/docker' _ "$CHECKOUT" "$IMAGE"
   BUILD_SECONDS=$(( $(date +%s) - started ))
 fi
 
@@ -204,11 +204,9 @@ if [ ! -f /etc/sudoers.d/clots ] || ! cmp -s "$SCRIPT_DIR/clots-sudoers" /etc/su
 else
   done_already "sudoers rule"
 fi
-if [ "$UNITS_CHANGED" -eq 1 ]; then
-  systemctl daemon-reload
-else
-  done_already "units"
-fi
+if [ "$UNITS_CHANGED" -eq 0 ]; then done_already "units"; fi
+# Every run: one cut off after the copy leaves the new files in place and systemd still on the old ones.
+systemctl daemon-reload
 
 systemctl is-enabled --quiet clots || systemctl enable clots
 systemctl is-enabled --quiet clots-web || systemctl enable clots-web
