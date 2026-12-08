@@ -378,7 +378,10 @@ starts from its recap.
   subagents or skills: it only reads and looks things up.
 - Given the recap, in a block marked as data, and the daemon's worker lines. Told to check the current state
   of everything the recap names as open or in progress (pull requests, issues,
-  emails, workers, asks) and to return only what differs from the recap.
+  emails, workers) and to return only what differs from the recap.
+- Told that the new session has daemon tools it does not, so it never reports
+  which tools or skills there are, and that what it has no way to check is not a
+  change. A returned line that names a daemon tool is dropped.
 - A fixed output schema: `changes`, a list of one-line strings.
 - At most 30 model turns and 10 minutes, stopped inside the container as the
   sweep is; the transcript is deleted when it ends.
