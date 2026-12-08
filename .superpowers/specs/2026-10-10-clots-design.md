@@ -796,6 +796,11 @@ naming its own pick.
   the usage limit), an identical call later is a new ask. A turn the daemon's
   restart cut off is run again and keeps it (a worker's carries on as a new turn,
   so the worker asks again). A yes whose turn has not run within a day lapses.
+  On the Claude sign-in a turn's first message waits until the connectors have
+  connected, 10 seconds at most, so its first request carries their tools. One
+  still connecting when a wait ends is given only 3 seconds by the Clot's next
+  turns, until it connects again, so a connector that hangs does not hold back
+  every reply.
 - **No other MCP server.** The managed settings keep out MCP servers from a
   project's `.mcp.json` and the user's own settings: one would start a program in
   the container, and could take the name of the daemon's server and its tools. The

@@ -6,7 +6,7 @@ import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
 import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
 import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, mentionsCredentials, regroundDecision, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
-import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, waitForConnectors, type Connectors } from "./connectors.js";
+import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, stillConnecting, waitForConnectors, type Connectors } from "./connectors.js";
 import { memoryDir } from "./memory-folder.js";
 import { toolServer, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
 import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
@@ -511,6 +511,8 @@ export class SdkRunner implements AgentRunner {
   private logins = 0;
   /** Whether the last session to wait for the account's connectors found any: undefined before the first, and after a sign-in. */
   private connectorsSeen: boolean | undefined;
+  /** The connectors that were still connecting when the last session's wait for them ended. */
+  private stuckConnectors = new Set<string>();
 
   constructor(private o: RunnerOptions) {
     this.graceMs = o.graceMs ?? 15_000;
@@ -677,12 +679,15 @@ export class SdkRunner implements AgentRunner {
 
   /**
    * Waits for a new session's claude.ai connectors, so its first request carries their tools: one sent before they connect tells the
-   * model they were removed. An account with none is waited for only briefly once that is known.
+   * model they were removed. An account with none is waited for only briefly once that is known, and so is a connector that did not
+   * finish connecting the last time.
    */
   private async connectorsReady(session: Query): Promise<void> {
     const appearMs = this.connectorsSeen === undefined ? 3_000 : this.connectorsSeen ? 5_000 : 1_000;
-    const status = await waitForConnectors(() => session.mcpServerStatus(), { appearMs, settleMs: 10_000 }).catch(() => undefined);
-    if (status !== undefined) this.connectorsSeen = status.some(isClaudeAiConnector);
+    const status = await waitForConnectors(() => session.mcpServerStatus(), { appearMs, settleMs: 10_000, stuck: this.stuckConnectors, stuckMs: 3_000 }).catch(() => undefined);
+    if (status === undefined) return;
+    this.connectorsSeen = status.some(isClaudeAiConnector);
+    this.stuckConnectors = new Set(stillConnecting(status));
   }
 
   async rewindSession(sessionId: string, promptId: string): Promise<RewindResult> {

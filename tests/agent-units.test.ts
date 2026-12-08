@@ -464,6 +464,21 @@ describe("a turn's wait for the account's connectors", () => {
     expect(stuck.now()).toBe(10_000);
   });
 
+  it("waits only stuckMs for a connector that never connected last time, and the full time when another is connecting too", async () => {
+    const stuck = new Set(["claude.ai Docs"]);
+    const options = { appearMs: 1000, settleMs: 10_000, stuck, stuckMs: 3000 };
+    const alone = clock();
+    await waitForConnectors(async () => [server("claude.ai Docs", "pending"), server("claude.ai Gmail", "connected")], { ...options, ...alone });
+    expect(alone.now()).toBe(3000);
+    const another = clock();
+    await waitForConnectors(async () => [server("claude.ai Docs", "pending"), server("claude.ai Gmail", another.now() < 5000 ? "pending" : "connected")], { ...options, ...another });
+    expect(another.now()).toBe(5000);
+    const back = clock();
+    const status = await waitForConnectors(async () => [server("claude.ai Docs", back.now() < 2000 ? "pending" : "connected")], { ...options, ...back });
+    expect(back.now()).toBe(2000);
+    expect(status).toEqual([server("claude.ai Docs", "connected")]);
+  });
+
   it("holds a turn's messages until released, then gives them in order", async () => {
     const queue = new InputQueue<string>(["first"], { held: true });
     queue.push("second");

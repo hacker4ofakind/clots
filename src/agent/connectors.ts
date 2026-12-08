@@ -74,12 +74,17 @@ export function ownServerAlone(statuses: McpServerStatus[], own: string): boolea
   return statuses.every((server) => clean(server.name) !== own || (server.name === own && (server.scope === "dynamic" || server.source === "sdk")));
 }
 
+/** The names of the servers a status shows as still connecting. */
+export const stillConnecting = (statuses: McpServerStatus[]): string[] => statuses.filter((server) => server.status === "pending").map((server) => server.name);
+
 /**
  * Waits for a session's claude.ai connectors before its first message is sent: Claude Code builds the first request from the tools it
  * has then, and tells the model that tools which are not there yet were removed. Waits up to `appearMs` for one connector to be listed
- * (the account may have none), then until none is still connecting, `settleMs` in all at most. Returns the last status.
+ * (the account may have none), then until none is still connecting, `settleMs` in all at most. A connector in `stuck` (still
+ * connecting when an earlier wait gave up) is waited for only `stuckMs` in all: one that hangs would otherwise hold back every turn,
+ * and one that works again connects within that. Returns the last status.
  */
-export async function waitForConnectors(read: () => Promise<McpServerStatus[]>, o: { appearMs: number; settleMs: number; everyMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<McpServerStatus[]> {
+export async function waitForConnectors(read: () => Promise<McpServerStatus[]>, o: { appearMs: number; settleMs: number; stuck?: ReadonlySet<string>; stuckMs?: number; everyMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<McpServerStatus[]> {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const start = now();
@@ -87,8 +92,10 @@ export async function waitForConnectors(read: () => Promise<McpServerStatus[]>, 
     const status = await read();
     const listed = status.some(isClaudeAiConnector);
     const waited = now() - start;
-    if (listed && !status.some((server) => server.status === "pending")) return status;
-    if (waited >= (listed ? o.settleMs : o.appearMs)) return status;
+    const pending = stillConnecting(status);
+    if (listed && pending.length === 0) return status;
+    const onlyStuck = pending.every((name) => o.stuck?.has(name));
+    if (waited >= (!listed ? o.appearMs : onlyStuck ? (o.stuckMs ?? o.settleMs) : o.settleMs)) return status;
     await sleep(o.everyMs ?? 100);
   }
 }
