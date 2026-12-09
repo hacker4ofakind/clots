@@ -1,0 +1,127 @@
+# Clots: settings load states
+
+Date: 2026-12-09
+Status: design, not yet built.
+Follow-up to the web UI (`2026-11-23-clots-stage-4a-web-ui-design.md`). That stays as built; this one gives the settings
+pages a loading state that looks like the page and a failure state with a way out.
+
+## 1. What it delivers
+
+A settings page whose data cannot be loaded must say so and let the person try again. Today:
+
+- General and Schedule show only their header, forever (`.catch(() => undefined)` swallows the failure).
+- Keys and Integrations show skeleton rows forever, with no word that anything failed.
+- Skills and the Claude sign-in show a plain line, with no way to retry.
+- While loading, General and Schedule show nothing but a header, and the other pages show two generic rows.
+
+After this change:
+
+- Every page that loads its data on the client shows a **skeleton shaped like the page** while it loads.
+- If the first load fails it shows an **inline panel with a readable sentence and a Retry button**, in place of the content.
+- A page that failed or reloaded in the background loads again by itself when the connection returns or the tab comes
+  back, and a failed reload never replaces data that is already on screen.
+
+Settings is not reachable from a phone (`PhoneRedirect` sends a phone to the Clots list), so this is designed for the
+desktop layout only.
+
+**Pages.** General, Schedule, Keys (the Keys section of Settings, Integrations), Integrations, Skills and plugins, and the
+Claude sign-in row. Manage Clots reads the app state, has no load of its own, and is not
+changed.
+
+**Not changed.** Chat, Waiting, New Clot and onboarding keep their own loading and failure handling. Saves and other
+writes keep their toasts and field errors.
+
+## 2. `useLoad`
+
+`apps/web/lib/use-load.ts`:
+
+```ts
+useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void }):
+  { data: T | undefined; status: "loading" | "ready" | "failed"; failure: string | undefined; retrying: boolean; retry: () => void }
+```
+
+- Loads on mount. `status` is `loading` until the first answer, `ready` once there is data, `failed` when the first load
+  failed and there is no data.
+- `failure` is `readableError(error, "Couldn't load this page.")`, so a daemon that is down, a timeout and any other
+  failure each get the sentence the app already uses for them.
+- `retry()` loads again. `retrying` is true while it runs; the status stays `failed` until it succeeds.
+- It loads again by itself when the stream resyncs (`onResync` from the app state) and when `document.visibilityState`
+  becomes `visible`.
+- A reload that fails while there is data keeps the data and the `ready` status: no panel, no toast. The next resync or
+  visibility change tries again.
+- A late answer to an older call never overwrites a newer one (a sequence number per hook).
+- It never loads again after unmount.
+- `onData` runs after each successful load. General and Schedule use it to set their editable form, and only while the
+  form has no unsaved edits (the rule they already have for `config.changed`).
+
+The pages' own `config.changed` handling stays where it is: it calls the hook's reload, not `api` directly. The hook
+exposes `reload()` for that; `retry` is `reload` plus the `retrying` flag.
+
+**Replaces** the one-off loaders in `general.tsx`, `schedule.tsx`, `keys.tsx`, `useIntegrations` in `lib/integrations.ts`,
+and the `load`/`failed` pairs in `skills.tsx` and `claude-section.tsx`.
+
+## 3. `LoadFailed`
+
+`apps/web/components/clots/load-failed.tsx`: `<LoadFailed message retrying onRetry />`.
+
+- Sits where the page's content would be, under the page header, which stays. It is a bordered card like `ListCard`,
+  with the tile icon (a Phosphor warning icon, `StatusPage`'s tile), the sentence, and an outline **Retry** button.
+- While retrying the button reads "Retrying…" and is disabled; the panel stays.
+- `role="alert"`, so a screen reader hears it when it replaces the skeleton. The Retry button is a real button in the
+  tab order. The panel passes the accessibility check in light and dark.
+- On General and Schedule, Save is disabled while there is no form.
+
+## 4. Skeletons
+
+`apps/web/components/clots/settings/skeletons.tsx`: `GeneralSkeleton`, `ScheduleSkeleton`, `KeysSkeleton`,
+`IntegrationsSkeleton`, `SkillsSkeleton`.
+
+- Each is built from the page's own primitives, `PageHeader`, `Section`, `FieldRow`, `ListCard`/`ListRow`, with the real
+  headings and labels, and `Skeleton` blocks where the controls and values go (a switch, a select, a stepper, a
+  text field each have a block of their own width and height). Using the same primitives keeps spacing from drifting.
+- Rows that appear only under a condition (General's sweep interval and weekly spend limit) start in their collapsed
+  form; Schedule's skeleton shows seven day rows per section, as the loaded page always does.
+- The container is `role="status"`, `aria-busy="true"` with a label naming the page ("Loading General"), like
+  `ChatSkeleton`. Nothing in it is focusable.
+- `RowSkeletons` in `list-card.tsx` stays for lists inside a loaded page (the Skills lists, an inbox list).
+
+**Layout shift.** The skeleton and the loaded page put each section heading at the same y position, within 1 px, on the
+desktop viewport (an e2e check, section 6). A change to a page's rows that moves a heading must change its skeleton too;
+the check is what catches it.
+
+## 5. Page by page
+
+| Page | Loading | Failed |
+| --- | --- | --- |
+| General | `GeneralSkeleton` under the real header | header, then `LoadFailed`; Save disabled |
+| Schedule | `ScheduleSkeleton` | header, then `LoadFailed`; Save disabled |
+| Keys (Settings, Integrations) | `KeysSkeleton` | `LoadFailed` in the section |
+| Integrations (tools, inboxes) | `IntegrationsSkeleton` | `LoadFailed` in the section |
+| Skills and plugins | `SkillsSkeleton` | `LoadFailed` in place of the lists |
+| Claude sign-in row | existing one-row skeleton | `LoadFailed` in the row, replacing the plain line |
+
+A page with several independent loads (Skills has plugins, skills and rules) shows one `LoadFailed` for the first that
+fails, and Retry reloads them all.
+
+## 6. Tests
+
+- **Unit** (`apps/web/tests/use-load.test.ts`): loading to ready; failing then retry to ready with `retrying` true in
+  between; a failed reload keeps the data and status; reload on resync and on visibility; a late older answer is
+  dropped; no state change after unmount; `onData` called per success.
+- **e2e** (`apps/web/e2e/load-states.spec.ts`), against a new fake-daemon control that makes a named route answer 500 or
+  hang, and puts it right again:
+  - each of the six pages, with its route failing, shows its header and the panel, not a blank page or skeletons;
+  - Retry with the route put right shows the page, and the panel is gone;
+  - a page that failed shows its data again when the stream resyncs, with no click;
+  - a failed reload leaves the page as it was;
+  - the skeleton and the loaded page have each section heading at the same y, within 1 px (the route is held, then
+    released);
+  - the panel and the skeletons have no serious accessibility violations, light and dark.
+- The existing specs that wait for these pages keep passing; any that relied on the blank state change with them.
+
+## 7. Documents
+
+- **Claude Design.** "Clots Web UI" gets the loading and failed states of each page above. "Clots" (the design system)
+  gets `LoadFailed` and the settings skeleton rule: built from the page's own primitives, real labels, blocks for controls.
+- **CLAUDE.md** names no feature and needs no change. If the new hook becomes the convention for a client-side page load,
+  that goes in Conventions as one line.
