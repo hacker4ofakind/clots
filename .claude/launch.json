@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "daemon",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "daemon"],
+      "port": 8788
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["run", "web"],
+      "env": { "CLOTS_DAEMON_URL": "http://127.0.0.1:8788" },
+      "port": 3000
+    },
+    {
+      "name": "e2e-fake-daemon",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--import", "tsx", "e2e/fake-daemon.mts"],
+      "cwd": "apps/web",
+      "env": { "CLOTS_DAEMON_URL": "http://127.0.0.1:8791", "CLOTS_UI_SECRET": "e2e-secret", "CLOTS_UI_DEV_OWNER": "owner@example.com", "CLOTS_UI_DEV_HOST": "localhost", "FAKE_DAEMON_PORT": "8791", "NEXT_DIST_DIR": ".next-e2e", "CLOTS_E2E_HARNESS": "1" },
+      "port": 8792
+    },
+    {
+      "name": "e2e-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "server.mts", "--dev", "-H", "127.0.0.1", "-p", "3100"],
+      "cwd": "apps/web",
+      "env": { "CLOTS_DAEMON_URL": "http://127.0.0.1:8791", "CLOTS_UI_SECRET": "e2e-secret", "CLOTS_UI_DEV_OWNER": "owner@example.com", "CLOTS_UI_DEV_HOST": "localhost", "FAKE_DAEMON_PORT": "8791", "NEXT_DIST_DIR": ".next-e2e", "CLOTS_E2E_HARNESS": "1" },
+      "port": 3100,
+      "url": "http://localhost:3100"
+    }
+  ]
+}
