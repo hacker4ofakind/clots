@@ -185,7 +185,7 @@
 
 **Done when:** `pnpm run typecheck && pnpm run lint && pnpm test` are clean, and the e2e set `load-states settings-config settings-layout settings sign-in integrations account-keys import` passes.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ## Manual Verification Checklist
 
@@ -278,3 +278,7 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 - **Task 5 / Claude row skeleton:** the one-row skeleton is no longer a single `Skeleton` but the loaded row's own `ListCard`/`ListRow` with blocks (`ClaudeRowSkeleton`, still carrying `data-claude-loading` and `aria-busy`), so it has the loaded row's height (65.75 px).
 - **Task 5 / `SkillsSkeleton`:** it draws the real `PickerCard` (disabled) in the Import section. `PickerCard` draws nothing before hydration, so the layout check waits for the "Choose folder" button (`hydrated` option of `expectSameLayout`) before measuring the skeleton. The Import section of the failed page stays, picker disabled. `RowSkeletons` is no longer used by Skills (only by other lists).
 - **Task 5 / e2e:** the Claude section Retry (no `PUT /settings/general`, no "Saved") test lives in Task 5's block of `load-states.spec.ts`, as Task 3's note says. The Skills "Update stays disabled" test forces a second click on the disabled button and counts the POSTs.
+- **Task 6 / Claude Design:** done through the claude-artifacts tools. "Clots Web UI" gets one new board, `SettingsLoadStates.dc.html` (Desktop page, x 0, y 24240), with the loading and failed states of General, Schedule, Integrations (Keys included), Skills and the Claude row, drawn from the built pages' structure and sizes in plain HTML (the exact heights are in the spec and the skeleton file), not captured from the browser. "Clots" gets `components/LoadFailed` and `components/SettingsSkeleton` (README + preview each). Neither board was opened in a browser to look at.
+- **Task 6 / spec:** section 4 names `settings-skeletons.tsx`, says conditional rows follow the defaults, that a skeleton's container is focusable, and the relaxed layout rule; the status is "built". Section 2 already had the built signature.
+- **Task 6 / unit test:** `tests/settings-lists.test.tsx` expected the status "Loading"; Keys' skeleton is now "Loading Keys", and a test for its failed panel and Retry was added.
+- **Check commands:** `pnpm run typecheck && pnpm run lint && pnpm test`, and `pnpm run test:e2e --global-timeout=1800000 load-states settings-config settings-layout settings sign-in integrations account-keys import` (102 passed, ~10 min on this machine). The dev server's first compile is slow here: a long e2e wait (15 s) is deliberate.
