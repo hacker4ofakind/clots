@@ -32,8 +32,8 @@ function tabHint(tab: BrowserTabView, worker: boolean, closable: boolean): strin
  * One line per tab: the page's icon and title. A worker's tab also has a small robot, and its worker's name comes with the hover text
  * (and the accessible name); the main session's tabs say nothing, since that is the usual case. Choosing a tab shows it, which is the only
  * way the shown tab changes by the user's hand. The shown tab joins the navigation row below it (card background, a border on three
- * sides); the others sit flat on the strip, flush against each other. With control, a "+" after the last tab opens a blank tab and the
- * main session's tabs can be closed. Rendered only when there is a tab: an empty tab list is not valid.
+ * sides); the others sit flat on the strip, flush against each other. With control, a "+" after the last tab opens a blank tab and any tab
+ * can be closed (the frame asks first when its worker is running). Rendered only when there is a tab: an empty tab list is not valid.
  */
 export function TabStrip({
   tabs,
@@ -71,7 +71,7 @@ export function TabStrip({
           {tabs.map((tab) => {
             const active = tab.id === shownTabId;
             const worker = tab.owner !== "main";
-            const closable = canEdit && !worker;
+            const closable = canEdit;
             return (
               <TabsTrigger
                 key={tab.id}

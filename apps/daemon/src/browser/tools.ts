@@ -4,6 +4,7 @@ import { browserActivityLine } from "../conversation/activity-lines.js";
 import { emulate } from "./emulation.js";
 import { FRAME_MIN_INTERVAL_MS } from "./limits.js";
 import type { BrowserManager, Caller } from "./manager.js";
+import { ownerKey } from "./tabs.js";
 import { type ElementInfo, STALE_REF, inspectElement, inspectField, inspectForm, isStaleError, pathKey, refLocator, resolveAgain, takeSnapshot, untrusted } from "./snapshot.js";
 
 /** What a tool gives back: text, plus at most one image the Clot looks at. */
@@ -103,6 +104,7 @@ export interface BrowserToolSet {
   dialog(a: { accept: boolean; target: string }): Promise<BrowserOut>;
   tabs(): Promise<BrowserOut>;
   tab(a: { id: string }): Promise<BrowserOut>;
+  closeTab(a: { id?: string }): Promise<BrowserOut>;
   askForComputerIntervention(a: { instruction: string }): Promise<BrowserOut>;
   shareSkill(a: { name: string }): Promise<BrowserOut>;
 }
@@ -405,13 +407,23 @@ export class BrowserTools {
         }),
       tabs: () =>
         run("tabs", {}, async (a) => {
-          const mine = this.d.manager.pages(clot).filter((p) => p.owner === (caller.kind === "main" ? "main" : caller.id));
+          const mine = this.d.manager.pages(clot).filter((p) => p.owner === ownerKey(caller));
           const rows = mine.map((p) => `${p.id === a.tabId ? "*" : " "} ${p.id}  ${p.page.url()}`);
           return `Your tabs (* is the one your tools act on):\n${untrusted(rows.join("\n"))}`;
         }),
       tab: ({ id }) =>
         run("tab", {}, async () => {
           return this.d.manager.switchTab(clot, caller, id) ? `Switched to tab ${id}.` : "That is not one of your tabs.";
+        }),
+      closeTab: ({ id }) =>
+        run("close_tab", {}, async (a) => {
+          const target = id ?? a.tabId;
+          if (!this.d.manager.ownerTabs(clot, ownerKey(caller)).includes(target)) return "That is not one of your tabs.";
+          const busy = this.d.tabBusy?.(clot, target);
+          if (busy) return busy;
+          if (!(await this.d.manager.closeTab(clot, target, caller))) return "That tab is already closed.";
+          const left = this.d.manager.ownerTabs(clot, ownerKey(caller)).length;
+          return left === 0 ? `Closed tab ${target}. You have no tabs now: the next browser tool opens a new one.` : `Closed tab ${target}. You have ${left} tab${left === 1 ? "" : "s"} left.`;
         }),
       askForComputerIntervention: async ({ instruction }) => {
         if (!this.d.intervene) return "Interventions are not available.";
@@ -435,25 +447,27 @@ export class BrowserTools {
           const again = this.d.refuse?.(clot, caller);
           if (again) return again;
           // An open ask holds its tab: nothing changes under the user's answer. Choosing another of the caller's own tabs stays possible.
-          if (tool !== "tabs" && tool !== "tab") {
+          if (tool !== "tabs" && tool !== "tab" && tool !== "close_tab") {
             const busy = this.d.tabBusy?.(clot, acquired.tabId);
             if (busy) return busy;
           }
           const s = this.tracked(clot);
           let note = "";
           if (acquired.lost.length > 0) note += `The browser had stopped and was started again: these tabs were lost: ${acquired.lost.map((l) => l.url || l.title || "a blank tab").join(", ")}.\n`;
+          if (acquired.userClosed.length > 0) note += `The user closed these tabs of yours: ${acquired.userClosed.map((l) => l.url || l.title || "a blank tab").join(", ")}.
+`;
           if (s.crashed.has(acquired.page)) {
             s.crashed.delete(acquired.page);
             await acquired.page.reload({ timeout: 20_000 }).catch(() => undefined);
             note += "The tab had crashed and was reloaded.\n";
           }
           const held = s.dialogs.get(acquired.page);
-          if (held && tool !== "dialog" && tool !== "screenshot" && tool !== "tabs" && tool !== "tab") {
+          if (held && tool !== "dialog" && tool !== "screenshot" && tool !== "tabs" && tool !== "tab" && tool !== "close_tab") {
             return `${note}A ${held.type()} dialog is open on this tab, saying: ${untrusted(held.message())}\nAnswer it with browser_dialog.`;
           }
           const title = await acquired.page.title().catch(() => "");
           const out = await fn({ clot, page: acquired.page, tabId: acquired.tabId, title, startedAt: this.now() });
-          if (tool !== "snapshot" && tool !== "tabs" && tool !== "tab") this.d.manager.frameAvailable(clot, acquired.tabId);
+          if (tool !== "snapshot" && tool !== "tabs" && tool !== "tab" && tool !== "close_tab") this.d.manager.frameAvailable(clot, acquired.tabId);
           if (note === "") return out;
           return typeof out === "string" ? note + out : { ...out, text: note + out.text };
         },

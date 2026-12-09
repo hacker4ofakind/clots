@@ -15,11 +15,22 @@ export function browserCall<T = unknown>(clot: string, action: BrowserAction, bo
   return api<T>(`/clots/${encodeURIComponent(clot)}/browser/${action}`, { method: "POST", body });
 }
 
+/** The worker a 409 asks the user to confirm closing a tab of, or undefined when the answer is anything else. */
+function confirmAsked(body: unknown): string | undefined {
+  const details = typeof body === "object" && body !== null && "details" in body ? (body as { details: unknown }).details : undefined;
+  if (typeof details !== "object" || details === null || (details as { confirm?: unknown }).confirm !== "worker-running") return undefined;
+  const worker = (details as { worker?: unknown }).worker;
+  return typeof worker === "string" ? worker : "A worker";
+}
+
 /** The browser's state as the daemon last said it, or undefined before the first answer. */
 export interface BrowserView {
   state: BrowserState | undefined;
-  /** Runs a user action; a refusal or a failure shows as a toast, and what the daemon answered is the state from then on. */
-  run: (action: BrowserAction, body?: object) => Promise<boolean>;
+  /**
+   * Runs a user action; a refusal or a failure shows as a toast, and what the daemon answered is the state from then on. When the daemon
+   * asks for a confirmation first (closing the tab of a running worker), `onConfirm` is told whose it is instead, and no toast shows.
+   */
+  run: (action: BrowserAction, body?: object, onConfirm?: (worker: string) => void) => Promise<boolean>;
   /** An action is on its way. */
   busy: boolean;
 }
@@ -124,7 +135,7 @@ export function useBrowser(clot: string): BrowserView {
   );
 
   const run = useCallback(
-    async (action: BrowserAction, body: object = {}) => {
+    async (action: BrowserAction, body: object = {}, onConfirm?: (worker: string) => void) => {
       setBusy(true);
       try {
         const answer = await browserCall<unknown>(clot, action, body);
@@ -132,6 +143,11 @@ export function useBrowser(clot: string): BrowserView {
         if (parsed.success) setState(parsed.data);
         return true;
       } catch (error) {
+        const asked = onConfirm && error instanceof ApiFailure && error.status === 409 ? confirmAsked(error.body) : undefined;
+        if (asked !== undefined) {
+          onConfirm!(asked);
+          return false;
+        }
         toast.error(error instanceof ApiFailure && error.status === 409 ? "That is not possible right now" : "That did not work", { description: readableError(error, "Try again in a moment.") });
         void load();
         return false;

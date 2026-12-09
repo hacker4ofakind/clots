@@ -67,6 +67,8 @@ export function browserActivityLine(tool: string, input: Record<string, unknown>
     case "tabs":
     case "tab":
       return { icon: "Tabs", text: "Looked at its tabs" };
+    case "close_tab":
+      return { icon: "Tabs", text: "Closed a tab" };
     case "intervene":
       return { icon: "Hand", text: "Asking you to use the browser" };
     default:

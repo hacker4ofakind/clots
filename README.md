@@ -224,7 +224,7 @@ Clots also keep memories. Global memories apply to every Clot; `/memory` lists t
 
 ### The browser
 
-Every Clot has its own Chromium. Press Browser in the chat header to watch it live. Take over gives you the mouse and keyboard, for logging in or getting past a captcha; Give back returns it. The Clots never type passwords.
+Every Clot has its own Chromium. Press Browser in the chat header to watch it live. Take over gives you the mouse and keyboard, for logging in or getting past a captcha; Give back returns it. The Clots never type passwords. While you have control you can close any tab with its x; closing the tab of a worker that is working at that moment asks first, and the worker is told.
 
 To teach a Clot a task, press Teach, choose whether the skill is for this Clot or all of them, do the task once, and press Stop. The Clot names the task, turns the recording into a skill and tries it, then a card asks you to Save, Redo or Discard it.
 

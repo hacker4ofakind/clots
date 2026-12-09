@@ -82,6 +82,36 @@ for (const scheme of ["light", "dark"] as const) {
       expect((await calls(request)).filter((c) => c.action === "takeover" || c.action === "giveback").map((c) => c.action)).toEqual(["takeover", "giveback"]);
     });
 
+    test("with control, any tab closes: a running worker's only after a confirmation", async ({ page, request }) => {
+      await running(request, { control: { mode: "user", via: "takeover" } });
+      await control(request, "/browser-set", { clot: CLOT, state: {}, runningWorkers: ["w2"] });
+      const pane = await openLiveView(page);
+      const tabs = pane.getByRole("tab");
+      await expect(tabs).toHaveCount(3);
+
+      // An idle worker's tab closes at once.
+      await tabs.nth(1).hover();
+      await tabs.nth(1).locator("[data-close-tab]").click();
+      await expect(tabs).toHaveCount(2);
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+      // A running worker's asks first, naming the worker; Cancel keeps the tab.
+      await tabs.nth(1).hover();
+      await tabs.nth(1).locator("[data-close-tab]").click();
+      const dialog = page.getByRole("alertdialog", { name: "Close this tab?" });
+      await expect(dialog).toContainText("Billing check is working in this tab right now");
+      await expectNoSeriousViolations(page);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(tabs).toHaveCount(2);
+
+      await tabs.nth(1).hover();
+      await tabs.nth(1).locator("[data-close-tab]").click();
+      await page.getByRole("alertdialog", { name: "Close this tab?" }).getByRole("button", { name: "Close tab" }).click();
+      await expect(tabs).toHaveCount(1);
+      expect((await calls(request)).filter((c) => c.action === "close-tab").map((c) => c.body)).toEqual([{ tabId: "t2" }, { tabId: "t3" }, { tabId: "t3" }, { tabId: "t3", confirm: true }]);
+    });
+
     test("an intervention shows the address above the instruction and Done, with no Take over", async ({ page, request }) => {
       await running(request, { control: { mode: "user", via: "intervention", askId: "7", instruction: "Tick the box and solve the captcha" } });
       const pane = await openLiveView(page);

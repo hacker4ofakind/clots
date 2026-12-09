@@ -76,6 +76,8 @@ export interface Acquired {
   tabId: string;
   /** Tabs of the caller's that died with a crashed browser since its last call; empty almost always. */
   lost: LostTab[];
+  /** Tabs of the caller's that the user closed since its last call; empty almost always. */
+  userClosed: LostTab[];
 }
 
 export interface ManagerDeps {
@@ -118,6 +120,8 @@ interface Entry {
   inflight: number;
   idle?: unknown;
   lost: LostTab[];
+  /** A worker's tabs the user closed, kept until the worker's next tool call says so. */
+  userClosed: LostTab[];
   /** Tabs whose page closed on its own lately: when Chromium dies Playwright closes every page before it reports the disconnect. */
   recentlyClosed: { at: number; tab: LostTab }[];
   /** Tabs the manager is closing itself, which are not a crash's doing. */
@@ -186,6 +190,7 @@ export class BrowserManager {
         holds: new Set(),
         inflight: 0,
         lost: [],
+        userClosed: [],
         recentlyClosed: [],
         ownClose: new Set(),
         failures: 0,
@@ -516,6 +521,7 @@ export class BrowserManager {
     e.recentlyClosed = [];
     e.tabs.clear();
     e.current.clear();
+    e.userClosed = [];
     e.shown = undefined;
     e.conn = undefined;
     e.creating = undefined;
@@ -616,7 +622,9 @@ export class BrowserManager {
     this.d.store.touchTab(clot, tabId, entry.lastActionAt);
     const lost = e.lost.filter((l) => l.owner === key);
     e.lost = e.lost.filter((l) => l.owner !== key);
-    return { page: entry.tab.page, tabId, lost };
+    const userClosed = e.userClosed.filter((l) => l.owner === key);
+    e.userClosed = e.userClosed.filter((l) => l.owner !== key);
+    return { page: entry.tab.page, tabId, lost, userClosed };
   }
 
   async page(clot: string, caller: Caller): Promise<Page> {
@@ -689,28 +697,33 @@ export class BrowserManager {
     return id;
   }
 
-  /** Closes a tab of the main session's by the user's hand: a worker's tab is its worker's, and the browser always keeps one tab. */
-  async closeMainTab(clot: string, tabId: string): Promise<boolean> {
+  /**
+   * Closes a tab, by the user's hand (any owner's; a worker's next tool call says so) or by its own owner (a caller closes only its own).
+   * The browser always keeps one tab. False when the tab is gone, or is not the caller's.
+   */
+  async closeTab(clot: string, tabId: string, by: "user" | Caller): Promise<boolean> {
     const e = this.entry(clot);
     const t = e.tabs.get(tabId);
-    if (!t || t.owner !== "main") return false;
-    // Chromium exits when its last window closes.
-    if (e.tabs.size === 1 && e.conn) await this.createTab(e, "main", "Main").catch(() => undefined);
-    e.ownClose.add(tabId);
-    await t.tab.close().catch(() => undefined);
-    this.onClosed(e, tabId);
-    e.ownClose.delete(tabId);
+    if (!t) return false;
+    if (by !== "user" && t.owner !== ownerKey(by)) return false;
+    if (by === "user" && t.owner !== "main") e.userClosed.push({ title: t.tab.title, url: t.tab.url, owner: t.owner, ownerLabel: t.ownerLabel });
+    await this.closeTabs(e, [tabId]);
     return true;
   }
 
   /** Takes the tabs a closed pane or a stopped worker leaves: closes exactly the owner's. */
   async closeOwner(clot: string, owner: string): Promise<void> {
     const e = this.entry(clot);
-    const mine = this.ownerTabs(clot, owner);
-    if (mine.length === 0) return;
+    await this.closeTabs(e, this.ownerTabs(clot, owner));
+    e.current.delete(owner);
+    e.userClosed = e.userClosed.filter((l) => l.owner !== owner);
+  }
+
+  private async closeTabs(e: Entry, ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
     // Chromium exits when its last window closes: the main session gets a fresh tab first.
-    if (mine.length === e.tabs.size && e.conn) await this.createTab(e, "main", "Main").catch(() => undefined);
-    for (const id of mine) {
+    if (ids.length >= e.tabs.size && e.conn) await this.createTab(e, "main", "Main").catch(() => undefined);
+    for (const id of ids) {
       const t = e.tabs.get(id);
       if (!t) continue;
       e.ownClose.add(id);
@@ -718,7 +731,6 @@ export class BrowserManager {
       this.onClosed(e, id);
       e.ownClose.delete(id);
     }
-    e.current.delete(owner);
   }
 
   /** For tests and the control module: how many tool calls are running. */

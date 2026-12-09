@@ -8,6 +8,7 @@ import { ApiError, parseBody, RawResult, type UiApi } from "../server.js";
 
 const empty = z.object({});
 const showSchema = z.object({ tabId: z.string().min(1) });
+const closeTabSchema = z.object({ tabId: z.string().min(1), confirm: z.boolean().optional() });
 const navigateSchema = z.object({ url: z.string().min(1).max(2000) });
 const openSchema = z.object({ askId: z.number().int() });
 
@@ -16,6 +17,8 @@ export interface BrowserRouteDeps {
   control: BrowserControl;
   asks: Pick<Asks, "answer" | "list">;
   names: () => string[];
+  /** Whether a worker is in the middle of a turn: closing its tab then needs the user's confirmation. */
+  workerRunning?: (clot: string, workerId: string) => boolean;
   /** The phone thumbnail's capture (`BrowserTools.frame`): a JPEG of the tab, or nothing when it is closed. */
   frame?: (clot: string, tabId: string) => Promise<Buffer | undefined>;
 }
@@ -141,12 +144,18 @@ export function registerBrowserRoutes(api: UiApi, d: BrowserRouteDeps): void {
     return state(clot);
   });
 
-  // Closing a tab of the main session's (never a worker's), with control.
+  // Closing any tab, with control. A tab of a worker that is running is closed only with `confirm: true`: the answer without it is a 409
+  // whose details say who is working there, and the worker is told at its next tool call. The main session's and an idle worker's close at once.
   api.route("POST", "/clots/:clot/browser/close-tab", async (req) => {
     const clot = clotOf(req.params.clot!);
-    const { tabId } = parseBody(showSchema, req.body);
+    const { tabId, confirm } = parseBody(closeTabSchema, req.body);
     userOnly(clot);
-    if (!(await d.manager.closeMainTab(clot, tabId))) throw new ApiError(409, "That tab belongs to a worker, or is already closed.");
+    const owner = d.manager.tabOwner(clot, tabId);
+    if (owner !== undefined && owner !== "main" && confirm !== true && d.workerRunning?.(clot, owner)) {
+      const worker = d.manager.state(clot).tabs.find((t) => t.id === tabId)?.ownerLabel ?? "A worker";
+      throw new ApiError(409, "That tab belongs to a worker that is running.", { confirm: "worker-running", worker });
+    }
+    if (!(await d.manager.closeTab(clot, tabId, "user"))) throw new ApiError(409, "That tab is already closed.");
     d.control.input(clot);
     return state(clot);
   });

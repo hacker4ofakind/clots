@@ -355,16 +355,61 @@ describe("tabs opened and closed by the user's hand", () => {
     expect(manager.state("a").tabs.filter((t) => t.owner === "main")).toHaveLength(2);
   });
 
-  it("closes a main tab but never a worker's, and keeps one tab open", async () => {
+  it("closes a main tab by the user's hand and keeps one tab open", async () => {
     const first = await manager.acquire("a", main);
-    const w = await manager.acquire("a", worker("w1"));
-    expect(await manager.closeMainTab("a", w.tabId)).toBe(false);
-    expect(await manager.closeMainTab("a", "nope")).toBe(false);
-    await manager.closeOwner("a", "w1");
-    expect(await manager.closeMainTab("a", first.tabId)).toBe(true);
+    expect(await manager.closeTab("a", "nope", "user")).toBe(false);
+    expect(await manager.closeTab("a", first.tabId, "user")).toBe(true);
     expect(manager.state("a").tabs).toHaveLength(1);
     expect(manager.state("a").tabs[0]).toMatchObject({ owner: "main" });
     expect(manager.state("a").tabs[0]!.id).not.toBe(first.tabId);
+  });
+
+  it("closes a worker's tab by the user's hand and tells that worker, once, at its next call", async () => {
+    await manager.acquire("a", main);
+    const w1 = await manager.acquire("a", worker("w1"));
+    const popup = conns.get("a")!.popup(w1.tabId);
+    const w2 = await manager.acquire("a", worker("w2"));
+    expect(await manager.closeTab("a", popup.id, "user")).toBe(true);
+    expect(manager.ownerTabs("a", "w1")).toEqual([w1.tabId]);
+    // Another worker is told nothing; the owner is told, and only once.
+    expect((await manager.acquire("a", worker("w2"))).userClosed).toEqual([]);
+    expect((await manager.acquire("a", main)).userClosed).toEqual([]);
+    expect((await manager.acquire("a", worker("w1"))).userClosed).toEqual([expect.objectContaining({ owner: "w1", ownerLabel: "Worker w1" })]);
+    expect((await manager.acquire("a", worker("w1"))).userClosed).toEqual([]);
+    expect(manager.ownerTabs("a", "w2")).toEqual([w2.tabId]);
+  });
+
+  it("gives the worker a fresh tab at its next call when the user closed its last one", async () => {
+    await manager.acquire("a", main);
+    const w = await manager.acquire("a", worker("w1"));
+    expect(await manager.closeTab("a", w.tabId, "user")).toBe(true);
+    expect(manager.ownerTabs("a", "w1")).toEqual([]);
+    const next = await manager.acquire("a", worker("w1"));
+    expect(next.tabId).not.toBe(w.tabId);
+    expect(manager.ownerTabs("a", "w1")).toEqual([next.tabId]);
+  });
+
+  it("lets a caller close only its own tabs, and keeps one tab open when its last goes", async () => {
+    const m = await manager.acquire("a", main);
+    const w1 = await manager.acquire("a", worker("w1"));
+    expect(await manager.closeTab("a", m.tabId, worker("w1"))).toBe(false);
+    expect(await manager.closeTab("a", w1.tabId, main)).toBe(false);
+    expect(await manager.closeTab("a", w1.tabId, worker("w1"))).toBe(true);
+    expect(manager.ownerTabs("a", "w1")).toEqual([]);
+    expect((await manager.acquire("a", worker("w1"))).userClosed).toEqual([]);
+    // The main session's only tab goes too: a new one takes its place.
+    await manager.closeOwner("a", "w1");
+    expect(await manager.closeTab("a", m.tabId, main)).toBe(true);
+    expect(manager.state("a").tabs).toHaveLength(1);
+    expect(manager.state("a").tabs[0]!.id).not.toBe(m.tabId);
+  });
+
+  it("forgets what the user closed when the worker is closed", async () => {
+    await manager.acquire("a", main);
+    const w = await manager.acquire("a", worker("w1"));
+    await manager.closeTab("a", w.tabId, "user");
+    await manager.closeOwner("a", "w1");
+    expect((await manager.acquire("a", worker("w1"))).userClosed).toEqual([]);
   });
 });
 

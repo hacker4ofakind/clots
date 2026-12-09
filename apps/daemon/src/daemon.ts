@@ -843,7 +843,7 @@ registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir
 registerFileRoutes(ui, { files: store.files, names: () => names });
 registerTeachRoutes(ui, { teach, names: () => names });
 registerSkillRoutes(ui, { skills: skillStore, imports: store.imports, names: () => names });
-registerBrowserRoutes(ui, { manager: browsers, control: browserControl, asks, names: () => names, frame: (clot, tabId) => browserTools.frame(clot, tabId) });
+registerBrowserRoutes(ui, { manager: browsers, control: browserControl, asks, names: () => names, workerRunning: (_clot, id) => store.getWorker(id)?.status === "running", frame: (clot, tabId) => browserTools.frame(clot, tabId) });
 const nameOfClot = (param: string): string | undefined => names.find((n) => n === param || slugOf(n) === param);
 registerBrowserStream(ui, {
   ports: async (clot) => browserPorts(containerName(nameOfClot(clot) ?? clot)),

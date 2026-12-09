@@ -418,6 +418,8 @@ const browserCalls: { clot: string; action: string; body: unknown }[] = [];
 const browserOf = (clot: string): FakeBrowser => browsers.get(clot) ?? browsers.set(clot, { clot, status: "stopped", tabs: [], control: { mode: "clot" } }).get(clot)!;
 const browserNameOf = (param: string) => NAMES.find((n) => n === param || n.toLowerCase() === param.toLowerCase())!;
 const announceBrowser = (b: FakeBrowser) => void bus.emit("browser.state", b);
+// The workers (tab owners) a test marks as running: closing one's tab needs `confirm`, as the real daemon asks.
+const runningWorkers = new Set<string>();
 api.route("GET", "/clots/:clot/browser/state", (req) => browserOf(browserNameOf(req.params.clot!)));
 for (const action of ["start", "takeover", "giveback", "done", "open-intervention", "input", "pane-closed", "show", "navigate", "back", "forward", "reload", "teach/stop"]) {
   api.route("POST", `/clots/:clot/browser/${action}`, (req) => {
@@ -434,6 +436,18 @@ for (const action of ["start", "takeover", "giveback", "done", "open-interventio
     return b;
   });
 }
+api.route("POST", "/clots/:clot/browser/close-tab", (req) => {
+  const clot = browserNameOf(req.params.clot!);
+  const b = browserOf(clot);
+  const body = req.body as { tabId: string; confirm?: boolean };
+  browserCalls.push({ clot, action: "close-tab", body });
+  const tab = (b.tabs as { id: string; owner: string; ownerLabel: string }[]).find((t) => t.id === body.tabId);
+  if (!tab) throw new ApiError(409, "That tab is already closed.");
+  if (tab.owner !== "main" && body.confirm !== true && runningWorkers.has(tab.owner)) throw new ApiError(409, "That tab belongs to a worker that is running.", { confirm: "worker-running", worker: tab.ownerLabel });
+  b.tabs = b.tabs.filter((t) => (t as { id: string }).id !== body.tabId);
+  announceBrowser(b);
+  return b;
+});
 let server = await api.listen(PORT);
 // Sockets of the daemon, so a test can cut them the way a killed process does (a reset, not a goodbye).
 const live = new Set<import("node:net").Socket>();
@@ -465,9 +479,10 @@ const control = http.createServer(async (req, res) => {
   else if (url === "/browser-set") {
     const b = browserOf(data.clot ?? "Truecast");
     for (const key of ["status", "tabs", "shownTabId", "control", "recording", "waitingFor"]) if (key in data.state) (b as Record<string, unknown>)[key] = data.state[key];
+    if (Array.isArray(data.runningWorkers)) { runningWorkers.clear(); for (const id of data.runningWorkers) runningWorkers.add(id); }
     announceBrowser(b);
   } else if (url === "/browser-calls") out = browserCalls.filter((c) => c.action !== "input" || data.input);
-  else if (url === "/browser-reset") { browsers.clear(); browserCalls.length = 0; }
+  else if (url === "/browser-reset") { browsers.clear(); browserCalls.length = 0; runningWorkers.clear(); }
   else if (url === "/browser-frame") {
     framed.add(data.tabId ?? "t1");
     await bus.emit("browser.frame", { clot: data.clot ?? "home", tabId: data.tabId ?? "t1", at: data.at ?? Date.now() });

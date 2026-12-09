@@ -101,14 +101,19 @@ on every action, and checks before risky clicks.
   (parent section 6).
 - **Tabs**:
   - The main session has one tab, labelled "Main". The user, with control, can
-    open more (a "+" in the live view) and close the main session's tabs; the
-    browser always keeps one.
+    open more (a "+" in the live view) and close any tab; the browser always
+    keeps one. Closing the tab of a worker that is running asks first (the
+    daemon answers 409 with the worker's name until the request carries
+    `confirm`); an idle or stopped worker's tab closes at once. A worker whose
+    tab the user closed is told at its next tool call.
   - Each worker gets its own tab at its first browser call, labelled with the
     worker's title. A popup or new tab opened from a worker's tab belongs to that
     worker. A worker can act only in its own tabs.
   - A worker's tabs stay across its turns and close when the worker is closed
     (its pull request merged or closed, or stopped). A finished worker's tabs stay
-    until then. The main session's tabs close when the browser stops. At most 5
+    until then, unless the worker closes them itself with `browser_close_tab`
+    (its prompt says to, before its report, except when it ends its turn waiting
+    on the user) or the user closes them. The main session's tabs close when the browser stops. At most 5
     tabs per owner.
 - **Crash**: when Chromium or the X server dies, the next tool call starts the
   browser again and its result says which tabs were lost (the tabs that closed on
@@ -145,6 +150,7 @@ Sign in button"). It is what the activity rows, the ask cards and Teach show.
 | `browser_upload(ref, paths, target)` | no | yes | paths in the container |
 | `browser_dialog(accept, target)` | no | yes | answers a page's `confirm`, `alert` or `prompt`, which the action that raised it reports; accepting is checked like a click |
 | `browser_tabs()` | no | yes | the worker's own tabs; `browser_tab(id)` switches between them |
+| `browser_close_tab(id?)` | no | yes | closes one of the worker's own tabs (the one its tools act on without an id); refused on a tab an open ask holds |
 | `ask_for_computer_intervention(instruction)` | yes | yes | section 8.2 |
 
 - `intent` is one sentence on what the action is for ("submit the bug report

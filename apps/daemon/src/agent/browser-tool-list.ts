@@ -73,5 +73,12 @@ export function browserToolList(tools: BrowserToolSet | undefined, o: { access: 
     tool("browser_dialog", "Answers a confirm, alert or prompt the page raised (the action that raised it says so). Accepting is checked like a click.", { accept: z.boolean(), target }, (a) => replyOut(() => tools.dialog(a)), always),
     tool("browser_tabs", "Lists your own tabs (a popup you opened is yours too).", {}, () => replyOut(() => tools.tabs()), always),
     tool("browser_tab", "Switches which of your own tabs your tools act on, by the id browser_tabs lists.", { id: z.string().min(1) }, (a) => replyOut(() => tools.tab(a)), always),
+    tool(
+      "browser_close_tab",
+      "Closes one of your own tabs, by the id browser_tabs lists, or the one your tools act on when you give no id. Close a tab when you are done with it, and before your report unless you end your turn waiting on the user (a login, an answer to a question): that tab has to stay. You are limited to 5 tabs.",
+      { id: z.string().min(1).optional() },
+      (a) => replyOut(() => tools.closeTab(a)),
+      always,
+    ),
   ];
 }

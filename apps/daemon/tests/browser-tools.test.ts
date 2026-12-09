@@ -39,19 +39,27 @@ function fakePage(loc: ReturnType<typeof fakeLocator>) {
   } as never as import("playwright-core").Page;
 }
 
-function setup(o: { loc?: ReturnType<typeof fakeLocator>; refuse?: string; decide?: BrowserToolsDeps["decide"]; askAction?: BrowserToolsDeps["askAction"]; tabBusy?: BrowserToolsDeps["tabBusy"] } = {}) {
+function setup(o: { loc?: ReturnType<typeof fakeLocator>; refuse?: string; decide?: BrowserToolsDeps["decide"]; askAction?: BrowserToolsDeps["askAction"]; tabBusy?: BrowserToolsDeps["tabBusy"]; userClosed?: { title: string; url: string }[] } = {}) {
   const loc = o.loc ?? fakeLocator();
   const page = fakePage(loc);
   const lines: { icon: string; text: string }[] = [];
   const execs: { args: string[]; input?: Buffer }[] = [];
+  const owned = ["t1", "t2"];
   const manager = {
     on: () => () => undefined,
-    use: async (_c: string, _caller: unknown, fn: (a: unknown) => Promise<unknown>) => fn({ page, tabId: "t1", lost: [] }),
+    use: async (_c: string, _caller: unknown, fn: (a: unknown) => Promise<unknown>) => fn({ page, tabId: "t1", lost: [], userClosed: o.userClosed ?? [] }),
     frameAvailable: vi.fn(),
     shownTab: () => "t1",
     pageOf: () => page,
     pages: () => [{ id: "t1", owner: "w1", ownerLabel: "Fix it", page }],
     switchTab: () => true,
+    ownerTabs: () => [...owned],
+    closeTab: vi.fn(async (_clot: string, id: string) => {
+      const at = owned.indexOf(id);
+      if (at < 0) return false;
+      owned.splice(at, 1);
+      return true;
+    }),
   };
   const tools = new BrowserTools({
     manager: manager as never,
@@ -83,7 +91,7 @@ describe("which tools each caller gets", () => {
     expect(names(browserToolList(set, { access: "worker" }))).toEqual(
       [
         "ask_for_computer_intervention", "browser_back", "browser_click", "browser_dialog", "browser_forward", "browser_open", "browser_press", "browser_reload", "browser_resize", "browser_screenshot",
-        "browser_scroll", "browser_select", "browser_snapshot", "browser_tab", "browser_tabs", "browser_type", "browser_upload",
+        "browser_close_tab", "browser_scroll", "browser_select", "browser_snapshot", "browser_tab", "browser_tabs", "browser_type", "browser_upload",
       ].sort(),
     );
   });
@@ -96,6 +104,39 @@ describe("which tools each caller gets", () => {
 
   it("adds no tools when there is no browser", () => {
     expect(browserToolList(undefined, { access: "worker" })).toEqual([]);
+  });
+});
+
+describe("browser_close_tab", () => {
+  it("closes the given tab of the worker's own, and says how many are left", async () => {
+    const { worker, manager, lines } = setup();
+    expect(await worker.closeTab({ id: "t2" })).toBe("Closed tab t2. You have 1 tab left.");
+    expect(manager.closeTab).toHaveBeenCalledWith("graphite", "t2", { kind: "worker", id: "w1", title: "Fix it" });
+    expect(lines).toEqual([{ icon: "Tabs", text: "Closed a tab" }]);
+  });
+
+  it("closes the tab its tools act on when it gives no id, and says when none is left", async () => {
+    const { worker } = setup();
+    expect(await worker.closeTab({})).toBe("Closed tab t1. You have 1 tab left.");
+    expect(await worker.closeTab({ id: "t2" })).toBe("Closed tab t2. You have no tabs now: the next browser tool opens a new one.");
+  });
+
+  it("refuses a tab that is not its own, and one an open ask holds", async () => {
+    const { worker, manager } = setup({ tabBusy: (_c, id) => (id === "t2" ? "This tab is waiting for the user's answer." : undefined) });
+    expect(await worker.closeTab({ id: "elsewhere" })).toBe("That is not one of your tabs.");
+    expect(await worker.closeTab({ id: "t2" })).toMatch(/waiting for the user's answer/);
+    expect(manager.closeTab).not.toHaveBeenCalled();
+  });
+
+  it("is refused while the user has control", async () => {
+    const { worker, manager } = setup({ refuse: "the user has control of the browser" });
+    expect(await worker.closeTab({ id: "t2" })).toBe("the user has control of the browser");
+    expect(manager.closeTab).not.toHaveBeenCalled();
+  });
+
+  it("tells a worker whose tab the user closed, on its next tool call", async () => {
+    const { worker } = setup({ userClosed: [{ title: "Docs", url: "https://example.com/docs" }] });
+    expect(await worker.open({ url: "example.com" })).toContain("The user closed these tabs of yours: https://example.com/docs.");
   });
 });
 
