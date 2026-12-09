@@ -14,6 +14,16 @@ export async function control(request: APIRequest, path: string, body: unknown =
   return (await request.post(`${CONTROL}${path}`, { data: body })).json();
 }
 
+/** Makes a GET route of the fake daemon answer 500 (`error`) or `ms` late (`slow`), or puts it right (`null`). The route is its pattern, as registered. */
+export async function failRoute(request: APIRequest, route: string, mode: "error" | "slow" | null, ms?: number): Promise<void> {
+  await control(request, "/fail", { route, mode, ms });
+}
+
+/** Puts every route right. */
+export async function clearFailures(request: APIRequest): Promise<void> {
+  await control(request, "/fail", { clear: true });
+}
+
 /**
  * Opens a page and waits until its event stream is connected. Whatever the daemon does after this reaches the page as an event; before
  * it, the page only learns of it when it fetches again, which is slower and not what the test means to look at.
@@ -53,4 +63,44 @@ export async function expectNoSeriousViolations(page: Page): Promise<void> {
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 120)} ${n.any[0]?.message ?? ""}`).join(", ")}`)).toEqual([]);
+}
+
+/** The y of the page's headings and of its first field label, as [text, y]. */
+async function headingPositions(page: Page): Promise<[string, number][]> {
+  return page.evaluate(() => {
+    const at = (el: Element) => Math.round((el.getBoundingClientRect().top + window.scrollY) * 100) / 100;
+    const marks = [...document.querySelectorAll("h1, h2")].map((el): [string, number] => [el.textContent?.trim() ?? "", at(el)]);
+    const label = document.querySelector("label");
+    return label ? [...marks, [`label: ${label.textContent?.trim() ?? ""}`, at(label)]] : marks;
+  });
+}
+
+/**
+ * A page's skeleton and its loaded page put each section heading (and the first field label) at the same y, within 1 px. The route is
+ * held back so the skeleton can be measured, then the page's own control is waited for: the skeleton's disabled Save would satisfy a
+ * wait for "Save". `hydrated` waits for what only shows once the page has hydrated. With `only`, just those headings are compared (a list page, whose lists differ in length from the skeleton's rows).
+ */
+export async function expectSameLayout(page: Page, request: APIRequestContext, o: { path: string; route: string | string[]; label: string; ready: (page: Page) => Promise<void>; only?: string[]; hydrated?: (page: Page) => Promise<void> }): Promise<void> {
+  const routes = Array.isArray(o.route) ? o.route : [o.route];
+  for (const route of routes) await failRoute(request, route, "slow", 2500);
+  await page.goto(o.path);
+  const status = page.getByRole("status", { name: `Loading ${o.label}` });
+  await expect(status).toBeVisible();
+  // Something on the page may draw differently before the browser has hydrated it (the Import picker): measure after.
+  await o.hydrated?.(page);
+  const loading = await headingPositions(page);
+  // A list page's skeleton has rows in every list it stands for.
+  if (o.only) expect(await status.locator("li").count()).toBeGreaterThanOrEqual(o.only.length);
+  await expect(status).toHaveCount(0, { timeout: 15_000 });
+  await o.ready(page);
+  const loaded = await headingPositions(page);
+  const compare = (list: [string, number][]) => (o.only ? o.only.map((text): [string, number | undefined] => [text, list.find(([t]) => t === text)?.[1]]) : list);
+  const before = compare(loading);
+  const after = compare(loaded);
+  expect(before.map(([text]) => text)).toEqual(after.map(([text]) => text));
+  before.forEach(([text, y], i) => {
+    expect(y, `${text} exists while loading`).toBeDefined();
+    expect(Math.abs(y! - after[i]![1]!), `${text}: ${y} while loading, ${after[i]![1]} loaded`).toBeLessThanOrEqual(1);
+  });
+  for (const route of routes) await failRoute(request, route, null);
 }

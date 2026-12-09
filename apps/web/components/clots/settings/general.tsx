@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FloppyDiskIcon, MonitorIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
 import { CONTENT_WIDTHS, THEMES } from "@clots/ui-api-schemas";
@@ -12,16 +12,20 @@ import { Switch } from "@/components/ui/switch";
 import { isUnreached } from "@/lib/address";
 import { api, ApiFailure } from "@/lib/api-client";
 import { CONFIG_FILE_PROBLEM, readableError, readableReason, readableText } from "@/lib/readable-error";
+import { rebaseEdits } from "@/lib/rebase-edits";
 import { savedText } from "@/lib/setting-labels";
+import { useLoad } from "@/lib/use-load";
 import { useUnsavedGuard } from "@/lib/use-unsaved-guard";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
 import { FieldRow, PageHeader } from "../field-row";
+import { LoadFailed } from "../load-failed";
 import { Segmented } from "../segmented";
 import { Stepper } from "../stepper";
 import { TimeInput } from "../time-input";
 import { ClaudeSection } from "./claude-section";
 import { Section } from "./section";
+import { GeneralSkeleton } from "./settings-skeletons";
 
 interface General {
   timeZone: string;
@@ -51,7 +55,6 @@ const WIDTH_OPTIONS = CONTENT_WIDTHS.map((value) => ({ value, label: value[0]!.t
 /** Settings, General. Theme and content width are the UI's own and apply at once; the rest save with the Save button and apply as the daemon says. */
 export function GeneralSettings() {
   const { prefs, updatePrefs, connection, subscribe } = useAppState();
-  const [saved, setSaved] = useState<General>();
   const [form, setForm] = useState<General>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -60,33 +63,35 @@ export function GeneralSettings() {
   const lastSpend = useRef(DEFAULT_SPEND_USD);
   const zones = useMemo(() => (typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : ["UTC"]), []);
 
-  useEffect(() => {
-    void api<General>("/settings/general").then((g) => (setSaved(g), setForm(g))).catch(() => undefined);
+  // The form is the page's own copy to edit; what the daemon holds is the hook's data. Whatever loads it (the first load, a hand edit of
+  // the file, Clots finding the public address, a resync, the tab coming back) shows what is in force now, unless there are edits of
+  // its own to keep. An address field the user left alone follows even then, so Save cannot undo a found one.
+  const dirtyNow = useRef(false);
+  const savedNow = useRef<General>(undefined);
+  const onData = useCallback((g: General) => {
+    const before = savedNow.current;
+    // Each accepted answer is the next one's baseline at once, so two answers settling in one batch do not share one.
+    savedNow.current = g;
+    // Edited fields stay, every other one (an address found meanwhile included) takes the new answer.
+    setForm((f) => (!dirtyNow.current || !f || !before ? g : rebaseEdits(f, before, g)));
   }, []);
+  const { data: saved, setData: setSavedData, status, failure, retrying, retry, reload } = useLoad(() => api<General>("/settings/general"), { onData });
+
+  const setSaved = useCallback((next: General) => {
+    savedNow.current = next;
+    setSavedData(next);
+  }, [setSavedData]);
 
   const dirty = form !== undefined && saved !== undefined && JSON.stringify({ ...form, error: undefined }) !== JSON.stringify({ ...saved, error: undefined });
-  // A hand edit of the file was picked up (or refused), or Clots found the public address: the page shows what is in force now,
-  // unless there are edits of its own to keep. An address field the user left alone follows even then, so Save cannot undo a found one.
-  const dirtyNow = useRef(false);
-  const savedUrl = useRef("");
   useEffect(
     () =>
       subscribe((e) => {
         const data = e.type === "config.changed" ? (e.data as { fromFile?: boolean; keys?: string[] }) : undefined;
         if (!data?.fromFile && !data?.keys?.includes("publicUrl")) return;
-        void api<General>("/settings/general")
-          .then((g) => {
-            const before = savedUrl.current;
-            setSaved(g);
-            setForm((f) => (!dirtyNow.current || !f ? g : { ...f, publicUrl: f.publicUrl === before ? g.publicUrl : f.publicUrl }));
-          })
-          .catch(() => undefined);
+        void reload();
       }),
-    [subscribe],
+    [subscribe, reload],
   );
-  useEffect(() => {
-    savedUrl.current = saved?.publicUrl ?? "";
-  }, [saved]);
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);
@@ -97,7 +102,18 @@ export function GeneralSettings() {
   // Leaving with unsaved edits asks first.
   const leave = useUnsavedGuard(dirty);
 
-  if (!form) return <PageHeader title="General" />;
+  if (status === "failed")
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title="General">
+          <Button type="button" disabled>
+            <FloppyDiskIcon /> Save
+          </Button>
+        </PageHeader>
+        <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
+      </div>
+    );
+  if (!form) return <GeneralSkeleton />;
   /** The last save was refused for an address that did not reach this server: that has a row of its own. */
   const refusedUrl = unreached !== undefined;
   const set = <K extends keyof General>(key: K, value: General[K]) => setForm({ ...form, [key]: value });

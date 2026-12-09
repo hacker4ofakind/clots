@@ -13,11 +13,13 @@ import { ConfirmDialog } from "../confirm-dialog";
 import { ConnectionIcon } from "../connection-icon";
 import { PageHeader } from "../field-row";
 import { IntegrationDialog } from "../integration-dialog";
-import { ListCard, RowSkeletons } from "../list-card";
+import { ListCard } from "../list-card";
+import { LoadFailed } from "../load-failed";
 import { ConnectionRow } from "./connection-row";
 import { InboxDialog } from "./inbox-dialog";
 import { Keys } from "./keys";
 import { Section } from "./section";
+import { IntegrationsSkeleton } from "./settings-skeletons";
 
 interface Removal {
   path: string;
@@ -47,7 +49,11 @@ function toolMeta(tool: ToolRow): string {
 
 /** Settings, Integrations: the inboxes, the Composio tools and the keys. */
 export function IntegrationsSettings() {
-  const { overview, reload } = useIntegrations();
+  const { overview, reload, status, failure: loadFailure, retrying, retry } = useIntegrations();
+  // Both of the overview's sections hold the same panel when its load failed; each button tries the same load again.
+  const failed = (
+    <LoadFailed message={loadFailure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
+  );
   const nameOf = useToolkitNames(overview?.tools.map((t) => t.toolkit) ?? []);
   const [removal, setRemoval] = useState<Removal>();
   // What a dialog was opened for stays while it closes, so its exit animation shows the same content.
@@ -61,7 +67,7 @@ export function IntegrationsSettings() {
     } catch (e) {
       toast(failure(e));
     }
-    reload();
+    await reload({ loud: true });
   };
 
   // Reconnecting deletes the connection and makes a new link: the dialog picks the job up at its connect step.
@@ -77,61 +83,67 @@ export function IntegrationsSettings() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Integrations" />
-      <Section
-        title="Inboxes"
-        action={
-          <Button variant="ghost" size="sm" onClick={() => setInbox({ open: true })}>
-            <PlusIcon /> Add inbox
-          </Button>
-        }
-      >
-        {overview === undefined ? <RowSkeletons /> : null}
-        {overview?.inboxes.length === 0 ? <p className="text-body text-muted-foreground">No inbox is connected.</p> : null}
-        {overview?.inboxes.length ? (
-          <ListCard>
-            {overview.inboxes.map((row) => (
-              <ConnectionRow key={row.account} icon={<ConnectionIcon kind="email" address={row.address} size={20} />} label={row.address} meta={[row.provider === "Gmail" ? "Gmail" : undefined, scopeLabel(row)].filter(Boolean).join(" · ")}>
-                <Button variant="ghost" size="icon-sm" aria-label={`Edit ${row.address}`} onClick={() => setInbox({ edit: row, open: true })}>
-                  <PencilSimpleIcon />
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${row.address}`} onClick={() => setRemoval({ path: `/inboxes/${encodeURIComponent(row.account)}`, what: row.address })}>
-                  <TrashIcon />
-                </Button>
-              </ConnectionRow>
-            ))}
-          </ListCard>
-        ) : null}
-      </Section>
-      <Section
-        title="Composio"
-        action={
-          <Button variant="ghost" size="sm" onClick={() => setTool({ open: true })}>
-            <PlusIcon /> Add a tool
-          </Button>
-        }
-      >
-        {overview === undefined ? <RowSkeletons /> : null}
-        {overview?.tools.length === 0 ? <p className="text-body text-muted-foreground">No tool is connected.</p> : null}
-        {overview?.tools.length ? (
-          <ListCard>
-            {overview.tools.map((row) => (
-              <ConnectionRow key={row.id} icon={<ConnectionIcon kind="composio" toolkit={row.toolkit} size={20} />} label={overview.tools.filter((t) => t.toolkit === row.toolkit).length > 1 ? `${nameOf(row.toolkit)} (${row.account})` : nameOf(row.toolkit)} meta={toolMeta(row)}>
-                {row.status === "failed" ? (
-                  <Button variant="ghost" size="icon-sm" aria-label={`Reconnect ${nameOf(row.toolkit)}`} onClick={() => void reconnect(row)}>
-                    <ArrowsClockwiseIcon />
+      {status === "loading" ? (
+        <IntegrationsSkeleton />
+      ) : (
+        <>
+        <Section
+          title="Inboxes"
+          action={
+            <Button variant="ghost" size="sm" disabled={overview === undefined} onClick={() => setInbox({ open: true })}>
+              <PlusIcon /> Add inbox
+            </Button>
+          }
+        >
+          {overview === undefined ? failed : null}
+          {overview?.inboxes.length === 0 ? <p className="text-body text-muted-foreground">No inbox is connected.</p> : null}
+          {overview?.inboxes.length ? (
+            <ListCard>
+              {overview.inboxes.map((row) => (
+                <ConnectionRow key={row.account} icon={<ConnectionIcon kind="email" address={row.address} size={20} />} label={row.address} meta={[row.provider === "Gmail" ? "Gmail" : undefined, scopeLabel(row)].filter(Boolean).join(" · ")}>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Edit ${row.address}`} onClick={() => setInbox({ edit: row, open: true })}>
+                    <PencilSimpleIcon />
                   </Button>
-                ) : null}
-                <Button variant="ghost" size="icon-sm" aria-label={`Edit ${nameOf(row.toolkit)}`} onClick={() => setTool({ edit: row.id, open: true })}>
-                  <PencilSimpleIcon />
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${nameOf(row.toolkit)}`} onClick={() => setRemoval({ path: `/integrations/tools/${encodeURIComponent(row.id)}`, what: nameOf(row.toolkit) })}>
-                  <TrashIcon />
-                </Button>
-              </ConnectionRow>
-            ))}
-          </ListCard>
-        ) : null}
-      </Section>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${row.address}`} onClick={() => setRemoval({ path: `/inboxes/${encodeURIComponent(row.account)}`, what: row.address })}>
+                    <TrashIcon />
+                  </Button>
+                </ConnectionRow>
+              ))}
+            </ListCard>
+          ) : null}
+        </Section>
+        <Section
+          title="Composio"
+          action={
+            <Button variant="ghost" size="sm" disabled={overview === undefined} onClick={() => setTool({ open: true })}>
+              <PlusIcon /> Add a tool
+            </Button>
+          }
+        >
+          {overview === undefined ? failed : null}
+          {overview?.tools.length === 0 ? <p className="text-body text-muted-foreground">No tool is connected.</p> : null}
+          {overview?.tools.length ? (
+            <ListCard>
+              {overview.tools.map((row) => (
+                <ConnectionRow key={row.id} icon={<ConnectionIcon kind="composio" toolkit={row.toolkit} size={20} />} label={overview.tools.filter((t) => t.toolkit === row.toolkit).length > 1 ? `${nameOf(row.toolkit)} (${row.account})` : nameOf(row.toolkit)} meta={toolMeta(row)}>
+                  {row.status === "failed" ? (
+                    <Button variant="ghost" size="icon-sm" aria-label={`Reconnect ${nameOf(row.toolkit)}`} onClick={() => void reconnect(row)}>
+                      <ArrowsClockwiseIcon />
+                    </Button>
+                  ) : null}
+                  <Button variant="ghost" size="icon-sm" aria-label={`Edit ${nameOf(row.toolkit)}`} onClick={() => setTool({ edit: row.id, open: true })}>
+                    <PencilSimpleIcon />
+                  </Button>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${nameOf(row.toolkit)}`} onClick={() => setRemoval({ path: `/integrations/tools/${encodeURIComponent(row.id)}`, what: nameOf(row.toolkit) })}>
+                    <TrashIcon />
+                  </Button>
+                </ConnectionRow>
+              ))}
+            </ListCard>
+          ) : null}
+        </Section>
+        </>
+      )}
       {overview?.mcpServers?.length ? (
         <Section title="MCP servers">
           <ListCard>
@@ -166,8 +178,8 @@ export function IntegrationsSettings() {
         confirmLabel="Remove"
         onConfirm={() => removal && void remove(removal)}
       />
-      <InboxDialog open={inbox.open} onOpenChange={(open) => setInbox((s) => ({ ...s, open }))} inbox={inbox.edit} onSaved={reload} />
-      <IntegrationDialog open={tool.open} onOpenChange={(open) => setTool((s) => ({ ...s, open }))} edit={tool.edit} resume={tool.resume} onAdded={reload} />
+      <InboxDialog open={inbox.open} onOpenChange={(open) => setInbox((s) => ({ ...s, open }))} inbox={inbox.edit} onSaved={() => void reload({ loud: true })} />
+      <IntegrationDialog open={tool.open} onOpenChange={(open) => setTool((s) => ({ ...s, open }))} edit={tool.edit} resume={tool.resume} onAdded={() => void reload({ loud: true })} />
     </div>
   );
 }

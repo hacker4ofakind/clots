@@ -12,12 +12,15 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
+import { useLoad } from "@/lib/use-load";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
-import { ListCard, RowSkeletons } from "../list-card";
+import { ListCard } from "../list-card";
+import { LoadFailed } from "../load-failed";
 import { ComposioRestart, type RestartWait } from "../setup/composio-restart";
 import { ConnectionRow } from "./connection-row";
 import { Section } from "./section";
+import { KeysSkeleton } from "./settings-skeletons";
 
 /** The daemon's own keys cannot be changed from here: the buttons say so. */
 const OWN_KEY = "This key is the daemon's own. Change it in the .env file.";
@@ -47,9 +50,9 @@ const waitOf = (key: KeyRow | undefined): RestartWait => ({ restart: key?.restar
  * tool was added or removed, which writes or drops its key) and when the daemon says its configuration changed.
  */
 export function Keys({ version }: { version?: unknown }) {
-  const { subscribe, onResync } = useAppState();
+  const { subscribe } = useAppState();
   // Undefined until the daemon has said which there are.
-  const [keys, setKeys] = useState<KeyRow[]>();
+  const { data: keys, status, failure, retrying, retry, reload, poll } = useLoad(() => api<KeyRow[]>("/keys"), { reloadOn: version });
   // `help`: what to paste, for an account key's own row; its name is not asked for.
   const [editing, setEditing] = useState<{ name: string; replace: boolean; help?: ReactNode }>();
   const [removing, setRemoving] = useState<string>();
@@ -58,29 +61,32 @@ export function Keys({ version }: { version?: unknown }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
-  const load = useCallback(() => void api<KeyRow[]>("/keys").then(setKeys).catch(() => undefined), []);
-  useEffect(load, [load, version]);
-  useEffect(() => subscribe((event) => event.type === "config.changed" && load()), [subscribe, load]);
-  useEffect(() => onResync(load), [onResync, load]);
+  useEffect(() => subscribe((event) => event.type === "config.changed" && void reload()), [subscribe, reload]);
 
   // While a restart is awaited the list is asked for again; a call that fails is only the daemon being down for it.
   const pollRestart = useCallback(async () => {
-    const next = await api<KeyRow[]>("/keys");
-    setKeys(next);
+    // Ordered with the other reads: a poll that began before a delete cannot put the deleted row back.
+    const next = await poll();
     return waitOf(next.find((k) => k.restart !== undefined));
-  }, []);
+  }, [poll]);
   const awaited = keys?.find((k) => k.restart !== undefined);
 
   const open = (next: NonNullable<typeof editing>) => (setEditing(next), setValue(""), setShow(false), setError(undefined));
   const save = async () => {
     if (!editing || saving) return;
+    // Add never replaces: a name that is already set goes through its row's Replace (an account key that is not set yet is still added, and a key Clots itself uses is left to the daemon's own refusal).
+    if (!editing.replace && keys?.some((k) => k.name === editing.name && !k.protected && !(k.account === true && k.last4 === ""))) {
+      setError(`${editing.name} is already set. Use Replace on its row.`);
+      return;
+    }
     setError(undefined);
     setSaving(true);
     try {
       await api(`/keys/${encodeURIComponent(editing.name)}`, { method: "PUT", body: { value } });
       toast(`Saved ${editing.name}`);
       setEditing(undefined);
-      load();
+      // The person's own write: a list that cannot be refreshed after it says so.
+      await reload({ loud: true });
     } catch (e) {
       setError(readableError(e, "That key could not be saved."));
     } finally {
@@ -91,7 +97,7 @@ export function Keys({ version }: { version?: unknown }) {
     try {
       await api(`/keys/${encodeURIComponent(name)}`, { method: "DELETE" });
       toast(`Removed ${name}`);
-      load();
+      await reload({ loud: true });
     } catch (e) {
       toast(readableError(e, "That key could not be removed."));
     }
@@ -99,50 +105,54 @@ export function Keys({ version }: { version?: unknown }) {
 
   return (
     <>
-      <Section
-        title="Keys"
-        action={
-          <Button variant="ghost" size="sm" onClick={() => open({ name: "", replace: false })}>
-            <PlusIcon /> Add key
-          </Button>
-        }
-      >
-        {keys === undefined ? (
-          <RowSkeletons />
-        ) : keys.length > 0 ? (
-          <ListCard>
-            {keys.map((key) => {
-              const help = helpOf(key);
-              const unset = key.account === true && key.last4 === "";
-              const locked = key.protected ? OWN_KEY : undefined;
-              return (
-                <ConnectionRow
-                  key={key.name}
-                  data-key={key.name}
-                  icon={<KeyIcon size={20} aria-hidden />}
-                  label={
-                    <span className="block truncate" title={key.name}>
-                      {key.name}
-                    </span>
-                  }
-                  mono
-                  meta={unset ? <span className="font-sans">Not set</span> : `•••• ${key.last4}`}
-                >
-                  <Button variant="ghost" size="icon-sm" aria-label={`${unset ? "Add" : "Replace"} ${key.name}`} title={locked} disabled={key.protected} onClick={() => open({ name: key.name, replace: !unset, help })}>
-                    {unset ? <PlusIcon /> : <PencilSimpleIcon />}
-                  </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} title={help ? ACCOUNT_KEPT : locked} disabled={key.protected || key.account} onClick={() => setRemoving(key.name)}>
-                    <TrashIcon />
-                  </Button>
-                </ConnectionRow>
-              );
-            })}
-          </ListCard>
-        ) : (
-          <p className="text-body text-muted-foreground">No key is stored.</p>
-        )}
-        {awaited ? <ComposioRestart waiting={waitOf(awaited)} poll={pollRestart} /> : null}
-      </Section>
+      {status === "loading" ? (
+        <KeysSkeleton />
+      ) : (
+        <Section
+          title="Keys"
+          action={
+            <Button variant="ghost" size="sm" disabled={keys === undefined} onClick={() => open({ name: "", replace: false })}>
+              <PlusIcon /> Add key
+            </Button>
+          }
+        >
+          {keys === undefined ? (
+            <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
+          ) : keys.length > 0 ? (
+            <ListCard>
+              {keys.map((key) => {
+                const help = helpOf(key);
+                const unset = key.account === true && key.last4 === "";
+                const locked = key.protected ? OWN_KEY : undefined;
+                return (
+                  <ConnectionRow
+                    key={key.name}
+                    data-key={key.name}
+                    icon={<KeyIcon size={20} aria-hidden />}
+                    label={
+                      <span className="block truncate" title={key.name}>
+                        {key.name}
+                      </span>
+                    }
+                    mono
+                    meta={unset ? <span className="font-sans">Not set</span> : `•••• ${key.last4}`}
+                  >
+                    <Button variant="ghost" size="icon-sm" aria-label={`${unset ? "Add" : "Replace"} ${key.name}`} title={locked} disabled={key.protected} onClick={() => open({ name: key.name, replace: !unset, help })}>
+                      {unset ? <PlusIcon /> : <PencilSimpleIcon />}
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} title={help ? ACCOUNT_KEPT : locked} disabled={key.protected || key.account} onClick={() => setRemoving(key.name)}>
+                      <TrashIcon />
+                    </Button>
+                  </ConnectionRow>
+                );
+              })}
+            </ListCard>
+          ) : (
+            <p className="text-body text-muted-foreground">No key is stored.</p>
+          )}
+          {awaited ? <ComposioRestart waiting={waitOf(awaited)} poll={pollRestart} /> : null}
+        </Section>
+      )}
       <Dialog open={editing !== undefined} onOpenChange={(next) => !next && setEditing(undefined)}>
         <DialogContent className="max-w-md">
           <form

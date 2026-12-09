@@ -1,11 +1,12 @@
 "use client";
 
 import type { McpServerView } from "@clots/ui-api-schemas";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { composioLogo } from "@/components/clots/connection-icon";
 import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { useAppState } from "@/components/clots/app-state";
+import { useLoad, type UseLoad } from "@/lib/use-load";
 
 export type Audience = "private" | "team" | "public";
 
@@ -106,15 +107,16 @@ export const logoUrl = (toolkit: string, logo?: string): string => logo ?? compo
 /** Where a tool or inbox is used: "Shared", or "Truecast only". */
 export const scopeLabel = (x: { shared: boolean; clot: string | null }): string => (x.shared || x.clot === null ? "Shared" : `${labelOfName(x.clot)} only`);
 
-/** The connected tools and inboxes, kept up to date: it loads again when a connection becomes active. */
-export function useIntegrations(): { overview: Overview | undefined; reload: () => void } {
-  const { subscribe, onResync } = useAppState();
-  const [overview, setOverview] = useState<Overview>();
-  const reload = useCallback(() => void api<Overview>("/integrations").then(setOverview).catch(() => undefined), []);
-  useEffect(reload, [reload]);
-  useEffect(() => subscribe((event) => event.type === "integration.status" && event.data?.state === "active" && reload()), [subscribe, reload]);
-  useEffect(() => onResync(reload), [onResync, reload]);
-  return { overview, reload };
+/**
+ * The connected tools and inboxes, kept up to date: it loads again when a connection becomes active (and, as every `useLoad` does, when
+ * the stream resyncs or the tab comes back). `overview` is undefined until the first answer; `status` and `failure` say whether that
+ * is still on its way or failed, and `retry` tries again.
+ */
+export function useIntegrations(): Omit<UseLoad<Overview>, "data" | "setData" | "poll"> & { overview: Overview | undefined } {
+  const { subscribe } = useAppState();
+  const { data: overview, reload, status, failure, retrying, retry } = useLoad(() => api<Overview>("/integrations"));
+  useEffect(() => subscribe((event) => event.type === "integration.status" && event.data?.state === "active" && void reload()), [subscribe, reload]);
+  return { overview, reload, status, failure, retrying, retry };
 }
 
 const knownNames = new Map<string, string>();
