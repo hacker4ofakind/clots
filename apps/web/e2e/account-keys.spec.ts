@@ -15,7 +15,7 @@ test("both account keys are listed, set or not, and can be added or replaced but
   await page.goto("/settings/integrations");
   const github = page.locator("[data-key=CLOT_GITHUB_TOKEN]");
   const composio = page.locator("[data-key=COMPOSIO_API_KEY]");
-  await expect(github).toContainText("The Clots' GitHub account");
+  await expect(github).not.toContainText("The Clots' GitHub account");
   await expect(github.getByRole("button", { name: "Replace CLOT_GITHUB_TOKEN" })).toBeEnabled();
   await expect(github.getByRole("button", { name: "Remove CLOT_GITHUB_TOKEN" })).toBeDisabled();
   await expect(composio).toContainText("Not set");

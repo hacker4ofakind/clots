@@ -23,24 +23,21 @@ import { Section } from "./section";
 const OWN_KEY = "This key is the daemon's own. Change it in the .env file.";
 const ACCOUNT_KEPT = "Clots needs this key: it can be replaced, not removed.";
 
-/** The account keys, which are listed whether or not they are set: what each one is, and what to paste. */
-const ACCOUNT_KEYS: Record<OnboardingKeyName, { what: string; help: ReactNode }> = {
-  CLOT_GITHUB_TOKEN: {
-    what: "The Clots' GitHub account",
-    help: (
-      <>
-        A{" "}
-        <a href={GITHUB_NEW_TOKEN_URL} target="_blank" rel="noreferrer" className="underline underline-offset-3">
-          classic token
-        </a>{" "}
-        of a GitHub account of the Clots&rsquo; own, with the repo and workflow scopes. It is checked before it is saved.
-      </>
-    ),
-  },
-  COMPOSIO_API_KEY: { what: "Composio", help: "The API key that connects services through Composio. It is checked before it is saved, and takes effect when Clots restarts." },
+/** The account keys, which are listed whether or not they are set: what to paste, shown in the dialog that adds or replaces one. */
+const ACCOUNT_HELP: Record<OnboardingKeyName, ReactNode> = {
+  CLOT_GITHUB_TOKEN: (
+    <>
+      A{" "}
+      <a href={GITHUB_NEW_TOKEN_URL} target="_blank" rel="noreferrer" className="underline underline-offset-3">
+        classic token
+      </a>{" "}
+      of a GitHub account of the Clots&rsquo; own, with the repo and workflow scopes. It is checked before it is saved.
+    </>
+  ),
+  COMPOSIO_API_KEY: "The API key that connects services through Composio. It is checked before it is saved, and takes effect when Clots restarts.",
 };
 
-const accountOf = (key: KeyRow) => (key.account ? ACCOUNT_KEYS[key.name as OnboardingKeyName] : undefined);
+const helpOf = (key: KeyRow): ReactNode | undefined => (key.account ? ACCOUNT_HELP[key.name as OnboardingKeyName] : undefined);
 
 const waitOf = (key: KeyRow | undefined): RestartWait => ({ restart: key?.restart, project: key?.waitingFor });
 
@@ -115,7 +112,7 @@ export function Keys({ version }: { version?: unknown }) {
         ) : keys.length > 0 ? (
           <ListCard>
             {keys.map((key) => {
-              const account = accountOf(key);
+              const help = helpOf(key);
               const unset = key.account === true && key.last4 === "";
               const locked = key.protected ? OWN_KEY : undefined;
               return (
@@ -124,20 +121,17 @@ export function Keys({ version }: { version?: unknown }) {
                   data-key={key.name}
                   icon={<KeyIcon size={20} aria-hidden />}
                   label={
-                    <>
-                      <span className="block truncate" title={key.name}>
-                        {key.name}
-                      </span>
-                      {account ? <span className="block truncate font-sans text-label font-normal text-muted-foreground">{account.what}</span> : null}
-                    </>
+                    <span className="block truncate" title={key.name}>
+                      {key.name}
+                    </span>
                   }
                   mono
                   meta={unset ? <span className="font-sans">Not set</span> : `•••• ${key.last4}`}
                 >
-                  <Button variant="ghost" size="icon-sm" aria-label={`${unset ? "Add" : "Replace"} ${key.name}`} title={locked} disabled={key.protected} onClick={() => open({ name: key.name, replace: !unset, help: account?.help })}>
+                  <Button variant="ghost" size="icon-sm" aria-label={`${unset ? "Add" : "Replace"} ${key.name}`} title={locked} disabled={key.protected} onClick={() => open({ name: key.name, replace: !unset, help })}>
                     {unset ? <PlusIcon /> : <PencilSimpleIcon />}
                   </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} title={account ? ACCOUNT_KEPT : locked} disabled={key.protected || key.account} onClick={() => setRemoving(key.name)}>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Remove ${key.name}`} title={help ? ACCOUNT_KEPT : locked} disabled={key.protected || key.account} onClick={() => setRemoving(key.name)}>
                     <TrashIcon />
                   </Button>
                 </ConnectionRow>
