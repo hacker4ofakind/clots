@@ -14,7 +14,7 @@
 - Failure text is `readableError(error, "Couldn't load this page.")`; never raw `ApiFailure.message`.
 - Panel button labels: `Retry`, and `Retrying…` (with the real ellipsis character) while it runs.
 - Skeleton containers: `role="status"`, `aria-busy="true"`, `aria-label="Loading General"` (the page's own name: `Loading Schedule`, `Loading Integrations`, `Loading Skills and plugins`).
-- Skeleton and loaded page put each section heading at the same y, within 1 px, on the 1280×800 desktop project.
+- Skeleton and loaded page put each section heading at the same y, within 1 px, on the 1280×800 desktop project (General and Schedule fully; Integrations and Skills only above their first variable-length list; see Key Decisions).
 - Keep each file's line endings (`git ls-files --eol`); all files named here are LF.
 - Lint is `--max-warnings 0`. The pages already disable `react-hooks/set-state-in-effect` with a reasoned comment for a fetch on mount; the hook is the one place that needs it now.
 - Locally run e2e as `pnpm run test:e2e --global-timeout=1800000 <spec names>`, in the background, and only the specs this plan touches (see CLAUDE.md).
@@ -23,42 +23,50 @@
 
 - `apps/web/lib/use-load.ts` (create): the hook.
 - `apps/web/components/clots/load-failed.tsx` (create): the failure panel.
-- `apps/web/components/clots/settings/skeletons.tsx` (create): the five page skeletons.
+- `apps/web/components/clots/settings/settings-skeletons.tsx` (create): the five page skeletons.
 - `apps/web/components/clots/settings/general.tsx`, `schedule.tsx`, `keys.tsx`, `skills.tsx`, `claude-section.tsx`, `integrations.tsx` (modify): use the hook, skeleton and panel.
 - `apps/web/lib/integrations.ts` (modify): `useIntegrations` built on `useLoad`.
 - `apps/web/e2e/fake-daemon.mts` (modify): `/fail` control.
+- `apps/web/e2e/helpers.ts` (modify): `failRoute`, `clearFailures`, `expectSameLayout`. `apps/web/e2e/global-setup.ts` (modify): clear failures.
 - `apps/web/e2e/load-states.spec.ts` (create): all e2e for this feature.
-- `apps/web/tests/use-load.test.ts`, `apps/web/tests/load-failed.test.tsx` (create).
+- `apps/web/tests/use-load.test.tsx`, `apps/web/tests/load-failed.test.tsx` (create).
 - Claude Design: "Clots Web UI" and "Clots" artifacts (update); `CLAUDE.md` (one convention line).
 
 ## Key Decisions & Gotchas
 
 - **`useLoad` shape** (cross-task contract):
   ```ts
-  useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void; deps?: unknown[] }): {
+  useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void; reloadOn?: unknown }): {
     data: T | undefined; setData: (next: T) => void;
     status: "loading" | "ready" | "failed"; failure: string | undefined;
-    retrying: boolean; retry: () => void; reload: () => void;
+    retrying: boolean; retry: () => Promise<void>; reload: (o?: { loud?: boolean }) => Promise<void>;
   }
   ```
-  `reload()` is a quiet load (no status change on failure once there is data; before the first success a failure sets `failed`). `retry()` is `reload()` plus `retrying`. `deps` reload when they change (Keys uses it for `version`). `setData` exists for Keys' restart polling, which writes the list itself. Keep `fetcher` and `onData` in refs so callers can pass inline functions without re-triggering the load.
-- **Late answers:** a sequence number per hook; only the latest call may write state. Also an `alive` ref cleared on unmount.
+  `reload()` is a quiet load (no status change on failure once there is data; before the first success a failure sets `failed`). `reload({ loud: true })` also toasts `readableError(error, "Couldn't refresh this page.")` on a failure that leaves old data showing; pages use it after the person's own write (see below). `retry()` is `reload()` plus `retrying`. `reloadOn` is one value; the hook reloads when it changes (Keys passes `version`), which avoids a `deps` array that `react-hooks/exhaustive-deps` cannot check. `setData` exists for a page that writes the data itself (Keys' restart polling, a save's response). Keep `fetcher` and `onData` in refs so callers can pass inline functions without re-triggering the load. Both `reload` and `retry` return a promise that settles when their own call does and **never rejects**, because Skills and the Claude row await them to order what they do next (`skills.tsx` Update button, `claude-section.tsx` `stopAndClose`).
+- **Late answers:** each call gets an increasing number; an answer is applied if it is newer than the last one applied, and dropped if older. (Not "only the latest issued call may write": Keys reloads when `version` changes, and with both `/integrations` and `/keys` slow, discarding the first `/keys` answer would double its wait.) `setData` and any write a page makes count as an applied answer, so a reload that began before a save can never land after it (General's and Schedule's Save call `setData(response)`). `retrying` is cleared in the retry call's own `finally`, whatever its number, so a resync reload that overtakes it cannot leave "Retrying…" on forever.
+- **Strict Mode** (`reactStrictMode: true`, and e2e runs the dev server): effects mount, clean up and mount again. Any "alive" flag must be set `true` in the mount effect body, not only initialised with `useRef(true)`, or the page keeps its skeleton forever in dev. Run the hook's unit tests inside `<StrictMode>`.
+- **After the person's own write** (Keys save and remove, Skills remove, update and import, the Claude sign-in finishing) reload with `{ loud: true }` and await it, so a failed refresh is not hidden by the "failed reload keeps data" rule.
 - **Stream resync and visibility:** `useAppState().onResync(reload)` and a `visibilitychange` listener that reloads when `document.visibilityState === "visible"`. Both go through `reload`, so a healthy page does a silent refetch and never flickers.
-- **General and Schedule keep their own `saved` / `form` state.** The hook's `onData` is where each page sets them. General's existing merge (a dirty form keeps its edits, except a public URL field the person left untouched follows the new value) becomes General's `onData`, so a reload from `config.changed`, resync or focus all use that one rule. Schedule's rule is simpler: set `saved`; set `form` only if not dirty. Their `config.changed` subscribers keep their event filters and call `reload()` instead of `api` directly. The `dirtyNow` and `savedUrl` refs stay.
+- **General and Schedule drop their `saved` state and use the hook's `data` as the saved copy; only `form` stays their own.** Dirty is `form` against `data`. The hook's `onData` is where each page sets `form`. General's existing merge (a dirty form keeps its edits, except a public URL field the person left untouched follows the new value) becomes General's `onData`, so a reload from `config.changed`, resync or focus all use that one rule. Schedule's rule is simpler: set `form` only if not dirty. Their `config.changed` subscribers keep their event filters and call `reload()` instead of `api` directly. The `dirtyNow` and `savedUrl` refs stay.
 - **Save stays disabled with no form** (General and Schedule): the header renders with `<Button disabled>` while `status !== "ready"`; do not render the `<form>` until there is data.
-- **Keys** loads in `Keys` (rendered inside `IntegrationsSettings`), so it has its own `useLoad`, its own skeleton rows and its own `LoadFailed` inside the Keys `Section`. `pollRestart` calls `setData`. `version` goes in `deps`.
-- **Integrations** (`useIntegrations`) keeps returning `{ overview, reload }` and adds `status`, `failure`, `retrying`, `retry`. Its other consumers (`integration-dialog/pick-step.tsx` and `new-clot-tools.tsx`) destructure only `overview` and `reload`, so adding fields is safe; do not change what those two return. The Integrations page puts one `LoadFailed` in the Inboxes section and one in the Tools section while the overview has failed, both calling the same `retry`; the skeleton shows in both while loading.
+- **Keys** loads in `Keys` (rendered inside `IntegrationsSettings`), so it has its own `useLoad`, its own skeleton rows and its own `LoadFailed` inside the Keys `Section`. `pollRestart` calls `setData`. `version` is passed as `reloadOn`.
+- **Integrations** (`useIntegrations`) keeps returning `{ overview, reload }` and adds `status`, `failure`, `retrying`, `retry`. Its other consumers (`integration-dialog/pick-step.tsx` and `new-clot-tools.tsx`) destructure only `overview` and `reload`, so adding fields is safe; do not change what those two return (`reload` now returns a promise, which they ignore). The page's sections are Inboxes, **Composio** (the tools; its real title) and, when the daemon reports any, **MCP servers**. While the overview has failed, Inboxes and Composio each hold a `LoadFailed`, both calling the same `retry`; the skeleton shows in both while loading.
+- **`LoadFailed`'s Retry is `type="button"`.** The shared `Button` sets no `type`, and the Claude row sits inside General's `<form>`: a default submit button would send `PUT /settings/general` and save a half-made edit.
+- **Claude row placeholder:** its `h-14` skeleton is not the height of the loaded `[data-claude-account]` row, so General's headings below it move when `/claude-login` answers (it starts only after General's form renders). Make the placeholder the real row's height, and have the layout check wait for `[data-claude-account]` before it measures.
+- **The 1 px layout rule is exact only where the skeleton can match.** General and Schedule: every section heading. Integrations and Skills: a list's length depends on data (the fake Skills data has 2 plugins, 3 skills and 1 rule; the fake MCP server adds a section), so check only the headings above the first variable-length list, and that no skeleton row count is zero. The check must wait until the "Loading …" status element is gone and the page's real control is enabled (the skeleton's own disabled Save would otherwise satisfy a wait for "Save").
+- **File name:** `components/clots/skeletons.tsx` already exists (the chat's and the Clots list's), so the new file is `components/clots/settings/settings-skeletons.tsx`.
 - **Skills** has one `fetchImported()` (plugins, skills, rules, integrations in a `Promise.all`; the integrations part already swallows its own failure on purpose and stays that way). One `LoadFailed` replaces the three lists; the Import section (the picker) stays but disabled, as it is while `data` is undefined now.
 - **Claude sign-in row**: replace the `failed` flag and the plain line with `useLoad(() => apiParsed(claudeLoginStatusSchema, "/claude-login"))`; its dialog's `onSignedIn` calls `reload()`.
 - **Skeletons duplicate labels** from the pages (e.g. `FieldRow label="Time zone"`). That is deliberate: the e2e layout-shift check is the guard. Do not extract page row constants unless a page is already being restructured. Skeleton controls use `Skeleton` from `@/components/ui/skeleton` with the classes of the control they stand for (`w-28` for a time select, the stepper's width, a switch's `h-5 w-9`); read each control's real class before choosing.
-- **Fake daemon `/fail` control:** extend the existing `api.route` wrapper (which already has `slowMs`) with a `failing` map from route pattern to `{ mode: "error" | "slow"; ms?: number }`. On a GET whose pattern is in the map: `error` returns `new ApiResult(500, { error: "e2e: failing" })`; `slow` waits `ms` then continues. Control body `{ route: "/settings/general", mode: "error" | "slow" | null, ms?: number }`; `null` puts it right. `/fail` with `{ clear: true }` clears all. Reset on the fake daemon's existing reset path if there is one (look for where `failedOnce.clear()` runs, ~line 359). Check that routes registered later (`/claude-login`, `/plugins`, `/rules`, `/skills`, `/keys`, `/integrations`, `/settings/*`) go through the wrapper: it is installed on the `api` instance before they register, but confirm for `fake-import.mts` and `fake-claude-login.mts`, which receive `api` as an argument.
+- **Fake daemon `/fail` control:** extend the existing `api.route` wrapper (which already has `slowMs` and the `/slow` control) with a `failing` map from route pattern to `{ mode: "error" | "slow"; ms?: number }`; keep `/slow` working by making it an alias that fills the map for `/clots` and `/clots/:clot/messages`, so there is one mechanism. On a GET whose pattern is in the map: `error` returns `new ApiResult(500, { error: "e2e: failing" })`; `slow` waits `ms` then continues. Control body `{ route: "/settings/general", mode: "error" | "slow" | null, ms?: number }`; `null` puts it right. `/fail` with `{ clear: true }` clears all. Reset on the fake daemon's existing reset path if there is one (look for where `failedOnce.clear()` runs, ~line 359). Check that routes registered later (`/claude-login`, `/plugins`, `/rules`, `/skills`, `/keys`, `/integrations`, `/settings/*`) go through the wrapper: it is installed on the `api` instance before they register, but confirm for `fake-import.mts` and `fake-claude-login.mts`, which receive `api` as an argument.
 - **Web side of a 500:** `/api/d/*` passes the daemon's status through, so the hook sees an `ApiFailure(500)` and `readableError` gives its generic sentence; the "can't reach the daemon" sentence is already covered by `readable-error.test.ts`, so e2e only drives status 500.
-- **Test hygiene:** every e2e test that fails a route ends by clearing it (`afterEach` → `control(request, "/fail", { clear: true })`), or the next spec inherits the failure.
+- **Test hygiene:** the fake daemon is reused between local runs, so an interrupted run (Ctrl-C, the 30 minute limit) can leave a route failing. Clear it in `beforeEach` and `afterEach` of `load-states.spec.ts` (`control(request, "/fail", { clear: true })`), and also in `global-setup.ts` (a best-effort POST to the control port, after the warm-up, ignoring failure).
+- **One set of e2e helpers, one table.** Put `failRoute`, `clearFailures` and `expectSameLayout(page, path, route, ...)` in `e2e/helpers.ts`, and drive `load-states.spec.ts` from a table of pages (path, failing route, loaded marker, skeleton label) so Tasks 3–5 add rows, not copies of the routine.
 
 ## Tasks
 
 ### Task 1: `useLoad`
-**Files:** `apps/web/lib/use-load.ts` (create), `apps/web/tests/use-load.test.ts` (create; `// @vitest-environment jsdom`)
+**Files:** `apps/web/lib/use-load.ts` (create), `apps/web/tests/use-load.test.tsx` (create; `// @vitest-environment jsdom`)
 **Interfaces:** Produces the `useLoad` contract above.
 
 **Build:**
@@ -72,9 +80,14 @@
 - Resync event and `visibilitychange` to visible each call the fetcher once more; to hidden does not.
 - Given two overlapping loads where the older resolves last, the older answer is dropped.
 - After unmount a pending answer changes nothing (no state-update warning).
-- A change in `deps` reloads; a changed inline `fetcher` identity alone does not.
+- A change in `reloadOn` reloads; a changed inline `fetcher` identity alone does not.
+- Given two calls where the newer answers first and the older second, the older answer is dropped; given the older answering first, both apply in order (newer-than-last-applied rule).
+- `setData(x)` while a reload is in flight: the reload's later answer does not overwrite `x`.
+- Retry overtaken by a resync reload (the retry's answer is dropped as stale): `retrying` is still false afterwards.
+- `reload()` and `retry()` return promises that resolve, never reject, even when the fetcher rejects; `reload({ loud: true })` toasts on a failure with data showing and `reload()` does not (mock `sonner`).
+- Inside `<StrictMode>` the hook still reaches `ready` and calls `onData` once per successful answer.
 
-**Done when:** `pnpm --filter web exec vitest run tests/use-load.test.ts` passes; `pnpm run typecheck` and `pnpm run lint` are clean.
+**Done when:** `pnpm --filter web exec vitest run tests/use-load.test.tsx` passes; `pnpm run typecheck` and `pnpm run lint` are clean.
 
 - [ ] Task 1 complete
 
@@ -97,11 +110,11 @@
 - [ ] Task 2 complete
 
 ### Task 3: General and Schedule
-**Files:** `general.tsx`, `schedule.tsx`, `skeletons.tsx` (create: `GeneralSkeleton`, `ScheduleSkeleton`), `e2e/load-states.spec.ts`
+**Files:** `general.tsx`, `schedule.tsx`, `settings-skeletons.tsx` (create: `GeneralSkeleton`, `ScheduleSkeleton`), `e2e/load-states.spec.ts`
 **Interfaces:** Consumes `useLoad`, `LoadFailed`, `/fail`. Produces the skeleton pattern the later tasks follow: `export function XSkeleton()` returning the container from Global Constraints.
 
 **Build:**
-- General and Schedule: load with `useLoad`, seed `saved`/`form` in `onData` per Key Decisions; while `loading` render `<XSkeleton />`, while `failed` the header (Save disabled) then `<LoadFailed />`, otherwise the form as today.
+- General and Schedule: load with `useLoad`, seed `form` in `onData` and use `data` as the saved copy per Key Decisions (Save calls `setData(response)`); while `loading` render `<XSkeleton />`, while `failed` the header (Save disabled) then `<LoadFailed />`, otherwise the form as today.
 - `GeneralSkeleton`: the same `PageHeader` (with a disabled Save), the same sections in order (the unlabelled first block with Time zone, Theme, Content width and Public URL; then "Claude" with its one-row `Skeleton`; then "Clots", "Incoming events", "Spending") with real `FieldRow` labels and help text and control-shaped blocks; conditional rows start collapsed. `ClaudeSection` (rendered by General, with its own `/claude-login` load, Task 5) is skeleton-shaped here only until General's form is there.
 - `ScheduleSkeleton`: header, the time-zone line, "Scarce hours" and "Lead-in hours" sections with seven day rows each (`Windows` is the real row; read it for the row's height), and the "Hold when usage reaches" row.
 - Remove the old `.catch(() => undefined)` loaders and `if (!form) return <PageHeader … />` early returns.
@@ -111,7 +124,8 @@
 - Clicking Retry after clearing the route shows the form and removes the panel; the Save button is enabled.
 - A fired stream resync (use `gotoLive` and the fake daemon's existing way to drop and restore the stream, see `stream-loss.spec.ts`) while failed, with the route cleared, shows the form without a click.
 - Given a loaded page with unsaved edits, a failed reload (route set to `error`, then a resync) leaves the form and its edits as they are and shows no panel.
-- Layout shift: set the route to `slow` (2500 ms), open the page, wait for the status element `Loading General`, record the y of every `h2` (and the first field label), wait for the Save button, record again; each pair equal within 1 px. Same for Schedule.
+- Layout shift: set the route to `slow` (2500 ms), open the page, wait for the status element `Loading General`, record the y of every `h2` (and the first field label), then wait until that status element is gone, Save is enabled and (General) `[data-claude-account]` is visible, record again; each pair equal within 1 px. Same for Schedule. Use the shared helper from `e2e/helpers.ts`.
+- Clicking the Claude section's Retry (with `/claude-login` failing) sends no `PUT /settings/general` and shows no "Saved" toast (it sits inside General's form; compare `sign-in.spec.ts:113`).
 - No serious accessibility violations on the failed panel and on each skeleton (`expectNoSeriousViolations`), light and dark.
 - Existing specs `settings-config`, `settings-layout`, `settings`, `sign-in` still pass.
 
@@ -120,18 +134,19 @@
 - [ ] Task 3 complete
 
 ### Task 4: Integrations and Keys
-**Files:** `lib/integrations.ts`, `integrations.tsx`, `keys.tsx`, `skeletons.tsx` (add `IntegrationsSkeleton`, `KeysSkeleton`), `e2e/load-states.spec.ts`
+**Files:** `lib/integrations.ts`, `integrations.tsx`, `keys.tsx`, `settings-skeletons.tsx` (add `IntegrationsSkeleton`, `KeysSkeleton`), `e2e/load-states.spec.ts`
 **Interfaces:** Consumes the Task 3 skeleton pattern. Produces `useIntegrations(): { overview; reload; status; failure; retrying; retry }`.
 
 **Build:**
-- `useIntegrations` on `useLoad` with `subscribe` for `integration.status` → `reload` (as now). `IntegrationsSkeleton` is the Inboxes and Tools sections' headings (with their disabled Add buttons) and two rows each; `KeysSkeleton` is the Keys section with its disabled Add key button and rows.
-- Keys: `useLoad` with `deps: [version]`, `config.changed` → `reload`, `pollRestart` uses `setData`. `LoadFailed` inside the Keys section only; the rest of the page stays usable.
+- `useIntegrations` on `useLoad` with `subscribe` for `integration.status` → `reload` (as now). `IntegrationsSkeleton` is the Inboxes and Composio sections' headings (with their disabled Add buttons) and two rows each; `KeysSkeleton` is the Keys section with its disabled Add key button and rows.
+- Keys: `useLoad` with `reloadOn: version`, `config.changed` → `reload`, `pollRestart` uses `setData`. `LoadFailed` inside the Keys section only; the rest of the page stays usable.
 - Both sections show their own `LoadFailed` when their own load failed; Retry reloads only that section's data.
 
 **Tests (behaviours) (e2e):**
-- `/integrations` failing: header plus a panel in each of Inboxes and Tools; the Keys section still lists keys. `/keys` failing: Keys section panel, the Inboxes and Tools lists still show.
+- `/integrations` failing: header plus a panel in each of Inboxes and Composio; the Keys section still lists keys. `/keys` failing: Keys section panel, the Inboxes and Composio lists still show.
 - Retry on either recovers that section only.
-- Layout shift check with `/integrations` and `/keys` set to `slow`: section headings at the same y within 1 px before and after.
+- Layout shift check with `/integrations` and `/keys` set to `slow`: the Inboxes and Composio headings at the same y within 1 px before and after (the helper's relaxed rule; the Keys heading sits below a data-dependent MCP servers section).
+- After a Keys remove with `/keys` set to `error` just before the follow-up reload, a toast says the list could not be refreshed (the loud reload).
 - Accessibility check as in Task 3.
 - Existing `integrations` and `account-keys` specs pass.
 
@@ -140,7 +155,7 @@
 - [ ] Task 4 complete
 
 ### Task 5: Skills and the Claude sign-in row
-**Files:** `skills.tsx`, `claude-section.tsx`, `skeletons.tsx` (add `SkillsSkeleton`), `e2e/load-states.spec.ts`
+**Files:** `skills.tsx`, `claude-section.tsx`, `settings-skeletons.tsx` (add `SkillsSkeleton`), `e2e/load-states.spec.ts`
 
 **Build:**
 - Skills: `useLoad(fetchImported)`; visibility reload now comes from the hook, so remove the page's own `visibilitychange` effect. `SkillsSkeleton` is the Import, Plugins, Skills and Rules section headings with two rows in each list. `failed` → one `LoadFailed` replacing the three lists.
@@ -149,7 +164,9 @@
 **Tests (behaviours) (e2e):**
 - `/plugins` failing: Skills page shows the panel instead of the Plugins, Skills and Rules lists; the Import picker is disabled; Retry after clearing shows the lists.
 - `/claude-login` failing: on General, with the rest of General loaded, the "Claude" section holds the panel; Retry shows the account row.
-- Layout shift check with `/plugins` slow.
+- Layout shift check with `/plugins` slow: the headings above the first variable-length list (Import from Claude Code, Plugins) at the same y within 1 px.
+- The Claude row's skeleton is the height of the loaded `[data-claude-account]` row (no heading below it moves when it answers).
+- Skills' Update button stays disabled until its follow-up reload settles (a second click cannot send a second update).
 - Accessibility check.
 - Existing `import`, `settings` specs pass.
 
@@ -162,7 +179,8 @@
 
 **Build:**
 - Claude Design: add the loading and failed states of General, Schedule, Integrations (with its Keys section), Skills and the Claude sign-in row to "Clots Web UI" (https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw), and the `LoadFailed` panel and the settings-skeleton rule to "Clots" (https://claude.ai/artifact/C2iquQj5wikdWzjyFDaYmQ). Take the exact layout from the built pages in the browser (dev mode, per CLAUDE.md), not from this plan.
-- `CLAUDE.md` Conventions: one line that a client-side page load uses `useLoad` and `LoadFailed`, never a bare `.catch(() => undefined)`.
+- `CLAUDE.md` Conventions: one line that a page the person waits on, loaded on the client (the settings pages), uses `useLoad` and `LoadFailed` and never a bare `.catch(() => undefined)`. Silent event-driven loaders (`use-clapboards`, `use-browser`) are not covered.
+- Spec section 2 gets the built signature (`reloadOn`, promise-returning `reload`/`retry`, `setData`, the newer-than-applied rule) in place, as the design as built; section 4's layout rule gets the relaxed list-page form from Key Decisions.
 - Run typecheck, lint, unit tests, and the specs of Tasks 3–5 together once, with the 30 minute limit.
 
 **Done when:** `pnpm run typecheck && pnpm run lint && pnpm test` are clean, and the e2e set `load-states settings-config settings-layout settings sign-in integrations account-keys import` passes.
@@ -214,7 +232,7 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 
 #### MV-6: Integrations sections fail separately
 - **Steps:** 1. `/fail` `/keys` error; open `/settings/integrations`. 2. Clear, then `/fail` `/integrations` error; reload the page.
-- **Expected:** 1. Inboxes and Tools list as usual; the Keys section holds the panel; Retry (after clearing) shows the keys. 2. Panels in Inboxes and Tools; the Keys section lists keys; one Retry (after clearing) restores both.
+- **Expected:** 1. Inboxes and Composio list as usual; the Keys section holds the panel; Retry (after clearing) shows the keys. 2. Panels in Inboxes and Composio; the Keys section lists keys; one Retry (after clearing) restores both.
 - **Method:** Browser
 
 #### MV-7: Skills failed

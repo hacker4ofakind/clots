@@ -36,8 +36,9 @@ writes keep their toasts and field errors.
 `apps/web/lib/use-load.ts`:
 
 ```ts
-useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void }):
-  { data: T | undefined; status: "loading" | "ready" | "failed"; failure: string | undefined; retrying: boolean; retry: () => void }
+useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void; reloadOn?: unknown }):
+  { data: T | undefined; setData: (next: T) => void; status: "loading" | "ready" | "failed"; failure: string | undefined;
+    retrying: boolean; retry: () => Promise<void>; reload: (o?: { loud?: boolean }) => Promise<void> }
 ```
 
 - Loads on mount. `status` is `loading` until the first answer, `ready` once there is data, `failed` when the first load
@@ -49,8 +50,13 @@ useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void }):
   becomes `visible`.
 - A reload that fails while there is data keeps the data and the `ready` status: no panel, no toast. The next resync or
   visibility change tries again.
-- A late answer to an older call never overwrites a newer one (a sequence number per hook).
-- It never loads again after unmount.
+- An answer is applied if it is newer than the last one applied and dropped if older; `setData` (a page's own write, such
+  as a save's response) counts as applied, so a reload that began before a save never lands after it.
+- `reload` and `retry` return a promise that settles with their own call and never rejects. After the person's own write
+  (a key saved or removed, a plugin updated) a page reloads with `{ loud: true }`, which toasts a failure that would
+  otherwise be hidden by the keep-the-data rule.
+- `reloadOn` is one value; the hook reloads when it changes (Keys uses `version`).
+- It never loads again after unmount, and works under React Strict Mode.
 - `onData` runs after each successful load. General and Schedule use it to set their editable form, and only while the
   form has no unsaved edits (the rule they already have for `config.changed`).
 
@@ -86,7 +92,8 @@ and the `load`/`failed` pairs in `skills.tsx` and `claude-section.tsx`.
 - `RowSkeletons` in `list-card.tsx` stays for lists inside a loaded page (the Skills lists, an inbox list).
 
 **Layout shift.** The skeleton and the loaded page put each section heading at the same y position, within 1 px, on the
-desktop viewport (an e2e check, section 6). A change to a page's rows that moves a heading must change its skeleton too;
+desktop viewport (an e2e check, section 6). General and Schedule hold this for every heading; on Integrations and Skills,
+where a list's length depends on the data, it holds for the headings above the first such list. A change to a page's rows that moves a heading must change its skeleton too;
 the check is what catches it.
 
 ## 5. Page by page
