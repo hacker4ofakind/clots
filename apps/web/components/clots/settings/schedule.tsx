@@ -99,6 +99,18 @@ function Windows({ gate, rows, errors, onChange }: { gate: "scarce" | "leadIn"; 
   );
 }
 
+/** The edited fields of `form` on top of a newer answer; the time zone always follows it. A window whose times were edited stays on, even if the file switched it off meanwhile: Save would otherwise drop the edit. */
+export function rebaseSchedule(form: Schedule, before: Schedule, next: Schedule): Schedule {
+  const merged = { ...rebaseEdits(form, before, next), timeZone: next.timeZone };
+  for (const gate of ["scarce", "leadIn"] as const)
+    merged[gate] = merged[gate].map((row, i) => {
+      const mine = form[gate][i];
+      const was = before[gate][i];
+      return mine && was && (mine.from !== was.from || mine.to !== was.to) ? { ...row, on: mine.on } : row;
+    });
+  return merged;
+}
+
 /** Settings, Schedule: the scarce hours and the lead-in hours, each by weekday, and the usage share that makes the lead-in hold. */
 export function ScheduleSettings() {
   const { connection, subscribe } = useAppState();
@@ -112,9 +124,16 @@ export function ScheduleSettings() {
   const savedNow = useRef<Schedule>(undefined);
   const onData = useCallback((g: Schedule) => {
     const before = savedNow.current;
-    setForm((f) => (!dirtyNow.current || !f || !before ? g : { ...rebaseEdits(f, before, g), timeZone: g.timeZone }));
+    // Each accepted answer is the next one's baseline at once, so two answers settling in one batch do not share one.
+    savedNow.current = g;
+    setForm((f) => (!dirtyNow.current || !f || !before ? g : rebaseSchedule(f, before, g)));
   }, []);
-  const { data: saved, setData: setSaved, status, failure, retrying, retry, reload } = useLoad(() => api<Schedule>("/settings/schedule"), { onData });
+  const { data: saved, setData: setSavedData, status, failure, retrying, retry, reload } = useLoad(() => api<Schedule>("/settings/schedule"), { onData });
+
+  const setSaved = useCallback((next: Schedule) => {
+    savedNow.current = next;
+    setSavedData(next);
+  }, [setSavedData]);
 
   const dirty = form !== undefined && saved !== undefined && JSON.stringify({ ...form, error: undefined }) !== JSON.stringify({ ...saved, error: undefined });
   useEffect(
@@ -128,9 +147,6 @@ export function ScheduleSettings() {
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);
-  useEffect(() => {
-    savedNow.current = saved;
-  }, [saved]);
   const leave = useUnsavedGuard(dirty);
 
   if (status === "failed")

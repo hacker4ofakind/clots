@@ -296,3 +296,10 @@ Round 1 (CodeRabbit-Plus full review of `46f7f0c`, 8 findings, all valid):
 - **e2e:** `load-states.spec.ts` `beforeEach` also resets `/integrations/reset` and `/import/reset`.
 - **Generated cache:** `apps/web/.impeccable/hook.cache.json` is removed from git and `.impeccable/` is in the root `.gitignore`.
 - **Tests:** `rebase-edits.test.ts` (new), `use-load.test.tsx` (visibility, older failure, poll), `settings-lists.test.tsx` (Add key disabled).
+
+Round 2 (review of `28d06a3`, 5 findings; 4 fixed, 1 declined):
+
+- **General and Schedule / baseline:** `savedNow` advances synchronously with each accepted answer (in `onData` and in a `setSaved` wrapper around the hook's `setData`), not in an effect, so two answers settling in one batch do not share a baseline. The effect is removed. Only the pure merge is unit-tested (the batching itself has no component test).
+- **Schedule / remote disable of an edited window:** `rebaseSchedule` (exported from `schedule.tsx`) keeps `on` from the form for a window whose `from`/`to` were edited, so Save cannot drop the edit; other windows still follow the file. `tests/rebase-schedule.test.ts`.
+- **`useLoad.poll`:** a poll that fails after a newer answer was applied returns the current data instead of rejecting, so the restart indicator does not replace the status. Unit test added.
+- **Declined: Keys Add as create-only at the daemon.** It would need a `create` flag on `PUT /keys/:name` in the daemon and `ui-api-schemas` for a cross-tab race (another tab adds the same name between this tab's load and its save); the page's own check already covers the normal case and an overwrite is a key replaced with one the person typed. Out of scope for a load-states stage.

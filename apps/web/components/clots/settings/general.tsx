@@ -70,10 +70,17 @@ export function GeneralSettings() {
   const savedNow = useRef<General>(undefined);
   const onData = useCallback((g: General) => {
     const before = savedNow.current;
+    // Each accepted answer is the next one's baseline at once, so two answers settling in one batch do not share one.
+    savedNow.current = g;
     // Edited fields stay, every other one (an address found meanwhile included) takes the new answer.
     setForm((f) => (!dirtyNow.current || !f || !before ? g : rebaseEdits(f, before, g)));
   }, []);
-  const { data: saved, setData: setSaved, status, failure, retrying, retry, reload } = useLoad(() => api<General>("/settings/general"), { onData });
+  const { data: saved, setData: setSavedData, status, failure, retrying, retry, reload } = useLoad(() => api<General>("/settings/general"), { onData });
+
+  const setSaved = useCallback((next: General) => {
+    savedNow.current = next;
+    setSavedData(next);
+  }, [setSavedData]);
 
   const dirty = form !== undefined && saved !== undefined && JSON.stringify({ ...form, error: undefined }) !== JSON.stringify({ ...saved, error: undefined });
   useEffect(
@@ -85,9 +92,6 @@ export function GeneralSettings() {
       }),
     [subscribe, reload],
   );
-  useEffect(() => {
-    savedNow.current = saved;
-  }, [saved]);
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);

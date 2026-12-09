@@ -159,6 +159,20 @@ describe("useLoad", () => {
     expect(result.current.data).toBe("new");
   });
 
+  it("poll returns the newer data, not a rejection, when it fails after a newer poll was applied", async () => {
+    const { fetcher, calls } = controlled<string>();
+    const { result } = renderHook(() => useLoad(fetcher));
+    await act(async () => calls[0]!.resolve("first"));
+    let older: Promise<string> | undefined;
+    let newer: Promise<string> | undefined;
+    await act(async () => void (older = result.current.poll()));
+    await act(async () => void (newer = result.current.poll()));
+    await act(async () => calls[2]!.resolve("newer"));
+    await act(async () => calls[1]!.reject(failure()));
+    await expect(older).resolves.toBe("newer");
+    await expect(newer).resolves.toBe("newer");
+  });
+
   it("changes nothing after unmount", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fetcher, calls } = controlled<string>();

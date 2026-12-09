@@ -62,9 +62,10 @@ export function useLoad<T>(fetcher: () => Promise<T>, options: UseLoadOptions<T>
     try {
       value = await fetcherRef.current();
     } catch (error) {
-      if (rethrow) throw error;
       // An answer applied since this call began is newer than its failure: the failure says nothing about the page now.
-      if (!alive.current || call < applied.current) return;
+      if (call < applied.current) return rethrow ? current.current : undefined;
+      if (rethrow) throw error;
+      if (!alive.current) return;
       if (hasData.current) {
         if (loud) toast(readableError(error, "Couldn't refresh this page."));
         return;
