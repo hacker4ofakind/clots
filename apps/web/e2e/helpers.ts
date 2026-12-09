@@ -78,14 +78,16 @@ async function headingPositions(page: Page): Promise<[string, number][]> {
 /**
  * A page's skeleton and its loaded page put each section heading (and the first field label) at the same y, within 1 px. The route is
  * held back so the skeleton can be measured, then the page's own control is waited for: the skeleton's disabled Save would satisfy a
- * wait for "Save". With `only`, just those headings are compared (a list page, whose lists differ in length from the skeleton's rows).
+ * wait for "Save". `hydrated` waits for what only shows once the page has hydrated. With `only`, just those headings are compared (a list page, whose lists differ in length from the skeleton's rows).
  */
-export async function expectSameLayout(page: Page, request: APIRequestContext, o: { path: string; route: string | string[]; label: string; ready: (page: Page) => Promise<void>; only?: string[] }): Promise<void> {
+export async function expectSameLayout(page: Page, request: APIRequestContext, o: { path: string; route: string | string[]; label: string; ready: (page: Page) => Promise<void>; only?: string[]; hydrated?: (page: Page) => Promise<void> }): Promise<void> {
   const routes = Array.isArray(o.route) ? o.route : [o.route];
   for (const route of routes) await failRoute(request, route, "slow", 2500);
   await page.goto(o.path);
   const status = page.getByRole("status", { name: `Loading ${o.label}` });
   await expect(status).toBeVisible();
+  // Something on the page may draw differently before the browser has hydrated it (the Import picker): measure after.
+  await o.hydrated?.(page);
   const loading = await headingPositions(page);
   // A list page's skeleton has rows in every list it stands for.
   if (o.only) expect(await status.locator("li").count()).toBeGreaterThanOrEqual(o.only.length);

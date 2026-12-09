@@ -172,7 +172,7 @@
 
 **Done when:** `pnpm run test:e2e --global-timeout=1800000 load-states import settings` passes.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: Documents and the full affected set
 **Files:** Claude Design artifacts, `CLAUDE.md`.
@@ -275,3 +275,6 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 - **Task 4 / `useIntegrations`:** its return type is `Omit<UseLoad<Overview>, "data" | "setData"> & { overview }`, so `reload` is now `(o?: { loud?: boolean }) => Promise<void>`. Callers that hand it to a prop typed `(jobId) => void` (`IntegrationDialog`'s `onAdded`, `InboxDialog`'s `onSaved`) wrap it: `() => void reload()`. The overview page's own `remove` awaits `reload({ loud: true })`.
 - **Task 4 / page structure:** `IntegrationsSkeleton` replaces the Inboxes and Composio sections while the overview loads (its status is "Loading Integrations"); `Keys` shows `KeysSkeleton` (status "Loading Keys") while its own load runs. While the overview has failed, the Add inbox and Add a tool buttons are disabled; Add key stays enabled when only Keys failed.
 - **Task 4 / row geometry:** the skeleton's rows copy `ConnectionRow` (`py-2 pr-2 pl-3.5`, icon buttons `size-7.5`, 46 px a row), which is what lets the Composio heading (below two inbox rows) hold the 1 px rule. `load-states.spec.ts` drives the Integrations row of the table with `layoutRoutes: ["/integrations", "/keys"]`; the layout helper also checks that a list page's skeleton has `li` rows.
+- **Task 5 / Claude row skeleton:** the one-row skeleton is no longer a single `Skeleton` but the loaded row's own `ListCard`/`ListRow` with blocks (`ClaudeRowSkeleton`, still carrying `data-claude-loading` and `aria-busy`), so it has the loaded row's height (65.75 px).
+- **Task 5 / `SkillsSkeleton`:** it draws the real `PickerCard` (disabled) in the Import section. `PickerCard` draws nothing before hydration, so the layout check waits for the "Choose folder" button (`hydrated` option of `expectSameLayout`) before measuring the skeleton. The Import section of the failed page stays, picker disabled. `RowSkeletons` is no longer used by Skills (only by other lists).
+- **Task 5 / e2e:** the Claude section Retry (no `PUT /settings/general`, no "Saved") test lives in Task 5's block of `load-states.spec.ts`, as Task 3's note says. The Skills "Update stays disabled" test forces a second click on the disabled button and counts the POSTs.

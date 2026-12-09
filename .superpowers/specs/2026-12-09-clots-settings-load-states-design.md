@@ -1,7 +1,7 @@
 # Clots: settings load states
 
 Date: 2026-12-09
-Status: design, not yet built.
+Status: built.
 Follow-up to the web UI (`2026-11-23-clots-stage-4a-web-ui-design.md`). That stays as built; this one gives the settings
 pages a loading state that looks like the page and a failure state with a way out.
 
@@ -79,21 +79,26 @@ and the `load`/`failed` pairs in `skills.tsx` and `claude-section.tsx`.
 
 ## 4. Skeletons
 
-`apps/web/components/clots/settings/skeletons.tsx`: `GeneralSkeleton`, `ScheduleSkeleton`, `KeysSkeleton`,
-`IntegrationsSkeleton`, `SkillsSkeleton`.
+`apps/web/components/clots/settings/settings-skeletons.tsx` (`skeletons.tsx` is the chat's and the Clots list's): `GeneralSkeleton`,
+`ScheduleSkeleton`, `KeysSkeleton`, `IntegrationsSkeleton`, `SkillsSkeleton`, and `ClaudeRowSkeleton` for the Claude sign-in row.
 
 - Each is built from the page's own primitives, `PageHeader`, `Section`, `FieldRow`, `ListCard`/`ListRow`, with the real
   headings and labels, and `Skeleton` blocks where the controls and values go (a switch, a select, a stepper, a
   text field each have a block of their own width and height). Using the same primitives keeps spacing from drifting.
-- Rows that appear only under a condition (General's sweep interval and weekly spend limit) start in their collapsed
-  form; Schedule's skeleton shows seven day rows per section, as the loaded page always does.
+- Rows that appear only under a condition (General's sweep interval and weekly spend limit) are drawn as the daemon's
+  defaults have them (both on, so both rows are there); Schedule's skeleton shows seven day rows per section, weekdays on and
+  the weekend off, as the defaults have them. A control's block has the control's own size, and a switch's row the
+  27 px line box a switch makes.
 - The container is `role="status"`, `aria-busy="true"` with a label naming the page ("Loading General"), like
-  `ChatSkeleton`. Nothing in it is focusable.
+  `ChatSkeleton`. Nothing in it is a control; the container itself takes focus (`tabIndex=0`), because the page's scrolling
+  area must hold something a keyboard can reach and a page-high skeleton has no enabled control.
 - `RowSkeletons` in `list-card.tsx` stays for lists inside a loaded page (the Skills lists, an inbox list).
 
 **Layout shift.** The skeleton and the loaded page put each section heading at the same y position, within 1 px, on the
 desktop viewport (an e2e check, section 6). General and Schedule hold this for every heading; on Integrations and Skills,
-where a list's length depends on the data, it holds for the headings above the first such list. A change to a page's rows that moves a heading must change its skeleton too;
+where a list's length depends on the data, it holds for the headings above the first variable-length list (Inboxes and
+Composio on Integrations, whose Inboxes rows are drawn as ConnectionRows; Import and Plugins on Skills), and each list's
+skeleton has rows. A change to a page's rows that moves a heading must change its skeleton too;
 the check is what catches it.
 
 ## 5. Page by page
@@ -112,7 +117,7 @@ fails, and Retry reloads them all.
 
 ## 6. Tests
 
-- **Unit** (`apps/web/tests/use-load.test.ts`): loading to ready; failing then retry to ready with `retrying` true in
+- **Unit** (`apps/web/tests/use-load.test.tsx`): loading to ready; failing then retry to ready with `retrying` true in
   between; a failed reload keeps the data and status; reload on resync and on visibility; a late older answer is
   dropped; no state change after unmount; `onData` called per success.
 - **e2e** (`apps/web/e2e/load-states.spec.ts`), against a new fake-daemon control that makes a named route answer 500 or
@@ -130,5 +135,4 @@ fails, and Retry reloads them all.
 
 - **Claude Design.** "Clots Web UI" gets the loading and failed states of each page above. "Clots" (the design system)
   gets `LoadFailed` and the settings skeleton rule: built from the page's own primitives, real labels, blocks for controls.
-- **CLAUDE.md** names no feature and needs no change. If the new hook becomes the convention for a client-side page load,
-  that goes in Conventions as one line.
+- **CLAUDE.md** Conventions has one line: a page the person waits on, loaded on the client, uses `useLoad` and `LoadFailed`.

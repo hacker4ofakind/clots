@@ -3,6 +3,7 @@ import { ArrowCounterClockwiseIcon, FloppyDiskIcon, PlusIcon } from "@phosphor-i
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FieldRow, PageHeader } from "../field-row";
+import { PickerCard } from "../import/picker-card";
 import { ListCard, ListRow } from "../list-card";
 import { Section } from "./section";
 
@@ -253,6 +254,45 @@ export function KeysSkeleton() {
         }
       >
         <ConnectionRowsSkeleton />
+      </Section>
+    </Loading>
+  );
+}
+
+/** Two rows of a Skills page list (a name, a line under it), which is what RowSkeletons draws. */
+function TwoLineRowsSkeleton() {
+  return (
+    <ListCard>
+      {[0, 1].map((i) => (
+        <ListRow key={i} className="py-3">
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="h-4 w-40 bg-muted-strong" />
+            <Skeleton className="h-3.5 w-72 max-w-full bg-muted-strong" />
+          </div>
+        </ListRow>
+      ))}
+    </ListCard>
+  );
+}
+
+/** Below the page's own header: the Import section (with its picker, disabled, as the page has it until there is data) and the three lists. */
+export function SkillsSkeleton() {
+  return (
+    <Loading label="Skills and plugins" className="flex flex-col gap-6">
+      <Section title="Import from Claude Code">
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-body text-muted-foreground">Plugins, skills, rules and project memories from your computer.</p>
+          <PickerCard disabled onScanned={() => undefined} />
+        </div>
+      </Section>
+      <Section title="Plugins">
+        <TwoLineRowsSkeleton />
+      </Section>
+      <Section title="Skills">
+        <TwoLineRowsSkeleton />
+      </Section>
+      <Section title="Rules">
+        <TwoLineRowsSkeleton />
       </Section>
     </Loading>
   );

@@ -13,6 +13,8 @@ interface Row {
   header: string;
   /** The page's own control: it exists only once the page has loaded. */
   loaded: (page: Page) => Promise<void>;
+  /** Waits for what the skeleton only shows once the page has hydrated (the Import picker draws nothing until then). */
+  hydrated?: (page: Page) => Promise<void>;
   /** Waits for everything the layout check measures against (the General page also waits for its Claude row). */
   ready: (page: Page) => Promise<void>;
   /** The routes held back for the layout check, when the page loads from more than one (default: `route`). */
@@ -60,6 +62,18 @@ const PAGES: Row[] = [
     // The Keys section sits below a section whose presence depends on the data (MCP servers), so only the two above it are compared.
     only: ["Inboxes", "Composio"],
     layoutRoutes: ["/integrations", "/keys"],
+    hasSave: false,
+  },
+  {
+    name: "Skills",
+    path: "/settings/skills",
+    route: "/plugins",
+    header: "Skills and plugins",
+    loaded: (page) => expect(page.getByRole("button", { name: "Remove pro-skills" })).toBeVisible({ timeout: 15_000 }),
+    hydrated: (page) => expect(page.getByRole("button", { name: "Choose folder" })).toBeVisible({ timeout: 15_000 }),
+    ready: (page) => expect(page.getByRole("button", { name: "Choose folder" })).toBeEnabled({ timeout: 15_000 }),
+    // The lists below the first one have a length of their own.
+    only: ["Import from Claude Code", "Plugins"],
     hasSave: false,
   },
 ];
@@ -118,7 +132,7 @@ for (const row of PAGES) {
     });
 
     test("the skeleton and the loaded page put each heading at the same y", async ({ page, request }) => {
-      await expectSameLayout(page, request, { path: row.path, route: row.layoutRoutes ?? row.route, label: row.header, ready: row.ready, only: row.only });
+      await expectSameLayout(page, request, { path: row.path, route: row.layoutRoutes ?? row.route, label: row.header, ready: row.ready, only: row.only, hydrated: row.hydrated });
     });
 
     for (const scheme of ["light", "dark"] as const) {
@@ -162,13 +176,13 @@ test.describe("Integrations and Keys load on their own", () => {
 
   test("with /integrations failing, Inboxes and Composio each hold a panel and the Keys section still lists keys", async ({ page, request }) => {
     await failRoute(request, "/integrations", "error");
-    await page.goto("/settings/integrations");
+    await gotoLive(page, "/settings/integrations");
     await expect(inboxes(page).getByRole("alert")).toContainText(SENTENCE);
     await expect(composio(page).getByRole("alert")).toContainText(SENTENCE);
     await expect(page.locator("[data-key=CLOT_GITHUB_TOKEN]")).toBeVisible({ timeout: 15_000 });
     await expect(keysSection(page).getByRole("alert")).toHaveCount(0);
     // One Retry restores both sections.
-    await failRoute(request, "/integrations", null);
+    await failRoute(request, "/integrations", "slow", 1500);
     await inboxes(page).getByRole("button", { name: "Retry" }).click();
     await expect(page.getByRole("button", { name: "Edit lukas@tady.ch" })).toBeVisible();
     await expect(panels(page)).toHaveCount(0);
@@ -176,12 +190,13 @@ test.describe("Integrations and Keys load on their own", () => {
 
   test("with /keys failing, only the Keys section holds a panel, and its Retry recovers it alone", async ({ page, request }) => {
     await failRoute(request, "/keys", "error");
-    await page.goto("/settings/integrations");
+    // gotoLive: the stream's own first resync has happened (and failed too) before the click below is the one that recovers the list.
+    await gotoLive(page, "/settings/integrations");
     await expect(keysSection(page).getByRole("alert")).toContainText(SENTENCE);
     await expect(page.getByRole("button", { name: "Edit lukas@tady.ch" })).toBeVisible({ timeout: 15_000 });
     await expect(inboxes(page).getByRole("alert")).toHaveCount(0);
     await expect(composio(page).getByRole("alert")).toHaveCount(0);
-    await failRoute(request, "/keys", null);
+    await failRoute(request, "/keys", "slow", 1500);
     await keysSection(page).getByRole("button", { name: "Retry" }).click();
     await expect(page.locator("[data-key=CLOT_GITHUB_TOKEN]")).toBeVisible();
     await expect(panels(page)).toHaveCount(0);
@@ -207,5 +222,83 @@ test.describe("Integrations and Keys load on their own", () => {
       await failRoute(request, "/keys", null);
       await page.evaluate(() => fetch("/api/d/keys/E2E_LOAD_STATES", { method: "DELETE" }));
     }
+  });
+});
+
+test.describe("Skills", () => {
+  test.beforeEach(async ({ request }) => control(request, "/import/reset"));
+
+  test("a failed load disables the Import picker and shows one panel in place of the three lists", async ({ page, request }) => {
+    await failRoute(request, "/plugins", "error");
+    await page.goto("/settings/skills");
+    await expect(panels(page)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Choose folder" })).toBeDisabled();
+    for (const name of ["Plugins", "Skills", "Rules"]) await expect(page.getByRole("heading", { name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Import from Claude Code" })).toBeVisible();
+    await failRoute(request, "/plugins", null);
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("heading", { name: "Plugins", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Choose folder" })).toBeEnabled();
+  });
+
+  test("the Update button stays disabled until its follow-up reload settles, so a second click cannot send a second update", async ({ page, request }) => {
+    const posts: string[] = [];
+    page.on("request", (r) => r.method() === "POST" && r.url().endsWith("/update") && posts.push(r.url()));
+    await page.goto("/settings/skills");
+    const update = page.getByRole("button", { name: "Update", exact: true });
+    await expect(update).toBeVisible({ timeout: 15_000 });
+    await failRoute(request, "/plugins", "slow", 2500);
+    await update.click();
+    await expect(update).toBeDisabled();
+    // The update itself is done; the list is still on its way.
+    await page.waitForTimeout(800);
+    await expect(update).toBeDisabled();
+    await update.click({ force: true });
+    await expect(page.getByText("Update 1.1.0 is waiting")).toHaveCount(0, { timeout: 15_000 });
+    expect(posts).toHaveLength(1);
+  });
+});
+
+test.describe("The Claude sign-in row", () => {
+  const claude = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "Claude", exact: true }) });
+
+  test("with /claude-login failing, the rest of General is loaded and the Claude section holds the panel; Retry shows the account row", async ({ page, request }) => {
+    await control(request, "/claude-login/reset");
+    await failRoute(request, "/claude-login", "error");
+    await gotoLive(page, "/settings/general");
+    await expect(page.locator("#workers")).toBeVisible({ timeout: 15_000 });
+    await expect(claude(page).getByRole("alert")).toContainText(SENTENCE);
+    await expect(page.locator("[data-claude-account]")).toHaveCount(0);
+    await failRoute(request, "/claude-login", "slow", 1500);
+    await claude(page).getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator("[data-claude-account]")).toBeVisible({ timeout: 15_000 });
+    await expect(panels(page)).toHaveCount(0);
+  });
+
+  test("its Retry sits inside General's form and neither saves it nor says Saved", async ({ page, request }) => {
+    const puts: string[] = [];
+    page.on("request", (r) => r.method() === "PUT" && r.url().includes("/settings/general") && puts.push(r.url()));
+    await failRoute(request, "/claude-login", "error");
+    await gotoLive(page, "/settings/general");
+    await expect(claude(page).getByRole("alert")).toBeVisible({ timeout: 15_000 });
+    await claude(page).getByRole("button", { name: "Retry" }).click();
+    await expect(claude(page).getByRole("alert")).toContainText(SENTENCE);
+    await expect(page.getByText("Saved", { exact: true })).toHaveCount(0);
+    expect(puts).toEqual([]);
+  });
+
+  test("its skeleton is as tall as the loaded row, so no heading below it moves when it answers", async ({ page, request }) => {
+    await control(request, "/claude-login/reset");
+    await failRoute(request, "/claude-login", "slow", 2500);
+    await page.goto("/settings/general");
+    await expect(page.locator("#workers")).toBeVisible({ timeout: 15_000 });
+    const skeleton = page.locator("[data-claude-loading]");
+    await expect(skeleton).toBeVisible();
+    const heading = page.getByRole("heading", { name: "Clots", exact: true });
+    const before = { height: (await skeleton.boundingBox())!.height, y: (await heading.boundingBox())!.y };
+    await expect(page.locator("[data-claude-account]")).toBeVisible({ timeout: 15_000 });
+    const after = { height: (await page.locator("[data-claude-account]").locator("xpath=ancestor::ul/..").boundingBox())!.height, y: (await heading.boundingBox())!.y };
+    expect(Math.abs(before.height - after.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(before.y - after.y)).toBeLessThanOrEqual(1);
   });
 });
