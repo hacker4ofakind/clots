@@ -80,9 +80,10 @@ actions whose arguments Claude Code cannot see, and are matched by the daemon.
 | `Browser(<host glob>)` | daemon | a click, Enter, type or select on a page of that host | `Browser(*.chase.com)` |
 | `Delete(<path glob>)` | daemon | a shell command that deletes a matching path | `Delete(**)` |
 
-- Globs: `*` matches within one segment (a host label, a path segment, a run of
-  slug characters), `**` across segments. Hosts are matched lowercase, slugs
-  uppercase.
+- Globs: for slugs and connector names `*` matches any run of characters; for
+  hosts `*` matches within one label and `*.x` also matches `x`; for paths `*`
+  stays in one segment and `**` crosses them. Hosts are compared lowercased,
+  without a trailing dot and in punycode; slugs and tool names case-insensitively.
 - MCP-tool rules (connector names) are matched in the daemon's PreToolUse hook,
   because that hook runs before Claude Code's own rules and would otherwise answer
   connector writes with its ask first.
@@ -134,22 +135,55 @@ there and the design is revisited.
 - Rules are identified by their position-independent key `(clot ?? "*", rule)`: the
   same rule cannot be listed twice in one scope. Adding an existing rule with
   another action is a change of action.
-- **Seeded defaults.** When the key is absent, the daemon writes these at start-up.
-  `[]` stays empty, so removing every rule sticks. They are ordinary rules:
-  - ask `Bash(npm publish:*)`, `Bash(pnpm publish:*)`, `Bash(yarn publish:*)`,
-    `Bash(yarn npm publish:*)`: publishing a package;
-  - ask `Bash(vercel --prod:*)`, `Bash(vercel deploy --prod:*)`,
-    `Bash(fly deploy:*)`, `Bash(flyctl deploy:*)`, `Bash(netlify deploy --prod:*)`:
-    deploying;
-  - ask `Bash(terraform apply:*)`, `Bash(terraform destroy:*)`,
-    `Bash(kubectl apply:*)`, `Bash(kubectl delete:*)`, `Bash(docker push:*)`:
-    changing infrastructure;
-  - ask `Bash(gh release create:*)`: publishing a release;
-  - ask `Delete(**)`: deleting files outside the worktree and `/tmp`.
+- **Seeded defaults.** Ordinary, editable ask rules, all shared. Each default has
+  a stable id in code (`DEFAULT_PERMISSIONS: { id, rule, note }[]`); its note is
+  the group's words below.
+  - Publishing a package: `Bash(npm *publish*)`, `Bash(npx *publish*)`,
+    `Bash(pnpm *publish*)`, `Bash(yarn *publish*)`, `Bash(bun *publish*)`,
+    `Bash(bunx *publish*)`, `Bash(deno *publish*)`, `Bash(cargo *publish*)`,
+    `Bash(cargo *yank*)`, `Bash(twine *upload*)`, `Bash(uv *publish*)`,
+    `Bash(poetry *publish*)`, `Bash(hatch *publish*)`, `Bash(flit *publish*)`,
+    `Bash(gem *push*)`, `Bash(mix hex.publish*)`, `Bash(dotnet nuget push*)`,
+    `Bash(mvn *deploy*)`, `Bash(gradle* *publish*)`.
+  - Releasing and project deploy scripts: `Bash(npm *release*)`,
+    `Bash(npx *release*)`, `Bash(pnpm *release*)`, `Bash(yarn *release*)`,
+    `Bash(bun *release*)`, `Bash(npm *deploy*)`, `Bash(pnpm *deploy*)`,
+    `Bash(yarn *deploy*)`, `Bash(bun *deploy*)`, `Bash(make *deploy*)`,
+    `Bash(make *release*)`, `Bash(goreleaser *)`, `Bash(gh release create*)`.
+  - Deploying to a host: `Bash(vercel *--prod*)`, `Bash(vercel *promote*)`,
+    `Bash(netlify *deploy*--prod*)`, `Bash(fly* *deploy*)`,
+    `Bash(wrangler *deploy*)`, `Bash(wrangler *publish*)`,
+    `Bash(firebase *deploy*)`, `Bash(railway *up*)`, `Bash(gcloud *deploy*)`,
+    `Bash(aws *deploy*)`, `Bash(az *deploy*)`, `Bash(sam *deploy*)`,
+    `Bash(cdk *deploy*)`, `Bash(serverless *deploy*)`, `Bash(sls *deploy*)`,
+    `Bash(deployctl *deploy*)`, `Bash(supabase *deploy*)`.
+  - Changing infrastructure or a live database: `Bash(terraform *apply*)`,
+    `Bash(terraform *destroy*)`, `Bash(pulumi *up*)`, `Bash(pulumi *destroy*)`,
+    `Bash(kubectl *apply*)`, `Bash(kubectl *delete*)`, `Bash(helm *install*)`,
+    `Bash(helm *upgrade*)`, `Bash(helm *uninstall*)`, `Bash(docker *push*)`,
+    `Bash(supabase *db push*)`, `Bash(prisma *migrate deploy*)`.
+  - Deleting files outside the worktree and `/tmp`: `Delete(**)`.
+- **Seeding and new defaults.** The daemon records, in `state` under
+  `permissions:defaults`, the id of every default it has seeded or offered. At
+  start-up, for each default whose id is not recorded:
+  - the key `permissions` is absent (a fresh install): the default is written and
+    its id recorded;
+  - the list already holds the same rule in the shared scope (an install copied
+    from the example file): its id is recorded;
+  - otherwise (a default added by a later release): it is offered. All such
+    defaults are put to the user together as one `permission` ask, "New default
+    rules", listing each rule; a yes adds them, a no adds none. Either way their
+    ids are recorded, so a default the user declined or removed is never offered
+    again.
+  `[]` with every id recorded stays empty, so removing every rule sticks.
 - `config_get` and `config_set` refuse the `permissions` key ("Permission rules are
   changed with the permission tools."). It joins a new list next to
   `BLOCKED_KEYS`, `PERMISSION_KEYS`, so `config_get` still lists the other keys.
-- `clots.config.example.json` shows the key with two example rules.
+- `clots.config.example.json` holds exactly the seeded defaults, so an install
+  copied from it starts with them.
+- The seeded `Bash` rules use wildcards inside the rule (`Bash(npm *publish*)`)
+  so flags before the subcommand do not slip past. They catch common routes, not
+  every route; the worker prompt keeps one restraint line for the rest (section 9).
 
 ## 6. Asks raised by a rule
 
@@ -186,8 +220,12 @@ Each immediate change is posted in the Clot's chat as a notice, and
 force (`commands.ts`, `COMMAND_USAGE`). The `permission` ask (`src/asks/permission.ts`)
 uses the setting-approval card's one coloured diff block (old rule line → new rule
 line, or the removed line); a yes writes the config through `ConfigStore` and
-applies it live (section 4). A Clot in any turn kind may tighten; a loosening ask
-raised in a turn an outsider's text started is marked as such on the card.
+applies it live (section 4). In a turn an outsider's text started (a worker
+carries its origin's outsider mark), a Clot may tighten its own rules at once,
+but adding or tightening a shared rule becomes a `permission` ask; every ask
+raised in such a turn is marked as such on the card. A `note` a Clot wrote is
+shown on every card and on the page as the Clot's words ("Note from <Clot>: …"),
+never as the daemon's.
 
 ## 8. Fewer Haiku checks
 
@@ -200,10 +238,15 @@ raised in a turn an outsider's text started is marked as such on the card.
 
 **Browser** (`BrowserChecks.decide`):
 - `Browser(host)` rules first.
-- Then a fixed navigation list goes without review: an element whose whole name
-  (trimmed, any case) is Search, Filter, Sort, Next, Previous, Back, Expand,
-  Collapse, Show more, Load more, Open or Menu, and any element of role `tab`.
-- Then the keyword list and Haiku, as today (stage 5 section 6).
+- Then the keyword list, as today.
+- Then a fixed navigation list skips Haiku: a click (never Enter, never a submit
+  button) on an element whose whole name (trimmed, any case) is Search, Filter,
+  Sort, Next, Previous, Back, Expand, Collapse, Show more, Load more, Open or
+  Menu, or on an element of role `tab`. The keyword list comes first because a
+  page sets its own roles and names.
+- Then Haiku, as today (stage 5 section 6).
+- `Browser(host)` rules cover typing, selecting and uploading as well as presses,
+  and match the top-level page's host or the acting frame's.
 
 Triage and routing also use Haiku; they are not permission checks and are
 unchanged.
@@ -217,7 +260,7 @@ and style (Claritee, Clapboard design, report headings).
 | Where | Line (short) | Enforced by | Outcome |
 |---|---|---|---|
 | main prompt | "You never change files, commit or push: you are locked" | the lock | terse fact |
-| main prompt | "Deploying, spending money and deleting data … never do them yourself" | seeded rules (workers), the lock (main) | becomes a fact in the worker rules: "Publishing, deploying and deleting outside your worktree are put to the user." |
+| main prompt | "Deploying, spending money and deleting data … never do them yourself" | seeded rules (workers), the lock (main) | becomes a fact plus one restraint in the worker rules: "Commands the permission rules list, publishing, releasing and deploying among them, and deleting outside your worktree are put to the user. Do not publish, release or deploy by any other route; ask the user." (the restraint stays because the rules cannot cover every route) |
 | main prompt | "Nothing goes to another person without the user's yes" | email, Composio, connector, browser and `gh` checks | terse fact |
 | main prompt | "never use [the question tool]" | `REMOVED_TOOLS` | terse fact |
 | main prompt | "browser for looking, never for acting" | main tool list | terse fact |
@@ -231,6 +274,9 @@ and style (Claritee, Clapboard design, report headings).
 | config skill | "only in a turn the user's own message started" | config tools absent elsewhere (`tools.ts`) | terse fact |
 | config skill | "Never" section (`publicUrl`, `ui`, `image`, command MCP servers) | `BLOCKED_KEYS` and the MCP check | terse facts |
 | all prompts | — | section 7 | one line: permission tools exist; tightening applies at once, loosening is put to the user |
+
+Known gap, recorded and not closed: `Delete` resolves paths without following
+symlinks, so a link inside the worktree that points outside it is not caught.
 
 Known gap, recorded and not closed: a worker can reach other people or GitHub with
 `curl` and `$GH_TOKEN`, or a POST to a webhook. No rule can enforce this reliably;
