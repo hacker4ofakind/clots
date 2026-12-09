@@ -277,7 +277,7 @@ export function UserBubble({ item, onRetry, dimmed, onRewind, rewinding }: { ite
   const sources = item.images ?? Array.from({ length: message.images }, (_, i) => `/api/d/clots/${encodeURIComponent(message.clot)}/messages/${message.id}/images/${i}`);
   return (
     <div className={cn("group/bubble flex w-full flex-col items-end gap-1", dimmed && "opacity-55")} data-message-kind="user">
-      <div className={cn("max-w-[75%] rounded-card bg-muted px-3.5 py-2.5 text-chat", item.status === "sending" && "opacity-70")}>
+      <div className={cn("max-w-3/4 rounded-card bg-muted px-3.5 py-2.5 text-chat", item.status === "sending" && "opacity-70")}>
         {sources.length > 0 ? (
           <div className="mb-2 flex flex-wrap gap-2">
             {sources.map((src, i) => (

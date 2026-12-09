@@ -200,7 +200,7 @@ function ClTabs({ tabs, initial, style, className }: { tabs: TabEntry[]; initial
           <span
             aria-hidden
             data-cl-pill
-            className={cn("pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-md bg-card shadow-sm ring-1 ring-black/5 dark:ring-white/10 motion-reduce:transition-none", slides && "transition-[transform,width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]")}
+            className={cn("pointer-events-none absolute top-0.75 bottom-0.75 left-0 rounded-md bg-card shadow-sm ring-1 ring-black/5 dark:ring-white/10 motion-reduce:transition-none", slides && "transition-[transform,width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]")}
             style={{ width: pill.w, transform: `translateX(${pill.x}px)` }}
           />
         ) : null}

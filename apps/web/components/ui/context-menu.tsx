@@ -89,7 +89,7 @@ function ContextMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "group/context-menu-item relative flex h-[34px] cursor-default items-center gap-2.5 rounded-[7px] px-2.5 text-body font-medium outline-hidden select-none focus:bg-muted focus:text-accent-foreground data-inset:pl-8 data-[variant=destructive]:text-primary-ink data-[variant=destructive]:focus:bg-muted data-[variant=destructive]:focus:text-primary-ink data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-primary-ink",
+        "group/context-menu-item relative flex h-8.5 cursor-default items-center gap-2.5 rounded-[7px] px-2.5 text-body font-medium outline-hidden select-none focus:bg-muted focus:text-accent-foreground data-inset:pl-8 data-[variant=destructive]:text-primary-ink data-[variant=destructive]:focus:bg-muted data-[variant=destructive]:focus:text-primary-ink data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-primary-ink",
         className
       )}
       {...props}

@@ -20,7 +20,7 @@ const KINDS: Record<DiffLine["kind"], { marker: string; className: string; Tag: 
   },
   added: {
     marker: "+",
-    className: "bg-[color-mix(in_oklab,var(--icon-green)_18%,transparent)] [&>[data-diff-marker]]:text-[color-mix(in_oklab,var(--icon-green)_55%,var(--foreground))]",
+    className: "bg-icon-green/18 [&>[data-diff-marker]]:text-[color-mix(in_oklab,var(--icon-green)_55%,var(--foreground))]",
     Tag: "ins",
   },
 };
