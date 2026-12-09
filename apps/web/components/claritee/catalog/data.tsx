@@ -62,7 +62,7 @@ function ClImage({ r, alt, radius, clot, files }: { r: Resolved; alt: string; ra
     );
   }
   return (
-    <span data-cl="Image" className={cn("relative inline-block max-w-full overflow-hidden align-top", r.className)} style={{ borderRadius: radius, ...r.style }}>
+    <span data-cl="Image" className={cn("relative inline-block max-w-full overflow-hidden align-top md:max-w-lg", r.className)} style={{ borderRadius: radius, ...r.style }}>
       {loaded ? null : <Skeleton className="absolute inset-0" />}
       <Image src={url} alt={alt} width={800} height={600} unoptimized onLoad={() => setLoaded(true)} onError={() => setFailed(true)} style={{ width: "100%", height: "auto", maxWidth: "100%" }} />
     </span>
