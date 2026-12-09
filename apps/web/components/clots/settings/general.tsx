@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { isUnreached } from "@/lib/address";
 import { api, ApiFailure } from "@/lib/api-client";
 import { CONFIG_FILE_PROBLEM, readableError, readableReason, readableText } from "@/lib/readable-error";
+import { rebaseEdits } from "@/lib/rebase-edits";
 import { savedText } from "@/lib/setting-labels";
 import { useLoad } from "@/lib/use-load";
 import { useUnsavedGuard } from "@/lib/use-unsaved-guard";
@@ -66,10 +67,11 @@ export function GeneralSettings() {
   // the file, Clots finding the public address, a resync, the tab coming back) shows what is in force now, unless there are edits of
   // its own to keep. An address field the user left alone follows even then, so Save cannot undo a found one.
   const dirtyNow = useRef(false);
-  const savedUrl = useRef("");
+  const savedNow = useRef<General>(undefined);
   const onData = useCallback((g: General) => {
-    const before = savedUrl.current;
-    setForm((f) => (!dirtyNow.current || !f ? g : { ...f, publicUrl: f.publicUrl === before ? g.publicUrl : f.publicUrl }));
+    const before = savedNow.current;
+    // Edited fields stay, every other one (an address found meanwhile included) takes the new answer.
+    setForm((f) => (!dirtyNow.current || !f || !before ? g : rebaseEdits(f, before, g)));
   }, []);
   const { data: saved, setData: setSaved, status, failure, retrying, retry, reload } = useLoad(() => api<General>("/settings/general"), { onData });
 
@@ -84,7 +86,7 @@ export function GeneralSettings() {
     [subscribe, reload],
   );
   useEffect(() => {
-    savedUrl.current = saved?.publicUrl ?? "";
+    savedNow.current = saved;
   }, [saved]);
   useEffect(() => {
     dirtyNow.current = dirty;

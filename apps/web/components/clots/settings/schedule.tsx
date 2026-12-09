@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { api, ApiFailure } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
+import { rebaseEdits } from "@/lib/rebase-edits";
 import { savedText } from "@/lib/setting-labels";
 import { useLoad } from "@/lib/use-load";
 import { useUnsavedGuard } from "@/lib/use-unsaved-guard";
@@ -106,9 +107,12 @@ export function ScheduleSettings() {
   const [saving, setSaving] = useState(false);
 
   // The form is the page's own copy to edit; what the daemon holds is the hook's data. A load sets it only while it has no unsaved edits.
+  // With unsaved edits, the edited fields stay and every other one (a weekday window changed in the file, the time zone) follows.
   const dirtyNow = useRef(false);
+  const savedNow = useRef<Schedule>(undefined);
   const onData = useCallback((g: Schedule) => {
-    if (!dirtyNow.current) setForm(g);
+    const before = savedNow.current;
+    setForm((f) => (!dirtyNow.current || !f || !before ? g : { ...rebaseEdits(f, before, g), timeZone: g.timeZone }));
   }, []);
   const { data: saved, setData: setSaved, status, failure, retrying, retry, reload } = useLoad(() => api<Schedule>("/settings/schedule"), { onData });
 
@@ -124,6 +128,9 @@ export function ScheduleSettings() {
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);
+  useEffect(() => {
+    savedNow.current = saved;
+  }, [saved]);
   const leave = useUnsavedGuard(dirty);
 
   if (status === "failed")

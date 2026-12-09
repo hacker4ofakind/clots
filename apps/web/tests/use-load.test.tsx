@@ -89,7 +89,7 @@ describe("useLoad", () => {
     expect(result.current.failure).toBeUndefined();
   });
 
-  it("reloads on a resync and when the tab becomes visible, not when it is hidden", async () => {
+  it("reloads on a resync (the app state's call for a tab coming back too) and listens to nothing else", async () => {
     const fetcher = vi.fn(async () => "a");
     renderHook(() => useLoad(fetcher));
     await flush();
@@ -98,14 +98,43 @@ describe("useLoad", () => {
     await act(async () => [...resync].forEach((fn) => fn()));
     expect(fetcher).toHaveBeenCalledTimes(2);
 
-    const visibility = vi.spyOn(document, "visibilityState", "get");
-    visibility.mockReturnValue("visible");
+    // The tab coming back reaches the hook through the resync alone: its own listener would fetch a second time.
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
-    expect(fetcher).toHaveBeenCalledTimes(3);
-    visibility.mockReturnValue("hidden");
-    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     visibility.mockRestore();
+  });
+
+  it("drops the failure of an older loud reload after a newer one was applied", async () => {
+    const { fetcher, calls } = controlled<string>();
+    const { result } = renderHook(() => useLoad(fetcher));
+    await act(async () => calls[0]!.resolve("first"));
+    await act(async () => void result.current.reload({ loud: true }));
+    await act(async () => void result.current.reload());
+    await act(async () => calls[2]!.resolve("newer"));
+    await act(async () => calls[1]!.reject(failure()));
+    expect(result.current.data).toBe("newer");
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("poll applies an ordered answer, returns it, rejects on failure and returns the newer data when it was overtaken", async () => {
+    const { fetcher, calls } = controlled<string>();
+    const { result } = renderHook(() => useLoad(fetcher));
+    await act(async () => calls[0]!.resolve("first"));
+    let polled: Promise<string> | undefined;
+    await act(async () => void (polled = result.current.poll()));
+    await act(async () => void result.current.reload());
+    await act(async () => calls[2]!.resolve("newer"));
+    await act(async () => calls[1]!.resolve("older"));
+    await expect(polled).resolves.toBe("newer");
+    expect(result.current.data).toBe("newer");
+
+    let failing: Promise<string> | undefined;
+    await act(async () => void (failing = result.current.poll()));
+    const caught = failing!.catch((e) => e);
+    await act(async () => calls[3]!.reject(failure()));
+    expect(await caught).toBeInstanceOf(ApiFailure);
+    expect(result.current.data).toBe("newer");
   });
 
   it("drops an older answer that arrives after a newer one was applied", async () => {

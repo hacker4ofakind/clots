@@ -24,11 +24,13 @@ export interface UseLoad<T> {
   retry: () => Promise<void>;
   /** A quiet load: it never changes the status once there is data. `loud` also toasts a failure that leaves old data showing. Never rejects. */
   reload: (options?: { loud?: boolean }) => Promise<void>;
+  /** One more ordered read, for a page that asks again on its own timer: the answer is applied like a load's (an older one is dropped) and returned, or the current data when it was dropped. Rejects when the fetch fails. */
+  poll: () => Promise<T>;
 }
 
 /**
  * The load of a page the person waits on, on the client: loading until the first answer, failed when the first load fails (with
- * Retry), and reloaded by itself when the stream resyncs, the tab becomes visible again or `reloadOn` changes. A failed reload never
+ * Retry), and reloaded by itself when the stream resyncs (which the app state also calls when the tab becomes visible again) or `reloadOn` changes. A failed reload never
  * replaces data that is on screen.
  *
  * Each call gets an increasing number. An answer is applied if it is newer than the last one applied and dropped if older.
@@ -52,13 +54,17 @@ export function useLoad<T>(fetcher: () => Promise<T>, options: UseLoadOptions<T>
     onDataRef.current = options.onData;
   });
 
-  const run = useCallback(async (loud: boolean): Promise<void> => {
+  const current = useRef<T>(undefined);
+
+  const run = useCallback(async (loud: boolean, rethrow = false): Promise<T | undefined> => {
     const call = ++issued.current;
     let value: T;
     try {
       value = await fetcherRef.current();
     } catch (error) {
-      if (!alive.current) return;
+      if (rethrow) throw error;
+      // An answer applied since this call began is newer than its failure: the failure says nothing about the page now.
+      if (!alive.current || call < applied.current) return;
       if (hasData.current) {
         if (loud) toast(readableError(error, "Couldn't refresh this page."));
         return;
@@ -67,16 +73,19 @@ export function useLoad<T>(fetcher: () => Promise<T>, options: UseLoadOptions<T>
       setFailure(readableError(error, "Couldn't load this page."));
       return;
     }
-    if (!alive.current || call < applied.current) return;
+    if (!alive.current || call < applied.current) return current.current;
     applied.current = call;
     hasData.current = true;
+    current.current = value;
     setDataState(value);
     setStatus("ready");
     setFailure(undefined);
     onDataRef.current?.(value);
+    return value;
   }, []);
 
-  const reload = useCallback((o?: { loud?: boolean }) => run(o?.loud ?? false), [run]);
+  const reload = useCallback(async (o?: { loud?: boolean }) => void (await run(o?.loud ?? false)), [run]);
+  const poll = useCallback(async () => (await run(false, true)) as T, [run]);
 
   const retry = useCallback(async () => {
     setRetrying(true);
@@ -91,6 +100,7 @@ export function useLoad<T>(fetcher: () => Promise<T>, options: UseLoadOptions<T>
   const setData = useCallback((next: T) => {
     applied.current = ++issued.current;
     hasData.current = true;
+    current.current = next;
     setDataState(next);
     setStatus("ready");
     setFailure(undefined);
@@ -106,17 +116,7 @@ export function useLoad<T>(fetcher: () => Promise<T>, options: UseLoadOptions<T>
     };
   }, [run, reloadOn]);
 
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void run(false);
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    const off = onResync(() => void run(false));
-    return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      off();
-    };
-  }, [run, onResync]);
+  useEffect(() => onResync(() => void run(false)), [run, onResync]);
 
-  return { data, setData, status, failure, retrying, retry, reload };
+  return { data, setData, status, failure, retrying, retry, reload, poll };
 }

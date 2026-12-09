@@ -81,6 +81,9 @@ const PAGES: Row[] = [
 test.beforeEach(async ({ request }) => {
   await clearFailures(request);
   await control(request, "/config-reset");
+  // Rows a removal test of an earlier run (or suite) took away on a reused fake daemon.
+  await control(request, "/integrations/reset");
+  await control(request, "/import/reset");
 });
 test.afterEach(async ({ request }) => clearFailures(request));
 

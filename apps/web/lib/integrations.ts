@@ -112,7 +112,7 @@ export const scopeLabel = (x: { shared: boolean; clot: string | null }): string 
  * the stream resyncs or the tab comes back). `overview` is undefined until the first answer; `status` and `failure` say whether that
  * is still on its way or failed, and `retry` tries again.
  */
-export function useIntegrations(): Omit<UseLoad<Overview>, "data" | "setData"> & { overview: Overview | undefined } {
+export function useIntegrations(): Omit<UseLoad<Overview>, "data" | "setData" | "poll"> & { overview: Overview | undefined } {
   const { subscribe } = useAppState();
   const { data: overview, reload, status, failure, retrying, retry } = useLoad(() => api<Overview>("/integrations"));
   useEffect(() => subscribe((event) => event.type === "integration.status" && event.data?.state === "active" && void reload()), [subscribe, reload]);

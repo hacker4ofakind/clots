@@ -19,3 +19,6 @@ playwright-report/
 
 # Hand-drawn UI sketch scans (large PNGs, kept locally only)
 sketches/
+
+# Impeccable hook cache (local paths and session ids)
+.impeccable/

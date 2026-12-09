@@ -37,6 +37,16 @@ describe("Settings' keys", () => {
     expect(screen.getByText("No key is stored.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("keeps Add key off while the list is unavailable, and on once it is there", async () => {
+    api.mockImplementation(() => Promise.reject(new ApiFailure(500, null)));
+    render(<Keys />);
+    await screen.findByRole("alert");
+    expect((screen.getByRole("button", { name: /Add key/ }) as HTMLButtonElement).disabled).toBe(true);
+    api.mockImplementation(async () => []);
+    await act(async () => screen.getByRole("button", { name: "Retry" }).click());
+    expect((screen.getByRole("button", { name: /Add key/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });
 
 describe("a service that did not start", () => {

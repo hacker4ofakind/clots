@@ -52,7 +52,7 @@ const waitOf = (key: KeyRow | undefined): RestartWait => ({ restart: key?.restar
 export function Keys({ version }: { version?: unknown }) {
   const { subscribe } = useAppState();
   // Undefined until the daemon has said which there are.
-  const { data: keys, setData: setKeys, status, failure, retrying, retry, reload } = useLoad(() => api<KeyRow[]>("/keys"), { reloadOn: version });
+  const { data: keys, status, failure, retrying, retry, reload, poll } = useLoad(() => api<KeyRow[]>("/keys"), { reloadOn: version });
   // `help`: what to paste, for an account key's own row; its name is not asked for.
   const [editing, setEditing] = useState<{ name: string; replace: boolean; help?: ReactNode }>();
   const [removing, setRemoving] = useState<string>();
@@ -65,15 +65,20 @@ export function Keys({ version }: { version?: unknown }) {
 
   // While a restart is awaited the list is asked for again; a call that fails is only the daemon being down for it.
   const pollRestart = useCallback(async () => {
-    const next = await api<KeyRow[]>("/keys");
-    setKeys(next);
+    // Ordered with the other reads: a poll that began before a delete cannot put the deleted row back.
+    const next = await poll();
     return waitOf(next.find((k) => k.restart !== undefined));
-  }, [setKeys]);
+  }, [poll]);
   const awaited = keys?.find((k) => k.restart !== undefined);
 
   const open = (next: NonNullable<typeof editing>) => (setEditing(next), setValue(""), setShow(false), setError(undefined));
   const save = async () => {
     if (!editing || saving) return;
+    // Add never replaces: a name that is already set goes through its row's Replace (an account key that is not set yet is still added).
+    if (!editing.replace && keys?.some((k) => k.name === editing.name && !(k.account === true && k.last4 === ""))) {
+      setError(`${editing.name} is already set. Use Replace on its row.`);
+      return;
+    }
     setError(undefined);
     setSaving(true);
     try {
@@ -106,7 +111,7 @@ export function Keys({ version }: { version?: unknown }) {
         <Section
           title="Keys"
           action={
-            <Button variant="ghost" size="sm" onClick={() => open({ name: "", replace: false })}>
+            <Button variant="ghost" size="sm" disabled={keys === undefined} onClick={() => open({ name: "", replace: false })}>
               <PlusIcon /> Add key
             </Button>
           }

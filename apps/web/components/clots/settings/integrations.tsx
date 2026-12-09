@@ -178,8 +178,8 @@ export function IntegrationsSettings() {
         confirmLabel="Remove"
         onConfirm={() => removal && void remove(removal)}
       />
-      <InboxDialog open={inbox.open} onOpenChange={(open) => setInbox((s) => ({ ...s, open }))} inbox={inbox.edit} onSaved={() => void reload()} />
-      <IntegrationDialog open={tool.open} onOpenChange={(open) => setTool((s) => ({ ...s, open }))} edit={tool.edit} resume={tool.resume} onAdded={() => void reload()} />
+      <InboxDialog open={inbox.open} onOpenChange={(open) => setInbox((s) => ({ ...s, open }))} inbox={inbox.edit} onSaved={() => void reload({ loud: true })} />
+      <IntegrationDialog open={tool.open} onOpenChange={(open) => setTool((s) => ({ ...s, open }))} edit={tool.edit} resume={tool.resume} onAdded={() => void reload({ loud: true })} />
     </div>
   );
 }

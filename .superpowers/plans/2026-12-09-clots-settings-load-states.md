@@ -282,3 +282,17 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 - **Task 6 / spec:** section 4 names `settings-skeletons.tsx`, says conditional rows follow the defaults, that a skeleton's container is focusable, and the relaxed layout rule; the status is "built". Section 2 already had the built signature.
 - **Task 6 / unit test:** `tests/settings-lists.test.tsx` expected the status "Loading"; Keys' skeleton is now "Loading Keys", and a test for its failed panel and Retry was added.
 - **Check commands:** `pnpm run typecheck && pnpm run lint && pnpm test`, and `pnpm run test:e2e --global-timeout=1800000 load-states settings-config settings-layout settings sign-in integrations account-keys import` (102 passed, ~10 min on this machine). The dev server's first compile is slow here: a long e2e wait (15 s) is deliberate.
+
+## Differences after review rounds
+
+Round 1 (CodeRabbit-Plus full review of `46f7f0c`, 8 findings, all valid):
+
+- **General and Schedule / Key Decisions (dirty form on a refresh):** a refresh no longer keeps the whole dirty form or only `publicUrl`. `rebaseEdits(form, before, next)` (`lib/rebase-edits.ts`, deep, arrays of equal length item by item) keeps the fields the person changed and takes every other from the new answer, so the found public address still follows and a quiet wait or weekday window changed meanwhile is not saved back over. Schedule's time zone always follows the daemon. The pages keep the last saved copy in `savedNow` (it replaced General's `savedUrl`).
+- **`useLoad` interface:** gains `poll()` (an ordered read: applied like a load, returned, rejects on failure; returns the newer data when overtaken). `Keys`' restart poll uses it instead of `api` + `setKeys`, so a poll begun before a delete cannot restore the row. `useIntegrations`' return type omits `poll` too.
+- **`useLoad` failures:** a failure of a call older than the last applied answer is dropped (no toast, no failed status).
+- **`useLoad` visibility:** its own `visibilitychange` listener is gone: `useStream` already calls `onOpen`, which runs `onResync`, when the tab returns. The unit test now asserts a visibility event alone does not fetch again.
+- **Keys / Add key:** disabled until the list is there (`keys === undefined`); the generic Add refuses a name already set ("Use Replace on its row"), except an account key that is not set yet. The Replace flow is unchanged.
+- **Integrations:** the inbox-saved and tool-connected callbacks reload with `{ loud: true }`.
+- **e2e:** `load-states.spec.ts` `beforeEach` also resets `/integrations/reset` and `/import/reset`.
+- **Generated cache:** `apps/web/.impeccable/hook.cache.json` is removed from git and `.impeccable/` is in the root `.gitignore`.
+- **Tests:** `rebase-edits.test.ts` (new), `use-load.test.tsx` (visibility, older failure, poll), `settings-lists.test.tsx` (Add key disabled).
