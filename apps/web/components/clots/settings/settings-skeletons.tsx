@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowCounterClockwiseIcon, FloppyDiskIcon } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon, FloppyDiskIcon, PlusIcon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FieldRow, PageHeader } from "../field-row";
@@ -191,6 +191,68 @@ export function ScheduleSkeleton() {
         <FieldRow label="Hold when usage reaches" help="The five-hour usage limit, as a share. Default: 50 %">
           <Skeleton className="h-9 w-28" />
         </FieldRow>
+      </Section>
+    </Loading>
+  );
+}
+
+/** Two rows of an Integrations list, with the geometry of a ConnectionRow: an icon, a name, where it is used and two icon buttons. */
+function ConnectionRowsSkeleton() {
+  return (
+    <ListCard>
+      {[0, 1].map((i) => (
+        <ListRow key={i} className="py-2 pr-2 pl-3.5">
+          <Skeleton className="size-5 shrink-0 bg-muted-strong" />
+          <Skeleton className="h-4 w-48 flex-1 bg-muted-strong" />
+          <Skeleton className="h-3.5 w-42.5 shrink-0 bg-muted-strong" />
+          <Skeleton className="size-7.5 shrink-0 bg-muted-strong" />
+          <Skeleton className="size-7.5 shrink-0 bg-muted-strong" />
+        </ListRow>
+      ))}
+    </ListCard>
+  );
+}
+
+/** The two sections the Integrations overview fills: Inboxes and Composio. The Keys section loads on its own (`KeysSkeleton`). */
+export function IntegrationsSkeleton() {
+  return (
+    <Loading label="Integrations" className="flex flex-col gap-6">
+      <Section
+        title="Inboxes"
+        action={
+          <Button type="button" variant="ghost" size="sm" disabled>
+            <PlusIcon /> Add inbox
+          </Button>
+        }
+      >
+        <ConnectionRowsSkeleton />
+      </Section>
+      <Section
+        title="Composio"
+        action={
+          <Button type="button" variant="ghost" size="sm" disabled>
+            <PlusIcon /> Add a tool
+          </Button>
+        }
+      >
+        <ConnectionRowsSkeleton />
+      </Section>
+    </Loading>
+  );
+}
+
+export function KeysSkeleton() {
+  return (
+    <Loading label="Keys" className="flex flex-col">
+      <Section
+        title="Keys"
+        action={
+          <Button type="button" variant="ghost" size="sm" disabled>
+            <PlusIcon /> Add key
+          </Button>
+        }
+      >
+        <ConnectionRowsSkeleton />
       </Section>
     </Loading>
   );

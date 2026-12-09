@@ -152,7 +152,7 @@
 
 **Done when:** `pnpm run test:e2e --global-timeout=1800000 load-states integrations account-keys` passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Skills and the Claude sign-in row
 **Files:** `skills.tsx`, `claude-section.tsx`, `settings-skeletons.tsx` (add `SkillsSkeleton`), `e2e/load-states.spec.ts`
@@ -272,3 +272,6 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 - **Task 3 / Claude row:** `ClaudeRowSkeleton` (exported from `settings-skeletons.tsx`, carries `data-claude-loading`) is built from `ListCard`/`ListRow` so it has the loaded row's height; it is used by `GeneralSkeleton` now and by `claude-section.tsx` in Task 5. The "Claude section Retry sends no PUT" e2e is written in Task 5, with the panel it needs.
 - **Task 3 / existing specs:** a skeleton has the page's headings, so a heading no longer means "loaded". `settings-config.spec.ts` gets a `loaded(page)` wait (the "Loading …" status gone, 15 s) after each goto/reload of General or Schedule.
 - **Task 3 / e2e:** the Retry test opens with `gotoLive` and makes the route `slow` (1500 ms) before the click, because the stream's own first resync would otherwise recover the page before the click. The "failed reload" test waits for `/api/d/clots` to answer 200 after `/kill` + `/start`, so the next test does not start on a connection the restart broke.
+- **Task 4 / `useIntegrations`:** its return type is `Omit<UseLoad<Overview>, "data" | "setData"> & { overview }`, so `reload` is now `(o?: { loud?: boolean }) => Promise<void>`. Callers that hand it to a prop typed `(jobId) => void` (`IntegrationDialog`'s `onAdded`, `InboxDialog`'s `onSaved`) wrap it: `() => void reload()`. The overview page's own `remove` awaits `reload({ loud: true })`.
+- **Task 4 / page structure:** `IntegrationsSkeleton` replaces the Inboxes and Composio sections while the overview loads (its status is "Loading Integrations"); `Keys` shows `KeysSkeleton` (status "Loading Keys") while its own load runs. While the overview has failed, the Add inbox and Add a tool buttons are disabled; Add key stays enabled when only Keys failed.
+- **Task 4 / row geometry:** the skeleton's rows copy `ConnectionRow` (`py-2 pr-2 pl-3.5`, icon buttons `size-7.5`, 46 px a row), which is what lets the Composio heading (below two inbox rows) hold the 1 px rule. `load-states.spec.ts` drives the Integrations row of the table with `layoutRoutes: ["/integrations", "/keys"]`; the layout helper also checks that a list page's skeleton has `li` rows.

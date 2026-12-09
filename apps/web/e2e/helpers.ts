@@ -87,6 +87,8 @@ export async function expectSameLayout(page: Page, request: APIRequestContext, o
   const status = page.getByRole("status", { name: `Loading ${o.label}` });
   await expect(status).toBeVisible();
   const loading = await headingPositions(page);
+  // A list page's skeleton has rows in every list it stands for.
+  if (o.only) expect(await status.locator("li").count()).toBeGreaterThanOrEqual(o.only.length);
   await expect(status).toHaveCount(0, { timeout: 15_000 });
   await o.ready(page);
   const loaded = await headingPositions(page);

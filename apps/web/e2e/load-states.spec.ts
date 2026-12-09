@@ -15,15 +15,16 @@ interface Row {
   loaded: (page: Page) => Promise<void>;
   /** Waits for everything the layout check measures against (the General page also waits for its Claude row). */
   ready: (page: Page) => Promise<void>;
-  /** What stands in for the page's content when its load failed: the panel's place. */
-  failedIn?: (page: Page) => ReturnType<Page["locator"]>;
+  /** The routes held back for the layout check, when the page loads from more than one (default: `route`). */
+  layoutRoutes?: string[];
   /** Headings compared by the layout check; unset means all of them. */
   only?: string[];
   /** Whether the page has a Save button (it is disabled until the form is there). */
   hasSave: boolean;
 }
 
-const panel = (page: Page) => page.getByRole("alert").filter({ has: page.getByRole("button", { name: /Retry/ }) });
+const panels = (page: Page) => page.getByRole("alert").filter({ has: page.getByRole("button", { name: /Retry/ }) });
+const panel = (page: Page) => panels(page).first();
 const SENTENCE = "Couldn't load this page.";
 const saveButton = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 
@@ -48,6 +49,18 @@ const PAGES: Row[] = [
     loaded: (page) => expect(page.locator("#lead-in-percent")).toBeVisible({ timeout: 15_000 }),
     ready: (page) => expect(saveButton(page)).toBeEnabled(),
     hasSave: true,
+  },
+  {
+    name: "Integrations",
+    path: "/settings/integrations",
+    route: "/integrations",
+    header: "Integrations",
+    loaded: (page) => expect(page.getByRole("button", { name: "Edit lukas@tady.ch" })).toBeVisible({ timeout: 15_000 }),
+    ready: (page) => expect(page.getByRole("button", { name: "Add inbox" })).toBeEnabled({ timeout: 15_000 }),
+    // The Keys section sits below a section whose presence depends on the data (MCP servers), so only the two above it are compared.
+    only: ["Inboxes", "Composio"],
+    layoutRoutes: ["/integrations", "/keys"],
+    hasSave: false,
   },
 ];
 
@@ -85,10 +98,10 @@ for (const row of PAGES) {
       await gotoLive(page, row.path);
       await expect(panel(page)).toBeVisible();
       await failRoute(request, row.route, "slow", 1500);
-      await page.getByRole("button", { name: "Retry" }).click();
-      await expect(page.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+      await page.getByRole("button", { name: "Retry" }).first().click();
+      await expect(page.getByRole("button", { name: "Retrying…" }).first()).toBeDisabled();
       await row.loaded(page);
-      await expect(panel(page)).toHaveCount(0);
+      await expect(panels(page)).toHaveCount(0);
       if (row.hasSave) await expect(saveButton(page)).toBeEnabled();
     });
 
@@ -101,11 +114,11 @@ for (const row of PAGES) {
       await control(request, "/kill");
       await control(request, "/start");
       await row.loaded(page);
-      await expect(panel(page)).toHaveCount(0);
+      await expect(panels(page)).toHaveCount(0);
     });
 
     test("the skeleton and the loaded page put each heading at the same y", async ({ page, request }) => {
-      await expectSameLayout(page, request, { path: row.path, route: row.route, label: row.header, ready: row.ready, only: row.only });
+      await expectSameLayout(page, request, { path: row.path, route: row.layoutRoutes ?? row.route, label: row.header, ready: row.ready, only: row.only });
     });
 
     for (const scheme of ["light", "dark"] as const) {
@@ -137,7 +150,62 @@ test.describe("General and Schedule keep what is on screen", () => {
     await expect.poll(() => page.evaluate(async () => (await fetch("/api/d/clots")).status), { timeout: 30_000 }).toBe(200);
     await page.waitForTimeout(2000);
     await expect(page.locator("#workers")).toHaveValue("7");
-    await expect(panel(page)).toHaveCount(0);
+    await expect(panels(page)).toHaveCount(0);
     await expect(page.getByText("Couldn't refresh this page.")).toHaveCount(0);
+  });
+});
+
+test.describe("Integrations and Keys load on their own", () => {
+  const keysSection = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "Keys", exact: true }) });
+  const inboxes = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "Inboxes", exact: true }) });
+  const composio = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "Composio", exact: true }) });
+
+  test("with /integrations failing, Inboxes and Composio each hold a panel and the Keys section still lists keys", async ({ page, request }) => {
+    await failRoute(request, "/integrations", "error");
+    await page.goto("/settings/integrations");
+    await expect(inboxes(page).getByRole("alert")).toContainText(SENTENCE);
+    await expect(composio(page).getByRole("alert")).toContainText(SENTENCE);
+    await expect(page.locator("[data-key=CLOT_GITHUB_TOKEN]")).toBeVisible({ timeout: 15_000 });
+    await expect(keysSection(page).getByRole("alert")).toHaveCount(0);
+    // One Retry restores both sections.
+    await failRoute(request, "/integrations", null);
+    await inboxes(page).getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("button", { name: "Edit lukas@tady.ch" })).toBeVisible();
+    await expect(panels(page)).toHaveCount(0);
+  });
+
+  test("with /keys failing, only the Keys section holds a panel, and its Retry recovers it alone", async ({ page, request }) => {
+    await failRoute(request, "/keys", "error");
+    await page.goto("/settings/integrations");
+    await expect(keysSection(page).getByRole("alert")).toContainText(SENTENCE);
+    await expect(page.getByRole("button", { name: "Edit lukas@tady.ch" })).toBeVisible({ timeout: 15_000 });
+    await expect(inboxes(page).getByRole("alert")).toHaveCount(0);
+    await expect(composio(page).getByRole("alert")).toHaveCount(0);
+    await failRoute(request, "/keys", null);
+    await keysSection(page).getByRole("button", { name: "Retry" }).click();
+    await expect(page.locator("[data-key=CLOT_GITHUB_TOKEN]")).toBeVisible();
+    await expect(panels(page)).toHaveCount(0);
+  });
+
+  test("a key removed while the list cannot be refreshed says so", async ({ page, request }) => {
+    await page.goto("/settings/integrations");
+    await page.getByRole("button", { name: "Add key" }).click();
+    await page.getByLabel("Name", { exact: true }).fill("E2E_LOAD_STATES");
+    await page.getByLabel("Value", { exact: true }).fill("secret-value");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const row = page.locator("[data-key=E2E_LOAD_STATES]");
+    await expect(row).toBeVisible();
+    try {
+      await failRoute(request, "/keys", "error");
+      await row.getByRole("button", { name: "Remove E2E_LOAD_STATES" }).click();
+      await page.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(page.getByText("Couldn't refresh this page.")).toBeVisible();
+      // The list on screen is kept, not replaced by a panel.
+      await expect(page.locator("[data-key=CLOT_GITHUB_TOKEN]")).toBeVisible();
+      await expect(panels(page)).toHaveCount(0);
+    } finally {
+      await failRoute(request, "/keys", null);
+      await page.evaluate(() => fetch("/api/d/keys/E2E_LOAD_STATES", { method: "DELETE" }));
+    }
   });
 });
