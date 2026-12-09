@@ -519,7 +519,10 @@ const control = http.createServer(async (req, res) => {
     fs.writeFileSync(CONFIG_FILE, ORIGINAL_CONFIG);
     await configStore.reload();
   }
-  else if (url === "/slow") for (const route of ["/clots", "/clots/:clot/messages"]) data.ms > 0 ? failing.set(route, { mode: "slow", ms: data.ms }) : failing.delete(route);
+  else if (url === "/slow") for (const route of ["/clots", "/clots/:clot/messages"]) {
+    if (data.ms > 0) failing.set(route, { mode: "slow", ms: data.ms });
+    else failing.delete(route);
+  }
   // Makes a GET route answer 500 or late, or puts it right: { route, mode: "error" | "slow" | null, ms? }; { clear: true } puts every route right.
   else if (url === "/fail") {
     if (data.clear) failing.clear();

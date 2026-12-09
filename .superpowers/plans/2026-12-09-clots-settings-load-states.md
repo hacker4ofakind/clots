@@ -131,7 +131,7 @@
 
 **Done when:** `pnpm run test:e2e --global-timeout=1800000 load-states settings-config settings-layout settings sign-in` passes.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: Integrations and Keys
 **Files:** `lib/integrations.ts`, `integrations.tsx`, `keys.tsx`, `settings-skeletons.tsx` (add `IntegrationsSkeleton`, `KeysSkeleton`), `e2e/load-states.spec.ts`
@@ -267,3 +267,8 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 
 - **Task 1 / Global Constraints (lint):** `react-hooks/set-state-in-effect` does not fire in `useLoad` (state is set only after an `await`), so no disable comment was needed there; an unused directive is itself a warning under `--max-warnings 0`. Pages that call a hook's `reload` from an effect need no directive either unless lint says so.
 - **Task 2 / fake daemon `/fail`:** the `reset` at ~line 359 of `fake-daemon.mts` is the onboarding/ClapFs reset, not a general one, so `/fail` is not cleared there; tests and `global-setup.ts` clear it explicitly. `/slow` is an alias over the same `failing` map (`/slow` with `ms: 0` removes it).
+- **Task 3 / Key Decisions (skeleton shape):** a switch's real control is `h-6 w-10` (not `h-5 w-9`), and the row around a switch is 3 px taller than its 24 px box (a 27 px line box), so `SwitchSkeleton` is a `h-6.75` wrapper around the 24 px block. General's conditional rows ("Look every", "Weekly limit") start **expanded**, not collapsed: the daemon's defaults have both on, so that is the page as it most often loads and the only way the 1 px rule holds on the e2e config. Schedule's skeleton has weekdays on (two time blocks) and the weekend off, the daemon's default.
+- **Task 3 / skeletons and focus:** each skeleton container has `tabIndex={0}` (and `outline-none`), not "nothing focusable": axe's `scrollable-region-focusable` fails on the page's scrolling area when a page-high skeleton holds nothing a keyboard can reach (its Save is disabled).
+- **Task 3 / Claude row:** `ClaudeRowSkeleton` (exported from `settings-skeletons.tsx`, carries `data-claude-loading`) is built from `ListCard`/`ListRow` so it has the loaded row's height; it is used by `GeneralSkeleton` now and by `claude-section.tsx` in Task 5. The "Claude section Retry sends no PUT" e2e is written in Task 5, with the panel it needs.
+- **Task 3 / existing specs:** a skeleton has the page's headings, so a heading no longer means "loaded". `settings-config.spec.ts` gets a `loaded(page)` wait (the "Loading …" status gone, 15 s) after each goto/reload of General or Schedule.
+- **Task 3 / e2e:** the Retry test opens with `gotoLive` and makes the route `slow` (1500 ms) before the click, because the stream's own first resync would otherwise recover the page before the click. The "failed reload" test waits for `/api/d/clots` to answer 200 after `/kill` + `/start`, so the next test does not start on a connection the restart broke.

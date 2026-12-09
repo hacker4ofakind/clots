@@ -15,10 +15,13 @@ const setTime = async (page: Page, label: string, value: string, nth = 0) => {
   await time(page, label, nth).click();
   await page.getByRole("option", { name: value, exact: true }).click();
 };
+/** The skeleton has the page's headings, so a heading no longer says the page has loaded: wait for the skeleton to go. */
+const loaded = (page: Page) => expect(page.getByRole("status", { name: /^Loading / })).toHaveCount(0, { timeout: 15_000 });
 const field = (page: Page, name: string) => page.getByRole("textbox", { name });
 
 test("General shows the daemon's defaults for the new settings, and each one saves and reads back", async ({ page }) => {
   await page.goto("/settings/general");
+  await loaded(page);
   for (const name of ["Clots", "Incoming events", "Spending"]) await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await expect(field(page, "Wait for quiet")).toHaveValue("60");
   await expect(field(page, "Longest wait")).toHaveValue("120");
@@ -37,6 +40,7 @@ test("General shows the daemon's defaults for the new settings, and each one sav
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 
   await page.reload();
+  await loaded(page);
   await expect(field(page, "Wait for quiet")).toHaveValue("30");
   await expect(field(page, "Longest wait")).toHaveValue("90");
   await expect(page.getByRole("textbox", { name: "Look every, minutes" })).toHaveValue("30");
@@ -45,6 +49,7 @@ test("General shows the daemon's defaults for the new settings, and each one sav
 
 test("switching the sweep and the spending warning off hides their numbers, and off reads back as off", async ({ page }) => {
   await page.goto("/settings/general");
+  await loaded(page);
   await page.getByRole("switch", { name: "Look through claude.ai connectors" }).click();
   await expect(page.getByRole("group", { name: "Look every" })).toHaveCount(0);
   await page.getByRole("switch", { name: "Warn about weekly spending" }).click();
@@ -52,6 +57,7 @@ test("switching the sweep and the spending warning off hides their numbers, and 
   await save(page).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.reload();
+  await loaded(page);
   await expect(page.getByRole("switch", { name: "Look through claude.ai connectors" })).not.toBeChecked();
   await expect(page.getByRole("switch", { name: "Warn about weekly spending" })).not.toBeChecked();
   // Turned on again, the warning starts from the daemon's default.
@@ -61,16 +67,19 @@ test("switching the sweep and the spending warning off hides their numbers, and 
 
 test("a longest wait shorter than the quiet wait is refused in words beside its field, and nothing is saved", async ({ page }) => {
   await page.goto("/settings/general");
+  await loaded(page);
   await field(page, "Wait for quiet").fill("200");
   await field(page, "Longest wait").fill("100");
   await save(page).click();
   await expect(page.getByRole("alert").filter({ hasText: "The longest wait cannot be shorter than the quiet wait." })).toBeVisible();
   await page.reload();
+  await loaded(page);
   await expect(field(page, "Wait for quiet")).toHaveValue("60");
 });
 
 test("a look every shorter than 15 minutes is refused beside its field", async ({ page }) => {
   await page.goto("/settings/general");
+  await loaded(page);
   await page.getByRole("textbox", { name: "Look every, hours" }).fill("0");
   await page.getByRole("textbox", { name: "Look every, minutes" }).fill("5");
   await save(page).click();
@@ -79,7 +88,9 @@ test("a look every shorter than 15 minutes is refused beside its field", async (
 
 test("Schedule lists a row per weekday for both gates with the defaults, saves a change, and reads it back", async ({ page }) => {
   await page.goto("/settings/general");
+  await loaded(page);
   await page.getByRole("link", { name: "Schedule" }).click();
+  await loaded(page);
   await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Scarce hours" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Lead-in hours" })).toBeVisible();
@@ -99,6 +110,7 @@ test("Schedule lists a row per weekday for both gates with the defaults, saves a
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 
   await page.reload();
+  await loaded(page);
   await expect(page.getByRole("switch", { name: "Monday scarce hours" })).not.toBeChecked();
   await expect(time(page, "Saturday from")).toHaveText("09:00");
   await expect(time(page, "Saturday to")).toHaveText("12:30");
@@ -111,6 +123,7 @@ test("Schedule lists a row per weekday for both gates with the defaults, saves a
 
 test("a window that ends before it starts is refused naming the day, and Schedule keeps its edits to fix", async ({ page }) => {
   await page.goto("/settings/schedule");
+  await loaded(page);
   await setTime(page, "Wednesday from", "18:00");
   await setTime(page, "Wednesday to", "09:00");
   await save(page).click();
@@ -126,6 +139,7 @@ test("the time pickers are shadcn selects that show the whole time at the widest
   for (const width of [1280, 768]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/settings/schedule");
+    await loaded(page);
     const from = time(page, "Monday from");
     // A time between the quarter-hours is kept and shown.
     await expect(from).toHaveText("09:10");
@@ -142,6 +156,7 @@ test("the time pickers are shadcn selects that show the whole time at the widest
 
 test("leaving Schedule with unsaved edits asks first", async ({ page }) => {
   await page.goto("/settings/schedule");
+  await loaded(page);
   await field(page, "Hold when usage reaches").fill("80");
   await page.getByRole("link", { name: "General" }).click();
   const dialog = page.getByRole("alertdialog");
@@ -152,6 +167,7 @@ test("leaving Schedule with unsaved edits asks first", async ({ page }) => {
 
 test("a hand edit of the gates in clots.config.json shows on the Schedule page", async ({ page, request }) => {
   await page.goto("/settings/schedule");
+  await loaded(page);
   await expect(page.getByRole("switch", { name: "Tuesday scarce hours" })).toBeChecked();
   await control(request, "/config-write", { patch: { gates: { scarce: { tue: "13:00-14:00" }, leadIn: {}, leadInPercent: 40 } } });
   await expect(page.getByRole("switch", { name: "Monday scarce hours" })).not.toBeChecked({ timeout: 10_000 });
@@ -288,9 +304,11 @@ for (const scheme of ["light", "dark"] as const) {
   test(`General, Schedule and Edit have no serious accessibility violations (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/settings/general");
+    await loaded(page);
     await expect(field(page, "Wait for quiet")).toBeVisible();
     await expectNoSeriousViolations(page);
     await page.goto("/settings/schedule");
+    await loaded(page);
     await expect(page.getByRole("heading", { name: "Scarce hours" })).toBeVisible();
     await expectNoSeriousViolations(page);
     await page.goto("/new?edit=Truecast");
@@ -303,6 +321,7 @@ test("a refused public address has its message and Save anyway on one row, and a
   const broke: string[] = [];
   page.on("pageerror", (error) => broke.push(error.message));
   await page.goto("/settings/general");
+  await loaded(page);
   const url = page.getByLabel("Public URL");
   const message = page.getByRole("alert").filter({ hasText: "That address didn't reach this server." });
   const anyway = page.getByRole("button", { name: "Save anyway" });

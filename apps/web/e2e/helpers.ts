@@ -64,3 +64,39 @@ export async function expectNoSeriousViolations(page: Page): Promise<void> {
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 120)} ${n.any[0]?.message ?? ""}`).join(", ")}`)).toEqual([]);
 }
+
+/** The y of the page's headings and of its first field label, as [text, y]. */
+async function headingPositions(page: Page): Promise<[string, number][]> {
+  return page.evaluate(() => {
+    const at = (el: Element) => Math.round((el.getBoundingClientRect().top + window.scrollY) * 100) / 100;
+    const marks = [...document.querySelectorAll("h1, h2")].map((el): [string, number] => [el.textContent?.trim() ?? "", at(el)]);
+    const label = document.querySelector("label");
+    return label ? [...marks, [`label: ${label.textContent?.trim() ?? ""}`, at(label)]] : marks;
+  });
+}
+
+/**
+ * A page's skeleton and its loaded page put each section heading (and the first field label) at the same y, within 1 px. The route is
+ * held back so the skeleton can be measured, then the page's own control is waited for: the skeleton's disabled Save would satisfy a
+ * wait for "Save". With `only`, just those headings are compared (a list page, whose lists differ in length from the skeleton's rows).
+ */
+export async function expectSameLayout(page: Page, request: APIRequestContext, o: { path: string; route: string | string[]; label: string; ready: (page: Page) => Promise<void>; only?: string[] }): Promise<void> {
+  const routes = Array.isArray(o.route) ? o.route : [o.route];
+  for (const route of routes) await failRoute(request, route, "slow", 2500);
+  await page.goto(o.path);
+  const status = page.getByRole("status", { name: `Loading ${o.label}` });
+  await expect(status).toBeVisible();
+  const loading = await headingPositions(page);
+  await expect(status).toHaveCount(0, { timeout: 15_000 });
+  await o.ready(page);
+  const loaded = await headingPositions(page);
+  const compare = (list: [string, number][]) => (o.only ? o.only.map((text): [string, number | undefined] => [text, list.find(([t]) => t === text)?.[1]]) : list);
+  const before = compare(loading);
+  const after = compare(loaded);
+  expect(before.map(([text]) => text)).toEqual(after.map(([text]) => text));
+  before.forEach(([text, y], i) => {
+    expect(y, `${text} exists while loading`).toBeDefined();
+    expect(Math.abs(y! - after[i]![1]!), `${text}: ${y} while loading, ${after[i]![1]} loaded`).toBeLessThanOrEqual(1);
+  });
+  for (const route of routes) await failRoute(request, route, null);
+}

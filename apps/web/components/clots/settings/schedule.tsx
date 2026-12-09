@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowCounterClockwiseIcon, FloppyDiskIcon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -9,13 +9,16 @@ import { Switch } from "@/components/ui/switch";
 import { api, ApiFailure } from "@/lib/api-client";
 import { readableError } from "@/lib/readable-error";
 import { savedText } from "@/lib/setting-labels";
+import { useLoad } from "@/lib/use-load";
 import { useUnsavedGuard } from "@/lib/use-unsaved-guard";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
 import { FieldRow, PageHeader } from "../field-row";
 import { Stepper } from "../stepper";
 import { ListCard, ListRow } from "../list-card";
+import { LoadFailed } from "../load-failed";
 import { Section } from "./section";
+import { ScheduleSkeleton } from "./settings-skeletons";
 
 interface Row {
   day: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
@@ -98,36 +101,43 @@ function Windows({ gate, rows, errors, onChange }: { gate: "scarce" | "leadIn"; 
 /** Settings, Schedule: the scarce hours and the lead-in hours, each by weekday, and the usage share that makes the lead-in hold. */
 export function ScheduleSettings() {
   const { connection, subscribe } = useAppState();
-  const [saved, setSaved] = useState<Schedule>();
   const [form, setForm] = useState<Schedule>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    void api<Schedule>("/settings/schedule").then((g) => (setSaved(g), setForm(g))).catch(() => undefined);
+  // The form is the page's own copy to edit; what the daemon holds is the hook's data. A load sets it only while it has no unsaved edits.
+  const dirtyNow = useRef(false);
+  const onData = useCallback((g: Schedule) => {
+    if (!dirtyNow.current) setForm(g);
   }, []);
+  const { data: saved, setData: setSaved, status, failure, retrying, retry, reload } = useLoad(() => api<Schedule>("/settings/schedule"), { onData });
 
   const dirty = form !== undefined && saved !== undefined && JSON.stringify({ ...form, error: undefined }) !== JSON.stringify({ ...saved, error: undefined });
-  const dirtyNow = useRef(false);
   useEffect(
     () =>
       subscribe((e) => {
         if (e.type !== "config.changed" || !(e.data as { fromFile?: boolean } | undefined)?.fromFile) return;
-        void api<Schedule>("/settings/schedule")
-          .then((g) => {
-            setSaved(g);
-            if (!dirtyNow.current) setForm(g);
-          })
-          .catch(() => undefined);
+        void reload();
       }),
-    [subscribe],
+    [subscribe, reload],
   );
   useEffect(() => {
     dirtyNow.current = dirty;
   }, [dirty]);
   const leave = useUnsavedGuard(dirty);
 
-  if (!form) return <PageHeader title="Schedule" />;
+  if (status === "failed")
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title="Schedule">
+          <Button type="button" disabled>
+            <FloppyDiskIcon /> Save
+          </Button>
+        </PageHeader>
+        <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
+      </div>
+    );
+  if (!form) return <ScheduleSkeleton />;
 
   const save = async () => {
     setSaving(true);
