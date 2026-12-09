@@ -267,3 +267,5 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 - Save and other write errors (toasts and field errors stay).
 - A shared skeleton generator or row constants shared between pages and skeletons.
 - Phone layouts.
+
+CI after round 3 (`e2e` failed at `177ae08`): `settings-layout.spec.ts` "a key refused by the daemon shows a sentence" failed because the round-1 Add guard answered "already set" for `CLAUDE_CODE_OAUTH_TOKEN` before the daemon's own refusal. The guard now skips protected keys, leaving their refusal to the daemon. The chat skeleton and sign-in "closing during a sign-in" failures passed on their retry (flaky under CI load; unrelated).

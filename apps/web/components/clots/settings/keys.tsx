@@ -74,8 +74,8 @@ export function Keys({ version }: { version?: unknown }) {
   const open = (next: NonNullable<typeof editing>) => (setEditing(next), setValue(""), setShow(false), setError(undefined));
   const save = async () => {
     if (!editing || saving) return;
-    // Add never replaces: a name that is already set goes through its row's Replace (an account key that is not set yet is still added).
-    if (!editing.replace && keys?.some((k) => k.name === editing.name && !(k.account === true && k.last4 === ""))) {
+    // Add never replaces: a name that is already set goes through its row's Replace (an account key that is not set yet is still added, and a key Clots itself uses is left to the daemon's own refusal).
+    if (!editing.replace && keys?.some((k) => k.name === editing.name && !k.protected && !(k.account === true && k.last4 === ""))) {
       setError(`${editing.name} is already set. Use Replace on its row.`);
       return;
     }
