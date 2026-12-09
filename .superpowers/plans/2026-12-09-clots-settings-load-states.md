@@ -89,7 +89,7 @@
 
 **Done when:** `pnpm --filter web exec vitest run tests/use-load.test.tsx` passes; `pnpm run typecheck` and `pnpm run lint` are clean.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: `LoadFailed` and the fake daemon's `/fail` control
 **Files:** `apps/web/components/clots/load-failed.tsx` (create), `apps/web/tests/load-failed.test.tsx` (create), `apps/web/e2e/fake-daemon.mts` (modify)
@@ -262,3 +262,7 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 - Save and other write errors (toasts and field errors stay).
 - A shared skeleton generator or row constants shared between pages and skeletons.
 - Phone layouts.
+
+## Differences in execution
+
+- **Task 1 / Global Constraints (lint):** `react-hooks/set-state-in-effect` does not fire in `useLoad` (state is set only after an `await`), so no disable comment was needed there; an unused directive is itself a warning under `--max-warnings 0`. Pages that call a hook's `reload` from an effect need no directive either unless lint says so.
