@@ -109,7 +109,7 @@ fails, and Retry reloads them all.
   between; a failed reload keeps the data and status; reload on resync and on visibility; a late older answer is
   dropped; no state change after unmount; `onData` called per success.
 - **e2e** (`apps/web/e2e/load-states.spec.ts`), against a new fake-daemon control that makes a named route answer 500 or
-  hang, and puts it right again:
+  answer late, and puts it right again:
   - each of the six pages, with its route failing, shows its header and the panel, not a blank page or skeletons;
   - Retry with the route put right shows the page, and the panel is gone;
   - a page that failed shows its data again when the stream resyncs, with no click;
