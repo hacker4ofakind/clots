@@ -11,4 +11,10 @@ export default async function globalSetup(): Promise<void> {
       // The test that needs the page will say what is wrong.
     }
   }
+  // The fake daemon is reused between local runs: an interrupted one can have left a route failing.
+  try {
+    await fetch(`http://127.0.0.1:${Number(process.env.E2E_DAEMON_PORT ?? 8791) + 1}/fail`, { method: "POST", body: JSON.stringify({ clear: true }), signal: AbortSignal.timeout(5000) });
+  } catch {
+    // Nothing is failing if it is not there.
+  }
 }

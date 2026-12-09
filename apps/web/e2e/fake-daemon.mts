@@ -156,12 +156,15 @@ for (const name of NAMES) {
 }
 
 const api = new UiApi({ secret: () => SECRET, bus });
-// The test's control can make the lists the app loads on first paint slow, to look at the skeletons.
-let slowMs = 0;
+// The test's controls can make a GET route answer 500 or answer late, to look at the loading and failed states: one map from the route
+// pattern to what it does. `/slow` is an alias that fills it for the lists the app loads on first paint.
+const failing = new Map<string, { mode: "error" | "slow"; ms?: number }>();
 const addRoute = api.route.bind(api);
 api.route = (method, route, handler, o) =>
   addRoute(method, route, async (req) => {
-    if (slowMs > 0 && method === "GET" && (route === "/clots" || route === "/clots/:clot/messages")) await new Promise((r) => setTimeout(r, slowMs));
+    const fault = method === "GET" ? failing.get(route) : undefined;
+    if (fault?.mode === "error") return new ApiResult(500, { error: "e2e: failing" });
+    if (fault?.mode === "slow") await new Promise((r) => setTimeout(r, fault.ms ?? 0));
     return heldOverlay(method, route, req, await handler(req));
   }, o);
 registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => Date.now(), onboarding: { running: (clot) => late.onboarding!.chat.running(clot), answerWidget: (o) => late.onboarding!.chat.answerWidget(o) } });
@@ -516,7 +519,13 @@ const control = http.createServer(async (req, res) => {
     fs.writeFileSync(CONFIG_FILE, ORIGINAL_CONFIG);
     await configStore.reload();
   }
-  else if (url === "/slow") slowMs = data.ms ?? 0;
+  else if (url === "/slow") for (const route of ["/clots", "/clots/:clot/messages"]) data.ms > 0 ? failing.set(route, { mode: "slow", ms: data.ms }) : failing.delete(route);
+  // Makes a GET route answer 500 or late, or puts it right: { route, mode: "error" | "slow" | null, ms? }; { clear: true } puts every route right.
+  else if (url === "/fail") {
+    if (data.clear) failing.clear();
+    else if (data.mode === "error" || data.mode === "slow") failing.set(data.route, { mode: data.mode, ms: data.ms });
+    else failing.delete(data.route);
+  }
   else if (url === "/sent") out = sent;
   else if (url === "/stop") await api.close();
   else if (url === "/start") { if (!server.listening) { server = await api.listen(PORT); track(server); } }

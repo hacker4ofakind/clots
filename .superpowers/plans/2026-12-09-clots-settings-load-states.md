@@ -107,7 +107,7 @@
 
 **Done when:** `vitest run tests/load-failed.test.tsx` passes; the smoke test passes with `pnpm run test:e2e --global-timeout=1800000 load-states`.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: General and Schedule
 **Files:** `general.tsx`, `schedule.tsx`, `settings-skeletons.tsx` (create: `GeneralSkeleton`, `ScheduleSkeleton`), `e2e/load-states.spec.ts`
@@ -266,3 +266,4 @@ Open `http://localhost:3100` in the browser at a desktop width (1280×800). Fail
 ## Differences in execution
 
 - **Task 1 / Global Constraints (lint):** `react-hooks/set-state-in-effect` does not fire in `useLoad` (state is set only after an `await`), so no disable comment was needed there; an unused directive is itself a warning under `--max-warnings 0`. Pages that call a hook's `reload` from an effect need no directive either unless lint says so.
+- **Task 2 / fake daemon `/fail`:** the `reset` at ~line 359 of `fake-daemon.mts` is the onboarding/ClapFs reset, not a general one, so `/fail` is not cleared there; tests and `global-setup.ts` clear it explicitly. `/slow` is an alias over the same `failing` map (`/slow` with `ms: 0` removes it).

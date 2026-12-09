@@ -14,6 +14,16 @@ export async function control(request: APIRequest, path: string, body: unknown =
   return (await request.post(`${CONTROL}${path}`, { data: body })).json();
 }
 
+/** Makes a GET route of the fake daemon answer 500 (`error`) or `ms` late (`slow`), or puts it right (`null`). The route is its pattern, as registered. */
+export async function failRoute(request: APIRequest, route: string, mode: "error" | "slow" | null, ms?: number): Promise<void> {
+  await control(request, "/fail", { route, mode, ms });
+}
+
+/** Puts every route right. */
+export async function clearFailures(request: APIRequest): Promise<void> {
+  await control(request, "/fail", { clear: true });
+}
+
 /**
  * Opens a page and waits until its event stream is connected. Whatever the daemon does after this reaches the page as an event; before
  * it, the page only learns of it when it fetches again, which is slower and not what the test means to look at.
