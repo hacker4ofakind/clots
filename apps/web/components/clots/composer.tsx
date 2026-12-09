@@ -224,7 +224,7 @@ export function Composer({ clot, label, onSend, disabled, locked, placeholder, w
                 disabled={locked}
               />
               {showStop ? (
-                <Button type="button" variant="outline" size="icon" aria-label="Stop" onClick={onStop} className="size-8.5 rounded-full max-md:size-9 [&_svg:not([class*='size-'])]:size-4">
+                <Button type="button" variant="ghost" size="icon" aria-label="Stop" onClick={onStop} className="size-8.5 rounded-full max-md:size-9 [&_svg:not([class*='size-'])]:size-4">
                   <StopIcon weight="fill" />
                 </Button>
               ) : (

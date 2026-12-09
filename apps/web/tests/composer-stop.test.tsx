@@ -39,7 +39,7 @@ describe("the Stop button", () => {
 
   it("is an outline button, not the primary one", () => {
     show({ working: true, onStop: () => undefined });
-    expect(screen.getByRole("button", { name: "Stop" }).getAttribute("data-variant")).toBe("outline");
+    expect(screen.getByRole("button", { name: "Stop" }).getAttribute("data-variant")).toBe("ghost");
   });
 
   it("gives the arrow back as soon as something is typed, and Stop again when it is deleted", () => {
