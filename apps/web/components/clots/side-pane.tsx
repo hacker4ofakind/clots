@@ -95,7 +95,7 @@ export function PaneLayout({ children }: { children: ReactNode }) {
   return (
     // The group lets the page's 1px ring show outside it (the rail's side); the page panel carries the ring and the rounded corners.
     <ResizablePanelGroup orientation="horizontal" className="min-w-0 flex-1" style={{ overflow: "visible" }} onLayoutChanged={onLayoutChanged}>
-      <ResizablePanel id="page" defaultSize="100%" minSize="0%" className="h-full bg-card md:rounded-panel md:shadow-panel">
+      <ResizablePanel id="page" defaultSize="100%" minSize="0%" className="h-full bg-card md:rounded-[calc(var(--radius-composer)+(--spacing(4)))] md:shadow-panel">
         <main data-page="container" className="h-full min-w-0 overflow-hidden">
           {children}
         </main>

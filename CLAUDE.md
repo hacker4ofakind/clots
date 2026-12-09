@@ -78,6 +78,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit tests and the web bui
 
 ## Conventions and gotchas
 
+- **MANDATORY, every UI change, polish and one-line tweaks included: update Claude Design in the same turn, before committing, and never ask first.** A radius, spacing, colour, copy or motion change that shows in a mockup means editing the mockup (for the canvas, `project/clots.css` usually holds it, so check there before concluding nothing needs changing). A UI change with no artifact update is not done: do not report it, commit it or list the artifact as "not updated". Only skip it, saying so and why, when the thing changed appears in no mockup.
 - **Claude Design has two artifacts, and a UI change updates at least one of them.** "Clots Web UI" (the mockups canvas, https://claude.ai/artifact/6cEazNWMA5h7eiTedSTuZw) holds the screens, so it is usually the one that changes: any new or changed feature gets its mockups there. "Clots" (the design system, https://claude.ai/artifact/C2iquQj5wikdWzjyFDaYmQ) holds colours, type, tokens and component guidelines, which rarely change. If a change touches both (a new component or icon plus a screen), update both.
 
 - **Build folders and ports are fixed.** `apps/web/` has only `.next` (dev on 3000 and the production build) and `.next-e2e` (e2e: web 3100, fake daemon 8791/8792, set in `apps/web/playwright.config.ts`). Never create extra build folders (`NEXT_DIST_DIR=...`) or ad hoc ports; if one is busy, stop what holds it. Delete any worktree or copy made for a before/after comparison when done.
