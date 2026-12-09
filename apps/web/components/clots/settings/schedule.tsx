@@ -99,14 +99,15 @@ function Windows({ gate, rows, errors, onChange }: { gate: "scarce" | "leadIn"; 
   );
 }
 
-/** The edited fields of `form` on top of a newer answer; the time zone always follows it. A window whose times were edited stays on, even if the file switched it off meanwhile: Save would otherwise drop the edit. */
+/** The edited fields of `form` on top of a newer answer; the time zone always follows it. A window whose times were edited stays as edited (on or off, both times) if the file switched it off meanwhile: Save would otherwise drop the edit. */
 export function rebaseSchedule(form: Schedule, before: Schedule, next: Schedule): Schedule {
   const merged = { ...rebaseEdits(form, before, next), timeZone: next.timeZone };
   for (const gate of ["scarce", "leadIn"] as const)
     merged[gate] = merged[gate].map((row, i) => {
       const mine = form[gate][i];
       const was = before[gate][i];
-      return mine && was && (mine.from !== was.from || mine.to !== was.to) ? { ...row, on: mine.on } : row;
+      // The file's disabled rows carry placeholder times: the whole local window is kept, not only its switch.
+      return mine && was && !row.on && (mine.from !== was.from || mine.to !== was.to) ? mine : row;
     });
   return merged;
 }

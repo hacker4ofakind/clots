@@ -18,9 +18,10 @@ describe("rebaseSchedule", () => {
   it("keeps an edited window on when the file switched it off", () => {
     const before = schedule();
     const form = { ...before, scarce: rows({ mon: { from: "08:00" } }) };
-    const next = schedule({ scarce: rows({ mon: { on: false }, tue: { on: false } }) });
+    // A disabled row from the daemon carries placeholder times, so the untouched endpoint must come from the form.
+    const next = schedule({ scarce: rows({ mon: { on: false, to: "08:00" }, tue: { on: false } }) });
     const out = rebaseSchedule(form, before, next);
-    expect(out.scarce[0]).toMatchObject({ on: true, from: "08:00" });
+    expect(out.scarce[0]).toMatchObject({ on: true, from: "08:00", to: "17:00" });
     expect(out.scarce[1]!.on).toBe(false);
   });
 });
