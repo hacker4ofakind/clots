@@ -38,7 +38,8 @@ writes keep their toasts and field errors.
 ```ts
 useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void; reloadOn?: unknown }):
   { data: T | undefined; setData: (next: T) => void; status: "loading" | "ready" | "failed"; failure: string | undefined;
-    retrying: boolean; retry: () => Promise<void>; reload: (o?: { loud?: boolean }) => Promise<void> }
+    retrying: boolean; retry: () => Promise<void>; reload: (o?: { loud?: boolean }) => Promise<void>;
+    poll: () => Promise<T> }
 ```
 
 - Loads on mount. `status` is `loading` until the first answer, `ready` once there is data, `failed` when the first load
@@ -46,22 +47,34 @@ useLoad<T>(fetcher: () => Promise<T>, options?: { onData?: (data: T) => void; re
 - `failure` is `readableError(error, "Couldn't load this page.")`, so a daemon that is down, a timeout and any other
   failure each get the sentence the app already uses for them.
 - `retry()` loads again. `retrying` is true while it runs; the status stays `failed` until it succeeds.
-- It loads again by itself when the stream resyncs (`onResync` from the app state) and when `document.visibilityState`
-  becomes `visible`.
-- A reload that fails while there is data keeps the data and the `ready` status: no panel, no toast. The next resync or
-  visibility change tries again.
-- An answer is applied if it is newer than the last one applied and dropped if older; `setData` (a page's own write, such
+- It loads again by itself when the stream resyncs (`onResync` from the app state). The stream calls it when it opens
+  and when the tab becomes visible again (`useStream`), so a tab return reloads through it; the hook has no
+  visibility listener of its own, which would fetch twice.
+- A reload that fails while there is data keeps the data and the `ready` status: no panel, no toast. The next resync
+  tries again.
+- An answer is applied if it is newer than the last one applied and dropped if older, and a failure of a call older than
+  the last applied answer is dropped too (no toast, no failed status); `setData` (a page's own write, such
   as a save's response) counts as applied, so a reload that began before a save never lands after it.
+- `poll()` is an ordered read for a page that polls (Keys' restart poll): it is applied like a load and returns the data,
+  rejects on a failure, and returns the newer data when a newer answer was applied meanwhile (also when its own call
+  failed), so a poll begun before a delete cannot bring the row back.
 - `reload` and `retry` return a promise that settles with their own call and never rejects. After the person's own write
   (a key saved or removed, a plugin updated) a page reloads with `{ loud: true }`, which toasts a failure that would
   otherwise be hidden by the keep-the-data rule.
 - `reloadOn` is one value; the hook reloads when it changes (Keys uses `version`).
 - It never loads again after unmount, and works under React Strict Mode.
-- `onData` runs after each successful load. General and Schedule use it to set their editable form, and only while the
-  form has no unsaved edits (the rule they already have for `config.changed`).
+- `onData` runs after each successful load. General and Schedule use it to set their editable form: a refresh keeps
+  the fields the person changed against the last saved copy and takes every other field from the new answer
+  (`rebaseEdits`, `lib/rebase-edits.ts`), so an unsaved edit survives a reload and a change made elsewhere meanwhile is
+  not saved back over. Schedule's time zone always follows the daemon, and a window the person edited and the file then
+  disables stays whole (both times and the switch) in the form.
 
 The pages' own `config.changed` handling stays where it is: it calls the hook's reload, not `api` directly. The hook
 exposes `reload()` for that; `retry` is `reload` plus the `retrying` flag.
+
+Keys' Add key is disabled until the list is there and refuses a name that is already set (the row's Replace is the way
+to change one); a cross-tab race on the same name is not guarded at the daemon. The Add inbox and Add a tool buttons on
+Integrations are disabled while its overview has failed.
 
 **Replaces** the one-off loaders in `general.tsx`, `schedule.tsx`, `keys.tsx`, `useIntegrations` in `lib/integrations.ts`,
 and the `load`/`failed` pairs in `skills.tsx` and `claude-section.tsx`.
@@ -80,7 +93,7 @@ and the `load`/`failed` pairs in `skills.tsx` and `claude-section.tsx`.
 ## 4. Skeletons
 
 `apps/web/components/clots/settings/settings-skeletons.tsx` (`skeletons.tsx` is the chat's and the Clots list's): `GeneralSkeleton`,
-`ScheduleSkeleton`, `KeysSkeleton`, `IntegrationsSkeleton`, `SkillsSkeleton`, and `ClaudeRowSkeleton` for the Claude sign-in row.
+`ScheduleSkeleton`, `KeysSkeleton`, `IntegrationsSkeleton`, `SkillsSkeleton`, and `ClaudeRowSkeleton` for the Claude sign-in row (built from the loaded row's own `ListCard`/`ListRow`, so it has the row's height). `SkillsSkeleton` draws the real, disabled folder picker.
 
 - Each is built from the page's own primitives, `PageHeader`, `Section`, `FieldRow`, `ListCard`/`ListRow`, with the real
   headings and labels, and `Skeleton` blocks where the controls and values go (a switch, a select, a stepper, a
@@ -110,7 +123,7 @@ the check is what catches it.
 | Keys (Settings, Integrations) | `KeysSkeleton` | `LoadFailed` in the section |
 | Integrations (tools, inboxes) | `IntegrationsSkeleton` | `LoadFailed` in the section |
 | Skills and plugins | `SkillsSkeleton` | `LoadFailed` in place of the lists |
-| Claude sign-in row | existing one-row skeleton | `LoadFailed` in the row, replacing the plain line |
+| Claude sign-in row | `ClaudeRowSkeleton`, the loaded row's own height | `LoadFailed` in the row, replacing the plain line |
 
 A page with several independent loads (Skills has plugins, skills and rules) shows one `LoadFailed` for the first that
 fails, and Retry reloads them all.
@@ -118,8 +131,9 @@ fails, and Retry reloads them all.
 ## 6. Tests
 
 - **Unit** (`apps/web/tests/use-load.test.tsx`): loading to ready; failing then retry to ready with `retrying` true in
-  between; a failed reload keeps the data and status; reload on resync and on visibility; a late older answer is
-  dropped; no state change after unmount; `onData` called per success.
+  between; a failed reload keeps the data and status; reload on resync, and none on a visibility event alone; a late
+  older answer and an older failure are dropped; `poll` ordering; no state change after unmount; `onData` called per
+  success. `rebase-edits.test.ts` and `rebase-schedule.test.ts` cover the merge on a refresh.
 - **e2e** (`apps/web/e2e/load-states.spec.ts`), against a new fake-daemon control that makes a named route answer 500 or
   answer late, and puts it right again:
   - each of the six pages, with its route failing, shows its header and the panel, not a blank page or skeletons;
