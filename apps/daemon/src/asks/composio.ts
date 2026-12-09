@@ -29,8 +29,16 @@ export const COMPOSIO_FILED =
  * (so it is logged and has its undo); a no declines it; any other reply goes to the main session as the
  * user's feedback and closes the ask. It is blocked at its deadline and never withdrawn, except that a yes first
  * checks the account is still configured, with the audience and toolkit it was shown.
+ *
+ * The Clot is not in a turn when the user answers, so how the call ended reaches it by its kind: a call that ran
+ * is a note, queued for its next message or event; anything else a yes ended in (it failed, its outcome is not
+ * known, it was withdrawn, the daemon stopped) is handed to it as a message, which wakes it.
  */
 export function composioKind(d: { actions: Pick<ComposioActions, "executeWrite">; composio: Composio }): AskKind<ComposioPayload> {
+  /** A call that did not run, handed to the Clot as a message from the daemon: it starts a turn, so the Clot tells the user. */
+  const wake = (ask: { id: number; payload: ComposioPayload }, text: string) => ({
+    inbox: { id: `composio-failed:${ask.id}`, text: `[From the daemon] ${text} Tell the user what happened, and ask again only if it is still needed.`, kind: "message" as const, outsider: ask.payload.outsider },
+  });
   return {
     kind: "composio",
     answers: ["allow", "block"],
@@ -65,12 +73,12 @@ export function composioKind(d: { actions: Pick<ComposioActions, "executeWrite">
       const account = d.composio.account(p.account);
       const tool = account && (await d.composio.tool(p.slug).catch(() => undefined));
       if (!account || account.audience !== p.audience || !tool || tool.toolkit !== account.toolkit) {
-        await io.close("withdrawn", `The ask to run ${p.toolName} in ${p.account} was withdrawn: the account changed since it was shown. Nothing was changed.`, `Withdrawn: ${p.account} changed since ${p.toolName} was asked about.`);
+        await io.close("withdrawn", null, `Withdrawn: ${p.account} changed since ${p.toolName} was asked about.`, wake(ask, `The ask to run ${p.toolName} in ${p.account} was withdrawn: the account changed since it was shown. Nothing was changed.`));
         return;
       }
       const done = await d.actions.executeWrite({ clot: ask.clot, account, tool, args: p.args, reviewed: false });
       if (done.ok) await io.close("approved", `The user approved ${p.toolName} in ${p.account}, and it ran.\n${done.text}`, null);
-      else await io.close("failed", `The user approved ${p.toolName} in ${p.account}, but it did not run: ${done.text}`, done.text);
+      else await io.close("failed", null, done.text, wake(ask, `The user approved ${p.toolName} in ${p.account}, but it did not run: ${done.text}`));
     },
 
     async onFeedback(ask, text, io) {
@@ -86,7 +94,7 @@ export function composioKind(d: { actions: Pick<ComposioActions, "executeWrite">
 
     async interrupted(ask, io) {
       const p = ask.payload;
-      await io.close("failed", `The daemon stopped while ${p.toolName} in ${p.account} was being run, so whether it ran is not known. Check ${p.account.split(":")[0]} before asking again.`, `Whether ${p.toolName} in ${p.account} ran is not known; check the service.`);
+      await io.close("failed", null, `Whether ${p.toolName} in ${p.account} ran is not known; check the service.`, wake(ask, `The daemon stopped while ${p.toolName} in ${p.account} was being run, so whether it ran is not known. Check ${p.account.split(":")[0]} before asking again.`));
     },
   };
 }

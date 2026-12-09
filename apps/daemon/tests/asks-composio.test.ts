@@ -92,7 +92,9 @@ describe("the composio ask", () => {
     expect(writes()).toEqual([`execute:linear:proton ${LINEAR.createIssue} ${JSON.stringify(args)}`]);
     expect(conv.texts().at(-1)).toContain("Composio (linear proton): Create Linear issue, https://linear.app/x/issue/CLO-1");
     expect(conv.texts().at(-1)).toContain("`/composio undo` reverses it.");
+    // A call that ran is queued as a note for the next message or event; it does not wake the Clot.
     expect(pending()).toBeUndefined();
+    expect(kicked).toEqual([]);
     expect(store.notes("graphite")[0].text).toContain("The user approved Create Linear issue in linear:proton, and it ran.");
     expect(open()).toEqual([]);
     // It was logged like any write, so it has its undo.
@@ -144,19 +146,47 @@ describe("the composio ask", () => {
   it("withdraws a yes when the account was removed or its audience changed since it was shown, and runs nothing", async () => {
     await ask();
     build([{ ...pub, audience: "team" }]);
-    asks = new Asks({ store, conv, now: () => now, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind] });
+    asks = new Asks({ store, conv, now: () => now, kick: (clot) => void kicked.push(clot), after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind] });
     await answer({ action: "allow" });
     expect(writes()).toEqual([]);
     expect(conv.texts().at(-1)).toContain("changed since");
+    // A call that did not run wakes the Clot.
+    expect(pending()!.text).toContain("[From the daemon] The ask to run Create Linear issue in linear:proton was withdrawn: the account changed since it was shown.");
+    expect(kicked).toEqual(["graphite"]);
+    expect(store.conversation.askOutcome(1)?.result).toBe("withdrawn");
   });
 
-  it("says what it could not do when the approved write fails", async () => {
+  it("wakes the Clot with what went wrong when the approved write fails", async () => {
     await ask();
     api.answers.set(LINEAR.createIssue, { ok: false, error: "Entity not found", reason: "refused" });
     await answer({ action: "allow" });
     expect(conv.texts().at(-1)).toContain("Entity not found");
     expect(open()).toEqual([]);
     expect(store.conversation.askOutcome(1)?.result).toBe("failed");
+    const row = pending()!;
+    expect(row.kind).toBe("message");
+    expect(row.text).toContain("[From the daemon] The user approved Create Linear issue in linear:proton, but it did not run: Composio could not run LINEAR_CREATE_LINEAR_ISSUE: Entity not found.");
+    expect(row.text).toContain("Tell the user what happened");
+    expect(row.outsider).toBe(false);
+    expect(kicked).toEqual(["graphite"]);
+    // No separate note: the message carries it.
+    expect(store.notes("graphite")).toEqual([]);
+  });
+
+  it("wakes the Clot when the approved write timed out, so its outcome is unknown", async () => {
+    await ask();
+    api.answers.set(LINEAR.createIssue, { ok: false, error: "timeout", reason: "unreachable", timedOut: true });
+    await answer({ action: "allow" });
+    expect(pending()!.text).toContain("outcome unknown");
+    expect(kicked).toEqual(["graphite"]);
+    expect(store.conversation.askOutcome(1)?.result).toBe("failed");
+  });
+
+  it("carries an outsider turn's taint into the wake-up", async () => {
+    await actions.run({ ...ctx, kind: "event", outsider: true }, { account: "linear:proton", tool: LINEAR.createIssue, args });
+    api.answers.set(LINEAR.createIssue, { ok: false, error: "Entity not found", reason: "refused" });
+    await answer({ action: "allow" });
+    expect(pending()).toMatchObject({ outsider: true });
   });
 
   it("is blocked at its deadline: nothing runs, and the Clot is told", async () => {
@@ -174,7 +204,10 @@ describe("the composio ask", () => {
     await ask();
     const [row] = open();
     expect(row.state).toBe("open");
-    await kind.interrupted!({ ...row, payload: row.payload as ComposioPayload } as any, { close: async (_result: string, note: string | null) => void (await conv.post("graphite", String(note), { kind: "note" }), true) } as any);
-    expect(conv.texts().at(-1)).toContain("whether it ran is not known");
+    const closes: { note: string | null; line: string | null; inbox?: { text: string } }[] = [];
+    await kind.interrupted!({ ...row, payload: row.payload as ComposioPayload } as any, { close: async (_result: string, note: string | null, line: string | null, then?: { inbox: { text: string } }) => void closes.push({ note, line, inbox: then?.inbox }) } as any);
+    // It is handed over as a message, which wakes the Clot.
+    expect(closes[0]!.inbox!.text).toContain("whether it ran is not known");
+    expect(closes[0]!.line).toContain("is not known");
   });
 });
