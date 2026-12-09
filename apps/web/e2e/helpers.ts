@@ -4,7 +4,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 const CONTROL = `http://127.0.0.1:${Number(process.env.E2E_DAEMON_PORT ?? 8791) + 1}`;
 
 /** Opens an ask through the fake daemon's own controls. */
-export async function openAsk(request: APIRequest, body: { kind: "email" | "choice" | "intervention"; clot?: string; text?: string; several?: boolean }): Promise<void> {
+export async function openAsk(request: APIRequest, body: { kind: "email" | "choice" | "intervention" | "config"; clot?: string; text?: string; several?: boolean }): Promise<void> {
   await request.post(`${CONTROL}/ask`, { data: body });
 }
 type APIRequest = APIRequestContext;

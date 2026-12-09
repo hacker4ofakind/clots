@@ -12,6 +12,7 @@ import { Asks, type AskKind } from "@clots/daemon/asks.js";
 import { emailKind, askEmail } from "@clots/daemon/asks/email.js";
 import { choiceKind, askChoice } from "@clots/daemon/asks/choice.js";
 import { mergeKind } from "@clots/daemon/asks/merge.js";
+import { configKind } from "@clots/daemon/asks/config.js";
 import { Clot } from "@clots/daemon/clot.js";
 import { handOver, reportHandoff } from "@clots/daemon/hand-over.js";
 import { createChecker } from "@clots/daemon/claritee/check.js";
@@ -97,9 +98,10 @@ const intervention: AskKind<{ instruction: string }> = {
   onAnswer: async (_ask, _answer, io) => void (await io.close("approved", null, "Done in the browser.")),
   onDeadline: async (_ask, io) => void (await io.close("timed_out", null, "The user was not available.")),
 };
+const configAsk = configKind({ apply: async () => ({ ok: true, text: "It is applied." }) });
 let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
-const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" })], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
+const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
 
 /**
  * A session that answers by streaming the words of "You said: <message>" a few at a time. A message that says "slowly" keeps
@@ -446,6 +448,7 @@ const control = http.createServer(async (req, res) => {
   let out: unknown = { ok: true };
   if (url === "/ask") {
     if (data.kind === "intervention") out = await asks.open(intervention, data.clot ?? "Truecast", { instruction: data.text ?? "Tick the box and solve the captcha" }, { summary: "Intervention", dedupe: "intervention", max: 1, outsider: false });
+    else if (data.kind === "config") out = await asks.open(configAsk, data.clot ?? "home", { key: "sources.composio", value: data.value ?? [{ toolkit: "github", on: true, events: 3 }], current: data.current ?? [{ toolkit: "github", on: false, events: 3 }] }, { summary: "Change sources.composio", dedupe: "config", max: 3, outsider: false });
     else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", data.several ? SEVERAL_QUESTIONS : ONE_QUESTION, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");

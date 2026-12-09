@@ -17,6 +17,7 @@ import { Timer, useNow } from "./timer";
 import { timerView } from "@/lib/timer";
 import { CHOICE_CARD_RADIUS, ChoiceForm } from "./choice-form";
 import { CodeBlock } from "./code-block";
+import { DiffBlock } from "./diff-block";
 import { InlineCode } from "./inline-code";
 import { useAnswer } from "./use-answer";
 
@@ -168,12 +169,6 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
         {view.image ? <AskImage image={view.image} /> : null}
         <Details view={view} />
         {view.openBrowser ? <LaptopNote /> : null}
-        {view.previous !== undefined ? (
-          <div>
-            <p className="mb-1 text-caption text-muted-foreground">Now</p>
-            <CodeBlock className="max-h-40">{view.previous}</CodeBlock>
-          </div>
-        ) : null}
         {view.bodyEditable ? (
           <div>
             <Label htmlFor={`ask-body-${snapshot.id}`} className="mb-1.5 text-caption leading-normal font-semibold text-foreground-soft">
@@ -183,7 +178,8 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
             {edited ? <p className="mt-1 text-caption text-muted-foreground">Your changes are sent, and {snapshot.clot} is told what you changed.</p> : null}
           </div>
         ) : view.body !== undefined ? (
-          <CodeBlock>{view.body}</CodeBlock>
+          // What a setting or a memory is now against what it would become: one block, the changed lines coloured.
+          view.previous !== undefined ? <DiffBlock before={view.previous} after={view.body} /> : <CodeBlock>{view.body}</CodeBlock>
         ) : null}
       </div>
       {status}
