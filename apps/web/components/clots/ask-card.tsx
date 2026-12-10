@@ -56,10 +56,10 @@ function Details({ view }: { view: AskSnapshot["view"] }) {
   return (
     <>
       <p className="whitespace-pre-line text-label font-normal leading-normal text-muted-foreground md:hidden">{view.rows.filter((r) => r.label !== "Subject").map((r) => `${r.label} ${r.value}`).join("\n")}</p>
-      <dl className="grid grid-cols-[76px_1fr] gap-y-1 text-body max-md:hidden">
+      <dl className="grid grid-cols-[minmax(76px,max-content)_1fr] gap-y-1 text-body max-md:hidden">
       {view.rows.map((row) => (
         <div key={row.label} className="contents">
-          <dt className="text-muted-foreground">{row.label}</dt>
+          <dt className="pr-3 text-muted-foreground">{row.label}</dt>
           <dd className="min-w-0 break-words">
             {row.href ? (
               <a href={row.href} target="_blank" rel="noopener noreferrer" className="text-primary-ink underline-offset-2 hover:underline">

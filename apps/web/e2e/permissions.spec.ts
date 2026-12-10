@@ -42,6 +42,20 @@ test("adds a rule, switches it, and removes it after a confirmation, saving each
   await expect(added).toHaveCount(0);
 });
 
+test("at the narrowest width that shows Settings, rules and notes stay whole and the add boxes stay usable", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.goto("/settings/permissions");
+  const row = rule(page, "Bash(npm *publish*)");
+  const name = (await row.getByText("Bash(npm *publish*)").boundingBox())!;
+  const note = (await row.getByText("Publishing a package").boundingBox())!;
+  // One line each, the note under the rule.
+  expect(name.height).toBeLessThan(30);
+  expect(note.height).toBeLessThan(30);
+  expect(note.y).toBeGreaterThanOrEqual(name.y + name.height);
+  expect((await page.getByRole("textbox", { name: "New rule for All Clots", exact: true }).boundingBox())!.width).toBeGreaterThan(300);
+  expect((await page.getByRole("textbox", { name: "Note of the new rule for All Clots", exact: true }).boundingBox())!.width).toBeGreaterThan(150);
+});
+
 test("says what is wrong with a rule as it is typed, and keeps Add disabled", async ({ page }) => {
   await page.goto("/settings/permissions");
   const shared = section(page, "All Clots");

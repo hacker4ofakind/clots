@@ -11,6 +11,7 @@ import { apiParsed } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { readableError } from "@/lib/readable-error";
 import { useLoad } from "@/lib/use-load";
+import { cn } from "@/lib/utils";
 import { useAppState } from "../app-state";
 import { ConfirmDialog } from "../confirm-dialog";
 import { PageHeader } from "../field-row";
@@ -18,15 +19,12 @@ import { ListCard, ListRow } from "../list-card";
 import { LoadFailed } from "../load-failed";
 import { Segmented } from "../segmented";
 import { Section } from "./section";
-import { PermissionsSkeleton } from "./settings-skeletons";
+import { PermissionsSkeleton, RULE_COLUMNS, RULE_NOTE_CELL } from "./settings-skeletons";
 
 const ACTIONS: { value: PermissionAction; label: string }[] = [
   { value: "ask", label: "Ask" },
   { value: "deny", label: "Deny" },
 ];
-
-/** The columns every row of a table has: the rule, Ask or Deny, the note, and the button at the end. */
-const COLUMNS = "grid w-full grid-cols-[minmax(0,1.4fr)_6.5rem_minmax(0,1fr)_2.25rem] items-center gap-3";
 
 const scopeName = (clot: string | undefined) => (clot === undefined ? "All Clots" : labelOfName(clot));
 
@@ -44,7 +42,8 @@ function AddRule({ clot, listed, onAdd }: { clot: string | undefined; listed: Pe
 
   return (
     <form
-      className={COLUMNS}
+      // Where the rows are two lines, the rule's box takes the first one whole.
+      className={cn(RULE_COLUMNS, "grid-cols-[6.5rem_minmax(0,1fr)_2.25rem]")}
       onSubmit={(event) => {
         event.preventDefault();
         if (parsed === undefined || error !== undefined) return;
@@ -55,7 +54,7 @@ function AddRule({ clot, listed, onAdd }: { clot: string | undefined; listed: Pe
         });
       }}
     >
-      <Input aria-label={`New rule for ${scope}`} aria-invalid={error !== undefined} aria-describedby={error === undefined ? undefined : errorId} value={rule} onChange={(e) => setRule(e.target.value)} placeholder="Bash(npm publish:*)" spellCheck={false} autoComplete="off" className="font-mono md:text-code" />
+      <Input aria-label={`New rule for ${scope}`} aria-invalid={error !== undefined} aria-describedby={error === undefined ? undefined : errorId} value={rule} onChange={(e) => setRule(e.target.value)} placeholder="Bash(npm publish:*)" spellCheck={false} autoComplete="off" className="font-mono @max-xl:col-span-full md:text-code" />
       <Segmented label={`Action of the new rule for ${scope}`} value={action} options={ACTIONS} onValueChange={setAction} />
       <Input aria-label={`Note of the new rule for ${scope}`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={PERMISSION_NOTE_MAX} placeholder="Note (optional)" />
       <Button type="submit" variant="outline" size="icon" aria-label={`Add rule for ${scope}`} disabled={parsed === undefined || error !== undefined}>
@@ -73,10 +72,10 @@ function AddRule({ clot, listed, onAdd }: { clot: string | undefined; listed: Pe
 function RuleRow({ entry, onAction, onRemove }: { entry: PermissionEntry; onAction: (action: PermissionAction) => void; onRemove: () => void }) {
   return (
     <ListRow className="py-2" data-rule={entry.rule}>
-      <div className={COLUMNS}>
-        <span className="font-mono text-code break-all">{entry.rule}</span>
+      <div className={cn(RULE_COLUMNS, "@max-xl:gap-y-1")}>
+        <span className="font-mono text-code break-words">{entry.rule}</span>
         <Segmented label={`Action of ${entry.rule}`} value={entry.action} options={ACTIONS} onValueChange={onAction} />
-        <span className="text-label font-normal break-words text-muted-foreground">{entry.note}</span>
+        <span className={cn(RULE_NOTE_CELL, "text-label font-normal break-words text-muted-foreground @max-xl:empty:hidden")}>{entry.note}</span>
         <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${entry.rule}`} onClick={onRemove}>
           <TrashIcon />
         </Button>
@@ -134,7 +133,7 @@ export function PermissionSettings() {
   const orphans = data?.rules.filter((r) => r.clot !== undefined && !data.clots.includes(r.clot)) ?? [];
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="@container flex flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <PageHeader title="Permissions" />
         <p className="text-body text-muted-foreground">Before a Clot does what a rule covers, it asks you or is refused.</p>

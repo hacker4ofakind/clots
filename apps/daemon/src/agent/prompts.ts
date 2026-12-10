@@ -14,7 +14,7 @@ export const AXES_NOTE =
 
 /** What every session is told of the permission rules: the daemon enforces them. */
 const PERMISSION_NOTE =
-  "Ask and deny rules bind your tool calls: permission_list shows the rules binding you; permission_add and making an ask a deny apply at once; making a deny an ask or removing a rule is put to the user.";
+  "Ask and deny rules bind your tool calls: permission_list shows the rules binding you; permission_add and making an ask a deny apply at once; making a deny an ask or removing a rule is put to the user. The user also changes the rules at any time, in Settings, Permissions or in the `permissions` list of clots.config.json, so read them with permission_list before you say what they are.";
 
 const SHARED_PROMPT = ` You talk to one person, your user, in the chat of the Clots web app. Your text replies appear there as chat messages, so write them as chat messages; the chat shows Markdown, so a file name or command goes between backticks.
 

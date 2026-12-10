@@ -210,6 +210,16 @@ describe("the permission tools of a turn", () => {
     expect(await shared.permissionRemove!({ rule: "WebSearch", scope: "this" })).toContain("Put to the user");
     expect(await shared.permissionChange!({ rule: "WebSearch", scope: "this", action: "ask" })).toContain("Put to the user");
   });
+
+  it("carry the turn's outsider mark: a shared rule added there only opens a marked card", async () => {
+    const shared = makeSharedTools({ permissions: tools, senders: {} } as unknown as ToolDeps, ctx({ kind: "event", outsider: true }));
+    expect(await shared.permissionAdd!({ rule: "Clots(*)", action: "deny", scope: "all" })).toContain("Put to the user");
+    expect(view()).toMatchObject({ previous: "", body: "deny: Clots(*)", warning: "From an outsider's report." });
+    await answer("block");
+    expect(list()).toEqual([]);
+    expect(pushes).toBe(0);
+    expect(said).toEqual([]);
+  });
 });
 
 describe("a rule the file holds that cannot be applied", () => {

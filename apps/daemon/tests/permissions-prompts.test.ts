@@ -9,7 +9,7 @@ const MAINS = [CLOT_SYSTEM_PROMPT, NO_REPO_SYSTEM_PROMPT];
 const WORKERS = [workerSystemPrompt("graphite", "clot/x"), noRepoWorkerSystemPrompt("graphite", "clot/x")];
 const skill = (name: string) => fs.readFileSync(fileURLToPath(new URL(`../plugin/skills/${name}/SKILL.md`, import.meta.url)), "utf8");
 
-const PERMISSION_LINE = "permission_list shows the rules binding you; permission_add and making an ask a deny apply at once; making a deny an ask or removing a rule is put to the user.";
+const PERMISSION_LINE = "permission_list shows the rules binding you; permission_add and making an ask a deny apply at once; making a deny an ask or removing a rule is put to the user. The user also changes the rules at any time, in Settings, Permissions or in the `permissions` list of clots.config.json, so read them with permission_list before you say what they are.";
 const RESTRAINT = "Commands the permission rules list, publishing, releasing and deploying among them, and deleting outside your worktree are put to the user. Do not publish, release or deploy by any other route; ask the user.";
 
 describe("the main session's prompt", () => {

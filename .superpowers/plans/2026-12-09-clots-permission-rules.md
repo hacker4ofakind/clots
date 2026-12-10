@@ -408,3 +408,12 @@ Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 - The table-driven test of the evaluation order is `tests/permissions-order.test.ts`.
 - Full e2e: 289 of 291 on the first run (24.4 min); the two failures (`settings-config.spec.ts` schedule window, `ui.spec.ts` command before formatted text) passed on a rerun of both files (29 of 29). One daemon test (`claritee-pool`) failed once under `pnpm test`'s parallel load and passed alone.
 
+
+## Differences after verification
+
+Round one:
+
+- **Spec section 10 / Task 6 (MV-10):** where the page is narrower than 36rem (a viewport below about 960 px, the 768 px tablet width included), a rule's row is two lines (rule, Ask or Deny, remove; then the note) and the add row is the rule box, then action, note and add. It is a container query on the page's root; `RULE_COLUMNS` and `RULE_NOTE_CELL` in `settings-skeletons.tsx` are shared with the skeleton. Rules wrap at spaces, not mid-word.
+- **Spec section 6 (cards):** the ask card's label column grows to its longest label plus a gap (76px at least), so "Why it asks" no longer touches its value. This is `ask-card.tsx`, which Task 6 left unchanged.
+- **Spec section 9 (the prompt line):** the permission line also says that the user changes the rules at any time, in Settings or in the `permissions` list of `clots.config.json`, so the session reads them with `permission_list` before saying what they are. A main session had named rules already removed on the page. A resumed session needs `/close` to get it.
+- Canvas: board `SettingsPermissionsNarrow` added; `PermissionAsks` gained a card whose reason is a rule.
