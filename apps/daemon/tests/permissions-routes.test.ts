@@ -53,6 +53,14 @@ describe("/permissions", () => {
     expect(got.clots).toEqual(["graphite", "shop"]);
   });
 
+  it("shows a rule a hand-edited file lists twice once, as the one in force, so the page can still save", async () => {
+    await config.save({ permissions: [{ rule: "WebSearch", action: "ask" }, { rule: "WebSearch", action: "deny" }] });
+    const got = await view(call());
+    expect(got.rules).toEqual([{ rule: "WebSearch", action: "deny" }]);
+    expect((await call({ method: "PUT", body: { rules: got.rules, version: got.version } })).status).toBe(200);
+    expect(saved()).toEqual([{ rule: "WebSearch", action: "deny" }]);
+  });
+
   it("replaces the list, applying it live and keeping what was left out", async () => {
     const { version } = await view(call());
     const next = [{ rule: "Bash(npm publish:*)", action: "deny" }];

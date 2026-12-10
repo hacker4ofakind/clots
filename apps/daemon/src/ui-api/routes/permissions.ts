@@ -1,12 +1,18 @@
-import { savePermissionsSchema, type PermissionsView } from "@clots/ui-api-schemas";
+import { ruleKey, savePermissionsSchema, type PermissionEntry, type PermissionsView } from "@clots/ui-api-schemas";
 import type { PermissionEdits } from "../../permissions/edits.js";
 import type { PermissionRules } from "../../permissions/rules.js";
 import { ApiResult, type UiApi } from "../server.js";
 
 /** Settings, Permissions: the whole list read and saved. The user's own edit applies at once, whichever way it goes. */
 export function registerPermissionRoutes(api: UiApi, d: { rules: PermissionRules; edits: PermissionEdits; clots: () => string[] }): void {
+  /** A rule a hand-edited file lists twice in one scope is shown once, as the one in force (a deny), so that a save from the page is taken. */
+  const listed = () => {
+    const byRule = new Map<string, PermissionEntry>();
+    for (const { parsed: _parsed, ...entry } of d.rules.all()) if (entry.action === "deny" || !byRule.has(ruleKey(entry))) byRule.set(ruleKey(entry), entry);
+    return [...byRule.values()];
+  };
   const view = (): PermissionsView => ({
-    rules: d.rules.all().map(({ parsed: _parsed, ...entry }) => entry),
+    rules: listed(),
     skipped: d.rules.skipped(),
     clots: [...d.clots()],
     version: d.edits.version(),
