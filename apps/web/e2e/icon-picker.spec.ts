@@ -58,6 +58,8 @@ test("the dialog keeps its size and its footer in place while the results change
   const dialog = await open(page);
   const upload = dialog.getByRole("button", { name: "Upload" });
   const measure = async () => ({ box: await dialog.boundingBox(), upload: await upload.boundingBox() });
+  // The dialog zooms in as it opens: measured before that ends, it is a little small.
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const first = await measure();
   for (const query of ["lock", "zzzzzz", "a", ""]) {
     await dialog.getByLabel("Search icons").fill(query);
