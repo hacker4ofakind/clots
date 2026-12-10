@@ -269,7 +269,7 @@
 
 **Done when:** `pnpm test`, `pnpm run typecheck`, `pnpm run lint` pass; full e2e `pnpm run test:e2e --global-timeout=1800000` passes.
 
-- [ ] Task 7 complete (all but the CLAUDE.md line: see Differences in execution)
+- [x] Task 7 complete
 
 ## Manual Verification Checklist
 
@@ -401,7 +401,7 @@ Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 
 **Task 7 and the final checks**
 
-- **Not done: the CLAUDE.md line.** The executor session's auto mode refused editing CLAUDE.md. It belongs at the end of the "Autonomy and asks" paragraph: "The user's ask and deny rules (`src/permissions/`) decide a call after the fixed floors (lock, guard, credential files, removed tools) and before the ratings and Haiku reviewers: deny, then ask. Claude Code's own rules reach sessions only through `applyFlagSettings`, never the `settings` option (`scripts/spike-permissions.ts` rechecks that after a CLI or SDK bump)."
+- The CLAUDE.md line was added by another session (`9e0ef21`): the executor's own edit was refused by its auto mode.
 - The Composio note of the main prompt no longer says a team account's destructive write "may be reviewed first".
 - A rule listed twice in one scope (a hand edit) shows once on the page, as its deny, so the page can still save.
 - "Push to a query only after its init" and "push on register if rules changed" are not built as worded: a push before `init` applies, and the first push is sent right before the session is registered with nothing awaited between.
