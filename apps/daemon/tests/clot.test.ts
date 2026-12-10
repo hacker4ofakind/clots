@@ -990,6 +990,15 @@ describe("Clot, stage 2b", () => {
     expect(runner.calls).toHaveLength(1);
   });
 
+  it("answers /permissions and /permissions undo at once, without the model", async () => {
+    await rebuild({ permissions: { list: (name) => `Permission rules for ${name}`, undo: async () => "Undone: X" } });
+    await clot.onMessage(msg("/permissions"));
+    expect(conv.postsFor("graphite").at(-1)).toBe("Permission rules for graphite");
+    await clot.onMessage(msg("/permissions undo"));
+    expect(conv.postsFor("graphite").at(-1)).toBe("Undone: X");
+    expect(runner.calls).toHaveLength(0);
+  });
+
   it("closes the session's proposals when it rolls over or is closed, once the new session exists", async () => {
     await rebuild();
     runner.script = [{ contextPercent: 70 }, { say: ["RECAP: built the footer."] }, {}, { say: ["RECAP: more."] }];

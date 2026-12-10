@@ -58,6 +58,8 @@ export interface ClotDeps {
   memory?: { list(): string; undo(): Promise<string> };
   /** Answers `/calendar undo`. Absent when no calendar can be changed. */
   calendar?: { undo(clot: string): Promise<string> };
+  /** Answers `/permissions` and `/permissions undo`. */
+  permissions?: { list(clot: string): string; undo(clot: string): Promise<string> };
   /** Answers `/composio undo`. Absent when no Composio account is configured. */
   composio?: { undo(clot: string): Promise<string>; /** Answers `/composio reconnect <toolkit>:<account>`. */ reconnect(account: string): Promise<string> };
   /** One line per listed worker, for every prompt and the recap. */
@@ -89,11 +91,11 @@ export interface ClotDeps {
 }
 
 /** A command the daemon answers at once, without a turn and without the session. */
-type InstantCommand = Extract<Command, { kind: "invalid" | "effort" | "rules" | "memory" | "calendar" | "composio" | "spend" }>;
+type InstantCommand = Extract<Command, { kind: "invalid" | "effort" | "rules" | "permissions" | "memory" | "calendar" | "composio" | "spend" }>;
 
 /** Returns the command when it is one answered at once; an `/effort` that carries a message is not. */
 function instantCommand(command: Command): InstantCommand | undefined {
-  return command.kind === "invalid" || command.kind === "rules" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" || (command.kind === "effort" && command.rest === "") ? command : undefined;
+  return command.kind === "invalid" || command.kind === "rules" || command.kind === "permissions" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" || (command.kind === "effort" && command.rest === "") ? command : undefined;
 }
 
 const HANDOFF_TEXT: Record<SeedReason, { notice: string; failed: string; intro: string }> = {
@@ -751,6 +753,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     } else if (command.kind === "rules") {
       const rules = this.d.rules;
       await say(rules === undefined ? "The rulebook is not available." : command.undo ? rules.undo(name) : rules.list(name));
+    } else if (command.kind === "permissions") {
+      const permissions = this.d.permissions;
+      await say(permissions === undefined ? "Permission rules are not available." : command.undo ? await permissions.undo(name) : permissions.list(name));
     } else if (command.kind === "memory") {
       const memory = this.d.memory;
       await say(memory === undefined ? "Global memory is not available." : command.undo ? await memory.undo() : memory.list());

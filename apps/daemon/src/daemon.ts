@@ -12,7 +12,7 @@ import { SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
 import { applyChangeLive, check, configValue, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
 import { configKind, restartKind } from "./asks/config.js";
-import { announceSkipped } from "./skipped-notice.js";
+import { announceSkipped, announceSkippedRules } from "./skipped-notice.js";
 import { aboutOf, calendarPollingCalls, type Config, isCalendar, type EmailAccount, legacyKeysIn, renamedKeysIn, type AccountBase, type NotionAccount } from "./config.js";
 import { ConfigStore } from "./config-store.js";
 import { registerSettingsRoutes } from "./ui-api/routes/settings.js";
@@ -67,6 +67,10 @@ import { maskSecrets, serverSecrets } from "./mcp/clean.js";
 import { applyRules, callsOf, denyText } from "./permissions/gate.js";
 import { LiveQueries } from "./permissions/live.js";
 import { PermissionRules } from "./permissions/rules.js";
+import { permissionKind } from "./asks/permission.js";
+import { ClotPermissions } from "./permissions/clot-tools.js";
+import { PermissionEdits } from "./permissions/edits.js";
+import { seedDefaults } from "./permissions/defaults.js";
 import { Watcher, type Hub } from "./watch.js";
 import { composioHub } from "./composio/hub.js";
 import { readEnvFile } from "./env-file.js";
@@ -605,6 +609,15 @@ const connectorAsk = connectorKind({
   calls: connectorCalls,
   tellWorker: (clot, id, text) => workers.resume(clot, id, text),
 });
+/** Every write of the permission rules, and the ask a loosening becomes. */
+const permissionEdits = new PermissionEdits({ config: configStore, store });
+const permissionAsk = permissionKind({ edits: permissionEdits });
+const clotPermissions = new ClotPermissions({
+  rules: permissionRules,
+  edits: permissionEdits,
+  ask: (clot, payload, o) => asks.open(permissionAsk, clot, payload, { ...o, max: config.maxProposals }),
+  say: (clot, text) => say(clot, text),
+});
 /** A call a permission rule asks about: the session makes it again on a yes, unless a deny rule added since refuses it. */
 const toolAsk = toolKind({
   calls: connectorCalls,
@@ -731,7 +744,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -820,6 +833,7 @@ const toolDeps: ToolDeps = {
   say,
   handOver: (request) => handOver({ store, clots, note: sayWith }, request),
   daemonConfig: daemonConfigTools(),
+  permissions: clotPermissions,
   workers,
 };
 
@@ -839,6 +853,27 @@ memory = new GlobalMemory({
 // The UI's API: loopback only, on a port of its own (8788), refusing every request without the shared secret.
 const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
+/** The default permission rules: written into a file with none, and any added by a later release put to the user once. */
+async function offerDefaults(): Promise<void> {
+  await seedDefaults({
+    config: configStore,
+    store,
+    offer: async (rules) => {
+      const first = firstClot();
+      if (first === undefined || onboarding.running()) return false;
+      const told = await asks.open(permissionAsk, first, { op: "defaults", rules, outsider: false }, { summary: "new default permission rules", dedupe: "defaults", max: 1 });
+      return told === permissionAsk.texts.filed || told === permissionAsk.texts.already;
+    },
+    log: (text) => console.log(text),
+  }).catch((error) => console.error("[permissions] the default rules could not be set up:", error));
+}
+/** Says once, in the first Clot's chat, which rules of the file are not applied. */
+async function tellSkippedRules(): Promise<void> {
+  const skipped = permissionRules.skipped();
+  for (const s of skipped) console.warn(`[permissions] the rule ${s.rule} is not applied: ${s.error}`);
+  const first = firstClot();
+  if (first !== undefined) await announceSkippedRules(store, skipped, (text) => conv.post(first, text, { kind: "note", holdDuringSetup: true }).then(() => undefined)).catch(() => undefined);
+}
 /** The scripted setup chat of a fresh install: it holds its Clot's queue and posts every one of its messages itself, with no model call. */
 const onboarding = new OnboardingChat({
   store,
@@ -852,7 +887,11 @@ const onboarding = new OnboardingChat({
   clots: () => names,
   isUp: (name) => clots.has(name),
   kick: (name) => clots.get(name)?.kick(),
-  emit: (status) => void bus.emit("onboarding.changed", status),
+  emit: (status) => {
+    void bus.emit("onboarding.changed", status);
+    // New default rules wait for the setup chat to end.
+    if (!onboarding.running()) void offerDefaults();
+  },
   composio: {
     key: composioKey,
     automatic: process.env.INVOCATION_ID !== undefined,
@@ -1148,7 +1187,10 @@ registerLiveConfig(configStore, {
   },
   mcpServers: async (next, prev) => late.mcp?.(next, prev),
   // Not waited for: a session slow to take them holds up neither the save nor the page that made it.
-  permissions: () => void liveQueries.push("all", (clot) => permissionRules.native(clot)),
+  permissions: () => {
+    void liveQueries.push("all", (clot) => permissionRules.native(clot));
+    void tellSkippedRules();
+  },
 });
 registerPushRoutes(ui, { push, subscriptions: store.push, publicKey: () => liveEnv.get("VAPID_PUBLIC_KEY") ?? "", now: () => Date.now() });
 registerPrefsRoutes(ui, { store, emit: (prefs) => void bus.emit("config.changed", { ui: prefs }) });
@@ -1245,6 +1287,13 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
       if (repoOf.get(name)) await refreshMainCheckout(containerName(name), githubToken()).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
     },
     memory: { list: () => memory.list(), undo: () => memory.undo() },
+    permissions: {
+      list: (name) => clotPermissions.list(name),
+      undo: async (name) => {
+        const done = await permissionEdits.undo(name);
+        return done.ok ? done.text : done.error;
+      },
+    },
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
@@ -1264,6 +1313,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   await clot.init();
   console.log(`[${c.name}] ready`);
 }
+// The permission rules are in place before any Clot runs a turn.
+await offerDefaults();
 // The sign-in is read, and renewed if it ran out while the daemon was off, before any Clot is given its copy. One that cannot be read is tried again later.
 await account.prepare().catch((error) => console.warn("[claude] the sign-in could not be read:", error));
 await account.keepFresh();
@@ -1299,6 +1350,7 @@ setInterval(() => void asks.sweep(false).catch((error) => console.error("[asks] 
 
 // Once per distinct problem, kept across restarts; an entry that is fixed or removed is forgotten.
 void announceSkipped(store, configStore.skipped, tellFirst).catch(() => undefined);
+void tellSkippedRules();
 
 if (clotLogin === "") console.warn("[events] could not read the Clots' GitHub login; events the Clots cause themselves will not be recognised");
 else console.log(`[events] the Clots act on GitHub as ${clotLogin}`);

@@ -234,7 +234,7 @@
 
 **Done when:** daemon tests for tools, asks and commands pass; typecheck clean.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: UI API and the Settings → Permissions page
 **Files:** `ui-api/routes/permissions.ts` (create), route registration, `packages/ui-api-schemas` route schemas, web page and component, `settings-skeletons.tsx`, settings nav, `ask-card.tsx`, `fake-daemon.mts`, `e2e/permissions.spec.ts`, `e2e/load-states.spec.ts` if the layout check lists pages, Claude Design canvas.
@@ -385,4 +385,10 @@ Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 - For the Composio rating, every `TARGET_KEYS` argument must be Clot-made, which holds for the outsider branch's `targetCreatedByClot` too (stricter than before).
 - `BrowserAskPayload.action` also takes `type`, `select` and `upload`; a rule's ask on typing holds the whole action, its Enter included, and the card shows what would be typed.
 - Accepting a dialog counts as a submit, so a dialog saying "Next" is not skipped by the navigation list.
+
+**Task 5**
+
+- Edits are `PermissionEdits` (`permissions/edits.ts`: `swap`, `undo`, `setAll`, `version`, async) rather than methods of `PermissionRules`; one primitive, `swap(clot, rule, from, to)`, serves every change. The tools' decisions (what asks) are `ClotPermissions` (`permissions/clot-tools.ts`), which is `ToolDeps.permissions`.
+- `AskKind.feedbackFor` is new: the "New default rules" card takes no typed reply, so a message typed while it is open goes to the Clot.
+- The skipped-entry notice (`skipped-notice.ts`) is generalised for skipped rules.
 

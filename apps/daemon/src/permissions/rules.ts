@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { normaliseRule, parseRule, PERMISSION_ACTIONS, type ParsedRule, type PermissionAction, type PermissionEntry, type SkippedRule } from "@clots/ui-api-schemas";
 
 /** A rule that can be applied. */
@@ -27,6 +28,9 @@ function readEntry(raw: unknown): { rule: ValidRule } | { skipped: SkippedRule }
   if ("error" in parsed) return skipped(parsed.error);
   return { rule: { rule: normaliseRule(e.rule), action: e.action as PermissionAction, ...(clot === undefined ? {} : { clot }), ...(typeof e.note === "string" && e.note !== "" ? { note: e.note } : {}), parsed } };
 }
+
+/** A name for a list as it stands: a save of the whole list is refused against another. */
+export const versionOf = (list: unknown[]): string => createHash("sha256").update(JSON.stringify(list)).digest("hex").slice(0, 16);
 
 /** The ask and deny rules in force, read from the configuration as it is at each use. */
 export class PermissionRules {

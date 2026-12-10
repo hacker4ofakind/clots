@@ -9,6 +9,7 @@ export type Command =
   | { kind: "close"; summary: boolean }
   | { kind: "effort"; effort: MainEffort; rest: string }
   | { kind: "rules"; undo: boolean }
+  | { kind: "permissions"; undo: boolean }
   | { kind: "memory"; undo: boolean }
   | { kind: "calendar"; undo: true }
   | { kind: "composio"; undo: true }
@@ -25,6 +26,7 @@ export const COMMAND_LIST: { name: string; options: string; required: boolean; d
   { name: "effort", options: "low or medium", required: true, description: "Sets the effort for your next message" },
   { name: "close", options: "optionally without summary", required: false, description: "Sums up this session and starts a new one" },
   { name: "rules", options: "optionally undo", required: false, description: "Shows the rules in force, or reverts the last edit" },
+  { name: "permissions", options: "optionally undo", required: false, description: "Shows the permission rules, or reverts the last change" },
   { name: "memory", options: "optionally undo", required: false, description: "Shows global memories, or reverts the last change" },
   { name: "spend", options: "", required: false, description: "This week’s spend and usage" },
   { name: "calendar undo", options: "", required: false, description: "Reverses the last calendar change" },
@@ -32,7 +34,7 @@ export const COMMAND_LIST: { name: string; options: string; required: boolean; d
   { name: "composio reconnect", options: "tool:account", required: true, description: "Signs a tool in again" },
 ];
 
-export const COMMAND_USAGE = "Commands: `/close`, `/close nosummary`, `/effort low|medium [message]`, `/rules`, `/rules undo`, `/memory`, `/memory undo`, `/calendar undo`, `/composio undo`, `/composio reconnect <toolkit>:<account>`, `/spend`.";
+export const COMMAND_USAGE = "Commands: `/close`, `/close nosummary`, `/effort low|medium [message]`, `/rules`, `/rules undo`, `/permissions`, `/permissions undo`, `/memory`, `/memory undo`, `/calendar undo`, `/composio undo`, `/composio reconnect <toolkit>:<account>`, `/spend`.";
 
 const EFFORTS: MainEffort[] = ["low", "medium"];
 
@@ -65,7 +67,7 @@ export function parseCommand(text: string): Command {
     return reconnect ? { kind: "composio", reconnect: reconnect[1] } : { kind: "invalid", name };
   }
 
-  if (name === "rules" || name === "memory") {
+  if (name === "rules" || name === "permissions" || name === "memory") {
     if (args === "") return { kind: name, undo: false };
     if (args.toLowerCase() === "undo") return { kind: name, undo: true };
     return { kind: "invalid", name };

@@ -4,6 +4,7 @@ import { ComposioRecipeSchema, type WatchRecipe } from "../rulebook.js";
 import type { ClapboardTools, DaemonTools, SharedTools, WorkerTools } from "../tools.js";
 import { browserToolList } from "./browser-tool-list.js";
 import { DAEMON_TOOL_SERVER } from "./command-check.js";
+import { permissionToolList } from "./permission-tool-list.js";
 
 /** Runs a tool and gives its text back in the shape the SDK expects. A tool that throws says so instead of ending the turn. */
 async function reply(run: () => Promise<string>) {
@@ -85,6 +86,7 @@ function sharedToolList(tools: SharedTools, access: "main" | "worker") {
   return [
     ...clapboardToolList(tools.clapboards),
     ...browserToolList(tools.browser, { access }),
+    ...permissionToolList(tools, reply),
     ...(tools.send === undefined
       ? []
       : [

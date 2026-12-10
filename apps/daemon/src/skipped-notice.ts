@@ -7,11 +7,12 @@ export interface NoticeState {
 }
 
 const KEY = "skipped-entry-notices";
+const RULES_KEY = "skipped-rule-notices";
 
 /** What was told, by entry: the problem as it was told. */
-function told(state: NoticeState): Record<string, string> {
+function told(state: NoticeState, key: string): Record<string, string> {
   try {
-    const parsed: unknown = JSON.parse(state.getState(KEY) ?? "{}");
+    const parsed: unknown = JSON.parse(state.getState(key) ?? "{}");
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
   } catch {
     return {};
@@ -32,18 +33,27 @@ export function skippedEntryNote(s: { entry: string; problem: string }): string 
  * not tell it again) is not repeated, a problem that changed is told again, and an entry that is fixed or gone is forgotten, so it
  * is told again if it breaks later.
  */
-export async function announceSkipped(state: NoticeState, skipped: SkippedAccount[], tell: (text: string) => Promise<void>): Promise<void> {
-  const before = told(state);
+export function announceSkipped(state: NoticeState, skipped: SkippedAccount[], tell: (text: string) => Promise<void>): Promise<void> {
+  return announce(state, KEY, skipped.map((s) => ({ entry: s.entry, problem: s.problem, note: skippedEntryNote(s) })), tell);
+}
+
+/** The same for the permission rules the file holds that cannot be applied. */
+export function announceSkippedRules(state: NoticeState, skipped: { rule: string; clot?: string; error: string }[], tell: (text: string) => Promise<void>): Promise<void> {
+  return announce(state, RULES_KEY, skipped.map((s) => ({ entry: `${s.clot ?? "*"} ${s.rule}`, problem: s.error, note: `The permission rule ${s.rule} is not applied: ${s.error}` })), tell);
+}
+
+async function announce(state: NoticeState, key: string, skipped: { entry: string; problem: string; note: string }[], tell: (text: string) => Promise<void>): Promise<void> {
+  const before = told(state, key);
   const now: Record<string, string> = {};
   for (const s of skipped) {
     now[s.entry] = s.problem;
     if (before[s.entry] === s.problem) continue;
     try {
-      await tell(skippedEntryNote(s));
+      await tell(s.note);
     } catch {
       // Not told: it stays out of the record, so the next start tells it.
       delete now[s.entry];
     }
   }
-  if (JSON.stringify(now) !== JSON.stringify(before)) state.setState(KEY, JSON.stringify(now));
+  if (JSON.stringify(now) !== JSON.stringify(before)) state.setState(key, JSON.stringify(now));
 }

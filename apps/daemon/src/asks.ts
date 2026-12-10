@@ -82,6 +82,8 @@ export interface AskKind<P> {
    * reply", handed to the Clot as feedback. A kind without it leaves the message to the Clot.
    */
   onFeedback?(ask: AskRow<P>, text: string, io: AskIo<P>): Promise<void>;
+  /** Which asks of the kind take a typed reply; all of them when this is absent. */
+  feedbackFor?(payload: P): boolean;
   /** When its deadline passes. */
   onDeadline(ask: AskRow<P>, io: AskIo<P>): Promise<void>;
   /** At startup, for an ask left in "busy" by a stop: close it with what is known. */
@@ -245,7 +247,7 @@ export class Asks {
     for (const ask of store.openAsks(clot).reverse()) {
       if (ask.state !== "open") continue;
       const kind = this.kinds.get(ask.kind);
-      if (!kind?.onFeedback) continue;
+      if (!kind?.onFeedback || kind.feedbackFor?.(ask.payload) === false) continue;
       const reason = kind.stale?.(ask, this.d.now());
       if (reason !== undefined) {
         await this.withdraw(ask.id, reason);
