@@ -269,7 +269,7 @@
 
 **Done when:** `pnpm test`, `pnpm run typecheck`, `pnpm run lint` pass; full e2e `pnpm run test:e2e --global-timeout=1800000` passes.
 
-- [ ] Task 7 complete
+- [ ] Task 7 complete (all but the CLAUDE.md line: see Differences in execution)
 
 ## Manual Verification Checklist
 
@@ -398,4 +398,13 @@ Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 - `/permissions` also needed the web composer's command forms and slash-menu icon.
 - The page's rules for a Clot that does not exist are in a "No Clot" table without an add row.
 - Canvas: boards `SettingsPermissions` and `PermissionAsks` added, `SettingsLoadStates` extended, "Permissions" added to the settings navigation of the other boards and `/permissions` to the slash menu. The design system needed no change.
+
+**Task 7 and the final checks**
+
+- **Not done: the CLAUDE.md line.** The executor session's auto mode refused editing CLAUDE.md. It belongs at the end of the "Autonomy and asks" paragraph: "The user's ask and deny rules (`src/permissions/`) decide a call after the fixed floors (lock, guard, credential files, removed tools) and before the ratings and Haiku reviewers: deny, then ask. Claude Code's own rules reach sessions only through `applyFlagSettings`, never the `settings` option (`scripts/spike-permissions.ts` rechecks that after a CLI or SDK bump)."
+- The Composio note of the main prompt no longer says a team account's destructive write "may be reviewed first".
+- A rule listed twice in one scope (a hand edit) shows once on the page, as its deny, so the page can still save.
+- "Push to a query only after its init" and "push on register if rules changed" are not built as worded: a push before `init` applies, and the first push is sent right before the session is registered with nothing awaited between.
+- The table-driven test of the evaluation order is `tests/permissions-order.test.ts`.
+- Full e2e: 289 of 291 on the first run (24.4 min); the two failures (`settings-config.spec.ts` schedule window, `ui.spec.ts` command before formatted text) passed on a rerun of both files (29 of 29). One daemon test (`claritee-pool`) failed once under `pnpm test`'s parallel load and passed alone.
 
