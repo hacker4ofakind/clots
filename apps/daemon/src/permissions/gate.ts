@@ -81,3 +81,6 @@ export const askText = (entry: PermissionEntry | undefined): string => `Asked th
 
 /** The reason shown on a `composio`, `mcp` or `browser` card a rule raised. */
 export const ruleWhy = (entry: PermissionEntry): string => `Permission rule ${entry.rule}${entry.note ? ` (${entry.note})` : ""}`;
+
+/** The reply for such a card, with the rule before it, so the session need not guess why from a list it read earlier. */
+export const saidWhy = (why: string, reply: string): string => `${why} asks before this. ${reply}`;

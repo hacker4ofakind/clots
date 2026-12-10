@@ -12,7 +12,7 @@ import { NOTION } from "./toolkits/notion.js";
 import { INVERSES } from "./undo.js";
 import { userOf } from "./toolkits/index.js";
 import { fillKey } from "../paths.js";
-import { applyRules, denyText, ruleWhy, type RuleHit } from "../permissions/gate.js";
+import { applyRules, denyText, ruleWhy, type RuleHit, saidWhy } from "../permissions/gate.js";
 import type { ResolvedRules } from "../permissions/rules.js";
 
 /** The limits of `composio_run`. */
@@ -208,7 +208,8 @@ export class ComposioActions {
     // A rule decides before any rating or reviewer.
     if (rule?.action === "ask") {
       outcome("ask");
-      return putToUser(ruleWhy(rule.entry));
+      const why = ruleWhy(rule.entry);
+      return saidWhy(why, await putToUser(why));
     }
 
     if (reads) {

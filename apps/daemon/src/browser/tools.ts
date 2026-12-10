@@ -1,3 +1,4 @@
+import { saidWhy } from "../permissions/gate.js";
 import type { Dialog, Locator, Page } from "playwright-core";
 import type { ActivityLine } from "../conversation/activity-lines.js";
 import { browserActivityLine } from "../conversation/activity-lines.js";
@@ -282,7 +283,8 @@ export class BrowserTools {
           return undefined;
         }
       };
-      return this.d.askAction({ clot, caller, tabId: a.tabId, page: a.page, ...(c.ref ? { ref: c.ref } : {}), info: c.info, action: c.action, target: c.target, intent: c.intent, pageKey, perform: c.perform, again, shot, decision });
+      const reply = await this.d.askAction({ clot, caller, tabId: a.tabId, page: a.page, ...(c.ref ? { ref: c.ref } : {}), info: c.info, action: c.action, target: c.target, intent: c.intent, pageKey, perform: c.perform, again, shot, decision });
+      return decision.ask === "rule" && decision.reason ? saidWhy(decision.reason, reply) : reply;
     };
 
     return {

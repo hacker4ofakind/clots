@@ -43,7 +43,7 @@ async function composio(rules: PermissionRules, slug: string): Promise<Outcome> 
   const actions = new ComposioActions({ composio: connected, store, reviewer: { review: reviewer }, ask: async () => "ASKED", say: async () => {}, now: () => 0, log: () => {}, rules: (clot) => rules.forClot(clot) });
   // An outsider's turn: with no rule the write goes to the reviewer.
   const out = await actions.run({ clot: "graphite", kind: "event", outsider: true }, { account: "linear:a", tool: slug, args: {} });
-  if (out === "ASKED") return "asked";
+  if (out.endsWith("ASKED")) return "asked";
   if (out.startsWith("Refused by the permission rule")) return "denied";
   return out.startsWith("Refused") ? "refused by a floor" : "free";
 }
@@ -58,7 +58,7 @@ async function mcp(rules: PermissionRules, server: string): Promise<Outcome> {
     rules: (clot) => rules.forClot(clot),
   });
   const out = await calls.call({ clot: "graphite", kind: "chat", outsider: false }, { server, tool: "search", args: {} });
-  if (out === "ASKED") return "asked";
+  if (out.endsWith("ASKED")) return "asked";
   if (out.startsWith("Refused by the permission rule")) return "denied";
   return out.startsWith("Refused") ? "refused by a floor" : "free";
 }

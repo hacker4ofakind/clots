@@ -162,7 +162,7 @@ describe("composio_run", () => {
 
     it("asks about a write an ask rule covers, with the rule as the reason and no reviewer", async () => {
       rules([{ rule: "Composio(NOTION_*)", action: "ask" }]);
-      expect(await actions.run(chatCtx(), { account: "notion:main", tool: "NOTION_CREATE_NOTION_PAGE", args: { title: "t" } })).toBe("ASKED");
+      expect(await actions.run(chatCtx(), { account: "notion:main", tool: "NOTION_CREATE_NOTION_PAGE", args: { title: "t" } })).toBe("Permission rule Composio(NOTION_*) asks before this. ASKED");
       expect(asked[0].payload).toMatchObject({ why: "Permission rule Composio(NOTION_*)", args: { title: "t" } });
       expect(executions()).toEqual([]);
       expect(reviews).toEqual([]);

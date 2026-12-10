@@ -5,7 +5,7 @@ import type { ActionContext } from "../composio/actions.js";
 import type { McpServer } from "../config.js";
 import { clip } from "../events/body.js";
 import { dataBlock } from "../events/format.js";
-import { applyRules, denyText, ruleWhy, type RuleHit } from "../permissions/gate.js";
+import { applyRules, denyText, ruleWhy, type RuleHit, saidWhy } from "../permissions/gate.js";
 import type { ResolvedRules } from "../permissions/rules.js";
 import type { Store } from "../store.js";
 import type { Hub } from "../watch.js";
@@ -125,7 +125,8 @@ export class McpCalls {
     // A rule asks about a tool that only reads too.
     if (rule === undefined && readOnly(tool)) return (await this.execute({ clot: ctx.clot, server: a.server, tool: a.tool, args })).text;
     const payload: McpPayload = { server: a.server, tool: a.tool, args, hash: entryHash(server), description: tool.description, outsider: ctx.outsider, ...(rule ? { why: ruleWhy(rule.entry) } : {}) };
-    return this.d.ask(ctx.clot, payload, { summary: `${a.tool} on ${a.server}`, dedupe: `mcp:${a.server}:${a.tool}:${stable(args)}`, outsider: ctx.outsider });
+    const reply = await this.d.ask(ctx.clot, payload, { summary: `${a.tool} on ${a.server}`, dedupe: `mcp:${a.server}:${a.tool}:${stable(args)}`, outsider: ctx.outsider });
+    return payload.why ? saidWhy(payload.why, reply) : reply;
   }
 
   /** Why what the user was asked about may no longer run, if it may not. */

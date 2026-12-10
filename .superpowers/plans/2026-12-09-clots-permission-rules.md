@@ -418,3 +418,7 @@ Round one:
 - **Spec section 9 (the prompt line):** the permission line also says that the user changes the rules at any time, in Settings or in the `permissions` list of `clots.config.json`, so the session reads them with `permission_list` before saying what they are. A main session had named rules already removed on the page. A resumed session needs `/close` to get it.
 - Canvas: board `SettingsPermissionsNarrow` added; `PermissionAsks` gained a card whose reason is a rule.
 - **MV-1c** is closed by automated tests instead of a live check, accepted by the user: triage drops the test events as suspicious, so they never reach a Clot's turn. The tests are in `apps/daemon/tests/permissions-tools.test.ts` (an outsider's turn, and a worker's, only open a marked `permission` card for a shared rule).
+
+Round two (MV-10, MV-13 and MV-14 passed):
+
+- **Spec section 6:** the reply for a `composio`, `mcp` or `browser` ask that a rule raised starts with the card's reason, "Permission rule <rule> (<note>) asks before this." (`saidWhy` in `permissions/gate.ts`), before the kind's own text. Without it a session explained the card from a list it had read earlier and said no rule covered the call.

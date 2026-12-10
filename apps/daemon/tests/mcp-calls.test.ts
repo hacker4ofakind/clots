@@ -91,7 +91,7 @@ describe("mcp_call under permission rules", () => {
 
   it("asks about a call an ask rule covers, a read-only one too, with the rule as the reason", async () => {
     list = [{ rule: "Mcp(docs:search)", action: "ask" }];
-    expect(await call("docs", "search")).toBe(MCP_FILED);
+    expect(await call("docs", "search")).toBe(`Permission rule Mcp(docs:search) asks before this. ${MCP_FILED}`);
     expect(ran).toEqual([]);
     expect(asks.list()[0]!.view.rows).toContainEqual({ label: "Why it asks", value: "Permission rule Mcp(docs:search)" });
   });

@@ -277,7 +277,7 @@ describe("actions only the permission rules check", () => {
     const loc = fakeLocator();
     const askAction = vi.fn(async (_a: ActionContext) => "Asked the user.");
     const { worker } = setup({ loc, decide: async () => ({ ask: "rule", reason: "Permission rule Browser(shop.test)" }), askAction });
-    expect(await act.type(worker)).toBe("Asked the user.");
+    expect(await act.type(worker)).toBe("Permission rule Browser(shop.test) asks before this. Asked the user.");
     const a = askAction.mock.calls[0]![0];
     expect(a).toMatchObject({ action: "type", intent: 'type "hello" in the box and press Enter' });
     expect(loc.calls).toEqual([]);
