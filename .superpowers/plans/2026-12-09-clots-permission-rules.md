@@ -245,6 +245,7 @@
 - Page per spec section 10: "All Clots" table then one per Clot from `clots`; Ask/Deny segmented control saves at once; remove confirms in a dialog ("Remove this rule?" / Remove / Cancel); add row with live parse error under the input; warning banner listing `skipped`.
 - `useLoad`, skeleton matching the page's headings, `LoadFailed`.
 - Both ask cards are drawn from the daemon's `view`; `ask-card.tsx` only lets its label column grow. `/permissions` is added to the composer's command forms and slash menu.
+- The tables' rows, their skeleton and empty row included, are padded evenly (`p-2`).
 - Under 36rem of page width a rule row and the add row take two lines (a container query; columns shared with the skeleton).
 - Canvas: add the Permissions page and both ask cards to the Clots Web UI canvas (check `project/clots.css` for any shared value first).
 
@@ -357,8 +358,3 @@
 - Enforcing `curl`/webhook sends with `$GH_TOKEN` (recorded as a known gap in the spec).
 - Rules on arguments of daemon tools beyond the `Composio`, `Mcp`, `Browser` and `Delete` forms.
 - Changes to triage and routing Haiku calls.
-
-## Differences after polish
-
-- **Spec section 10 / Task 6 (rows):** the rules tables' rows, their skeleton included, are padded evenly (`p-2`), the empty row at the same height and inset.
-- Canvas only: the Ask / Deny control of the Permissions boards is its content's width, and `PermissionAsks` has no rail or shell and is 1320 tall.

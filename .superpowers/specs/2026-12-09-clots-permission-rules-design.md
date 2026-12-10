@@ -319,7 +319,8 @@ Integrations.
 
 - An "All Clots" table, then one table per Clot (Clots with no rules show an empty
   row with the add control). Columns: rule (monospace), an Ask / Deny segmented
-  control, note, remove. A change saves at once; remove confirms in a dialog. Where
+  control, note, remove. A change saves at once; remove confirms in a dialog. Rows are
+  padded evenly on all sides. Where
   the page is narrower than 36rem a row is two lines (rule, action, remove; then the
   note) and the add row stacks the same way; rules wrap at spaces. Rules of a Clot
   that does not exist are in a "No Clot" table with no add row. A rule listed twice
