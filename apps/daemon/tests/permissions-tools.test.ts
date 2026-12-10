@@ -252,3 +252,14 @@ describe("a rule the file holds twice", () => {
     expect(list()).toEqual([{ rule: "WebSearch", action: "ask", note: "mine" }]);
   });
 });
+
+describe("undoing a change that added a note", () => {
+  it("takes the note away again", async () => {
+    await config.save({ permissions: [{ rule: "WebSearch", action: "ask" }] });
+    const done = await edits.swap(undefined, "WebSearch", "ask", { action: "deny", note: "Not now" });
+    if (!done.ok) throw new Error(done.error);
+    edits.keepUndo("graphite", { rule: "WebSearch", before: done.before, after: done.after });
+    expect(await edits.undo("graphite")).toMatchObject({ ok: true });
+    expect(list()).toEqual([{ rule: "WebSearch", action: "ask" }]);
+  });
+});

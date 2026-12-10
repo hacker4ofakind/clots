@@ -75,7 +75,7 @@ export class PermissionEdits {
     const kept = this.d.store.getState(undoKey(clot));
     if (kept === undefined) return { ok: false, error: "There is no permission change to undo." };
     const u = JSON.parse(kept) as Undo;
-    const done = await this.swap(u.clot, u.rule, u.after?.action, u.before ?? undefined, u.after ? { note: u.after.note } : undefined);
+    const done = await this.swap(u.clot, u.rule, u.after?.action, u.before ? { action: u.before.action, note: u.before.note ?? "" } : undefined, u.after ? { note: u.after.note } : undefined);
     if (!done.ok) return { ok: false, error: done.stale ? "That rule has changed since; nothing was undone." : done.error };
     this.d.store.deleteState(undoKey(clot));
     const now = u.before === null ? "removed" : `back to ${u.before.action}`;

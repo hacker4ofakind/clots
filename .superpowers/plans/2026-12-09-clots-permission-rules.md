@@ -436,3 +436,10 @@ Round one (CodeRabbit-Plus full review of `f0175e3`):
 - Also fixed: a hand-edited duplicate rule is changed by its deny; `/permissions undo` compares the note inside the queued write; a tool named like `constructor` no longer makes the rule parser throw.
 - **Declined:** ending or blocking a running session whose rules push failed. Spec section 11 chooses log-and-continue, and the daemon's hook applies deny rules from the live config regardless.
 - **Declined (part of the team-delete finding):** per-tool knowledge of which arguments a write changes; spec section 8 rates by `TARGET_KEYS`.
+
+Round two (latest-commit review of `863c402`):
+
+- **Spec sections 3 and 4:** an ask rule saved while an unapproved Composio write waits puts it to the user (`executeWrite`'s `putToUser`); the MCP deny is looked at after the hub's session is ready (`McpHub.callTool`'s `refuse`).
+- Also fixed: one wrapper's folder options replace each other and its substitutions are read once; undo removes a note the change added.
+- **Declined:** pinning a held browser action to one element handle. The frame and field checks run right before the action, and what is left of the window is the one every browser action has.
+- **Declined:** withdrawing shell asks stored without a folder. The `tool` ask is new here, so no released install holds one.

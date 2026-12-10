@@ -220,3 +220,13 @@ describe("Delete behind a wrapper that changes folder", () => {
     expect(deletes(`env -C ${WORKTREE}/sub rm x`, "/home/clot")).toBe(false);
   });
 });
+
+describe("Delete behind a wrapper's folder options", () => {
+  it("takes the last of one wrapper's, and adds up nested wrappers'", () => {
+    expect(deletes("env -C /home -C sub rm x")).toBe(false);
+    expect(deletes("env -C /home env -C clot rm x")).toBe(true);
+  });
+  it("reads a substitution in the folder before the wrapper's", () => {
+    expect(deletes("env -C /home/clot echo $(rm x)")).toBe(false);
+  });
+});

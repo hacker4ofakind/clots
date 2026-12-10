@@ -175,6 +175,16 @@ describe("composio_run", () => {
       expect(executions()).toEqual([]);
     });
 
+    it("puts a write to the user when an ask rule was saved while it waited, unless they already allowed it", async () => {
+      const tool = (await composio.tool("NOTION_CREATE_NOTION_PAGE"))!;
+      rules([{ rule: "Composio(NOTION_*)", action: "ask" }]);
+      const write = { clot: "graphite", account: priv, tool, args: { title: "t" }, reviewed: false };
+      expect(await actions.executeWrite({ ...write, putToUser: async () => "ASKED" })).toEqual({ ok: false, text: "Permission rule Composio(NOTION_*) asks before this. ASKED" });
+      expect(executions()).toEqual([]);
+      await actions.executeWrite(write);
+      expect(executions()).toHaveLength(1);
+    });
+
     it("says why a card's yes no longer runs, and runs an allowed read without logging it as a write", async () => {
       rules([{ rule: "Composio(LINEAR_*)", action: "deny" }]);
       expect(actions.denied("graphite", LINEAR.getIssue)).toBe("Refused by the permission rule Composio(LINEAR_*).");

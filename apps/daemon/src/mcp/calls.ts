@@ -148,11 +148,10 @@ export class McpCalls {
 
   /** Runs a call that was approved, or that only reads. */
   async execute(o: { clot: string; server: string; tool: string; args: Record<string, unknown> }): Promise<{ ok: boolean; text: string }> {
-    // The last thing before the call: a deny saved since it was looked at still holds.
-    const refused = this.denied(o.clot, o);
-    if (refused !== undefined) return { ok: false, text: refused };
     try {
-      const result = await this.d.hub.callTool(o.server, o.tool, o.args);
+      // A deny saved since the call was looked at still holds.
+      const result = await this.d.hub.callTool(o.server, o.tool, o.args, () => this.denied(o.clot, o));
+      if (result.refused !== undefined) return { ok: false, text: result.refused };
       const text = result.structured === undefined ? result.text : JSON.stringify(result.structured, null, 1);
       if (result.isError) return { ok: false, text: `${o.tool} on ${o.server} reported an error.\n${mcpResult(o.server, o.tool, text)}` };
       return { ok: true, text: mcpResult(o.server, o.tool, text) };

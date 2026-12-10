@@ -231,7 +231,7 @@ export class ComposioActions {
 
     if (rating.rating === "run") {
       outcome("run");
-      return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: false })).text;
+      return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: false, putToUser })).text;
     }
 
     let reason = rating.reason;
@@ -257,7 +257,7 @@ export class ComposioActions {
         });
         if (verdict.verdict === "run") {
           outcome("review→run");
-          return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: true })).text;
+          return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: true, putToUser })).text;
         }
         reason = `Reviewer (Haiku): "${verdict.reason}"`;
       }
@@ -302,7 +302,15 @@ export class ComposioActions {
    * for a write the model asked for and one the user approved. A write that times out is "unknown": never
    * retried, and without an undo.
    */
-  async executeWrite(o: { clot: string; account: ComposioAccount; tool: ToolInfo; args: Record<string, unknown>; reviewed: boolean }): Promise<{ ok: boolean; text: string }> {
+  async executeWrite(o: {
+    clot: string;
+    account: ComposioAccount;
+    tool: ToolInfo;
+    args: Record<string, unknown>;
+    reviewed: boolean;
+    /** Given for a write the user has not approved: an ask rule saved while it waited then puts it to them. */
+    putToUser?: (why: string) => Promise<string>;
+  }): Promise<{ ok: boolean; text: string }> {
     const { composio, store } = this.d;
     const user = userOf(o.account);
     const slug = o.tool.slug;
@@ -320,9 +328,13 @@ export class ComposioActions {
       const r = await composio.runChecked(o.account, readFirst.slug, readFirst.args);
       if (r.ok) before = r.data;
     }
-    // The last thing before the call: a deny saved while this was waiting (on a reviewer, on that read) still holds.
-    const refused = this.denied(o.clot, slug);
-    if (refused !== undefined) return { ok: false, text: refused };
+    // The last thing before the call: a rule saved while this was waiting (on a reviewer, on that read) still holds.
+    const late = this.ruled(o.clot, slug);
+    if (late?.action === "deny") return { ok: false, text: denyText(late.entry) };
+    if (late?.action === "ask" && o.putToUser) {
+      const why = ruleWhy(late.entry);
+      return { ok: false, text: saidWhy(why, await o.putToUser(why)) };
+    }
     const id = store.composio.addWrite({ clot: o.clot, account: user, slug, args: o.args, before, at: this.d.now() });
     const result = await composio.run(o.account, slug, o.args);
     const label = `Composio (${o.account.toolkit} ${o.account.account}): ${o.tool.name}`;

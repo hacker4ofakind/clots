@@ -296,12 +296,16 @@ function into(word: Word, at: string | undefined, r: Reading): string | undefine
   return target?.kind === "path" ? target.path : undefined;
 }
 
-/** Reads one command and returns the folder the next one runs in. `piped`: its names also come from a pipe (xargs). */
-function run(command: Command, base: string | undefined, r: Reading, piped = false): string | undefined {
-  // What a substitution runs, it runs first, in a shell of its own.
-  for (const word of command.words) for (const hole of word.holes) if ("command" in hole) read(split(hole.command), base, r);
+/**
+ * Reads one command and returns the folder the next one runs in. `wrapped` is given for a command a wrapper moved, whose substitutions
+ * are already read; `piped` says its names also come from a pipe (xargs).
+ */
+function run(command: Command, base: string | undefined, r: Reading, wrapped?: { piped: boolean }): string | undefined {
+  // What a substitution runs, it runs first, in a shell of its own and in the folder before any wrapper's.
+  if (!wrapped) for (const word of command.words) for (const hole of word.holes) if ("command" in hole) read(split(hole.command), base, r);
 
   let words = command.words;
+  let piped = wrapped?.piped ?? false;
   /** Set when a wrapper moves its command: that folder is the command's alone. */
   let moved: { to: string | undefined } | undefined;
   for (;;) {
@@ -325,12 +329,14 @@ function run(command: Command, base: string | undefined, r: Reading, piped = fal
     if (wrapper === "xargs") piped = true;
     words = words.slice(1);
     const short = CHDIR[wrapper];
+    // One wrapper's folder options replace each other (the last wins); a wrapper inside it starts from there.
+    const from = moved ? moved.to : base;
     while (words[0]?.text.startsWith("-")) {
       const option = words[0];
       const apart = short !== undefined && (option.text === short || option.text === "--chdir");
       const joined = short === undefined ? undefined : [`--chdir=`, short].find((flag) => option.text.startsWith(flag) && option.text.length > flag.length);
       const dir = apart ? words[1] : joined && { ...option, text: option.text.slice(joined.length) };
-      if (dir) moved = { to: into(dir, moved ? moved.to : base, r) };
+      if (dir) moved = { to: into(dir, from, r) };
       words = words.slice(apart || valued.includes(option.text) ? 2 : 1);
     }
     // timeout takes its duration before the command.
@@ -338,7 +344,7 @@ function run(command: Command, base: string | undefined, r: Reading, piped = fal
   }
 
   if (moved) {
-    run({ words, input: command.input }, moved.to, r, piped);
+    run({ words, input: command.input }, moved.to, r, { piped });
     return base;
   }
   const [head, ...args] = words as [Word, ...Word[]];
