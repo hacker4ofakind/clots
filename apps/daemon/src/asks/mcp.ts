@@ -11,6 +11,8 @@ export interface McpPayload {
   /** A hash of the server's whole entry, keys included, as it was when asked. */
   hash: string;
   description: string;
+  /** The permission rule that asked, when one did. */
+  why?: string;
   /** Asked for in a turn an outsider's text started. */
   outsider: boolean;
 }
@@ -22,7 +24,7 @@ export const MCP_FILED =
  * A call of a tool that may change things, on an MCP server. A yes runs the arguments shown, unless the server's entry or its
  * keys changed since, the Clot may no longer use it, or the tool is gone: then it is withdrawn. Silence never approves.
  */
-export function mcpKind(d: { calls: Pick<McpCalls, "check" | "execute"> }): AskKind<McpPayload> {
+export function mcpKind(d: { calls: Pick<McpCalls, "check" | "execute"> & Partial<Pick<McpCalls, "denied">> }): AskKind<McpPayload> {
   const what = (p: McpPayload) => `${p.tool} on ${p.server}`;
   return {
     kind: "mcp",
@@ -34,6 +36,7 @@ export function mcpKind(d: { calls: Pick<McpCalls, "check" | "execute"> }): AskK
         { label: "Server", value: p.server },
         { label: "Tool", value: p.tool },
         ...(p.description ? [{ label: "What it does", value: p.description.replace(/\s+/g, " ").slice(0, 300) }] : []),
+        ...(p.why ? [{ label: "Why it asks", value: p.why }] : []),
       ],
       body: json(p.args),
       labels: { allow: "Run", block: "Decline" },
@@ -53,6 +56,11 @@ export function mcpKind(d: { calls: Pick<McpCalls, "check" | "execute"> }): AskK
         return;
       }
       if (answer.action !== "allow" || !io.setBusy()) return;
+      const refused = d.calls.denied?.(ask.clot, p);
+      if (refused !== undefined) {
+        await io.close("failed", `The user approved ${what(p)}, but it was not run. ${refused}`, `Not run: ${refused}`);
+        return;
+      }
       const reason = await d.calls.check(ask.clot, p);
       if (reason !== undefined) {
         await io.close("withdrawn", `The ask to run ${what(p)} was withdrawn: ${reason}. Nothing was run.`, `Withdrawn: ${reason}, so ${p.tool} was not run.`);

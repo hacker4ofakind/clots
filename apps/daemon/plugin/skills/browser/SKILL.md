@@ -37,13 +37,13 @@ When you are the main session and a report lists checked screenshots, show them 
 
 ## Logins, captchas and 2FA
 
-Never type a password; the daemon refuses it. Call `ask_for_computer_intervention` with a short, direct instruction ("Sign in to GitHub, then press Done"). The user does it in the live view and presses Done.
+The daemon refuses to type a password. Call `ask_for_computer_intervention` with a short, direct instruction ("Sign in to GitHub, then press Done"). The user does it in the live view and presses Done.
 
 Do this at once, whenever a page needs a login: a login page, or a 404 or "not found" on a page that should exist for a signed-in user (a private repository, an account page). Do not hesitate, do not keep guessing whether the page exists, and do not offer the hand-over in chat first ("if you want, I can hand over the browser"): call `ask_for_computer_intervention` right away and end your turn.
 
 ## Checks and asks
 
-Clicks and Enter in a form on a page that is not local are checked. A name containing Send, Post, Buy, Delete, Remove, Share or Purchase becomes an ask at once. Any other button click or Enter goes to a reviewer, which may let it run or ask. When a check opens an ask the tool says "Asked the user. End your turn now": end your turn. You are resumed with the outcome. If the user allowed it, the daemon performed the action; do not repeat it.
+Clicks and Enter in a form on a page that is not local are checked. A name containing Send, Post, Buy, Delete, Remove, Share or Purchase becomes an ask at once. A click on a tab, or on a button whose whole name is Search, Filter, Sort, Next, Previous, Back, Expand, Collapse, Show more, Load more, Open or Menu, runs unreviewed (never Enter, never a submit button). Any other button click or Enter goes to a reviewer, which may let it run or ask. A `Browser(host)` permission rule may ask about or refuse any click, Enter, typing, choice or upload on its site, before any of this. When a check opens an ask the tool says "Asked the user. End your turn now": end your turn. You are resumed with the outcome. If the user allowed it, the daemon performed the action; do not repeat it.
 
 "The user has control of the browser" means the user is using it, or an intervention is open. Do nothing in the browser and end your turn; you are resumed when they give it back. After that, take a fresh snapshot before acting: the page is not as you left it.
 

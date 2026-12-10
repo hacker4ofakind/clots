@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS composio_writes (
   at INTEGER NOT NULL,
   outcome TEXT NOT NULL DEFAULT 'pending',
   touched TEXT NOT NULL DEFAULT '[]',
-  created TEXT NOT NULL DEFAULT '[]'
+  created TEXT NOT NULL DEFAULT '[]',
+  exact_ids INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS composio_writes_clot ON composio_writes (clot, id);
 CREATE TABLE IF NOT EXISTS composio_deliveries (
@@ -168,6 +169,8 @@ const ACCOUNT_COLUMNS: [keyof Omit<ComposioAccountRow, "user">, string][] = [
 export class ComposioStore {
   constructor(private db: Database.Database) {
     db.exec(COMPOSIO_SCHEMA);
+    // Rows from before this column list related objects' ids as created too, so they are not trusted.
+    if (!(db.pragma("table_info(composio_writes)") as { name: string }[]).some((c) => c.name === "exact_ids")) db.exec("ALTER TABLE composio_writes ADD COLUMN exact_ids INTEGER NOT NULL DEFAULT 0");
   }
 
   account(user: string): ComposioAccountRow | undefined {
@@ -229,7 +232,7 @@ export class ComposioStore {
 
   /** Records how a write ended, and the objects its result names. */
   finishWrite(id: number, f: { outcome: WriteOutcome; result?: unknown; touched: string[]; created: string[] }): void {
-    this.db.prepare("UPDATE composio_writes SET outcome = ?, result = ?, touched = ?, created = ? WHERE id = ?").run(f.outcome, json(f.result), JSON.stringify(f.touched), JSON.stringify(f.created), id);
+    this.db.prepare("UPDATE composio_writes SET outcome = ?, result = ?, touched = ?, created = ?, exact_ids = 1 WHERE id = ?").run(f.outcome, json(f.result), JSON.stringify(f.touched), JSON.stringify(f.created), id);
   }
 
   /** Records how to reverse a write, once its result is known: an inverse is often made of what the write created. */
@@ -253,7 +256,7 @@ export class ComposioStore {
 
   /** Whether a Clot's own write created the object. */
   createdByClot(account: string, objectId: string): boolean {
-    return this.db.prepare("SELECT 1 FROM composio_writes, json_each(composio_writes.created) WHERE account = ? AND json_each.value = ? LIMIT 1").get(account, objectId) !== undefined;
+    return this.db.prepare("SELECT 1 FROM composio_writes, json_each(composio_writes.created) WHERE account = ? AND exact_ids = 1 AND json_each.value = ? LIMIT 1").get(account, objectId) !== undefined;
   }
 
   /**

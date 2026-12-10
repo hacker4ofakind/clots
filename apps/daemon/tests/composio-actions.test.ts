@@ -6,6 +6,7 @@ import type { ReviewInput, ReviewVerdict, WriteReviewer } from "../src/composio/
 import { LINEAR } from "../src/composio/toolkits/linear.js";
 import type { ComposioAccount } from "../src/config.js";
 import { Supervisor } from "../src/listeners.js";
+import { PermissionRules } from "../src/permissions/rules.js";
 import { Store } from "../src/store.js";
 import { FakeComposioApi, tool } from "./fake-composio.js";
 
@@ -107,28 +108,94 @@ describe("composio_run", () => {
     expect(said[0]).toContain("(no undo)");
   });
 
-  it("sends a team account's destructive write to the reviewer: run runs it, with (reviewed); ask opens one ask naming the reviewer's words", async () => {
-    verdict = { verdict: "run", reason: "its own tidying" };
-    await actions.run(chatCtx(), { account: "linear:proton", tool: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "CLO-9" } });
-    expect(reviews).toHaveLength(1);
-    expect(reviews[0]).toMatchObject({ slug: "LINEAR_DELETE_LINEAR_ISSUE", account: "linear:proton", audience: "team", outsiderTurn: false, targetCreatedByClot: false, userMessage: "do it" });
-    expect(said.at(-1)).toContain("(reviewed)");
-    expect(logs.at(-1)).toContain("review→run");
+  it("decides a team account's destructive write without the reviewer: a Clot-made target runs, any other asks", async () => {
+    await actions.run(chatCtx(), { account: "linear:proton", tool: LINEAR.createIssue, args: { team_id: "t", title: "x" } });
+    await actions.run(chatCtx(), { account: "linear:proton", tool: LINEAR.archiveIssue, args: { issue_id: "issue-uuid-1" } });
+    expect(executions().filter((e) => e.startsWith(LINEAR.archiveIssue))).toHaveLength(1);
+    expect(said.at(-1)).not.toContain("(reviewed)");
+    expect(asked).toEqual([]);
 
-    verdict = { verdict: "ask", reason: "it removes a teammate's work" };
-    const text = await actions.run(chatCtx(), { account: "linear:proton", tool: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "CLO-10" } });
-    expect(text).toBe("ASKED");
-    expect(asked).toHaveLength(1);
-    expect(asked[0].payload).toMatchObject({ account: "linear:proton", slug: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "CLO-10" }, why: 'Reviewer (Haiku): "it removes a teammate\'s work"', audience: "team" });
-    expect(logs.at(-1)).toContain("review→ask");
+    expect(await actions.run(chatCtx(), { account: "linear:proton", tool: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "CLO-10" } })).toBe("ASKED");
+    expect(asked[0].payload).toMatchObject({ slug: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "CLO-10" }, why: "it would delete or change something no Clot made", audience: "team" });
+    expect(reviews).toEqual([]);
   });
 
-  it("tells the reviewer that a Clot made the target when its own log says so, and not the user's message outside a chat turn", async () => {
+  it("counts as Clot-made only the created object's own ids, and only when every id given is one", async () => {
+    api.answers.set(LINEAR.createIssue, { ok: true, data: { data: { id: "new-1", identifier: "CLO-31", team: { id: "team-1" }, creator: { id: "person-1" } } } });
+    await actions.run(chatCtx(), { account: "linear:proton", tool: LINEAR.createIssue, args: { team_id: "team-1", title: "x" } });
+    const remove = (args: Record<string, unknown>) => actions.run(chatCtx(), { account: "linear:proton", tool: "LINEAR_DELETE_LINEAR_ISSUE", args });
+    api.answers.set("LINEAR_DELETE_LINEAR_ISSUE", { ok: true, data: {} });
+    expect(await remove({ issue_id: "CLO-31" })).toContain("Done: ");
+    expect(await remove({ id: "team-1" })).toBe("ASKED");
+    expect(await remove({ id: "person-1" })).toBe("ASKED");
+    expect(await remove({ issue_id: "new-1", comment_id: "someone-elses" })).toBe("ASKED");
+    expect(await remove({ title: "no id" })).toBe("ASKED");
+    api.tools.set("LINEAR_RAW_REQUEST", tool("LINEAR_RAW_REQUEST", ["updateHint"]));
+    expect(await actions.run(chatCtx(), { account: "linear:proton", tool: "LINEAR_RAW_REQUEST", args: { id: "new-1" } })).toBe("ASKED");
+    expect(reviews).toEqual([]);
+  });
+
+  it("still sends a write of an outsider's turn to the reviewer, telling it whether a Clot made the target and not the user's message", async () => {
     await actions.run(chatCtx(), { account: "linear:proton", tool: LINEAR.createIssue, args: { team_id: "t", title: "x" } });
     verdict = { verdict: "run", reason: "its own" };
-    await actions.run(eventCtx(), { account: "linear:proton", tool: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "issue-uuid-1" } });
-    expect(reviews[0].targetCreatedByClot).toBe(true);
+    await actions.run(eventCtx({ outsider: true }), { account: "linear:proton", tool: LINEAR.archiveIssue, args: { issue_id: "issue-uuid-1" } });
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toMatchObject({ slug: LINEAR.archiveIssue, audience: "team", outsiderTurn: true, targetCreatedByClot: true });
     expect(reviews[0].userMessage).toBeUndefined();
+    expect(said.at(-1)).toContain("(reviewed)");
+  });
+
+  describe("under permission rules", () => {
+    const rules = (list: unknown[]) => {
+      const permissions = new PermissionRules(() => list);
+      actions = new ComposioActions({ composio, store, reviewer, ask: async (clot, payload, o) => (asked.push({ clot, payload, dedupe: o.dedupe, outsider: o.outsider }), "ASKED"), say: async (_clot, text) => void said.push(text), now: () => NOW, log: (text) => void logs.push(text), rules: (clot) => permissions.forClot(clot) });
+    };
+
+    it("refuses a denied tool, a read too, calling neither Composio nor the reviewer", async () => {
+      rules([{ rule: "Composio(LINEAR_*)", action: "deny", note: "Not from here" }]);
+      expect(await actions.run(eventCtx({ outsider: true }), { account: "linear:proton", tool: LINEAR.getIssue, args: { issue_id: "1" } })).toBe("Refused by the permission rule Composio(LINEAR_*). (Not from here)");
+      expect(await actions.run(chatCtx(), { account: "linear:proton", tool: "LINEAR_DELETE_LINEAR_ISSUE", args: { issue_id: "1" } })).toContain("Refused by the permission rule");
+      expect(api.calls).toEqual([]);
+      expect(reviews).toEqual([]);
+      expect(asked).toEqual([]);
+    });
+
+    it("asks about a write an ask rule covers, with the rule as the reason and no reviewer", async () => {
+      rules([{ rule: "Composio(NOTION_*)", action: "ask" }]);
+      expect(await actions.run(chatCtx(), { account: "notion:main", tool: "NOTION_CREATE_NOTION_PAGE", args: { title: "t" } })).toBe("Permission rule Composio(NOTION_*) asks before this. ASKED");
+      expect(asked[0].payload).toMatchObject({ why: "Permission rule Composio(NOTION_*)", args: { title: "t" } });
+      expect(executions()).toEqual([]);
+      expect(reviews).toEqual([]);
+    });
+
+    it("stops a write at the last step when a deny was saved while it waited", async () => {
+      const tool = (await composio.tool("NOTION_CREATE_NOTION_PAGE"))!;
+      rules([{ rule: "Composio(NOTION_*)", action: "deny" }]);
+      expect(await actions.executeWrite({ clot: "graphite", account: priv, tool, args: { title: "t" }, reviewed: true })).toEqual({ ok: false, text: "Refused by the permission rule Composio(NOTION_*)." });
+      expect(executions()).toEqual([]);
+    });
+
+    it("puts a write to the user when an ask rule was saved while it waited, unless they already allowed it", async () => {
+      const tool = (await composio.tool("NOTION_CREATE_NOTION_PAGE"))!;
+      rules([{ rule: "Composio(NOTION_*)", action: "ask" }]);
+      const write = { clot: "graphite", account: priv, tool, args: { title: "t" }, reviewed: false };
+      expect(await actions.executeWrite({ ...write, putToUser: async () => "ASKED" })).toEqual({ ok: false, text: "Permission rule Composio(NOTION_*) asks before this. ASKED" });
+      expect(executions()).toEqual([]);
+      await actions.executeWrite(write);
+      expect(executions()).toHaveLength(1);
+    });
+
+    it("says why a card's yes no longer runs, and runs an allowed read without logging it as a write", async () => {
+      rules([{ rule: "Composio(LINEAR_*)", action: "deny" }]);
+      expect(actions.denied("graphite", LINEAR.getIssue)).toBe("Refused by the permission rule Composio(LINEAR_*).");
+      expect(actions.denied("graphite", "NOTION_CREATE_NOTION_PAGE")).toBeUndefined();
+      rules([]);
+      const read = await composio.tool(LINEAR.getIssue);
+      const done = await actions.executeWrite({ clot: "graphite", account: composio.account("linear:proton")!, tool: read!, args: { issue_id: "1" }, reviewed: false });
+      expect(done).toMatchObject({ ok: true, text: expect.stringContaining("Old title") });
+      expect(said).toEqual([]);
+      expect(store.composio.touchedSince("linear:proton", "issue-uuid-1", 0)).toBe(false);
+    });
   });
 
   it("opens an ask for a public account's write, and for the fixed list, whatever the audience", async () => {

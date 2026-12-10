@@ -73,6 +73,13 @@ describe("isSuccessfulResult", () => {
   });
 });
 
+it("reads /permissions and /permissions undo, and nothing else after it", () => {
+  expect(parseCommand("/permissions")).toEqual({ kind: "permissions", undo: false });
+  expect(parseCommand("/Permissions  UNDO ")).toEqual({ kind: "permissions", undo: true });
+  expect(parseCommand("/permissions redo")).toEqual({ kind: "invalid", name: "permissions" });
+  expect(COMMAND_USAGE).toContain("`/permissions`, `/permissions undo`");
+});
+
 it("reads /rules and /rules undo, and nothing else after /rules", () => {
   expect(parseCommand("/rules")).toEqual({ kind: "rules", undo: false });
   expect(parseCommand("/Rules  UNDO ")).toEqual({ kind: "rules", undo: true });
@@ -128,6 +135,7 @@ describe("COMMAND_LIST, as the design draws the slash menu", () => {
       ["effort", "low or medium", "Sets the effort for your next message"],
       ["close", "optionally without summary", "Sums up this session and starts a new one"],
       ["rules", "optionally undo", "Shows the rules in force, or reverts the last edit"],
+      ["permissions", "optionally undo", "Shows the permission rules, or reverts the last change"],
       ["memory", "optionally undo", "Shows global memories, or reverts the last change"],
       ["spend", "", "This week’s spend and usage"],
       ["calendar undo", "", "Reverses the last calendar change"],

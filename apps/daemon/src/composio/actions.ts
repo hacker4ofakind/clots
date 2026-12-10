@@ -12,6 +12,8 @@ import { NOTION } from "./toolkits/notion.js";
 import { INVERSES } from "./undo.js";
 import { userOf } from "./toolkits/index.js";
 import { fillKey } from "../paths.js";
+import { applyRules, denyText, ruleWhy, type RuleHit, saidWhy } from "../permissions/gate.js";
+import type { ResolvedRules } from "../permissions/rules.js";
 
 /** The limits of `composio_run`. */
 export const LIMITS = { argsChars: 6_000, perTurn: 30, perClotDay: 300, outsiderReviewsPerClotDay: 10, resultChars: 4_000, logArgsChars: 200 };
@@ -35,6 +37,8 @@ export interface ComposioActionsDeps {
   say(clot: string, text: string): Promise<void>;
   now(): number;
   log?: (text: string) => void;
+  /** The Clot's permission rules. Absent: none apply. */
+  rules?(clot: string): ResolvedRules;
 }
 
 const WRITE_CREATES = ["CREATE", "ADD", "INSERT", "DUPLICATE"];
@@ -48,6 +52,21 @@ function idsIn(value: unknown, depth = 0, out: Set<string> = new Set()): Set<str
     else idsIn(v, depth + 1, out);
   }
   return out;
+}
+
+/**
+ * The IDs of what a create made: those of the one object nearest the top of the result that has any. An ID further down names something
+ * the new object points at (its team, its author), which no Clot made.
+ */
+function createdIdsIn(value: unknown): string[] {
+  let level: unknown[] = [value];
+  for (let depth = 0; depth <= 4 && level.length > 0; depth++) {
+    const objects = level.filter((v): v is Record<string, unknown> => typeof v === "object" && v !== null);
+    const found = objects.map((o) => ["id", "identifier"].flatMap((key) => (typeof o[key] === "string" && o[key] !== "" ? [o[key] as string] : []))).filter((ids) => ids.length > 0);
+    if (found.length > 0) return found.length === 1 ? found[0]! : [];
+    level = objects.flatMap((o) => Object.values(o));
+  }
+  return [];
 }
 
 /** A link in a result: Linear's and Notion's `url`, Google's `htmlLink`. */
@@ -86,6 +105,17 @@ export class ComposioActions {
   private perTurn = new WeakMap<object, number>();
 
   constructor(private d: ComposioActionsDeps) {}
+
+  private ruled(clot: string, slug: string): RuleHit {
+    const rules = this.d.rules?.(clot);
+    return rules && applyRules(rules, [{ kind: "composio", slug }]);
+  }
+
+  /** Why a deny rule refuses this tool now, if one does: looked at again before a yes to an older ask runs it. */
+  denied(clot: string, slug: string): string | undefined {
+    const hit = this.ruled(clot, slug);
+    return hit?.action === "deny" ? denyText(hit.entry) : undefined;
+  }
 
   private log(text: string): void {
     (this.d.log ?? console.log)(`[composio] ${text}`);
@@ -141,6 +171,12 @@ export class ComposioActions {
     const args = a.args ?? {};
     const outcome = (what: string) => this.log(`${ctx.clot} ${user} ${a.tool} → ${what} ${clip(JSON.stringify(args), LIMITS.logArgsChars)}`);
 
+    const early = this.ruled(ctx.clot, a.tool);
+    if (early?.action === "deny") {
+      outcome("refused");
+      return denyText(early.entry);
+    }
+
     const tool = await composio.tool(a.tool).catch(() => undefined);
     if (!tool) {
       outcome("refused");
@@ -165,19 +201,37 @@ export class ComposioActions {
       return limit;
     }
 
-    if (reads) {
-      const result = await composio.run(account, tool.slug, args);
-      outcome(result.ok ? "run" : "failed");
-      return result.ok ? untrustedResult(user, tool.slug, result.data) : `Composio could not run ${tool.slug}: ${result.error}${result.timedOut ? " (it did not answer in time)" : ""}.`;
+    // Read again: the rules may have changed while the tool was looked up.
+    const rule = this.ruled(ctx.clot, a.tool);
+    if (rule?.action === "deny") {
+      outcome("refused");
+      return denyText(rule.entry);
     }
 
-    const target = targetOf(args);
-    const created = target === undefined ? "unknown" : store.composio.createdByClot(user, target);
+    const putToUser = (why: string) => {
+      const payload: ComposioPayload = { account: user, audience: account.audience, slug: tool.slug, toolName: tool.name, description: tool.description, args, why, outsider: ctx.outsider };
+      return this.d.ask(ctx.clot, payload, { summary: `${tool.name} in ${user}`, dedupe: `composio:${user}:${tool.slug}:${JSON.stringify(args)}`, outsider: ctx.outsider });
+    };
+    // A rule decides before any rating or reviewer.
+    if (rule?.action === "ask") {
+      outcome("ask");
+      const why = ruleWhy(rule.entry);
+      return saidWhy(why, await putToUser(why));
+    }
+
+    if (reads) {
+      const read = await this.read(account, tool.slug, args);
+      outcome(read.ok ? "run" : "failed");
+      return read.text;
+    }
+
+    const given = TARGET_KEYS.flatMap((key) => (typeof args[key] === "string" && args[key] !== "" ? [args[key] as string] : []));
+    const created = given.length === 0 ? "unknown" : given.every((id) => store.composio.createdByClot(user, id));
     const rating = rateComposioCall(tool, account.audience, ctx.outsider, created);
 
     if (rating.rating === "run") {
       outcome("run");
-      return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: false })).text;
+      return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: false, putToUser })).text;
     }
 
     let reason = rating.reason;
@@ -203,7 +257,7 @@ export class ComposioActions {
         });
         if (verdict.verdict === "run") {
           outcome("review→run");
-          return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: true })).text;
+          return (await this.executeWrite({ clot: ctx.clot, account, tool, args, reviewed: true, putToUser })).text;
         }
         reason = `Reviewer (Haiku): "${verdict.reason}"`;
       }
@@ -212,8 +266,13 @@ export class ComposioActions {
       outcome("ask");
     }
 
-    const payload: ComposioPayload = { account: user, audience: account.audience, slug: tool.slug, toolName: tool.name, description: tool.description, args, why: reason, outsider: ctx.outsider };
-    return this.d.ask(ctx.clot, payload, { summary: `${tool.name} in ${user}`, dedupe: `composio:${user}:${tool.slug}:${JSON.stringify(args)}`, outsider: ctx.outsider });
+    return putToUser(reason);
+  }
+
+  private async read(account: ComposioAccount, slug: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+    const result = await this.d.composio.run(account, slug, args);
+    if (result.ok) return { ok: true, text: untrustedResult(userOf(account), slug, result.data) };
+    return { ok: false, text: `Composio could not run ${slug}: ${result.error}${result.timedOut ? " (it did not answer in time)" : ""}.` };
   }
 
   /** Who made the target and last changed it, where a read gives it. Never fails the call. */
@@ -243,10 +302,23 @@ export class ComposioActions {
    * for a write the model asked for and one the user approved. A write that times out is "unknown": never
    * retried, and without an undo.
    */
-  async executeWrite(o: { clot: string; account: ComposioAccount; tool: ToolInfo; args: Record<string, unknown>; reviewed: boolean }): Promise<{ ok: boolean; text: string }> {
+  async executeWrite(o: {
+    clot: string;
+    account: ComposioAccount;
+    tool: ToolInfo;
+    args: Record<string, unknown>;
+    reviewed: boolean;
+    /** Given for a write the user has not approved: an ask rule saved while it waited then puts it to them. */
+    putToUser?: (why: string) => Promise<string>;
+  }): Promise<{ ok: boolean; text: string }> {
     const { composio, store } = this.d;
     const user = userOf(o.account);
     const slug = o.tool.slug;
+    // A read the user was asked about (a permission rule) changed nothing: it is not logged as a write.
+    if (isRead(o.tool)) {
+      const refused = this.denied(o.clot, slug);
+      return refused === undefined ? this.read(o.account, slug, o.args) : { ok: false, text: refused };
+    }
     const inverse = INVERSES[slug];
 
     // What an update changes is read first, so that it can be put back.
@@ -255,6 +327,13 @@ export class ComposioActions {
     if (readFirst !== undefined) {
       const r = await composio.runChecked(o.account, readFirst.slug, readFirst.args);
       if (r.ok) before = r.data;
+    }
+    // The last thing before the call: a rule saved while this was waiting (on a reviewer, on that read) still holds.
+    const late = this.ruled(o.clot, slug);
+    if (late?.action === "deny") return { ok: false, text: denyText(late.entry) };
+    if (late?.action === "ask" && o.putToUser) {
+      const why = ruleWhy(late.entry);
+      return { ok: false, text: saidWhy(why, await o.putToUser(why)) };
     }
     const id = store.composio.addWrite({ clot: o.clot, account: user, slug, args: o.args, before, at: this.d.now() });
     const result = await composio.run(o.account, slug, o.args);
@@ -274,7 +353,7 @@ export class ComposioActions {
     const ids = idsIn(result.data);
     const target = targetOf(o.args);
     const verb = slug.toUpperCase().split("_")[1] ?? "";
-    const createdIds = WRITE_CREATES.includes(verb) ? [...ids] : [];
+    const createdIds = WRITE_CREATES.includes(verb) ? createdIdsIn(result.data) : [];
     // A service that does not mark its writes with an ID field (a Slack post answers `channel` and `ts`) says, in its recipe, which IDs to record.
     const own = composio.recipe(o.account.toolkit)?.ownWrites?.find((w) => w.tool === slug);
     const ownIds = own === undefined ? [] : own.ids.flatMap((template) => fillKey(template, { args: o.args, result: result.data }) ?? []);

@@ -162,13 +162,13 @@ describe("Clot", () => {
 
   it("gives each turn a connector gate for the row it runs", async () => {
     const rows: unknown[] = [];
-    extra = { connectors: (name, turn) => (rows.push({ name, ...turn }), { take: () => false, ask: async () => "" }) };
+    extra = { calls: (name, turn) => (rows.push({ name, ...turn }), { take: () => false, ask: async () => "", askRule: async () => "" }) };
     clot = build();
     await clot.onMessage(msg("first"));
     await clot.onMessage(msg("second"));
 
     expect(rows).toEqual([{ name: "graphite", outsider: false, row: "m1" }, { name: "graphite", outsider: false, row: "m2" }]);
-    expect(runner.calls[1].connectors).toBeDefined();
+    expect(runner.calls[1].calls).toBeDefined();
   });
 
   it("shows the Clot working from the moment a turn starts until it ends", async () => {
@@ -988,6 +988,15 @@ describe("Clot, stage 2b", () => {
     runner.release!();
     await first;
     expect(runner.calls).toHaveLength(1);
+  });
+
+  it("answers /permissions and /permissions undo at once, without the model", async () => {
+    await rebuild({ permissions: { list: (name) => `Permission rules for ${name}`, undo: async () => "Undone: X" } });
+    await clot.onMessage(msg("/permissions"));
+    expect(conv.postsFor("graphite").at(-1)).toBe("Permission rules for graphite");
+    await clot.onMessage(msg("/permissions undo"));
+    expect(conv.postsFor("graphite").at(-1)).toBe("Undone: X");
+    expect(runner.calls).toHaveLength(0);
   });
 
   it("closes the session's proposals when it rolls over or is closed, once the new session exists", async () => {

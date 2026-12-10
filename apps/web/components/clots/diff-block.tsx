@@ -31,7 +31,8 @@ const KINDS: Record<DiffLine["kind"], { marker: string; className: string; Tag: 
  * first run of changed lines (with the line above it, for where it sits), so the change is in view without scrolling for it.
  */
 export function DiffBlock({ before, after, className }: { before: string; after: string; className?: string }) {
-  const lines = useMemo(() => lineDiff(before, after), [before, after]);
+  // A side with nothing on it at all (a permission rule added or removed whole) shows no empty line of its own.
+  const lines = useMemo(() => lineDiff(before, after).filter((line) => !(line.text === "" && ((line.kind === "removed" && before === "") || (line.kind === "added" && after === "")))), [before, after]);
   const block = useRef<HTMLPreElement>(null);
 
   useLayoutEffect(() => {

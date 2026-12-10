@@ -4,6 +4,9 @@ import type { ConfigStore } from "./config-store.js";
 /** Keys a Clot may never change: who the daemon is, where it is reached, and which bot and server it runs on. */
 export const BLOCKED_KEYS = ["publicUrl", "discord", "image", "ui"];
 
+/** Keys with tools of their own, which decide in code what needs the user's yes: the config tools neither read nor write them. */
+export const PERMISSION_KEYS = ["permissions"];
+export const PERMISSION_REFUSAL = "Permission rules are changed with the permission tools.";
 
 type Json = Record<string, unknown>;
 
@@ -13,8 +16,9 @@ const clone = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(
 /** `sources.composio` as ["sources", "composio"]; a key of one or two parts, the first a key of the file. */
 export function parseKey(key: string): string[] | string {
   const path = key.split(".");
+  if (PERMISSION_KEYS.includes(path[0]!)) return PERMISSION_REFUSAL;
   if (path.length > 2 || path.some((p) => p === "")) return "A key is a top-level key of the file, or one inside it, such as sources.composio or mcpServers.elevenlabs.";
-  if (!CONFIG_KEYS.includes(path[0]!)) return `There is no key ${path[0]}. The keys are: ${CONFIG_KEYS.filter((k) => !BLOCKED_KEYS.includes(k)).join(", ")}.`;
+  if (!CONFIG_KEYS.includes(path[0]!)) return `There is no key ${path[0]}. The keys are: ${CONFIG_KEYS.filter((k) => !BLOCKED_KEYS.includes(k) && !PERMISSION_KEYS.includes(k)).join(", ")}.`;
   if (BLOCKED_KEYS.includes(path[0]!)) return `${path[0]} cannot be changed by a Clot. The user edits it themselves.`;
   return path;
 }
@@ -32,6 +36,13 @@ export function getAt(json: Json, path: string[]): unknown {
     at = at[part];
   }
   return at;
+}
+
+/** What config_get shows for a key, or for the whole file, which is shown without the keys it may not read. */
+export function configValue(json: Json, key: string | undefined): { value: unknown } | { refused: string } {
+  if (key === undefined) return { value: Object.fromEntries(Object.entries(json).filter(([k]) => !PERMISSION_KEYS.includes(k))) };
+  const path = key.split(".");
+  return PERMISSION_KEYS.includes(path[0]!) ? { refused: PERMISSION_REFUSAL } : { value: getAt(json, path) };
 }
 
 function setAt(json: Json, path: string[], value: unknown): Json {

@@ -5,6 +5,8 @@ import type { ActionContext } from "../composio/actions.js";
 import type { McpServer } from "../config.js";
 import { clip } from "../events/body.js";
 import { dataBlock } from "../events/format.js";
+import { applyRules, denyText, ruleWhy, type RuleHit, saidWhy } from "../permissions/gate.js";
+import type { ResolvedRules } from "../permissions/rules.js";
 import type { Store } from "../store.js";
 import type { Hub } from "../watch.js";
 import type { McpHub, ToolInfo } from "./hub.js";
@@ -52,6 +54,8 @@ export interface McpCallsDeps {
   /** Opens an `mcp` ask for the user. Returns what the tool tells the Clot. */
   ask(clot: string, payload: McpPayload, o: { summary: string; dedupe: string; outsider: boolean }): Promise<string>;
   now(): number;
+  /** The Clot's permission rules. Absent: none apply. */
+  rules?(clot: string): ResolvedRules;
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -73,6 +77,17 @@ export class McpCalls {
       .join(", ");
   }
 
+  private ruled(clot: string, server: string, tool: string): RuleHit {
+    const rules = this.d.rules?.(clot);
+    return rules && applyRules(rules, [{ kind: "mcp", server, tool }]);
+  }
+
+  /** Why a deny rule refuses this call now, if one does: looked at again before a yes to an older ask runs it. */
+  denied(clot: string, p: Pick<McpPayload, "server" | "tool">): string | undefined {
+    const hit = this.ruled(clot, p.server, p.tool);
+    return hit?.action === "deny" ? denyText(hit.entry) : undefined;
+  }
+
   /** Counts one call against this turn's and this Clot's day's limits. Undefined when it may go ahead; else the refusal. */
   countCall(ctx: McpActionContext): string | undefined {
     const { store } = this.d;
@@ -90,6 +105,8 @@ export class McpCalls {
     const server = this.server(ctx.clot, a.server);
     if (server === undefined) return `Refused: you have no MCP server named ${a.server}. Yours are: ${this.names(ctx.clot) || "none"}.`;
     if (!server.callable) return `Refused: ${a.server} is watch only. It can be called once its entry in clots.config.json has "callable": true, which the user adds.`;
+    const early = this.denied(ctx.clot, a);
+    if (early !== undefined) return early;
     const args = a.args ?? {};
     if (JSON.stringify(args).length > MCP_LIMITS.argsChars) return `Refused: the arguments are too large to show the user in full (over ${MCP_LIMITS.argsChars.toLocaleString("en-US")} characters); split the call.`;
     const limit = this.countCall(ctx);
@@ -105,9 +122,14 @@ export class McpCalls {
     if (now === undefined || !now.callable || entryHash(now) !== entryHash(server)) return `Refused: ${a.server} changed while it was being asked for its tools. Nothing was run.`;
     const tool = tools.find((t) => t.name === a.tool);
     if (!tool) return `Refused: ${a.server} has no tool named ${a.tool}. Its tools are: ${tools.map((t) => t.name).join(", ") || "none"}.`;
-    if (readOnly(tool)) return (await this.execute({ clot: ctx.clot, server: a.server, tool: a.tool, args })).text;
-    const payload: McpPayload = { server: a.server, tool: a.tool, args, hash: entryHash(server), description: tool.description, outsider: ctx.outsider };
-    return this.d.ask(ctx.clot, payload, { summary: `${a.tool} on ${a.server}`, dedupe: `mcp:${a.server}:${a.tool}:${stable(args)}`, outsider: ctx.outsider });
+    // Read now: the rules may have changed while the server was asked.
+    const rule = this.ruled(ctx.clot, a.server, a.tool);
+    if (rule?.action === "deny") return denyText(rule.entry);
+    // A rule asks about a tool that only reads too.
+    if (rule === undefined && readOnly(tool)) return (await this.execute({ clot: ctx.clot, server: a.server, tool: a.tool, args })).text;
+    const payload: McpPayload = { server: a.server, tool: a.tool, args, hash: entryHash(server), description: tool.description, outsider: ctx.outsider, ...(rule ? { why: ruleWhy(rule.entry) } : {}) };
+    const reply = await this.d.ask(ctx.clot, payload, { summary: `${a.tool} on ${a.server}`, dedupe: `mcp:${a.server}:${a.tool}:${stable(args)}`, outsider: ctx.outsider });
+    return payload.why ? saidWhy(payload.why, reply) : reply;
   }
 
   /** Why what the user was asked about may no longer run, if it may not. */
@@ -127,7 +149,9 @@ export class McpCalls {
   /** Runs a call that was approved, or that only reads. */
   async execute(o: { clot: string; server: string; tool: string; args: Record<string, unknown> }): Promise<{ ok: boolean; text: string }> {
     try {
-      const result = await this.d.hub.callTool(o.server, o.tool, o.args);
+      // A deny saved since the call was looked at still holds.
+      const result = await this.d.hub.callTool(o.server, o.tool, o.args, () => this.denied(o.clot, o));
+      if (result.refused !== undefined) return { ok: false, text: result.refused };
       const text = result.structured === undefined ? result.text : JSON.stringify(result.structured, null, 1);
       if (result.isError) return { ok: false, text: `${o.tool} on ${o.server} reported an error.\n${mcpResult(o.server, o.tool, text)}` };
       return { ok: true, text: mcpResult(o.server, o.tool, text) };

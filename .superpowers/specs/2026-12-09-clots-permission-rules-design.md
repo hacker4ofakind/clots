@@ -1,7 +1,7 @@
 # Clots permission rules
 
 Date: 2026-12-09
-Status: designed.
+Status: built.
 Parent design: `.superpowers/specs/2026-10-10-clots-design.md` (cited as "parent
 section N"; the four axes are parent section 7). Browser checks:
 `.superpowers/specs/2026-11-29-clots-stage-5-browser-live-view-design.md` ("stage 5
@@ -44,6 +44,9 @@ Neither uses Claude Code's auto mode. This design keeps the modes and adds rules
 Every tool call, of a main session or a worker, is decided in this order. The first
 step that decides ends it.
 
+A deny is looked at again as the last step before a Composio or MCP call runs, and an
+ask rule saved while an unapproved Composio write waits puts that write to the user.
+
 1. **Fixed floors, in code.** Not editable, and no rule loosens them: the main
    session's lock, the worker guard, the credential-file block, `REMOVED_TOOLS`,
    the Composio fixed list (money, people, control: `src/composio/rating.ts`),
@@ -67,8 +70,9 @@ one list for this purpose.
 ## 4. Rule language
 
 A rule is `Tool` or `Tool(specifier)`. Built-in Claude Code tools use Claude Code's
-own permission-rule syntax and are matched by Claude Code. Four Clots forms cover
-actions whose arguments Claude Code cannot see, and are matched by the daemon.
+own permission-rule syntax and are matched by Claude Code. The Clots forms cover
+actions whose arguments Claude Code cannot see, and are matched by the daemon. A
+tool name that differs from a known one only in case (`delete(**)`) is refused.
 
 | Form | Matched by | Matches | Example |
 |---|---|---|---|
@@ -87,15 +91,17 @@ actions whose arguments Claude Code cannot see, and are matched by the daemon.
 - MCP-tool rules (connector names) are matched in the daemon's PreToolUse hook,
   because that hook runs before Claude Code's own rules and would otherwise answer
   connector writes with its ask first.
-- **`Delete`** reads every command of a shell line (with `splitCommandLine`, after
-  the guard's unwrapping of wrappers and `sh -c`) for `rm`, `rmdir`, `unlink`,
+- **`Delete`** reads every command of a shell line with a lenient reader of its own
+  (`permissions/deletes.ts`), through wrappers (`env -C` and `sudo -D` set the
+  wrapped command's folder) and `sh -c`, for `rm`, `rmdir`, `unlink`,
   `shred`, `find … -delete` and `git clean`, and resolves each target against the
   command's working directory. Targets inside the session's own worktree (a
   worker's) or under `/tmp` are never matched: deleting there is undone with git or
   is scratch. A line that names one of those commands but cannot be read plainly
   (substitution, variable expansion, a glob the shell would expand outside the
   worktree) counts as a match. A main session cannot delete at all (the lock), so
-  `Delete` only ever matters for workers.
+  `Delete` only ever matters for workers. `Delete(x/**)` also matches the folder
+  `x`, and a rule under a folder matches when that folder is deleted.
 - One parser in `packages/ui-api-schemas` (`permissions.ts`) checks a rule's syntax
   and is used by the daemon, the permission tools and the web form. A rule that
   does not parse is refused by the tools and the page; one in a hand-edited config
@@ -103,19 +109,28 @@ actions whose arguments Claude Code cannot see, and are matched by the daemon.
 
 ### Built-in rules reach Claude Code natively
 
-Rules for built-in tools are passed to every session through the SDK's `settings`
-option as `permissions.deny` and `permissions.ask`. Claude Code applies a deny in
+Rules for built-in tools reach every session with the SDK's `applyFlagSettings`, as
+`permissions.deny` and `permissions.ask`, right after `query()`; the first message is
+held until that push resolves, and a failed first push fails the turn. They are never
+put in the `settings` option, because a rule given there cannot be removed from a
+running session. Claude Code applies a deny in
 every mode, `bypassPermissions` included, and sends a call matching an ask rule to
 `canUseTool` even in `bypassPermissions`. Workers therefore get a `canUseTool`
 (today they have none) whose only job is the ask path; main sessions' existing
 `canUseTool` gains the same path ahead of the lock's answer.
 
+Claude Code does not say which rule forced an ask (`matchedAskRule` is not set). A
+worker's every `canUseTool` call is rule-forced. A main session's is when
+`decisionReasonType` is `"rule"` or the daemon's own matcher finds a native ask rule
+for it. The same matcher names the rule on the card and in the refusal; where it finds
+none the text says "a permission rule". The daemon's hook also applies native deny
+rules, so a refusal carries the rule's text, and puts the ask rules for `Monitor`.
+Claude Code's rules do not look inside `bash -c`.
+
 A change to the rules reaches running sessions at once: the daemon calls
 `applyFlagSettings({ permissions })` on every live main-session and worker query.
-Daemon-matched rules are read from the live config at each call. The first task of
-the plan is a spike confirming that `applyFlagSettings` replaces a running
-session's `permissions` and that the next call sees it; if it does not, work stops
-there and the design is revisited.
+Daemon-matched rules are read from the live config at each call.
+`scripts/spike-permissions.ts` rechecks these assumptions after a CLI or SDK bump.
 
 ## 5. Config
 
@@ -166,8 +181,8 @@ there and the design is revisited.
 - **Seeding and new defaults.** The daemon records, in `state` under
   `permissions:defaults`, the id of every default it has seeded or offered. At
   start-up, for each default whose id is not recorded:
-  - the key `permissions` is absent (a fresh install): the default is written and
-    its id recorded;
+  - the key `permissions` is absent (never configured, whatever ids are
+    recorded): every default is written and its id recorded;
   - the list already holds the same rule in the shared scope (an install copied
     from the example file): its id is recorded;
   - otherwise (a default added by a later release): it is offered. All such
@@ -197,10 +212,16 @@ write is today (`src/asks/connector.ts`), generalised into a `tool` ask:
 - On a yes the session is told, and the identical call (tool name plus the input's
   canonical JSON) runs once; the grant ends with the turn, as a connector grant
   does. A worker is resumed with the outcome, as for its other asks.
+- A yes to a shell call is for the command in the folder it was made in: the card
+  shows the folder when a worker's is not its worktree, and the "call it again" text
+  names it. A `tool` ask whose worker is gone is withdrawn on a yes.
 - Unanswered at `askTimeoutMinutes`, the ask is blocked; silence never approves.
 - For daemon-side matches on `composio_run`, `mcp_call` and the browser, the
   existing `composio`, `mcp` and `browser` asks are raised instead, with the rule as
-  their `why`, so a yes runs the stored call as it does today.
+  their `why`, so a yes runs the stored call as it does today. The tool's reply
+  then starts with that reason ("Permission rule <rule> (<note>) asks before
+  this."), so the session does not explain the card from a stale list.
+- The card's label column grows to its longest label.
 
 ## 7. Permission tools
 
@@ -231,7 +252,10 @@ never as the daemon's.
 
 **Composio** (`rateComposioCall`):
 - A destructive write in a team account runs when the daemon's log shows a Clot
-  created the target, and asks otherwise. No reviewer.
+  created the target, and asks otherwise. No reviewer. Only the created id of the
+  one object nearest the top of a create's result counts, and every id argument of
+  the write must be such an id; an object made before this was recorded is asked
+  about.
 - A write in a turn an outsider's text started keeps the Haiku reviewer (the case
   that needs judgement: does outside text push for it), with its daily limit.
 - A matching rule decides before any of this (section 3).
@@ -246,7 +270,10 @@ never as the daemon's.
   page sets its own roles and names.
 - Then Haiku, as today (stage 5 section 6).
 - `Browser(host)` rules cover typing, selecting and uploading as well as presses,
-  and match the top-level page's host or the acting frame's.
+  and match the top-level page's host or the acting frame's. A rule's ask on typing
+  holds the whole action, its Enter included, and the card shows what would be typed.
+- Accepting a dialog counts as a submit. An allowed action is withdrawn if the
+  element's frame changed, or a field to type in became secret or not editable.
 
 Triage and routing also use Haiku; they are not permission checks and are
 unchanged.
@@ -273,7 +300,7 @@ and style (Claritee, Clapboard design, report headings).
 | worker rules, browser skill | "Never type a password" | refused in code | terse fact |
 | config skill | "only in a turn the user's own message started" | config tools absent elsewhere (`tools.ts`) | terse fact |
 | config skill | "Never" section (`publicUrl`, `ui`, `image`, command MCP servers) | `BLOCKED_KEYS` and the MCP check | terse facts |
-| all prompts | — | section 7 | one line: permission tools exist; tightening applies at once, loosening is put to the user |
+| all prompts | — | section 7 | one line: permission tools exist; tightening applies at once, loosening is put to the user; the user changes rules at any time (Settings or `clots.config.json`), so read them with `permission_list` before saying what they are |
 
 Known gap, recorded and not closed: `Delete` resolves paths without following
 symlinks, so a link inside the worktree that points outside it is not caught.
@@ -292,7 +319,12 @@ Integrations.
 
 - An "All Clots" table, then one table per Clot (Clots with no rules show an empty
   row with the add control). Columns: rule (monospace), an Ask / Deny segmented
-  control, note, remove. A change saves at once; remove confirms in a dialog.
+  control, note, remove. A change saves at once; remove confirms in a dialog. Rows are
+  padded evenly on all sides. Where
+  the page is narrower than 36rem a row is two lines (rule, action, remove; then the
+  note) and the add row stacks the same way; rules wrap at spaces. Rules of a Clot
+  that does not exist are in a "No Clot" table with no add row. A rule listed twice
+  in one scope shows once, as its deny.
 - An add row per table: rule input checked as typed with the shared parser (the
   error shown under it), action, note.
 - Loads with `useLoad`, skeleton in `settings-skeletons.tsx`, `LoadFailed` on a
@@ -328,4 +360,5 @@ Integrations.
 - Web unit and e2e (fake daemon): the Permissions page (load, add, change, remove,
   syntax error, malformed banner, skeleton layout) and the `permission` ask card.
 - Live checks: a worker's `npm publish` opens an ask; a deny rule added mid-turn
-  blocks the session's next matching call.
+  blocks the session's next matching call. The outsider-turn card is covered by
+  tests only: triage drops a webhook event that asks for a rule.

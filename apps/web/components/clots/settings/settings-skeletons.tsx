@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ArrowCounterClockwiseIcon, FloppyDiskIcon, PlusIcon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { FieldRow, PageHeader } from "../field-row";
 import { PickerCard } from "../import/picker-card";
 import { ListCard, ListRow } from "../list-card";
@@ -293,6 +294,35 @@ export function SkillsSkeleton() {
       </Section>
       <Section title="Rules">
         <TwoLineRowsSkeleton />
+      </Section>
+    </Loading>
+  );
+}
+
+/** Below the page's own header: the shared rules' table, with its add row. How many Clots there are is not known yet. */
+/**
+ * One line of a rules table: the rule, Ask or Deny, the note, and the button at the end. Where the page is too narrow for four columns
+ * (it needs an `@container` above), the note takes a second line, with RULE_NOTE_CELL on its cell.
+ */
+export const RULE_COLUMNS = "grid w-full grid-cols-[minmax(0,1fr)_6.5rem_2.25rem] items-center gap-3 @xl:grid-cols-[minmax(0,1.4fr)_6.5rem_minmax(0,1fr)_2.25rem]";
+export const RULE_NOTE_CELL = "@max-xl:order-last @max-xl:col-span-full";
+
+export function PermissionsSkeleton() {
+  return (
+    <Loading label="Permissions" className="flex flex-col gap-6">
+      <Section title="All Clots">
+        <ListCard>
+          {[0, 1, 2, 3].map((i) => (
+            <ListRow key={i} className="p-2">
+              <div className={cn(RULE_COLUMNS, "@max-xl:gap-y-1")}>
+                <Skeleton className="h-4 w-full max-w-56 bg-muted-strong" />
+                <Skeleton className="h-9 w-26 bg-muted-strong" />
+                <Skeleton className={cn(RULE_NOTE_CELL, "h-3.5 w-40 bg-muted-strong")} />
+                <Skeleton className="size-9 bg-muted-strong" />
+              </div>
+            </ListRow>
+          ))}
+        </ListCard>
       </Section>
     </Loading>
   );

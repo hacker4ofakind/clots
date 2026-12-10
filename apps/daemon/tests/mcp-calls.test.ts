@@ -20,6 +20,7 @@ import { registerSettingsRoutes } from "../src/ui-api/routes/settings.js";
 import { UiApi } from "../src/ui-api/server.js";
 import { tryRecipe, Watcher } from "../src/watch.js";
 import { FakeConversation } from "./helpers/conversation.js";
+import { PermissionRules } from "../src/permissions/rules.js";
 
 const SECRET = "sekrit-token-123";
 let servers: Record<string, McpServer>;
@@ -31,6 +32,7 @@ let calls: McpCalls;
 let ran: { server: string; tool: string; args: Record<string, unknown> }[];
 let behaviour: "ok" | "throws" | "isError";
 let clock: number;
+let list: unknown[];
 
 const opener: Opener = {
   async open(name): Promise<McpSession> {
@@ -68,14 +70,40 @@ beforeEach(() => {
   behaviour = "ok";
   clock = Date.UTC(2026, 11, 3, 12);
   hub = new McpHub({ names: Object.keys(servers), opener, tell: async () => undefined, server: (name) => servers[name] });
-  const kind = mcpKind({ calls: { check: (clot, p) => calls.check(clot, p), execute: (o) => calls.execute(o) } });
+  const kind = mcpKind({ calls: { check: (clot, p) => calls.check(clot, p), execute: (o) => calls.execute(o), denied: (clot, p) => calls.denied(clot, p) } });
   asks = new Asks({ store, conv, now: () => clock, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 600_000, kinds: [kind] });
-  calls = new McpCalls({ servers: () => servers, hub, store, ask: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), now: () => clock });
+  list = [];
+  const permissions = new PermissionRules(() => list);
+  calls = new McpCalls({ servers: () => servers, hub, store, ask: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), now: () => clock, rules: (clot) => permissions.forClot(clot) });
 });
 
 const ctx = (clot = "Home", o: Partial<{ kind: "chat" | "event" | "worker"; outsider: boolean }> = {}) => ({ clot, kind: "chat" as "chat" | "event" | "worker", outsider: false, ...o });
 const call = (server: string, tool: string, args: Record<string, unknown> = {}, c = ctx()) => calls.call(c, { server, tool, args });
 const open = () => store.openAsks("Home").filter((a) => a.kind === "mcp");
+
+describe("mcp_call under permission rules", () => {
+  it("refuses a denied tool, a read-only one too, without asking the server", async () => {
+    list = [{ rule: "Mcp(docs:*)", action: "deny" }];
+    expect(await call("docs", "search")).toBe("Refused by the permission rule Mcp(docs:*).");
+    expect(ran).toEqual([]);
+    expect(open()).toEqual([]);
+  });
+
+  it("asks about a call an ask rule covers, a read-only one too, with the rule as the reason", async () => {
+    list = [{ rule: "Mcp(docs:search)", action: "ask" }];
+    expect(await call("docs", "search")).toBe(`Permission rule Mcp(docs:search) asks before this. ${MCP_FILED}`);
+    expect(ran).toEqual([]);
+    expect(asks.list()[0]!.view.rows).toContainEqual({ label: "Why it asks", value: "Permission rule Mcp(docs:search)" });
+  });
+
+  it("refuses a yes to a call a deny rule added since covers, and says so", async () => {
+    await call("docs", "write");
+    list = [{ rule: "Mcp(*:write)", action: "deny" }];
+    await asks.answer(open()[0]!.id, { action: "allow" });
+    expect(ran).toEqual([]);
+    expect(store.conversation.askOutcome(1)).toMatchObject({ result: "failed", outcome: "Not run: Refused by the permission rule Mcp(*:write)." });
+  });
+});
 
 describe("mcp_call", () => {
   it("runs a tool its server declares read-only, and gives the result as data with the keys masked", async () => {
@@ -289,5 +317,13 @@ describe("the routes", () => {
     const env = fs.readFileSync(envFile, "utf8");
     expect(env).not.toContain("MCP_DOCS_AUTHORIZATION");
     expect(env).toContain("SHARED=s");
+  });
+});
+
+describe("a deny saved while a call waits", () => {
+  it("stops it at the last step", async () => {
+    list = [{ rule: "Mcp(docs:*)", action: "deny" }];
+    expect(await calls.execute({ clot: "Home", server: "docs", tool: "search", args: {} })).toEqual({ ok: false, text: "Refused by the permission rule Mcp(docs:*)." });
+    expect(ran).toEqual([]);
   });
 });

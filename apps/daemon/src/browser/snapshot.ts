@@ -49,6 +49,8 @@ export interface ElementInfo {
   /** The URL of the element's own frame, not the page's. */
   url: string;
   tag: string;
+  /** A button that submits a form. */
+  isSubmit?: boolean;
 }
 
 /** A snapshot line such as `- button "Send" [ref=e3]:` as role and name. */
@@ -88,13 +90,15 @@ export async function inspectElement(page: Page, locator: Locator, ref?: string)
       const tag = el.tagName.toLowerCase();
       const text = ((el as HTMLElement).getAttribute("aria-label") ?? (el as HTMLElement).innerText ?? (el as HTMLInputElement).value ?? "").replace(/\s+/g, " ").trim();
       const role = el.getAttribute("role") ?? (tag === "a" ? "link" : tag === "button" || tag === "input" ? "button" : "generic");
-      return { url: node.ownerDocument.defaultView?.location.href ?? "", tag, role, name: text.slice(0, 200) };
+      const kind: string = (el as HTMLButtonElement).type;
+      const submit = (tag === "button" || tag === "input") && (kind === "submit" || kind === "image") && (el as HTMLButtonElement).form !== null;
+      return { url: node.ownerDocument.defaultView?.location.href ?? "", tag, role, name: text.slice(0, 200), submit };
     })
     .catch(() => ({ url: "", tag: "", role: "generic", name: "" }));
   const known = ref === undefined ? undefined : identify(lastSnapshots.get(page), ref);
   const role = known?.role ?? facts.role;
   const name = known?.name ?? facts.name;
-  return { role, name, isLink: role === "link" || (known === undefined && facts.tag === "a"), url: facts.url, tag: facts.tag };
+  return { role, name, isLink: role === "link" || (known === undefined && facts.tag === "a"), url: facts.url, tag: facts.tag, ...("submit" in facts && facts.submit === true ? { isSubmit: true } : {}) };
 }
 
 export interface FieldInfo {

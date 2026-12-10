@@ -191,9 +191,14 @@ export class McpHub {
     return tools.map((tool) => ({ ...tool, description: cleanMcp(server, tool.description) }));
   }
 
-  async callTool(name: string, tool: string, args: Record<string, unknown>): Promise<ToolResult> {
+  /** `refuse` is asked once the session is there (which may mean reconnecting), right before the call is sent. */
+  async callTool(name: string, tool: string, args: Record<string, unknown>, refuse?: () => string | undefined): Promise<ToolResult & { refused?: string }> {
     const server = this.d.server?.(name);
-    const result = await this.use(name, (session) => session.callTool(tool, args));
+    const result = await this.use(name, async (session): Promise<ToolResult & { refused?: string }> => {
+      const refused = refuse?.();
+      return refused === undefined ? session.callTool(tool, args) : { text: "", isError: true, refused };
+    });
+    if (result.refused !== undefined) return result;
     return { text: cleanMcp(server, result.text), isError: result.isError, ...(result.structured === undefined ? {} : { structured: cleanMcpValue(server, result.structured) }) };
   }
 

@@ -1,5 +1,5 @@
 import { CONTINUE_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
-import type { AgentRunner, ConnectorGate, TurnHandle, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, CallGate, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
 import { modelLabel, WORKER_MODELS } from "./models.js";
 import type { BookArgs } from "./spend.js";
@@ -26,8 +26,8 @@ const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
 export interface WorkersDeps {
   /** The daemon's tools a worker shares with its main session, made for one of its turns. Absent in tests that need none. */
   tools?(ctx: TurnContext): SharedTools;
-  /** How a worker's connector call that may change things is put to the user. */
-  connectors?(clot: string, worker: { id: string; title: string; outsider: boolean; turn: number }): ConnectorGate;
+  /** How a worker's call that needs the user's say is put to them. */
+  calls?(clot: string, worker: { id: string; title: string; outsider: boolean; turn: number; worktree: string }): CallGate;
   /** What the main session's prompt says of the services both reach (the Composio accounts), added to a new worker's. */
   promptNote?(): string;
   /** The Clot's memory folder, which its workers share with its main session: brought up to date before a worker's turn, looked at after it. */
@@ -528,7 +528,7 @@ export class Workers {
         messageWorker: ({ id, text }) => this.messageFrom(w.clot, w.id, id, text),
         ...this.d.tools?.(this.context(worker)),
       },
-      ...(this.d.connectors ? { connectors: this.d.connectors(w.clot, { id: w.id, title: worker.title, outsider: worker.outsider, turn: seq }) } : {}),
+      ...(this.d.calls ? { calls: this.d.calls(w.clot, { id: w.id, title: worker.title, outsider: worker.outsider, turn: seq, worktree: worker.worktree }) } : {}),
       env: { PORT: String(4100 + 10 * place) },
       onText: (text) => slot.buffer.onText(text),
       onStep: (step) => {

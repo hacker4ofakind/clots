@@ -185,11 +185,31 @@ Anything a Clot needs your yes for shows up as a card in its chat and as a row i
 | Change a standing rule | Apply or Decline |
 | Change `clots.config.json` | Save or Decline |
 | A risky click in the browser (Send, Buy, Delete and the like) | Allow or Block |
+| A call a [permission rule](#permission-rules) asks about | Run or Decline. The call is shown in full. |
+| Loosen or remove a permission rule | Allow or Decline |
 | A choice: up to four questions, each with two to four options (pick one, or tick any number) | Ok, after choosing; the Clot's picks start selected and marked with its name. With several questions, Ok moves to the next and the last one sends them all. |
 
 Every ask expires after `askTimeoutMinutes` (10 by default; change it in Settings, General). An expired choice goes with the Clot's picks; anything else is blocked. A Clot usually carries on while a choice waits, but it can also ask and wait in the same turn, picking up from your answer. If you type a message while an ask is open, it goes to the Clot as feedback on that ask.
 
 Things that are low-risk on all four counts (undoable, private, cheap, no commitment) happen at once and are posted with an undo command.
+
+### Permission rules
+
+A permission rule makes a Clot ask you first, or refuses it outright, whatever the Clot thinks. Rules are checked by the daemon and by Claude Code, not left to the model, and they apply to every Clot or to one. A deny wins over an ask, and no rule allows anything the built-in limits refuse.
+
+| Form | What it covers | Example |
+|---|---|---|
+| `Bash(...)`, `Read(path)`, `Edit(path)`, `Write(path)`, `WebFetch(domain:host)` and other built-in tools | As [Claude Code's permission rules](https://docs.claude.com/en/docs/claude-code/iam) read them | `Bash(npm publish:*)` |
+| `Clots(<tool>)` | A daemon tool, by its name | `Clots(email_send)` |
+| `Composio(<slug>)` | A Composio tool | `Composio(LINEAR_DELETE_*)` |
+| `Mcp(<server>:<tool>)` | A tool of an MCP server | `Mcp(elevenlabs:*)` |
+| `mcp__<server>__<tool>` | A claude.ai connector's tool | `mcp__claude_ai_Slack__*` |
+| `Browser(<host>)` | Clicking, typing, choosing or uploading on that site | `Browser(*.chase.com)` |
+| `Delete(<path>)` | A shell command that deletes there. A worker's own worktree and `/tmp` are never covered. | `Delete(~/exports/**)` |
+
+A new install starts with ask rules for publishing a package, releasing and deploying, changing infrastructure or a live database, and deleting files outside a worker's worktree and `/tmp`. They are ordinary rules: edit or remove them as you like. They catch the common commands, not every route to the same thing (a command wrapped in `bash -c '...'`, say).
+
+Edit the rules in Settings, Permissions, where your changes apply at once, running sessions included. A Clot can add a rule or make an ask a deny by itself, and posts it with `/permissions undo`; making a deny an ask or removing a rule is put to you. `/permissions` lists the rules that bind a Clot. The list is `permissions` in `clots.config.json`.
 
 ### Connecting services
 
@@ -277,6 +297,7 @@ Type `/` in a chat to see them all.
 | `/close` | Starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
 | `/effort low` or `/effort medium` | Sets the effort for your next message. |
 | `/rules`, `/rules undo` | Lists the rules in force, or reverts the last edit from chat. |
+| `/permissions`, `/permissions undo` | Lists the [permission rules](#permission-rules), or reverts the Clot's last change to them. |
 | `/memory`, `/memory undo` | Lists global memories, or reverts the last change. |
 | `/calendar undo` | Reverts the Clot's last calendar change. Send it again to go further back. |
 | `/composio undo` | Reverts the Clot's last write in a connected service. |
@@ -285,7 +306,7 @@ Type `/` in a chat to see them all.
 
 ## Settings
 
-Most settings can be changed in the web app (Settings: General, Manage Clots, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates and `ui`) take effect at the next restart; the app tells you when.
+Most settings can be changed in the web app (Settings: General, Manage Clots, Permissions, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates and `ui`) take effect at the next restart; the app tells you when.
 
 General also has a Claude section: who you are signed in as, or "Not signed in (Clots use the server's token)", with a button to sign in or sign in again. The one sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. To revoke it, revoke that one session at claude.ai. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
 

@@ -13,6 +13,11 @@ import { emailKind, askEmail } from "@clots/daemon/asks/email.js";
 import { choiceKind, askChoice } from "@clots/daemon/asks/choice.js";
 import { mergeKind } from "@clots/daemon/asks/merge.js";
 import { configKind } from "@clots/daemon/asks/config.js";
+import { permissionKind } from "@clots/daemon/asks/permission.js";
+import { toolKind } from "@clots/daemon/asks/tool.js";
+import { PermissionEdits } from "@clots/daemon/permissions/edits.js";
+import { PermissionRules } from "@clots/daemon/permissions/rules.js";
+import { registerPermissionRoutes } from "@clots/daemon/ui-api/routes/permissions.js";
 import { Clot } from "@clots/daemon/clot.js";
 import { handOver, reportHandoff } from "@clots/daemon/hand-over.js";
 import { createChecker } from "@clots/daemon/claritee/check.js";
@@ -99,9 +104,12 @@ const intervention: AskKind<{ instruction: string }> = {
   onDeadline: async (_ask, io) => void (await io.close("timed_out", null, "The user was not available.")),
 };
 const configAsk = configKind({ apply: async () => ({ ok: true, text: "It is applied." }) });
+// The permission rules' two cards. Their edits go to the fake's own configuration file, made below.
+const permissionAsk = permissionKind({ edits: { swap: (...args) => permissionEdits.swap(...args) } });
+const toolAsk = toolKind({ calls: { allowKey: () => undefined }, tellWorker: async () => undefined, denied: () => undefined });
 let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
-const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
+const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
 
 /**
  * A session that answers by streaming the words of "You said: <message>" a few at a time. A message that says "slowly" keeps
@@ -192,7 +200,7 @@ registerFileRoutes(api, { files: store.files, names: () => NAMES });
 // A configuration of its own in a temporary folder, so the settings pages work and never touch a real one.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-fake-"));
 fs.writeFileSync(path.join(dir, ".env"), ["CLAUDE_CODE_OAUTH_TOKEN=c", "CLOT_GITHUB_TOKEN=g", "GITHUB_WEBHOOK_SECRET=w", ""].join("\n"));
-fs.writeFileSync(path.join(dir, "clots.config.json"), JSON.stringify({ timeZone: "UTC", image: "clots-clot:dev", ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: config.clots }, null, 2));
+fs.writeFileSync(path.join(dir, "clots.config.json"), JSON.stringify({ timeZone: "UTC", image: "clots-clot:dev", ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.com" }, publicUrl: `https://${HOST}`, clots: config.clots, permissions: [{ rule: "Bash(npm *publish*)", action: "ask", note: "Publishing a package" }, { rule: "Delete(**)", action: "ask", note: "Deleting files outside the worktree and /tmp" }] }, null, 2));
 const CONFIG_FILE = path.join(dir, "clots.config.json");
 const ORIGINAL_CONFIG = fs.readFileSync(CONFIG_FILE, "utf8");
 // The daemon's own announcement of a change (a save or a hand edit picked up), as the UI hears it; the keys the daemon applies live take no restart.
@@ -205,7 +213,11 @@ const configStore = new ConfigStore({
   onChanged: (e) => void bus.emit("config.changed", { keys: e.keys.filter((k) => !e.needsRestart.includes(k)), needsRestart: e.needsRestart, fromFile: e.fromFile, ...(e.error === undefined ? {} : { error: e.error }) }),
 });
 configStore.onChange(["timeZone", "rolloverPercent", "maxWorkers", "maxProposals", "askTimeoutMinutes", "gates", "sweep", "spend", "hold"], () => undefined);
+configStore.onChange(["permissions"], () => undefined);
 configStore.watch();
+const permissionRules = new PermissionRules(() => configStore.current.permissions);
+const permissionEdits = new PermissionEdits({ config: configStore, store });
+registerPermissionRoutes(api, { rules: permissionRules, edits: permissionEdits, clots: () => NAMES });
 registerSettingsRoutes(api, {
   config: configStore,
   announce: () => undefined,
@@ -463,6 +475,8 @@ const control = http.createServer(async (req, res) => {
   if (url === "/ask") {
     if (data.kind === "intervention") out = await asks.open(intervention, data.clot ?? "Truecast", { instruction: data.text ?? "Tick the box and solve the captcha" }, { summary: "Intervention", dedupe: "intervention", max: 1, outsider: false });
     else if (data.kind === "config") out = await asks.open(configAsk, data.clot ?? "home", { key: "sources.composio", value: data.value ?? [{ toolkit: "github", on: true, events: 3 }], current: data.current ?? [{ toolkit: "github", on: false, events: 3 }] }, { summary: "Change sources.composio", dedupe: "config", max: 3, outsider: false });
+    else if (data.kind === "permission") out = await asks.open(permissionAsk, data.clot ?? "Truecast", { op: "change", rule: "Composio(LINEAR_DELETE_*)", from: "deny", to: "ask", outsider: false }, { summary: "Change a permission rule", dedupe: "permission", max: 3, outsider: false });
+    else if (data.kind === "tool") out = await asks.open(toolAsk, data.clot ?? "Truecast", { name: "Bash", args: { command: "npm publish --tag next" }, key: "e2e", rule: "Bash(npm *publish*)", note: "Publishing a package", outsider: false }, { summary: "run npm publish", dedupe: "tool", max: 3, outsider: false });
     else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", data.several ? SEVERAL_QUESTIONS : ONE_QUESTION, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");

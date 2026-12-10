@@ -53,6 +53,11 @@ export const TOOL_AXES: Record<RatedTool, Axes> = {
   mcpList: LOW,
   // Rates each call itself, in code (src/mcp/calls.ts): a tool that may change things becomes an ask there.
   mcpCall: LOW,
+  // Each decides in code: a tightening applies at once, a loosening is put to the user (src/permissions/clot-tools.ts).
+  permissionList: LOW,
+  permissionAdd: LOW,
+  permissionChange: LOW,
+  permissionRemove: LOW,
   watchTry: LOW,
   watch: LOW,
   webhook: LOW,

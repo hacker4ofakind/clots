@@ -26,6 +26,11 @@ describe("the diff in a block", () => {
     expect(html).toContain('select-none">+</span>');
   });
 
+  it("shows only the one line of something added or removed whole", () => {
+    expect(renderToStaticMarkup(<DiffBlock before="deny: WebSearch" after="" />)).not.toContain('data-diff-line="added"');
+    expect(renderToStaticMarkup(<DiffBlock before="" after="deny: WebSearch" />)).not.toContain('data-diff-line="removed"');
+  });
+
   it("escapes the text", () => {
     expect(renderToStaticMarkup(<DiffBlock before="<b>" after="<i>" />)).toContain("&lt;i&gt;");
   });

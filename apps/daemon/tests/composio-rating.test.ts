@@ -32,16 +32,17 @@ describe("rateComposioCall", () => {
     expect(rate("LINEAR_DELETE_LINEAR_ISSUE", UPDATE, "public").rating).toBe("ask");
   });
 
-  it("sends a team account's destructive write, and its untagged write, to the reviewer", () => {
-    expect(rate("NOTION_ARCHIVE_NOTION_PAGE", DESTRUCTIVE, "team")).toMatchObject({ rating: "review" });
-    expect(rate("LINEAR_DELETE_LINEAR_ISSUE", UPDATE, "team").rating).toBe("review");
-    expect(rate("SOME_WIDGET_FROB", NONE, "team").rating).toBe("review");
+  it("asks about a team account's destructive or untagged write on something no Clot made, and runs it on something one did", () => {
+    expect(rate("NOTION_ARCHIVE_NOTION_PAGE", DESTRUCTIVE, "team")).toEqual({ rating: "ask", reason: "it would delete or change something no Clot made" });
+    expect(rate("LINEAR_DELETE_LINEAR_ISSUE", UPDATE, "team", false, false).rating).toBe("ask");
+    expect(rate("SOME_WIDGET_FROB", NONE, "team").rating).toBe("ask");
+    expect(rate("LINEAR_DELETE_LINEAR_ISSUE", UPDATE, "team", false, true).rating).toBe("run");
     expect(rate("NOTION_ARCHIVE_NOTION_PAGE", DESTRUCTIVE, "private").rating).toBe("run");
   });
 
   it("takes the worst of a read tag and a destructive tag", () => {
     expect(isDestructive(tool("X_GET_THING", [...READ, "destructiveHint"]))).toBe(true);
-    expect(rate("X_GET_THING", [...READ, "destructiveHint"], "team").rating).toBe("review");
+    expect(rate("X_GET_THING", [...READ, "destructiveHint"], "team").rating).toBe("ask");
   });
 
   it("does not trust a read tag on a tool whose slug starts with a write", () => {
@@ -57,7 +58,8 @@ describe("rateComposioCall", () => {
   it("rates a passthrough tool destructive, whatever its tags say", () => {
     for (const slug of ["LINEAR_RUN_QUERY_OR_MUTATION", "X_GRAPHQL", "X_PROXY_EXECUTE", "X_FETCH_RAW", "X_MAKE_REQUEST", "X_EXECUTE_THING", "COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_SEARCH_TOOLS"]) {
       expect(isDestructive(tool(slug, READ)), slug).toBe(true);
-      expect(rate(slug, READ, "team").rating, slug).toBe("review");
+      expect(rate(slug, READ, "team").rating, slug).toBe("ask");
+      expect(rate(slug, READ, "team", false, true).rating, slug).toBe("ask");
       expect(rate(slug, UPDATE, "public").rating, slug).toBe("ask");
     }
   });

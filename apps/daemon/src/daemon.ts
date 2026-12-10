@@ -10,9 +10,9 @@ import { DockerMemoryFolders, memoryDir } from "./agent/memory-folder.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
-import { applyChangeLive, check, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
+import { applyChangeLive, check, configValue, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
 import { configKind, restartKind } from "./asks/config.js";
-import { announceSkipped } from "./skipped-notice.js";
+import { announceSkipped, announceSkippedRules } from "./skipped-notice.js";
 import { aboutOf, calendarPollingCalls, type Config, isCalendar, type EmailAccount, legacyKeysIn, renamedKeysIn, type AccountBase, type NotionAccount } from "./config.js";
 import { ConfigStore } from "./config-store.js";
 import { registerSettingsRoutes } from "./ui-api/routes/settings.js";
@@ -41,6 +41,7 @@ import { LiveEnv } from "./live-env.js";
 import { EventBus } from "./ui-api/events.js";
 import { registerClotRoutes } from "./ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "./ui-api/routes/prefs.js";
+import { registerPermissionRoutes } from "./ui-api/routes/permissions.js";
 import { registerPushRoutes } from "./ui-api/routes/push.js";
 import { newVapidKeys, Push, webPushSender } from "./push.js";
 import { ADDRESS_CHECK_PATH, addressProbe, fillAddressInFile, PublicAddress, tailnetHost } from "./public-address.js";
@@ -60,6 +61,17 @@ import { McpHub, newServerNote, oauthCallbackHandler, sdkOpener } from "./mcp/hu
 import { McpCalls, scopedHub } from "./mcp/calls.js";
 import { mcpKind } from "./asks/mcp.js";
 import { ConnectorCalls, connectorKind, mainTurnKey, workerTurnKey } from "./asks/connector.js";
+import { toolKind, type ToolPayload } from "./asks/tool.js";
+import { DAEMON_TOOL_SERVER } from "./agent/command-check.js";
+import { WORKER_TOOL_SERVER } from "./agent/tool-server.js";
+import { maskSecrets, serverSecrets } from "./mcp/clean.js";
+import { applyRules, callsOf, denyText } from "./permissions/gate.js";
+import { LiveQueries } from "./permissions/live.js";
+import { PermissionRules } from "./permissions/rules.js";
+import { permissionKind } from "./asks/permission.js";
+import { ClotPermissions } from "./permissions/clot-tools.js";
+import { PermissionEdits } from "./permissions/edits.js";
+import { seedDefaults } from "./permissions/defaults.js";
 import { Watcher, type Hub } from "./watch.js";
 import { composioHub } from "./composio/hub.js";
 import { readEnvFile } from "./env-file.js";
@@ -175,6 +187,9 @@ const configStore = new ConfigStore({
   },
 });
 let config = configStore.current;
+/** The ask and deny rules as the configuration has them now, and the running sessions a change goes to. */
+const permissionRules = new PermissionRules(() => config.permissions);
+const liveQueries = new LiveQueries();
 /** Tries whether a typed address reaches this server, through the intake. */
 const probe = addressProbe();
 /** The server's public address, looked for in Tailscale when something needs one and none is set. */
@@ -425,6 +440,7 @@ const mcpCalls: McpCalls = new McpCalls({
   store,
   ask: (clot, payload, o) => asks.open(mcpAsk, clot, payload, { ...o, max: config.maxProposals }),
   now: () => Date.now(),
+  rules: (clot) => permissionRules.forClot(clot),
 });
 /** The skills the user taught (per Clot and for every Clot), copied into the containers before each turn. */
 const skillStore = new SkillStore("data/skills");
@@ -442,7 +458,7 @@ browsers.on("state", (state) => void bus.emit("browser.state", state));
 browsers.on("frame", (frame) => void bus.emit("browser.frame", frame));
 /** The tools every browser caller uses. Its activity rows are posted by the conversation service, built below: reached late. */
 /** The checks on browser actions: local pages, keywords, then a Haiku reviewer whose cost is booked to the Clot, as the Composio reviewer's is. */
-const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer((usd, clot) => bookCall("triage")(usd, clot)) });
+const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer((usd, clot) => bookCall("triage")(usd, clot)), rules: (clot) => permissionRules.forClot(clot) });
 /** The actions held for an open browser ask, by the ask's key: only in memory, so a restart ends those asks. */
 const browserPending = new Map<string, PendingAction>();
 const browserTools = new BrowserTools({
@@ -511,7 +527,7 @@ const workers = new Workers({
   // A worker's tools are its main session's shared ones, made for the turn that started it.
   promptNote: () => composioNote(config.sources.composio),
   tools: (ctx) => makeSharedTools(toolDeps, ctx),
-  connectors: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title } }),
+  calls: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title, worktree: w.worktree } }),
   // A worker writes in its main session's memory folder: what it wrote is checked after its turn, as an outsider's when it or a running main-session turn carries outsider text.
   memory: {
     beforeTurn: (clot) => memory.beforeTurn(clot),
@@ -577,16 +593,43 @@ const browserAsk = browserKind({
   resume: resumeWorker,
   release: (clot, key) => browsers.release(clot, `ask:${key}`),
   say: (clot, line) => conv.activityLine(clot, line),
+  denied: (clot, urls) => browserChecks.denied(clot, urls),
 });
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
 /** A call on an MCP server that may change things. */
 // Connector calls that may change things: on a yes the session that asked makes the call again, in the turn that is told.
-const connectorCalls: ConnectorCalls = new ConnectorCalls({ store, ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }), now: () => Date.now() });
+const connectorCalls: ConnectorCalls = new ConnectorCalls({
+  store,
+  ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }),
+  askTool: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
+  // Every value of .env, and what the MCP servers are given: a command or an argument can carry one.
+  mask: (args) => maskSecrets(args, [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)]) as Record<string, unknown>,
+  now: () => Date.now(),
+});
 const connectorAsk = connectorKind({
   calls: connectorCalls,
   tellWorker: (clot, id, text) => workers.resume(clot, id, text),
 });
-const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o) } });
+/** Every write of the permission rules, and the ask a loosening becomes. */
+const permissionEdits = new PermissionEdits({ config: configStore, store });
+const permissionAsk = permissionKind({ edits: permissionEdits });
+const clotPermissions = new ClotPermissions({
+  rules: permissionRules,
+  edits: permissionEdits,
+  ask: (clot, payload, o) => asks.open(permissionAsk, clot, payload, { ...o, max: config.maxProposals }),
+  say: (clot, text) => say(clot, text),
+});
+/** A call a permission rule asks about: the session makes it again on a yes, unless a deny rule added since refuses it. */
+const toolAsk = toolKind({
+  calls: connectorCalls,
+  tellWorker: (clot, id, text) => workers.resume(clot, id, text),
+  denied: (clot: string, p: ToolPayload) => {
+    const cwd = p.cwd ?? p.worker?.worktree ?? (repoOf.get(clot) ? "/workspace/repo" : "/workspace");
+    const hit = applyRules(permissionRules.forClot(clot), callsOf(p.name, p.args, { cwd, worktree: p.worker?.worktree, own: p.worker ? WORKER_TOOL_SERVER : DAEMON_TOOL_SERVER }));
+    return hit?.action === "deny" ? denyText(hit.entry) : undefined;
+  },
+});
+const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o), denied: (clot, p) => mcpCalls.denied(clot, p) } });
 const interventionAsk = interventionKind({
   store: store.browser,
   control: browserControl,
@@ -682,7 +725,7 @@ const composio =
         recipe: (toolkit) => rulebook.composioRecipe(toolkit),
       });
 let composioActions: ComposioActions | undefined;
-const composioAsk = composio === undefined ? undefined : composioKind({ composio, actions: { executeWrite: (o) => composioActions!.executeWrite(o) } });
+const composioAsk = composio === undefined ? undefined : composioKind({ composio, actions: { executeWrite: (o) => composioActions!.executeWrite(o), denied: (clot, slug) => composioActions!.denied(clot, slug) } });
 /** The calendars, each over its own connection. */
 const calendars = new Map(config.sources.composio.filter(isCalendar).map((account) => [account.account, calendarOverComposio(composio!, account, config.timeZone)]));
 const feeds = new Map<string, CalendarFeed>();
@@ -702,7 +745,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -720,6 +763,7 @@ if (composio !== undefined && composioAsk !== undefined) {
     ask: (clot, payload, o) => asks.open(composioAsk, clot, payload, { summary: o.summary, dedupe: o.dedupe, max: 5, outsider: o.outsider }),
     say,
     now: () => Date.now(),
+    rules: (clot) => permissionRules.forClot(clot),
   });
   composioAuthoring = new ComposioAuthoring({
     composio,
@@ -748,9 +792,9 @@ function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
   };
   return {
     get(key) {
-      const file = readFile();
-      const value = key === undefined ? file : getAt(file, key.split("."));
-      return value === undefined ? `${key} is not set.` : show(value, 20_000);
+      const read = configValue(readFile(), key);
+      if ("refused" in read) return read.refused;
+      return read.value === undefined ? `${key} is not set.` : show(read.value, 20_000);
     },
     async set(clot, key, value) {
       const path = parseKey(key);
@@ -790,6 +834,7 @@ const toolDeps: ToolDeps = {
   say,
   handOver: (request) => handOver({ store, clots, note: sayWith }, request),
   daemonConfig: daemonConfigTools(),
+  permissions: clotPermissions,
   workers,
 };
 
@@ -809,6 +854,27 @@ memory = new GlobalMemory({
 // The UI's API: loopback only, on a port of its own (8788), refusing every request without the shared secret.
 const UI_API_PORT = 8788;
 const ui = new UiApi({ secret: () => uiSecret, bus });
+/** The default permission rules: written into a file with none, and any added by a later release put to the user once. */
+async function offerDefaults(): Promise<void> {
+  await seedDefaults({
+    config: configStore,
+    store,
+    offer: async (rules) => {
+      const first = firstClot();
+      if (first === undefined || onboarding.running()) return false;
+      const told = await asks.open(permissionAsk, first, { op: "defaults", rules, outsider: false }, { summary: "new default permission rules", dedupe: "defaults", max: 1 });
+      return told === permissionAsk.texts.filed || told === permissionAsk.texts.already;
+    },
+    log: (text) => console.log(text),
+  }).catch((error) => console.error("[permissions] the default rules could not be set up:", error));
+}
+/** Says once, in the first Clot's chat, which rules of the file are not applied. */
+async function tellSkippedRules(): Promise<void> {
+  const skipped = permissionRules.skipped();
+  for (const s of skipped) console.warn(`[permissions] the rule ${s.rule} is not applied: ${s.error}`);
+  const first = firstClot();
+  if (first !== undefined) await announceSkippedRules(store, skipped, (text) => conv.post(first, text, { kind: "note", holdDuringSetup: true }).then(() => undefined)).catch(() => undefined);
+}
 /** The scripted setup chat of a fresh install: it holds its Clot's queue and posts every one of its messages itself, with no model call. */
 const onboarding = new OnboardingChat({
   store,
@@ -822,7 +888,11 @@ const onboarding = new OnboardingChat({
   clots: () => names,
   isUp: (name) => clots.has(name),
   kick: (name) => clots.get(name)?.kick(),
-  emit: (status) => void bus.emit("onboarding.changed", status),
+  emit: (status) => {
+    void bus.emit("onboarding.changed", status);
+    // New default rules wait for the setup chat to end.
+    if (!onboarding.running()) void offerDefaults();
+  },
   composio: {
     key: composioKey,
     automatic: process.env.INVOCATION_ID !== undefined,
@@ -838,6 +908,7 @@ const onboarding = new OnboardingChat({
 });
 registerClotRoutes(ui, { store, conv, asks, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
 registerOnboardingRoutes(ui, onboarding);
+registerPermissionRoutes(ui, { rules: permissionRules, edits: permissionEdits, clots: () => names });
 registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
@@ -1117,6 +1188,11 @@ registerLiveConfig(configStore, {
     console.log(`[events] public at ${url === "" ? "no address" : url}`);
   },
   mcpServers: async (next, prev) => late.mcp?.(next, prev),
+  // Not waited for: a session slow to take them holds up neither the save nor the page that made it.
+  permissions: () => {
+    void liveQueries.push("all", (clot) => permissionRules.native(clot));
+    void tellSkippedRules();
+  },
 });
 registerPushRoutes(ui, { push, subscriptions: store.push, publicKey: () => liveEnv.get("VAPID_PUBLIC_KEY") ?? "", now: () => Date.now() });
 registerPrefsRoutes(ui, { store, emit: (prefs) => void bus.emit("config.changed", { ui: prefs }) });
@@ -1167,6 +1243,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     onAuthError: () => account.onAuthError(c.name),
     afterTool: (toolName, toolInput) => clapboards.afterTool(c.name, toolName, toolInput),
     clapboardPathOk: (path) => clapboards.pathOk(c.name, path),
+    permissions: { rules: () => permissionRules.forClot(c.name), native: () => permissionRules.native(c.name), live: liveQueries },
   });
   runners.set(c.name, runner);
   let started = false;
@@ -1212,10 +1289,17 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
       if (repoOf.get(name)) await refreshMainCheckout(containerName(name), githubToken()).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
     },
     memory: { list: () => memory.list(), undo: () => memory.undo() },
+    permissions: {
+      list: (name) => clotPermissions.list(name),
+      undo: async (name) => {
+        const done = await permissionEdits.undo(name);
+        return done.ok ? done.text : done.error;
+      },
+    },
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
-    connectors: (name, turn) => connectorCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
+    calls: (name, turn) => connectorCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
     reportHandoff: (id, text, outsider) => reportHandoff({ store, clots, note: sayWith }, id, text, outsider).catch((error) => console.error(`[${c.name}] reporting a hand-over failed:`, error)),
     roster,
     standingFor: (name, event) => matchStanding(rulebook.standingFor(name), event, event.kind === "batch" ? store.eventsMergedInto(event.id) : []),
@@ -1231,6 +1315,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   await clot.init();
   console.log(`[${c.name}] ready`);
 }
+// The permission rules are in place before any Clot runs a turn.
+await offerDefaults();
 // The sign-in is read, and renewed if it ran out while the daemon was off, before any Clot is given its copy. One that cannot be read is tried again later.
 await account.prepare().catch((error) => console.warn("[claude] the sign-in could not be read:", error));
 await account.keepFresh();
@@ -1266,6 +1352,7 @@ setInterval(() => void asks.sweep(false).catch((error) => console.error("[asks] 
 
 // Once per distinct problem, kept across restarts; an entry that is fixed or removed is forgotten.
 void announceSkipped(store, configStore.skipped, tellFirst).catch(() => undefined);
+void tellSkippedRules();
 
 if (clotLogin === "") console.warn("[events] could not read the Clots' GitHub login; events the Clots cause themselves will not be recognised");
 else console.log(`[events] the Clots act on GitHub as ${clotLogin}`);

@@ -1,3 +1,4 @@
+import { saidWhy } from "../permissions/gate.js";
 import type { Dialog, Locator, Page } from "playwright-core";
 import type { ActivityLine } from "../conversation/activity-lines.js";
 import { browserActivityLine } from "../conversation/activity-lines.js";
@@ -17,13 +18,17 @@ export const ASKED_NOTE = "Asked the user. End your turn now; you will be resume
 export const DRY_RUN_NOTE = "dry run: not performed; describe this step and stop here";
 export const ONLY_URLS = "only http, https and about:blank addresses can be opened";
 
-/** The decision of the action checks (Task 4 builds the real ones; until then every action goes). */
-export type Decision = { go: true } | { ask: "keyword" | "reviewer"; reason?: string } | { dryRun: true };
+/** The decision of the action checks. */
+export type Decision = { go: true } | { ask: "keyword" | "reviewer" | "rule"; reason?: string } | { deny: string } | { dryRun: true };
 
 export interface CheckInput {
+  /** The address of the element's own frame. */
   url: string;
-  action: "click" | "enter";
-  element: { role: string; name: string; isLink: boolean };
+  /** The address of the tab's page, when the frame's may differ. */
+  pageUrl?: string;
+  /** Typing, choosing and uploading are for the permission rules alone. */
+  action: "click" | "enter" | "type" | "select" | "upload";
+  element: { role: string; name: string; isLink: boolean; isSubmit?: boolean };
   /** The form an Enter would submit: its submit button's name, and its fields (password values never included). */
   form?: { submitName?: string; fields: { name: string; type: string; value: string }[] };
   intent: string;
@@ -53,7 +58,7 @@ export interface ActionContext {
   /** The ref's locator, when the action has one. */
   ref?: string;
   info: ElementInfo;
-  action: "click" | "enter" | "dialog";
+  action: "click" | "enter" | "dialog" | "type" | "select" | "upload";
   target: string;
   intent: string;
   /** Origin and path of the page when it was asked about. */
@@ -221,13 +226,27 @@ export class BrowserTools {
     /** Goes through the checks, then performs or asks. */
     const checked = async (
       a: Ctx,
-      c: { action: "click" | "enter" | "dialog"; ref?: string; locator?: Locator; info: ElementInfo; target: string; intent: string; perform: (locator?: Locator) => Promise<string>; same?: () => Promise<boolean> },
+      c: {
+        action: ActionContext["action"];
+        ref?: string;
+        locator?: Locator;
+        info: ElementInfo;
+        target: string;
+        intent: string;
+        /** The action itself, as the user's Allow carries it out. */
+        perform: (locator?: Locator) => Promise<string>;
+        /** What runs when the checks let it go, when that differs: typing whose Enter is still to be checked. */
+        go?: () => Promise<string>;
+        same?: () => Promise<boolean>;
+      },
     ): Promise<string> => {
       const form = c.action === "enter" && c.locator ? await inspectForm(c.locator) : undefined;
       const input: CheckInput = {
         url: c.info.url || a.page.url(),
-        action: c.action === "enter" ? "enter" : "click",
-        element: { role: c.info.role, name: c.info.name, isLink: c.info.isLink },
+        pageUrl: a.page.url(),
+        action: c.action === "dialog" ? "click" : c.action,
+        // Accepting a dialog sends something on, as a submit button does, whatever its message says.
+        element: { role: c.info.role, name: c.info.name, isLink: c.info.isLink, ...(c.info.isSubmit || c.action === "dialog" ? { isSubmit: true } : {}) },
         ...(form ? { form } : {}),
         intent: c.intent,
         dryRun: turn.dryRun === true,
@@ -235,7 +254,8 @@ export class BrowserTools {
         ...(worker ? { worker: worker.id } : {}),
       };
       const decision = this.d.decide ? await this.d.decide(clot, input) : ({ go: true } as const);
-      if ("go" in decision) return c.perform();
+      if ("go" in decision) return (c.go ?? c.perform)();
+      if ("deny" in decision) return decision.deny;
       if ("dryRun" in decision) return DRY_RUN_NOTE;
       if (!this.d.askAction) return ASKED_NOTE;
       const pageKey = pathKey(a.page.url());
@@ -245,7 +265,14 @@ export class BrowserTools {
         if (c.same) return (await c.same()) ? { ok: true } : { ok: false, reason: "what was asked about is gone" };
         if (c.ref === undefined) return { ok: true };
         const locator = await resolveAgain(a.page, { ref: c.ref, role: c.info.role, name: c.info.name });
-        return locator ? { ok: true, locator } : { ok: false, reason: "the element is gone or has changed" };
+        if (!locator) return { ok: false, reason: "the element is gone or has changed" };
+        // The element may now sit in another frame, which the rules and the card did not see.
+        if (pathKey((await inspectElement(a.page, locator, c.ref)).url) !== pathKey(c.info.url)) return { ok: false, reason: "the frame it is in changed" };
+        if (c.action === "type") {
+          const field = await inspectField(locator);
+          if (!field.editable || field.secret) return { ok: false, reason: "the field no longer takes this text" };
+        }
+        return { ok: true, locator };
       };
       const shot = async () => {
         try {
@@ -263,7 +290,8 @@ export class BrowserTools {
           return undefined;
         }
       };
-      return this.d.askAction({ clot, caller, tabId: a.tabId, page: a.page, ...(c.ref ? { ref: c.ref } : {}), info: c.info, action: c.action, target: c.target, intent: c.intent, pageKey, perform: c.perform, again, shot, decision });
+      const reply = await this.d.askAction({ clot, caller, tabId: a.tabId, page: a.page, ...(c.ref ? { ref: c.ref } : {}), info: c.info, action: c.action, target: c.target, intent: c.intent, pageKey, perform: c.perform, again, shot, decision });
+      return decision.ask === "rule" && decision.reason ? saidWhy(decision.reason, reply) : reply;
     };
 
     return {
@@ -340,15 +368,25 @@ export class BrowserTools {
           if (field.secret) return PASSWORD_REFUSAL;
           if (!field.editable) return "That element does not take text: use browser_click, browser_select or another ref.";
           const lines = text.split("\n");
-          await loc.fill(lines[0] ?? "", { timeout: CLICK_TIMEOUT });
-          let note = `Typed in ${target}.`;
-          // A newline is Enter, and Enter is checked: the typing before it is done, the rest waits for the outcome.
-          if (lines.length > 1 || submit) {
-            const info = await inspectElement(a.page, loc, ref);
-            const enter = (l?: Locator) => this.pressEnter(a, l ?? loc, lines.slice(1), target);
-            note += ` ${await checked(a, { action: "enter", ref, locator: loc, info, target, intent: `submit after typing in ${target}`, perform: enter })}`;
-          }
-          return note;
+          const submits = lines.length > 1 || submit === true;
+          const info = await inspectElement(a.page, loc, ref);
+          const fill = async (l: Locator) => {
+            await l.fill(lines[0] ?? "", { timeout: CLICK_TIMEOUT });
+            return `Typed in ${target}.`;
+          };
+          const enter = (l?: Locator) => this.pressEnter(a, l ?? loc, lines.slice(1), target);
+          const typed = text.replace(/\n/g, " ⏎ ");
+          return checked(a, {
+            action: "type",
+            ref,
+            locator: loc,
+            info,
+            target,
+            intent: `type "${typed.length > 200 ? `${typed.slice(0, 199)}…` : typed}" in ${target}${submits ? " and press Enter" : ""}`,
+            perform: async (l) => `${await fill(l ?? loc)}${submits ? ` ${await enter(l)}` : ""}`,
+            // A newline is Enter, and Enter is checked: the typing before it is done, the rest waits for the outcome.
+            go: async () => `${await fill(loc)}${submits ? ` ${await checked(a, { action: "enter", ref, locator: loc, info, target, intent: `submit after typing in ${target}`, perform: enter })}` : ""}`,
+          });
         }),
       press: ({ key, target, intent }) =>
         run("press", { key, target }, async (a) => {
@@ -361,14 +399,19 @@ export class BrowserTools {
           const focused = a.page.locator(":focus");
           const same = async () => {
             const now = await this.focus(a.page);
-            return now.info.role === focus.info.role && now.info.name === focus.info.name;
+            return now.info.role === focus.info.role && now.info.name === focus.info.name && pathKey(now.info.url) === pathKey(focus.info.url);
           };
           return checked(a, { action: "enter", locator: focused, info: focus.info, target, intent: intent ?? `press ${key} in ${target}`, perform, same });
         }),
       select: ({ ref, values, target }) =>
         run("select", { target }, async (a) => {
-          await resolve(a, ref).selectOption(values, { timeout: CLICK_TIMEOUT });
-          return `Chose an option in ${target}.`;
+          const loc = resolve(a, ref);
+          const info = await inspectElement(a.page, loc, ref);
+          const choose = async (l?: Locator) => {
+            await (l ?? loc).selectOption(values, { timeout: CLICK_TIMEOUT });
+            return `Chose an option in ${target}.`;
+          };
+          return checked(a, { action: "select", ref, locator: loc, info, target, intent: `choose ${values.join(", ")} in ${target}`, perform: choose });
         }),
       upload: ({ ref, paths, target }) =>
         run("upload", { target }, async (a) => {
@@ -384,8 +427,13 @@ export class BrowserTools {
             });
             real.push(target);
           }
-          await setFiles(a.page, resolve(a, ref), real);
-          return `Chose ${paths.length} file${paths.length === 1 ? "" : "s"} to upload in ${target}.`;
+          const loc = resolve(a, ref);
+          const info = await inspectElement(a.page, loc, ref);
+          const put = async (l?: Locator) => {
+            await setFiles(a.page, l ?? loc, real);
+            return `Chose ${paths.length} file${paths.length === 1 ? "" : "s"} to upload in ${target}.`;
+          };
+          return checked(a, { action: "upload", ref, locator: loc, info, target, intent: `upload ${paths.join(", ")} in ${target}`, perform: put });
         }),
       dialog: ({ accept, target }) =>
         run("dialog", { target }, async (a) => {

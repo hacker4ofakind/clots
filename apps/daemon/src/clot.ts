@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRunner, ConnectorGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, CallGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
 import { promptIdOf } from "./agent/rewind.js";
 import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
@@ -45,7 +45,7 @@ export interface ClotDeps {
   /** Makes the daemon's tools for one turn. */
   makeTools?: (ctx: TurnContext) => DaemonTools;
   /** How the turn's connector calls that may change things are put to the user. Absent: such calls are refused. */
-  connectors?: (clot: string, turn: { outsider: boolean; row: string }) => ConnectorGate;
+  calls?: (clot: string, turn: { outsider: boolean; row: string }) => CallGate;
   /** The standing rules that apply to an event, with their text filled in. */
   standingFor?: (clot: string, event: ClotEvent) => StandingMatch[];
   /** Answers `/rules` and `/rules undo`. */
@@ -58,6 +58,8 @@ export interface ClotDeps {
   memory?: { list(): string; undo(): Promise<string> };
   /** Answers `/calendar undo`. Absent when no calendar can be changed. */
   calendar?: { undo(clot: string): Promise<string> };
+  /** Answers `/permissions` and `/permissions undo`. */
+  permissions?: { list(clot: string): string; undo(clot: string): Promise<string> };
   /** Answers `/composio undo`. Absent when no Composio account is configured. */
   composio?: { undo(clot: string): Promise<string>; /** Answers `/composio reconnect <toolkit>:<account>`. */ reconnect(account: string): Promise<string> };
   /** One line per listed worker, for every prompt and the recap. */
@@ -89,11 +91,11 @@ export interface ClotDeps {
 }
 
 /** A command the daemon answers at once, without a turn and without the session. */
-type InstantCommand = Extract<Command, { kind: "invalid" | "effort" | "rules" | "memory" | "calendar" | "composio" | "spend" }>;
+type InstantCommand = Extract<Command, { kind: "invalid" | "effort" | "rules" | "permissions" | "memory" | "calendar" | "composio" | "spend" }>;
 
 /** Returns the command when it is one answered at once; an `/effort` that carries a message is not. */
 function instantCommand(command: Command): InstantCommand | undefined {
-  return command.kind === "invalid" || command.kind === "rules" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" || (command.kind === "effort" && command.rest === "") ? command : undefined;
+  return command.kind === "invalid" || command.kind === "rules" || command.kind === "permissions" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" || (command.kind === "effort" && command.rest === "") ? command : undefined;
 }
 
 const HANDOFF_TEXT: Record<SeedReason, { notice: string; failed: string; intro: string }> = {
@@ -310,9 +312,9 @@ export class Clot {
       this.turnNotStarted = true;
       return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
     }
-    // The turn's connector calls that may change things are put to the user, carrying the turn's outsider mark.
-    const gate = this.liveRow === undefined ? undefined : this.d.connectors?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
-    return this.d.runner.startTurn(gate === undefined ? req : { ...req, connectors: gate });
+    // The turn's calls that need the user's say are put to them, carrying the turn's outsider mark.
+    const gate = this.liveRow === undefined ? undefined : this.d.calls?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
+    return this.d.runner.startTurn(gate === undefined ? req : { ...req, calls: gate });
   }
 
   /** The router's decision for a turn that is being prepared. A stop asked for meanwhile does not wait for it: the turn is not going to start, so any effort will do. */
@@ -751,6 +753,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     } else if (command.kind === "rules") {
       const rules = this.d.rules;
       await say(rules === undefined ? "The rulebook is not available." : command.undo ? rules.undo(name) : rules.list(name));
+    } else if (command.kind === "permissions") {
+      const permissions = this.d.permissions;
+      await say(permissions === undefined ? "Permission rules are not available." : command.undo ? await permissions.undo(name) : permissions.list(name));
     } else if (command.kind === "memory") {
       const memory = this.d.memory;
       await say(memory === undefined ? "Global memory is not available." : command.undo ? await memory.undo() : memory.list());

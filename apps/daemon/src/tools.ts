@@ -1,3 +1,5 @@
+import type { PermissionAction } from "@clots/ui-api-schemas";
+import type { ClotPermissions } from "./permissions/clot-tools.js";
 import { rulesOf } from "./clot-name.js";
 import { ClapboardService } from "./clapboards/tools.js";
 import { isHigh, TOOL_AXES, type RatedTool } from "./axes.js";
@@ -129,6 +131,11 @@ export interface SharedTools {
   mcpList?(): Promise<string>;
   /** Rates each call itself, in code: a read-only tool runs, any other is put to the user. */
   mcpCall?(a: { server: string; tool: string; args: Record<string, unknown> }): Promise<string>;
+  /** The ask and deny rules. Each decides in code: tightening applies at once, loosening is put to the user. */
+  permissionList?(): Promise<string>;
+  permissionAdd?(a: { rule: string; action: PermissionAction; scope: "all" | "this"; note?: string }): Promise<string>;
+  permissionChange?(a: { rule: string; scope: "all" | "this"; action: PermissionAction }): Promise<string>;
+  permissionRemove?(a: { rule: string; scope: "all" | "this" }): Promise<string>;
 }
 
 /** A worker's tools: the shared ones, and its question to the main session. */
@@ -233,6 +240,8 @@ export interface ToolDeps {
   composioHub?: Hub;
   /** Why a watch recipe on a Composio account would take polling past the month's limit, if it would. */
   watchBudgetProblem?: (recipe: WatchRecipe) => string | undefined;
+  /** The permission tools. Absent in tests that need none. */
+  permissions?: Pick<ClotPermissions, "list" | "add" | "change" | "remove">;
   /** The daemon's MCP servers. Absent when it has none. */
   mcp?: {
     describe(clot?: string): Promise<string>;
@@ -318,6 +327,14 @@ export function makeSharedTools(d: ToolDeps, ctx: TurnContext): SharedTools & Re
       : {
           composioFind: (a: { account: string; query: string }) => gate(ctx, "composioFind", () => d.composio!.find(ctx, a)),
           composioRun: (a: { account: string; tool: string; args: Record<string, unknown> }) => gate(ctx, "composioRun", () => d.composio!.run(ctx, a)),
+        }),
+    ...(d.permissions === undefined
+      ? {}
+      : {
+          permissionList: () => gate(ctx, "permissionList", async () => d.permissions!.list(ctx.clot)),
+          permissionAdd: (a: Parameters<NonNullable<SharedTools["permissionAdd"]>>[0]) => gate(ctx, "permissionAdd", () => d.permissions!.add(ctx, a)),
+          permissionChange: (a: Parameters<NonNullable<SharedTools["permissionChange"]>>[0]) => gate(ctx, "permissionChange", () => d.permissions!.change(ctx, a)),
+          permissionRemove: (a: Parameters<NonNullable<SharedTools["permissionRemove"]>>[0]) => gate(ctx, "permissionRemove", () => d.permissions!.remove(ctx, a)),
         }),
     // mcp_list only reads; mcp_call rates each call itself.
     ...(d.mcp === undefined ? {} : { mcpList: () => d.mcp!.describe(ctx.clot) }),
