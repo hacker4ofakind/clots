@@ -101,6 +101,7 @@ export function emailKind(d: EmailKindDeps): AskKind<EmailPayload> {
           ...(p.event === undefined ? [] : [{ label: "Answering", value: title ? `"${title}"` : "an email" }]),
         ],
         body: p.mail.text,
+        bodyProse: true,
         bodyEditable: true,
         labels: { allow: "Send", block: "Don't send" },
         ...(p.outsider ? { warning: "From an outsider's report." } : {}),

@@ -202,7 +202,7 @@ function OwnerRow({ row, bold }: { row: OwnerSuggestion; bold: number[] }) {
   return (
     <>
       <Icon size={16} aria-hidden className="shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate font-mono text-code">
+      <span className="min-w-0 flex-1 truncate">
         <Highlight text={row.login} bold={bold} />
       </span>
       <span className="text-label leading-normal font-normal text-muted-foreground max-md:hidden">{row.type === "Organization" ? "Organization" : "User"}</span>
@@ -215,7 +215,7 @@ function RepoRow({ row, bold }: { row: RepoSuggestion; bold: number[] }) {
   return (
     <>
       <Icon size={16} aria-hidden className="shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate font-mono text-code">
+      <span className="min-w-0 truncate">
         <span className="text-muted-foreground">{row.fullName.slice(0, row.fullName.length - row.name.length)}</span>
         <Highlight text={row.name} bold={bold} />
       </span>

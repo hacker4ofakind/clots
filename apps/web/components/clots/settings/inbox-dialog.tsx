@@ -151,7 +151,7 @@ function InboxForm({ inbox, close, onSaved }: { inbox?: InboxRow; close: () => v
                 </Label>
                 <div className="flex gap-2">
                   <Input id="inbox-imap-host" value={imapHost} onChange={(e) => setImapHost(e.target.value)} placeholder="imap.example.com" autoComplete="off" spellCheck={false} />
-                  <Input aria-label="Incoming mail server port" inputMode="numeric" value={imapPort} onChange={(e) => setImapPort(e.target.value.replace(/\D/g, "").slice(0, 5))} className="w-21 font-mono text-code md:text-code" />
+                  <Input aria-label="Incoming mail server port" inputMode="numeric" value={imapPort} onChange={(e) => setImapPort(e.target.value.replace(/\D/g, "").slice(0, 5))} className="w-21" />
                 </div>
               </div>
               <div className="flex flex-col gap-1.5">
@@ -160,7 +160,7 @@ function InboxForm({ inbox, close, onSaved }: { inbox?: InboxRow; close: () => v
                 </Label>
                 <div className="flex gap-2">
                   <Input id="inbox-smtp-host" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.example.com" autoComplete="off" spellCheck={false} />
-                  <Input aria-label="Outgoing mail server port" inputMode="numeric" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value.replace(/\D/g, "").slice(0, 5))} className="w-21 font-mono text-code md:text-code" />
+                  <Input aria-label="Outgoing mail server port" inputMode="numeric" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value.replace(/\D/g, "").slice(0, 5))} className="w-21" />
                 </div>
                 {portsOk ? <p className="text-caption text-muted-foreground">Leave both empty for a well-known provider.</p> : <p role="alert" className="text-caption text-primary-ink">A port is a number from 1 to 65535.</p>}
               </div>

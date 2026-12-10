@@ -179,7 +179,12 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
           </div>
         ) : view.body !== undefined ? (
           // What a setting or a memory is now against what it would become: one block, the changed lines coloured.
-          view.previous !== undefined ? <DiffBlock before={view.previous} after={view.body} /> : <CodeBlock>{view.body}</CodeBlock>
+          view.previous !== undefined ? (
+            <DiffBlock before={view.previous} after={view.body} prose={view.bodyProse} />
+          ) : (
+            // In words, the daemon still sets a file or a rule's name between backticks.
+            <CodeBlock prose={view.bodyProse}>{view.bodyProse ? <InlineCode text={view.body} /> : view.body}</CodeBlock>
+          )
         ) : null}
       </div>
       {status}

@@ -51,12 +51,12 @@ const TIMES = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).
 function TimeSelect({ label, value, invalid, onChange }: { label: string; value: string; invalid: boolean; onChange: (value: string) => void }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label={label} aria-invalid={invalid} className="w-28 font-mono text-code">
+      <SelectTrigger aria-label={label} aria-invalid={invalid} className="w-28 tabular-nums">
         <SelectValue />
       </SelectTrigger>
       <SelectContent className="max-h-72">
         {(TIMES.includes(value) ? TIMES : [...TIMES, value].sort()).map((t) => (
-          <SelectItem key={t} value={t} className="font-mono text-code">
+          <SelectItem key={t} value={t} className="tabular-nums">
             {t}
           </SelectItem>
         ))}

@@ -35,6 +35,8 @@ test("an email's body shows beside its subject on focus", async ({ page, request
   await openAsk(request, { kind: "email", clot: "home", text: "Dear Jane, the refund is on its way." });
   await page.locator("[data-ask-row]").first().getByRole("button").first().focus();
   await expect(page.getByText("Dear Jane, the refund is on its way.")).toBeVisible();
+  // The email's words are not code.
+  await expect(page.getByText("Dear Jane, the refund is on its way.")).toHaveCSS("font-family", /Rethink Sans/);
 });
 
 test("Open in chat goes to the Clot's chat and the ask's card", async ({ page, request }) => {

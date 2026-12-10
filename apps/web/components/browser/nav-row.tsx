@@ -58,7 +58,7 @@ export function NavRow({ url, editable, onBack, onForward, onReload, onNavigate,
           if (e.key === "Enter" && editable && shown.trim() !== "") onNavigate(shown.trim());
           if (e.key === "Escape") setDraft(undefined);
         }}
-        className={editable ? "h-7.5 min-w-0 flex-1 font-mono text-caption md:text-caption" : "h-7.5 min-w-0 flex-1 border-transparent bg-muted font-mono text-caption text-muted-foreground md:text-caption"}
+        className={editable ? "h-7.5 min-w-0 flex-1 text-caption md:text-caption" : "h-7.5 min-w-0 flex-1 border-transparent bg-muted text-caption text-muted-foreground md:text-caption"}
       />
       <div className="flex shrink-0 items-center gap-1.5">{children}</div>
     </div>

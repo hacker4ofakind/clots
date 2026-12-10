@@ -10,7 +10,7 @@ export function InfoPane({ info }: { info: ClotInfo }) {
       <div className="flex items-center justify-between gap-3 text-body">
         <span className="text-label text-foreground-soft">Repository</span>
         {info.repository ? (
-          <span className="flex min-w-0 items-center gap-1.5 font-mono text-code">
+          <span className="flex min-w-0 items-center gap-1.5">
             <GithubLogoIcon size={16} aria-hidden />
             <span className="truncate">{info.repository}</span>
           </span>

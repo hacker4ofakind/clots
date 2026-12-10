@@ -98,7 +98,7 @@ const SEVERAL_QUESTIONS = {
 const intervention: AskKind<{ instruction: string }> = {
   kind: "intervention",
   answers: ["allow", "block"],
-  view: (clot, p) => ({ heading: `${clot} needs you in the browser`, shortHeading: "Needs you in the browser", rows: [{ label: "Site", value: "accounts.example.com" }], body: p.instruction, labels: { allow: "Done", block: "Not now" }, openBrowser: true }),
+  view: (clot, p) => ({ heading: `${clot} needs you in the browser`, shortHeading: "Needs you in the browser", rows: [{ label: "Site", value: "accounts.example.com" }], body: p.instruction, bodyProse: true, labels: { allow: "Done", block: "Not now" }, openBrowser: true }),
   texts: { filed: "Asked.", already: "Already open.", full: () => "Already open.", notAsked: () => "Not asked." },
   onAnswer: async (_ask, _answer, io) => void (await io.close("approved", null, "Done in the browser.")),
   onDeadline: async (_ask, io) => void (await io.close("timed_out", null, "The user was not available.")),

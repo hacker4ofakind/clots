@@ -29,7 +29,7 @@ function EmailPreview({ ask }: { ask: AskSnapshot }) {
           </div>
         ))}
       </dl>
-      <CodeBlock className="max-h-64">{view.body}</CodeBlock>
+      <CodeBlock prose={view.bodyProse} className="max-h-64">{view.body}</CodeBlock>
     </div>
   );
 }

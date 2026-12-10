@@ -38,7 +38,7 @@ describe("the diff in a block", () => {
 
 describe("the ask card for a change", () => {
   const view = { heading: "Allow Home to change a setting?", shortHeading: "Allow a setting change?", rows: [{ label: "Setting", value: "sources.composio" }], labels: { allow: "Save", block: "Decline" } };
-  const card = (extra: { previous?: string; body: string }) =>
+  const card = (extra: { previous?: string; body: string; bodyProse?: boolean }) =>
     renderToStaticMarkup(<AskCard card={{ state: "open", snapshot: { id: 1, clot: "home", kind: "config", summary: "", view: { ...view, ...extra }, deadline: Date.now() + 60_000, state: "open" } } as never} />);
 
   it("shows what a setting is now and what it becomes as one block, with no Now label", () => {
@@ -52,5 +52,20 @@ describe("the ask card for a change", () => {
     const html = card({ body: "Hello" });
     expect(html).not.toContain("data-diff-block");
     expect(html).toContain("Hello");
+    expect(html).toMatch(/<pre class="[^"]*font-mono/);
+  });
+
+  it("sets words in the page's own face, a backticked name in them as code", () => {
+    const html = card({ body: "Remove standing rule `reply`", bodyProse: true });
+    expect(html).toMatch(/<pre class="[^"]*font-sans/);
+    expect(html).not.toMatch(/<pre class="[^"]*font-mono/);
+    expect(html).toMatch(/<code class="[^"]*font-mono[^"]*">reply<\/code>/);
+  });
+
+  it("keeps the face of the words in a diff of them", () => {
+    const html = card({ previous: "Write plainly.", body: "Write briefly.", bodyProse: true });
+    expect(html).toContain("data-diff-block");
+    expect(html).toMatch(/<pre class="[^"]*font-sans/);
+    expect(html).not.toContain("font-mono");
   });
 });

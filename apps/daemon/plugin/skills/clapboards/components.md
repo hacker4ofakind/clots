@@ -160,7 +160,7 @@ Alert destructive title="Payment failed" { Card ending 4242 was declined. }
 
 ### `Code`
 
-A highlighted code block; the text is kept as written, so its braces must balance (or be escaped with a backslash). `diff` shows added and removed lines.
+A code block, never for a draft or email (use `Text`). Kept as written: braces must balance or be backslash-escaped. `diff` shows added and removed lines.
 
 Attributes: lang= diff
 

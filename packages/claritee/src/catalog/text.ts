@@ -37,7 +37,7 @@ export const textComponents: Record<string, ComponentSpec> = {
     attrs: { lang: { kind: "value", type: "string" }, diff: { kind: "flag" } },
     variantGroups: [],
     children: "raw",
-    doc: "A highlighted code block; the text is kept as written, so its braces must balance (or be escaped with a backslash). `diff` shows added and removed lines.",
+    doc: "A code block, never for a draft or email (use `Text`). Kept as written: braces must balance or be backslash-escaped. `diff` shows added and removed lines.",
     example: "Code lang=ts { const total = a + b; }",
   },
   Label: { scope: "base", attrs: {}, variantGroups: [], children: "text", doc: "The name of the input after it. A submit uses it as the input's name.", example: "Label { Budget }" },

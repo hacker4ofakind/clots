@@ -31,6 +31,8 @@ export interface AskView {
   rows: { label: string; value: string; href?: string }[];
   /** A longer text under the details (an email's body, a rule's text, a JSON value). */
   body?: string;
+  /** The body is words to read, not code, so it is not set in the mono face. */
+  bodyProse?: boolean;
   /** What the body replaces, shown before it: a configuration key's value now, a memory's text in force. */
   previous?: string;
   /** The body can be changed before answering. */

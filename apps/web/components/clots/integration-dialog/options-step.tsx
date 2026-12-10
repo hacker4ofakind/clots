@@ -94,7 +94,7 @@ export function OptionsStep({
       ) : null}
       {calendar ? (
         <FieldRow label="Remind me before events" help="How long ahead each event reminds you. Separate several with commas" htmlFor="tool-lead" error={leadError}>
-          <Input id="tool-lead" value={options.leadTimes} onChange={(e) => set("leadTimes", e.target.value)} placeholder="24h, 1h" autoComplete="off" spellCheck={false} aria-invalid={leadError !== undefined} className="w-37.5 font-mono text-code md:text-code" />
+          <Input id="tool-lead" value={options.leadTimes} onChange={(e) => set("leadTimes", e.target.value)} placeholder="24h, 1h" autoComplete="off" spellCheck={false} aria-invalid={leadError !== undefined} className="w-37.5" />
         </FieldRow>
       ) : null}
       {toolkit.slug === "stripe" ? (

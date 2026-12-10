@@ -13,6 +13,7 @@ test("a setting change shows what it is now and what it becomes as one block of 
 
   const block = card.locator("pre");
   await expect(block).toHaveCount(1);
+  await expect(block).toHaveCSS("font-family", /Mono/);
   await expect(card.getByText("Now", { exact: true })).toHaveCount(0);
   await expect(block.locator("del")).toContainText('"on": false');
   await expect(block.locator("ins")).toContainText('"on": true');

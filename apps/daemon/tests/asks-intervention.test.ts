@@ -67,7 +67,7 @@ describe("the intervention ask", () => {
     const [row] = rowsOf();
     expect(row.payload).toMatchObject({ clot: "graphite", tabId: "tab1", instruction: "Tick the box and solve the captcha", caller: "w1-0000" });
     const view = asks.snapshot(row)!.view;
-    expect(view).toMatchObject({ heading: "graphite needs you in the browser", body: "Tick the box and solve the captcha", openBrowser: true, rows: [{ label: "Site", value: "accounts.example.com" }] });
+    expect(view).toMatchObject({ heading: "graphite needs you in the browser", body: "Tick the box and solve the captcha", bodyProse: true, openBrowser: true, rows: [{ label: "Site", value: "accounts.example.com" }] });
     expect(waiting.has("w1-0000")).toBe(true);
     expect(control.view("graphite")).toEqual({ mode: "clot" });
   });

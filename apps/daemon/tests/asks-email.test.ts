@@ -77,6 +77,7 @@ describe("the email ask", () => {
         { label: "Subject", value: "Re: Order 7" },
       ],
       body: "Thanks, we are on it.",
+      bodyProse: true,
       bodyEditable: true,
       labels: { allow: "Send", block: "Don't send" },
     });

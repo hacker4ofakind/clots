@@ -49,7 +49,7 @@ export function DeleteClotDialog({ target, onClose }: { target: string | undefin
           <DialogDescription>Its container stops and it is taken out of the configuration. Its workspace (the repository clone, when it has one) and its chat history stay, and a Clot with the same name later gets them back.</DialogDescription>
         </DialogHeader>
         <label htmlFor="confirm-name" className="text-label text-foreground-soft">
-          Type <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-foreground">{target}</code> to confirm
+          Type <span className="rounded-sm bg-muted px-1.5 py-0.5 text-foreground">{target}</span> to confirm
         </label>
         <Input id="confirm-name" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
         {error ? (

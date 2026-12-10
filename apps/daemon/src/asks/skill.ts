@@ -29,6 +29,7 @@ export function skillKind(d: SkillKindDeps): AskKind<SkillPayload> {
       shortHeading: "Share a skill?",
       rows: [{ label: "Skill", value: p.name }],
       body: descriptionOf(p),
+      bodyProse: true,
       labels: { allow: "Share", block: "Keep" },
     }),
     texts: {

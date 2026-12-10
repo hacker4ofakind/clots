@@ -42,6 +42,7 @@ export function ruleKind(d: RuleKindDeps): AskKind<RulePayload> {
       shortHeading: "Allow a rule change?",
       rows: [{ label: "Applies to", value: rulesOf(p.file) }],
       body: p.text,
+      bodyProse: true,
       labels: { allow: "Apply", block: "Decline" },
     }),
     texts: {

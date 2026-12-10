@@ -184,6 +184,8 @@ export const askViewSchema = z.object({
   rows: z.array(z.object({ label: z.string(), value: z.string(), href: z.string().optional() })),
   previous: z.string().optional(),
   body: z.string().optional(),
+  /** The body is words to read, not code. */
+  bodyProse: z.boolean().optional(),
   bodyEditable: z.boolean().optional(),
   labels: z.object({ allow: z.string(), block: z.string() }).optional(),
   /** A choice's questions, each with its options and the Clot's picks (by index), and how a pick is labelled ("Nadia's pick"). */

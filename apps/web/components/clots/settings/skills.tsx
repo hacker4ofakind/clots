@@ -134,7 +134,7 @@ export function SkillSettings() {
                   {(plugin) => (
                     <ListRow key={plugin.name} className="items-start gap-3.5 py-3">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-mono text-code">{plugin.name}</p>
+                        <p className="truncate text-body">{plugin.name}</p>
                         <p className="text-label font-normal break-words text-muted-foreground">
                           {[plugin.origin, plugin.kind === "git" ? `Updates automatically${plugin.checkedAt ? `, checked ${checked(plugin.checkedAt)}` : ""}` : "Doesn't update", scopeName(plugin), plugin.requiredBy ? `Needed by ${plugin.requiredBy.join(", ")}` : undefined].filter(Boolean).join(" · ")}
                         </p>
@@ -183,7 +183,7 @@ export function SkillSettings() {
                     <ListRow key={`${s.source}:${s.type}:${s.scope}:${s.clot ?? ""}:${s.name}`} className="gap-3.5 py-3">
                       <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-2">
-                          <span className="truncate font-mono text-code">{s.name}</span>
+                          <span className="truncate text-body">{s.name}</span>
                           <Badge variant="secondary">{s.source === "imported" ? "Imported" : "Taught"}</Badge>
                           {s.type === "skill" ? null : <Badge variant="outline">{s.type === "agent" ? "Agent" : "Command"}</Badge>}
                           <span className="shrink-0 text-label font-normal text-muted-foreground">{scopeName(s)}</span>

@@ -45,6 +45,7 @@ export function interventionKind(d: InterventionKindDeps): AskKind<InterventionP
       shortHeading: "Needs you in the browser",
       rows: [{ label: "Site", value: hostOf(p.url) }],
       body: p.instruction,
+      bodyProse: true,
       labels: { allow: "Done", block: "Not now" },
       openBrowser: true,
     }),

@@ -33,6 +33,7 @@ export function memoryKind(d: {
       shortHeading: "Allow a global memory?",
       rows: [{ label: "File", value: p.file }, { label: "Source", value: "Started by text from an outsider" }],
       body: p.text,
+      bodyProse: true,
       ...(p.approved === undefined ? {} : { previous: p.approved }),
       labels: { allow: "Allow", block: "Decline" },
       warning: "Every Clot would trust it from then on.",

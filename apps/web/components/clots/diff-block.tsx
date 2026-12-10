@@ -30,7 +30,7 @@ const KINDS: Record<DiffLine["kind"], { marker: string; className: string; Tag: 
  * texts share as they are. The markers cannot be selected, so copying the block copies the text. A long block opens scrolled to the
  * first run of changed lines (with the line above it, for where it sits), so the change is in view without scrolling for it.
  */
-export function DiffBlock({ before, after, className }: { before: string; after: string; className?: string }) {
+export function DiffBlock({ before, after, className, prose }: { before: string; after: string; className?: string; prose?: boolean }) {
   // A side with nothing on it at all (a permission rule added or removed whole) shows no empty line of its own.
   const lines = useMemo(() => lineDiff(before, after).filter((line) => !(line.text === "" && ((line.kind === "removed" && before === "") || (line.kind === "added" && after === "")))), [before, after]);
   const block = useRef<HTMLPreElement>(null);
@@ -47,7 +47,7 @@ export function DiffBlock({ before, after, className }: { before: string; after:
   }, [lines]);
 
   return (
-    <CodeBlock ref={block} className={cn("relative max-h-72", className)} data-diff-block>
+    <CodeBlock ref={block} prose={prose} className={cn("relative max-h-72", className)} data-diff-block>
       {lines.map((line, index) => {
         const { marker, className: tint, Tag } = KINDS[line.kind];
         return (

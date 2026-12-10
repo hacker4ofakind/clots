@@ -40,7 +40,7 @@ export function ManageClots() {
               {clot.repository === null ? (
                 <p className="truncate text-label font-normal text-muted-foreground">No repository</p>
               ) : (
-                <p className="truncate font-mono text-caption text-muted-foreground">{clot.repository}</p>
+                <p className="truncate text-caption text-muted-foreground">{clot.repository}</p>
               )}
             </div>
             <span className="flex w-27 items-center gap-1.5 text-label font-normal text-muted-foreground">
