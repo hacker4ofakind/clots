@@ -66,11 +66,11 @@ export interface ConnectorCall {
  */
 export interface CallGate {
   /** Takes the user's yes to exactly this call, if there is one: it may then run, once. */
-  take(call: { name: string; args: Record<string, unknown> }): boolean;
+  take(call: { name: string; args: Record<string, unknown>; cwd?: string }): boolean;
   /** Puts a connector's write to the user. Returns what the session is told. */
   ask(call: ConnectorCall): Promise<string>;
   /** Puts a call an ask rule covers to the user; `rule` is undefined when which one could not be told. Returns what the session is told. */
-  askRule(call: { name: string; args: Record<string, unknown> }, rule: ValidRule | undefined): Promise<string>;
+  askRule(call: { name: string; args: Record<string, unknown>; cwd?: string }, rule: ValidRule | undefined): Promise<string>;
 }
 
 /** The Clot's permission rules, for its sessions. */
@@ -376,6 +376,9 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions, live: TurnLive =
   const own = req.role === "main" ? DAEMON_TOOL_SERVER : WORKER_TOOL_SERVER;
   const mcp = (toolName: string, input: unknown, callId: string | undefined) => mcpDecision(toolName, asRecord(input), { own, status: live.status, gate: req.calls, granted: live.granted, callId });
   const turnRules = (): TurnRules | undefined => (o.permissions ? { rules: o.permissions.rules(), gate: req.calls, granted: live.granted } : undefined);
+  // The folder each call is made in, which only the hook is told: the permission callback that may follow looks it up.
+  const folders = new Map<string, string>();
+  const folderOf = (callId: string | undefined) => (callId === undefined ? undefined : folders.get(callId)) ?? cwd;
   // The permission rules' say before a call: after the fixed floors, before anything else decides.
   const ruled = async (toolName: string, input: unknown, at: string, callId: string | undefined): Promise<Verdict | undefined> => {
     const turn = turnRules();
@@ -410,7 +413,7 @@ ${rules}`) },
       ...(o.permissions
         ? {
             canUseTool: async (toolName: string, toolInput: Record<string, unknown>, options: { toolUseID?: string }) => {
-              const verdict = await ruleAsked(turnRules()!, toolName, toolInput, { cwd, callId: options?.toolUseID });
+              const verdict = await ruleAsked(turnRules()!, toolName, toolInput, { cwd: folderOf(options?.toolUseID), callId: options?.toolUseID });
               return verdict.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: verdict.reason };
             },
           }
@@ -421,6 +424,7 @@ ${rules}`) },
             hooks: [
               async (hook, callId) => {
                 if (hook.hook_event_name !== "PreToolUse") return {};
+                if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
                 const answer = workerHookAnswer(hook.tool_name, hook.tool_input, req.guard);
                 if (answer.hookSpecificOutput) return answer;
                 const refused = await ruled(hook.tool_name, hook.tool_input, hook.cwd ?? cwd, callId);
@@ -459,6 +463,7 @@ ${rules}`) },
           hooks: [
             async (hook, callId) => {
               if (hook.hook_event_name !== "PreToolUse") return {};
+              if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
               // The lock is a floor: it is looked at before the rules, so that nothing it refuses is ever put to the user. An MCP tool
               // has no lock but what mcpDecision says, which comes after them.
               if (!req.noTools && (hook.tool_name.startsWith("mcp__") || lockDecision(hook.tool_name, asRecord(hook.tool_input), o.testCommand).ok)) {
@@ -503,8 +508,8 @@ ${rules}`) },
       // An ask rule's call is told by the reason's type; a compound line can come under another, so the daemon's own reading counts too.
       // The lock has spoken first: a yes never unlocks a write.
       const turn = turnRules();
-      if (verdict.ok && turn && !toolName.startsWith("mcp__") && (options?.decisionReasonType === "rule" || askRuleFor(turn.rules, toolName, toolInput, cwd))) {
-        verdict = await ruleAsked(turn, toolName, toolInput, { cwd, callId: options?.toolUseID });
+      if (verdict.ok && turn && !toolName.startsWith("mcp__") && (options?.decisionReasonType === "rule" || askRuleFor(turn.rules, toolName, toolInput, folderOf(options?.toolUseID)))) {
+        verdict = await ruleAsked(turn, toolName, toolInput, { cwd: folderOf(options?.toolUseID), callId: options?.toolUseID });
       }
       return verdict.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: verdict.reason };
     },

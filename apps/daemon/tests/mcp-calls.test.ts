@@ -319,3 +319,11 @@ describe("the routes", () => {
     expect(env).toContain("SHARED=s");
   });
 });
+
+describe("a deny saved while a call waits", () => {
+  it("stops it at the last step", async () => {
+    list = [{ rule: "Mcp(docs:*)", action: "deny" }];
+    expect(await calls.execute({ clot: "Home", server: "docs", tool: "search", args: {} })).toEqual({ ok: false, text: "Refused by the permission rule Mcp(docs:*)." });
+    expect(ran).toEqual([]);
+  });
+});

@@ -20,6 +20,8 @@ export interface RepeatPayload {
   outsider: boolean;
   /** The worker that asked; absent for the main session. */
   worker?: { id: string; title: string; worktree?: string };
+  /** The folder a shell line was to run in: a relative path in it means something else anywhere else. */
+  cwd?: string;
 }
 
 /** How long a yes waits for the turn it is for. */
@@ -31,11 +33,14 @@ export const workerTurnKey = (worker: string, turn: number) => `worker:${worker}
 
 const SHELL_TOOLS = new Set(["Bash", "Monitor"]);
 
-/** What makes two calls the same one: a shell line is its command (not its description or timeout), any other call its whole input. */
-const identity = (name: string, args: Record<string, unknown>) => (SHELL_TOOLS.has(name) ? { command: args.command } : args);
+/**
+ * What makes two calls the same one: a shell line is its command and the folder it runs in (not its description or timeout), any other
+ * call its whole input.
+ */
+const identity = (name: string, args: Record<string, unknown>, cwd?: string) => (SHELL_TOOLS.has(name) ? { command: args.command, cwd } : args);
 
 /** The state key of a yes to one call. The prefix is the one stored yeses have always had. */
-export const yesKey = (clot: string, name: string, args: Record<string, unknown>) => `connector-yes:${clot}:${createHash("sha256").update(`${name}\n${stable(identity(name, args))}`).digest("hex")}`;
+export const yesKey = (clot: string, name: string, args: Record<string, unknown>, cwd?: string) => `connector-yes:${clot}:${createHash("sha256").update(`${name}\n${stable(identity(name, args, cwd))}`).digest("hex")}`;
 
 /** The yeses to calls, each kept in the store for the one turn that is told of it. */
 export class CallYeses {
@@ -68,6 +73,8 @@ export function repeatKind<P extends RepeatPayload>(
     allow(clot: string, p: P, turn: string): void;
     /** Why the call is refused now, though the user allows it. */
     denied?(clot: string, p: P): string | undefined;
+    /** The call means what was shown only in the session that asked: when that worker is gone, nothing runs. */
+    askerOnly?: boolean;
   },
 ): AskKind<P> {
   const { what } = o;
@@ -97,11 +104,16 @@ export function repeatKind<P extends RepeatPayload>(
         await io.close("failed", note, line);
         return;
       }
-      const callAgain = `The user allowed ${what(p)} with these arguments. Make that call now, once: exactly the same call again, with exactly the same arguments (*** stands for a secret, given as you gave it). The yes ends with this turn; after it, and for any other call, they are asked again.\n${json(p.args)}`;
+      const callAgain = `The user allowed ${what(p)} with these arguments. Make that call now, once: exactly the same call again, with exactly the same arguments (*** stands for a secret, given as you gave it).${p.cwd && p.cwd !== p.worker?.worktree ? ` Run it from ${p.cwd}: cd there first if you are elsewhere.` : ""} The yes ends with this turn; after it, and for any other call, they are asked again.\n${json(p.args)}`;
       const turn = p.worker ? await d.tellWorker(ask.clot, p.worker.id, callAgain) : undefined;
       if (p.worker && turn !== undefined) {
         o.allow(ask.clot, p, workerTurnKey(p.worker.id, turn));
         await io.close("approved", `The user allowed ${what(p)}, which worker "${p.worker.title}" asked for; it was told to make the call.`, `Allowed: ${what(p)}.`);
+        return;
+      }
+      if (p.worker && o.askerOnly) {
+        const gone = `worker "${p.worker.title}" is gone`;
+        await io.close("withdrawn", `The user allowed ${what(p)}, but ${gone}, so it was not run.`, `Withdrawn: ${gone}, so ${what(p)} was not run.`);
         return;
       }
       const from = p.worker ? ` Worker "${p.worker.title}" asked for it and is gone, so it is yours to make.` : "";
@@ -148,6 +160,7 @@ export function toolKind(d: {
   return repeatKind<ToolPayload>("tool", d, {
     what: (p) => shownTool(p.name),
     filed: askText(undefined),
+    askerOnly: true,
     allow: (_clot, p, turn) => d.calls.allowKey(p.key, turn),
     denied: (clot, p) => d.denied(clot, p),
     view: (clot, p) => ({
@@ -159,6 +172,7 @@ export function toolKind(d: {
         ...(p.note ? [{ label: "Note", value: p.note }] : []),
         ...(p.worker ? [{ label: "Asked by", value: `Worker "${p.worker.title}"` }] : []),
         ...(p.worker?.worktree ? [{ label: "Worktree", value: p.worker.worktree }] : []),
+        ...(p.worker && p.cwd && p.cwd !== p.worker.worktree ? [{ label: "Folder", value: p.cwd }] : []),
       ],
       body: SHELL_TOOLS.has(p.name) && typeof p.args.command === "string" ? p.args.command : json(p.args),
       labels: { allow: "Run", block: "Decline" },

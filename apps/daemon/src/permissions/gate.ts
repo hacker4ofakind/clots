@@ -41,13 +41,14 @@ export interface TurnRules {
 const NOT_FROM_HERE = "Refused: a permission rule asks before this, and it cannot be put to the user from this turn.";
 
 /** Lets a call through that the user allowed; otherwise puts it to them and refuses it. */
-async function allowedOrAsked(turn: TurnRules, name: string, args: Record<string, unknown>, callId: string | undefined, entry: ValidRule | undefined): Promise<Verdict> {
+async function allowedOrAsked(turn: TurnRules, name: string, args: Record<string, unknown>, cwd: string, callId: string | undefined, entry: ValidRule | undefined): Promise<Verdict> {
   if (callId !== undefined && turn.granted.has(callId)) return { ok: true };
-  if (turn.gate?.take({ name, args })) {
+  const call = { name, args, ...(name === "Bash" || name === "Monitor" ? { cwd } : {}) };
+  if (turn.gate?.take(call)) {
     if (callId !== undefined) turn.granted.add(callId);
     return { ok: true };
   }
-  return { ok: false, reason: turn.gate ? await turn.gate.askRule({ name, args }, entry) : NOT_FROM_HERE };
+  return { ok: false, reason: turn.gate ? await turn.gate.askRule(call, entry) : NOT_FROM_HERE };
 }
 
 /**
@@ -61,13 +62,13 @@ export async function ruleRefusal(turn: TurnRules, toolName: string, input: Reco
   const mine = toolName === "Monitor" ? turn.rules.ask : turn.rules.ask.filter((r) => r.parsed.form !== "native");
   const ask = applyRules({ deny: [], ask: mine }, calls);
   if (!ask) return undefined;
-  const verdict = await allowedOrAsked(turn, toolName, input, o.callId, ask.entry);
+  const verdict = await allowedOrAsked(turn, toolName, input, o.cwd, o.callId, ask.entry);
   return verdict.ok ? undefined : verdict;
 }
 
 /** The answer for a call one of Claude Code's own ask rules sent to the permission callback. */
 export async function ruleAsked(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; callId?: string }): Promise<Verdict> {
-  return allowedOrAsked(turn, toolName, input, o.callId, askRuleFor(turn.rules, toolName, input, o.cwd));
+  return allowedOrAsked(turn, toolName, input, o.cwd, o.callId, askRuleFor(turn.rules, toolName, input, o.cwd));
 }
 
 /** Which of Claude Code's ask rules covers a call, as far as the daemon can tell. */

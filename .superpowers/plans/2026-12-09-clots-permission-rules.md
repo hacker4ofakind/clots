@@ -422,3 +422,17 @@ Round one:
 Round two (MV-10, MV-13 and MV-14 passed):
 
 - **Spec section 6:** the reply for a `composio`, `mcp` or `browser` ask that a rule raised starts with the card's reason, "Permission rule <rule> (<note>) asks before this." (`saidWhy` in `permissions/gate.ts`), before the kind's own text. Without it a session explained the card from a list it had read earlier and said no rule covered the call.
+
+## Differences after review rounds
+
+Round one (CodeRabbit-Plus full review of `f0175e3`):
+
+- **Spec section 6 (the `tool` ask):** a yes to a shell call is for the command in the folder it was made in. `CallGate.take` / `askRule` and `ToolPayload` take `cwd`, `yesKey` hashes it, the runner keeps each call's hook folder for `canUseTool`, the card has a "Folder" row when a worker's is not its worktree, and the "call it again" text names the folder.
+- **Spec section 6:** a `tool` ask whose worker is gone is withdrawn on a yes, not handed to the main session (`askerOnly` in `repeatKind`). Connector asks are still handed over.
+- **Spec section 8 (team deletes):** only created ids recorded under the one-object rule count (`composio_writes.exact_ids`); an object a Clot made before the upgrade is asked about.
+- **Spec sections 3 and 4:** a deny is looked at again as the last step before a Composio or MCP call runs, and rules are re-read after the awaited tool lookup.
+- **Spec section 8 (browser):** an allowed action is withdrawn if the element's frame changed, or a field to type in became secret or not editable.
+- **`Delete`:** `env -C` / `--chdir` and `sudo -D` / `--chdir` set the wrapped command's folder.
+- Also fixed: a hand-edited duplicate rule is changed by its deny; `/permissions undo` compares the note inside the queued write; a tool named like `constructor` no longer makes the rule parser throw.
+- **Declined:** ending or blocking a running session whose rules push failed. Spec section 11 chooses log-and-continue, and the daemon's hook applies deny rules from the live config regardless.
+- **Declined (part of the team-delete finding):** per-tool knowledge of which arguments a write changes; spec section 8 rates by `TARGET_KEYS`.

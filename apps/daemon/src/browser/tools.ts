@@ -265,7 +265,14 @@ export class BrowserTools {
         if (c.same) return (await c.same()) ? { ok: true } : { ok: false, reason: "what was asked about is gone" };
         if (c.ref === undefined) return { ok: true };
         const locator = await resolveAgain(a.page, { ref: c.ref, role: c.info.role, name: c.info.name });
-        return locator ? { ok: true, locator } : { ok: false, reason: "the element is gone or has changed" };
+        if (!locator) return { ok: false, reason: "the element is gone or has changed" };
+        // The element may now sit in another frame, which the rules and the card did not see.
+        if (pathKey((await inspectElement(a.page, locator, c.ref)).url) !== pathKey(c.info.url)) return { ok: false, reason: "the frame it is in changed" };
+        if (c.action === "type") {
+          const field = await inspectField(locator);
+          if (!field.editable || field.secret) return { ok: false, reason: "the field no longer takes this text" };
+        }
+        return { ok: true, locator };
       };
       const shot = async () => {
         try {
@@ -392,7 +399,7 @@ export class BrowserTools {
           const focused = a.page.locator(":focus");
           const same = async () => {
             const now = await this.focus(a.page);
-            return now.info.role === focus.info.role && now.info.name === focus.info.name;
+            return now.info.role === focus.info.role && now.info.name === focus.info.name && pathKey(now.info.url) === pathKey(focus.info.url);
           };
           return checked(a, { action: "enter", locator: focused, info: focus.info, target, intent: intent ?? `press ${key} in ${target}`, perform, same });
         }),

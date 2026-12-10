@@ -210,3 +210,13 @@ describe("a Clot's rules", () => {
     expect(live.forClot("graphite").ask).toHaveLength(1);
   });
 });
+
+describe("Delete behind a wrapper that changes folder", () => {
+  it.each(["env -C /home/clot rm -rf x", "env --chdir=/home/clot rm x", "env --chdir /home/clot rm x", "env -C/home/clot rm x", "sudo -D /home/clot rm x", 'env -C "$DIR" rm x', "env -C ~ sh -c 'rm x'"])("matches %s", (command) => {
+    expect(deletes(command)).toBe(true);
+  });
+  it("keeps the folder to the wrapped command, and the worktree exempt", () => {
+    expect(deletes("env -C /home/clot ls && rm x")).toBe(false);
+    expect(deletes(`env -C ${WORKTREE}/sub rm x`, "/home/clot")).toBe(false);
+  });
+});

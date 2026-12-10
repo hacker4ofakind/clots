@@ -131,3 +131,9 @@ describe("PermissionsSchema", () => {
     expect(PermissionsSchema.parse([{ rule: " Bash(ls  -a) ", action: "deny" }])[0]!.rule).toBe("Bash(ls -a)");
   });
 });
+
+describe("a tool named like a property every object has", () => {
+  it.each(["constructor", "toString(x)", "__proto__", "hasOwnProperty"])("parses %s without throwing", (text) => {
+    expect(() => parseRule(text)).not.toThrow();
+  });
+});

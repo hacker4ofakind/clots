@@ -234,3 +234,21 @@ describe("a rule the file holds that cannot be applied", () => {
     expect(told[0]).toMatch(/^The permission rule Bash\( is not applied: /);
   });
 });
+
+describe("a rule the file holds twice", () => {
+  it("is changed as the page shows it: by its deny", async () => {
+    fs.writeFileSync(file, JSON.stringify({ ...base, permissions: [{ rule: "WebSearch", action: "ask" }, { rule: "WebSearch", action: "deny" }] }));
+    config.close();
+    config = new ConfigStore({ file, envFile: path.join(dir, ".env"), env: new LiveEnv(path.join(dir, ".env"), {}) });
+    edits = new PermissionEdits({ config, store });
+    expect(await edits.swap(undefined, "WebSearch", "deny", undefined)).toMatchObject({ ok: true });
+    expect(list()).toEqual([]);
+  });
+
+  it("is not undone once its note has changed", async () => {
+    await add("WebSearch", "ask");
+    await config.save({ permissions: [{ rule: "WebSearch", action: "ask", note: "mine" }] });
+    expect(await edits.undo("graphite")).toEqual({ ok: false, error: "That rule has changed since; nothing was undone." });
+    expect(list()).toEqual([{ rule: "WebSearch", action: "ask", note: "mine" }]);
+  });
+});

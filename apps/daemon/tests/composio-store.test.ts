@@ -113,3 +113,17 @@ describe("the 2e migration", () => {
     expect(store.getState("composio.migrated")).toBe("1");
   });
 });
+
+describe("created ids kept before they were exact", () => {
+  it("are not trusted", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clots-composio-"));
+    const file = path.join(dir, "data.db");
+    const before = new Store(file);
+    const id = before.composio.addWrite({ clot: "graphite", account: "linear:proton", slug: "LINEAR_CREATE_LINEAR_ISSUE", args: {}, at: 1 });
+    before.composio.finishWrite(id, { outcome: "ran", touched: [], created: ["team-1"] });
+    expect(before.composio.createdByClot("linear:proton", "team-1")).toBe(true);
+    // As an upgraded database holds it: the row was there before the column.
+    (before as unknown as { db: { exec(sql: string): void } }).db.exec("ALTER TABLE composio_writes DROP COLUMN exact_ids");
+    expect(new Store(file).composio.createdByClot("linear:proton", "team-1")).toBe(false);
+  });
+});

@@ -161,7 +161,7 @@ export function parseRule(input: string): ParsedRule | { error: string } {
     if (!/^mcp__.+__.+$/.test(tool)) return { error: "A connector's tool is written mcp__server__tool, such as mcp__claude_ai_Slack__*." };
     return spec === undefined ? { tool, form: "connector" } : { error: "A connector's tool takes no specifier." };
   }
-  const form = NAMED_FORMS[tool];
+  const form = Object.hasOwn(NAMED_FORMS, tool) ? NAMED_FORMS[tool] : undefined;
   if (form === undefined || form === "native") {
     const meant = KNOWN_TOOLS.find((known) => known !== tool && known.toLowerCase() === tool.toLowerCase());
     if (meant !== undefined) return { error: `Write ${meant} with that capitalisation.` };

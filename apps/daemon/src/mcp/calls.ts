@@ -105,8 +105,8 @@ export class McpCalls {
     const server = this.server(ctx.clot, a.server);
     if (server === undefined) return `Refused: you have no MCP server named ${a.server}. Yours are: ${this.names(ctx.clot) || "none"}.`;
     if (!server.callable) return `Refused: ${a.server} is watch only. It can be called once its entry in clots.config.json has "callable": true, which the user adds.`;
-    const rule = this.ruled(ctx.clot, a.server, a.tool);
-    if (rule?.action === "deny") return denyText(rule.entry);
+    const early = this.denied(ctx.clot, a);
+    if (early !== undefined) return early;
     const args = a.args ?? {};
     if (JSON.stringify(args).length > MCP_LIMITS.argsChars) return `Refused: the arguments are too large to show the user in full (over ${MCP_LIMITS.argsChars.toLocaleString("en-US")} characters); split the call.`;
     const limit = this.countCall(ctx);
@@ -122,6 +122,9 @@ export class McpCalls {
     if (now === undefined || !now.callable || entryHash(now) !== entryHash(server)) return `Refused: ${a.server} changed while it was being asked for its tools. Nothing was run.`;
     const tool = tools.find((t) => t.name === a.tool);
     if (!tool) return `Refused: ${a.server} has no tool named ${a.tool}. Its tools are: ${tools.map((t) => t.name).join(", ") || "none"}.`;
+    // Read now: the rules may have changed while the server was asked.
+    const rule = this.ruled(ctx.clot, a.server, a.tool);
+    if (rule?.action === "deny") return denyText(rule.entry);
     // A rule asks about a tool that only reads too.
     if (rule === undefined && readOnly(tool)) return (await this.execute({ clot: ctx.clot, server: a.server, tool: a.tool, args })).text;
     const payload: McpPayload = { server: a.server, tool: a.tool, args, hash: entryHash(server), description: tool.description, outsider: ctx.outsider, ...(rule ? { why: ruleWhy(rule.entry) } : {}) };
@@ -145,6 +148,9 @@ export class McpCalls {
 
   /** Runs a call that was approved, or that only reads. */
   async execute(o: { clot: string; server: string; tool: string; args: Record<string, unknown> }): Promise<{ ok: boolean; text: string }> {
+    // The last thing before the call: a deny saved since it was looked at still holds.
+    const refused = this.denied(o.clot, o);
+    if (refused !== undefined) return { ok: false, text: refused };
     try {
       const result = await this.d.hub.callTool(o.server, o.tool, o.args);
       const text = result.structured === undefined ? result.text : JSON.stringify(result.structured, null, 1);

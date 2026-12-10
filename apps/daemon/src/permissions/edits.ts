@@ -25,6 +25,12 @@ const is = (raw: unknown, clot: string | undefined, rule: string): raw is Permis
   return typeof e?.rule === "string" && normaliseRule(e.rule) === rule && e.clot === clot;
 };
 
+/** The entry in force where the file holds a rule twice: its deny, else the first. */
+const effective = (list: unknown[], clot: string | undefined, rule: string): PermissionEntry | undefined => {
+  const same = list.filter((e) => is(e, clot, rule)) as PermissionEntry[];
+  return same.find((e) => e.action === "deny") ?? same[0];
+};
+
 const listOf = (raw: Record<string, unknown>): unknown[] => (Array.isArray(raw.permissions) ? raw.permissions : []);
 
 const entryOf = (clot: string | undefined, rule: string, wanted: Wanted): PermissionEntry | null =>
@@ -38,16 +44,16 @@ export class PermissionEdits {
 
   /**
    * Makes one rule what is wanted, but only if it is still as `from` says (undefined: not there). `to` with no note keeps the one the
-   * rule has. Returns the entry as it was and as it is, or why nothing was written.
+   * rule has. `noted` also requires the note to be the same. Returns the entry as it was and as it is, or why nothing was written.
    */
-  async swap(clot: string | undefined, rule: string, from: PermissionAction | undefined, to: Wanted): Promise<{ ok: true; before: PermissionEntry | null; after: PermissionEntry | null } | { ok: false; error: string; stale?: true }> {
+  async swap(clot: string | undefined, rule: string, from: PermissionAction | undefined, to: Wanted, noted?: { note?: string }): Promise<{ ok: true; before: PermissionEntry | null; after: PermissionEntry | null } | { ok: false; error: string; stale?: true }> {
     let before: PermissionEntry | null = null;
     let after: PermissionEntry | null = null;
     const done = await this.d.config.update<"stale">((raw) => {
       const list = listOf(raw);
       const at = list.findIndex((e) => is(e, clot, rule));
-      const found = at < 0 ? undefined : (list[at] as PermissionEntry);
-      if (found?.action !== from) return { refuse: "stale" };
+      const found = effective(list, clot, rule);
+      if (found?.action !== from || (noted && found?.note !== noted.note)) return { refuse: "stale" };
       before = found ?? null;
       after = entryOf(clot, rule, to && { action: to.action, note: to.note ?? found?.note });
       const rest = list.filter((e) => !is(e, clot, rule));
@@ -69,10 +75,8 @@ export class PermissionEdits {
     const kept = this.d.store.getState(undoKey(clot));
     if (kept === undefined) return { ok: false, error: "There is no permission change to undo." };
     const u = JSON.parse(kept) as Undo;
-    const current = listOf({ permissions: this.d.config.current.permissions }).find((e) => is(e, u.clot, u.rule)) as PermissionEntry | undefined;
-    const stands = u.after === null ? current === undefined : current?.action === u.after.action && current.note === u.after.note;
-    const done = stands ? await this.swap(u.clot, u.rule, u.after?.action, u.before ?? undefined) : undefined;
-    if (!done?.ok) return { ok: false, error: !done || done.stale ? "That rule has changed since; nothing was undone." : done.error };
+    const done = await this.swap(u.clot, u.rule, u.after?.action, u.before ?? undefined, u.after ? { note: u.after.note } : undefined);
+    if (!done.ok) return { ok: false, error: done.stale ? "That rule has changed since; nothing was undone." : done.error };
     this.d.store.deleteState(undoKey(clot));
     const now = u.before === null ? "removed" : `back to ${u.before.action}`;
     return { ok: true, text: `Undone: \`${u.rule}\` for ${where(u.clot)} is ${now}.` };

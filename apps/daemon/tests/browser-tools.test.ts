@@ -31,6 +31,8 @@ function fakePage(loc: ReturnType<typeof fakeLocator>) {
   return {
     getByRef: () => loc,
     url: () => "https://shop.test/cart",
+    isClosed: () => false,
+    getByRole: () => loc,
     title: async () => "Cart",
     waitForLoadState: async () => undefined,
     goto: vi.fn(async () => undefined),
@@ -414,5 +416,33 @@ describe("helpers", () => {
     for (const p of ["/home/clot/.config/clot-chromium/Default/Cookies", "/home/clot/.ssh/id_ed25519", "/etc/passwd", "../x", "relative.txt", "/home/clot/a/../.ssh/id"]) expect(isRefusedUploadPath(p)).toBe(true);
     expect(isRefusedUploadPath("/home/clot/exports/report.csv")).toBe(false);
     expect(isRefusedUploadPath("/workspace/repo/fixture.txt")).toBe(false);
+  });
+});
+
+describe("an allowed action is looked at again", () => {
+  const held = async (loc: ReturnType<typeof fakeLocator>, act: "click" | "type") => {
+    const askAction = vi.fn(async (_a: ActionContext) => "Asked the user.");
+    const { worker } = setup({ loc, decide: async () => ({ ask: "rule" }), askAction });
+    if (act === "click") await worker.click({ ref: "e5", target: "Send", intent: "x" });
+    else await worker.type({ ref: "e5", text: "hello", target: "Box" });
+    return askAction.mock.calls[0]![0];
+  };
+  const answering = (loc: ReturnType<typeof fakeLocator>, url: string, field = { editable: true, secret: false }) => {
+    (loc as never as { evaluate: unknown }).evaluate = async (fn: unknown) => (String(fn).includes("editable") ? field : { url, tag: "button", role: "button", name: "Send" });
+    Object.assign(loc, { count: async () => 1, elementHandle: async () => ({}), evaluateAll: async () => 0 });
+  };
+
+  it("is withdrawn when the element's frame changed", async () => {
+    const loc = fakeLocator();
+    const a = await held(loc, "click");
+    answering(loc, "https://elsewhere.test/pay");
+    expect(await a.again()).toEqual({ ok: false, reason: "the frame it is in changed" });
+  });
+
+  it("is withdrawn when the field now takes a secret", async () => {
+    const loc = fakeLocator();
+    const a = await held(loc, "type");
+    answering(loc, "https://shop.test/cart", { editable: true, secret: true });
+    expect(await a.again()).toEqual({ ok: false, reason: "the field no longer takes this text" });
   });
 });

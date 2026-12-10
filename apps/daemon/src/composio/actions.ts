@@ -171,10 +171,10 @@ export class ComposioActions {
     const args = a.args ?? {};
     const outcome = (what: string) => this.log(`${ctx.clot} ${user} ${a.tool} → ${what} ${clip(JSON.stringify(args), LIMITS.logArgsChars)}`);
 
-    const rule = this.ruled(ctx.clot, a.tool);
-    if (rule?.action === "deny") {
+    const early = this.ruled(ctx.clot, a.tool);
+    if (early?.action === "deny") {
       outcome("refused");
-      return denyText(rule.entry);
+      return denyText(early.entry);
     }
 
     const tool = await composio.tool(a.tool).catch(() => undefined);
@@ -199,6 +199,13 @@ export class ComposioActions {
     if (limit !== undefined) {
       outcome("refused");
       return limit;
+    }
+
+    // Read again: the rules may have changed while the tool was looked up.
+    const rule = this.ruled(ctx.clot, a.tool);
+    if (rule?.action === "deny") {
+      outcome("refused");
+      return denyText(rule.entry);
     }
 
     const putToUser = (why: string) => {
@@ -300,7 +307,10 @@ export class ComposioActions {
     const user = userOf(o.account);
     const slug = o.tool.slug;
     // A read the user was asked about (a permission rule) changed nothing: it is not logged as a write.
-    if (isRead(o.tool)) return this.read(o.account, slug, o.args);
+    if (isRead(o.tool)) {
+      const refused = this.denied(o.clot, slug);
+      return refused === undefined ? this.read(o.account, slug, o.args) : { ok: false, text: refused };
+    }
     const inverse = INVERSES[slug];
 
     // What an update changes is read first, so that it can be put back.
@@ -310,6 +320,9 @@ export class ComposioActions {
       const r = await composio.runChecked(o.account, readFirst.slug, readFirst.args);
       if (r.ok) before = r.data;
     }
+    // The last thing before the call: a deny saved while this was waiting (on a reviewer, on that read) still holds.
+    const refused = this.denied(o.clot, slug);
+    if (refused !== undefined) return { ok: false, text: refused };
     const id = store.composio.addWrite({ clot: o.clot, account: user, slug, args: o.args, before, at: this.d.now() });
     const result = await composio.run(o.account, slug, o.args);
     const label = `Composio (${o.account.toolkit} ${o.account.account}): ${o.tool.name}`;

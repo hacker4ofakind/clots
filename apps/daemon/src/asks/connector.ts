@@ -47,16 +47,16 @@ export class ConnectorCalls {
   gate(clot: string, who: { outsider: boolean; turn: string; worker?: { id: string; title: string; worktree?: string } }): CallGate {
     const by = { outsider: who.outsider, ...(who.worker ? { worker: who.worker } : {}) };
     return {
-      take: (call) => this.yeses.take(yesKey(clot, call.name, call.args), who.turn),
+      take: (call) => this.yeses.take(yesKey(clot, call.name, call.args, call.cwd), who.turn),
       ask: (call: ConnectorCall) => {
         const payload: ConnectorPayload = { name: call.name, server: call.server, tool: call.tool, args: call.args, description: call.description, ...by };
         return this.d.ask(clot, payload, { summary: `${call.tool} on ${call.server}`, dedupe: `connector:${call.name}:${stable(call.args)}`, outsider: who.outsider });
       },
       askRule: async (call, rule) => {
         if (!this.d.askTool) return "Refused: a permission rule asks before this, and it cannot be put to the user from this turn.";
-        const key = yesKey(clot, call.name, call.args);
+        const key = yesKey(clot, call.name, call.args, call.cwd);
         const args = this.d.mask?.(call.args) ?? call.args;
-        const payload: ToolPayload = { name: call.name, args, key, rule: rule?.rule ?? "", ...(rule?.note ? { note: rule.note } : {}), ...by };
+        const payload: ToolPayload = { name: call.name, args, key, rule: rule?.rule ?? "", ...(call.cwd ? { cwd: call.cwd } : {}), ...(rule?.note ? { note: rule.note } : {}), ...by };
         const told = await this.d.askTool(clot, payload, { summary: `run ${typeof args.command === "string" ? args.command : shownTool(call.name)}`, dedupe: key, outsider: who.outsider });
         // The ask's own words for "filed" cannot name the rule.
         return told === askText(undefined) ? askText(rule) : told;

@@ -168,6 +168,13 @@ describe("composio_run", () => {
       expect(reviews).toEqual([]);
     });
 
+    it("stops a write at the last step when a deny was saved while it waited", async () => {
+      const tool = (await composio.tool("NOTION_CREATE_NOTION_PAGE"))!;
+      rules([{ rule: "Composio(NOTION_*)", action: "deny" }]);
+      expect(await actions.executeWrite({ clot: "graphite", account: priv, tool, args: { title: "t" }, reviewed: true })).toEqual({ ok: false, text: "Refused by the permission rule Composio(NOTION_*)." });
+      expect(executions()).toEqual([]);
+    });
+
     it("says why a card's yes no longer runs, and runs an allowed read without logging it as a write", async () => {
       rules([{ rule: "Composio(LINEAR_*)", action: "deny" }]);
       expect(actions.denied("graphite", LINEAR.getIssue)).toBe("Refused by the permission rule Composio(LINEAR_*).");

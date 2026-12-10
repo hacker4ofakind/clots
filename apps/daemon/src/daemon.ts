@@ -624,7 +624,7 @@ const toolAsk = toolKind({
   calls: connectorCalls,
   tellWorker: (clot, id, text) => workers.resume(clot, id, text),
   denied: (clot: string, p: ToolPayload) => {
-    const cwd = p.worker?.worktree ?? (repoOf.get(clot) ? "/workspace/repo" : "/workspace");
+    const cwd = p.cwd ?? p.worker?.worktree ?? (repoOf.get(clot) ? "/workspace/repo" : "/workspace");
     const hit = applyRules(permissionRules.forClot(clot), callsOf(p.name, p.args, { cwd, worktree: p.worker?.worktree, own: p.worker ? WORKER_TOOL_SERVER : DAEMON_TOOL_SERVER }));
     return hit?.action === "deny" ? denyText(hit.entry) : undefined;
   },

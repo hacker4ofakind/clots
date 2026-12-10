@@ -103,3 +103,29 @@ describe("the tool ask", () => {
     expect(toldGate().take(publish())).toBe(false);
   });
 });
+
+describe("a shell yes and its folder", () => {
+  const worktree = "/workspace/worktrees/w1";
+  const at = (cwd: string) => ({ ...publish(), cwd });
+  const workerGate = (turn: number) => calls.gate("graphite", { outsider: false, turn: workerTurnKey("w1", turn), worker: { id: "w1", title: "Release", worktree } });
+
+  it("is for the same command in the same folder only, and says which", async () => {
+    await workerGate(2).askRule(at(`${worktree}/pkg`), rule);
+    expect(asks.snapshot(open()[0]!)!.view.rows).toContainEqual({ label: "Folder", value: `${worktree}/pkg` });
+    await asks.answer(open()[0]!.id, { action: "allow" });
+    expect(told[0]!.text).toContain(`Run it from ${worktree}/pkg`);
+    expect(workerGate(3).take(at(worktree))).toBe(false);
+    expect(workerGate(3).take(at(`${worktree}/pkg`))).toBe(true);
+  });
+
+  it("does not hand the call over when the worker that asked is gone", async () => {
+    const kind = toolKind({ calls, denied: () => undefined, tellWorker: async () => undefined });
+    asks = new Asks({ store, conv: new FakeConversation(), now: () => 1000, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 600_000, kinds: [kind] });
+    calls = new ConnectorCalls({ store, ask: async () => "", askTool: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), now: () => 1000 });
+    await workerGate(2).askRule(at(worktree), rule);
+    await asks.answer(open()[0]!.id, { action: "allow" });
+    expect(open()).toEqual([]);
+    expect(store.nextPending("graphite")?.text ?? "").not.toContain("yours to make");
+    expect(toldGate().take(at(worktree))).toBe(false);
+  });
+});
