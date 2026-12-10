@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRunner, ConnectorGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
+import type { AgentRunner, CallGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
 import { promptIdOf } from "./agent/rewind.js";
 import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
@@ -45,7 +45,7 @@ export interface ClotDeps {
   /** Makes the daemon's tools for one turn. */
   makeTools?: (ctx: TurnContext) => DaemonTools;
   /** How the turn's connector calls that may change things are put to the user. Absent: such calls are refused. */
-  connectors?: (clot: string, turn: { outsider: boolean; row: string }) => ConnectorGate;
+  calls?: (clot: string, turn: { outsider: boolean; row: string }) => CallGate;
   /** The standing rules that apply to an event, with their text filled in. */
   standingFor?: (clot: string, event: ClotEvent) => StandingMatch[];
   /** Answers `/rules` and `/rules undo`. */
@@ -310,9 +310,9 @@ export class Clot {
       this.turnNotStarted = true;
       return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
     }
-    // The turn's connector calls that may change things are put to the user, carrying the turn's outsider mark.
-    const gate = this.liveRow === undefined ? undefined : this.d.connectors?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
-    return this.d.runner.startTurn(gate === undefined ? req : { ...req, connectors: gate });
+    // The turn's calls that need the user's say are put to them, carrying the turn's outsider mark.
+    const gate = this.liveRow === undefined ? undefined : this.d.calls?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
+    return this.d.runner.startTurn(gate === undefined ? req : { ...req, calls: gate });
   }
 
   /** The router's decision for a turn that is being prepared. A stop asked for meanwhile does not wait for it: the turn is not going to start, so any effort will do. */

@@ -1,0 +1,83 @@
+import type { PermissionEntry } from "@clots/ui-api-schemas";
+import type { CallGate } from "../agent/runner.js";
+import type { Verdict } from "../agent/command-check.js";
+import { matchCall, type DaemonCall } from "./match.js";
+import type { ResolvedRules, ValidRule } from "./rules.js";
+
+/**
+ * What the rules say of a call, in the one order every path follows: a deny before an ask. The fixed floors come before this and the
+ * deterministic ratings and reviewers after it. A call is often several things at once (a shell line is a command for Claude Code's
+ * rules and a possible delete), so it is given as each of them.
+ */
+export type RuleHit = { action: "ask" | "deny"; entry: ValidRule } | undefined;
+
+export function applyRules(rules: ResolvedRules, calls: DaemonCall[]): RuleHit {
+  for (const action of ["deny", "ask"] as const) {
+    for (const call of calls) {
+      const entry = matchCall({ deny: [], ask: [], [action]: rules[action] }, call);
+      if (entry) return { action, entry };
+    }
+  }
+  return undefined;
+}
+
+/** A tool use as each of the things the rules know it as. `own` is the name of the session's daemon server. */
+export function callsOf(toolName: string, input: Record<string, unknown>, o: { cwd: string; worktree?: string; own?: string }): DaemonCall[] {
+  if (toolName.startsWith("mcp__")) {
+    const own = o.own === undefined ? undefined : `mcp__${o.own}__`;
+    return [{ kind: "connector", name: toolName }, ...(own !== undefined && toolName.startsWith(own) ? [{ kind: "clots" as const, tool: toolName.slice(own.length) }] : [])];
+  }
+  const command = (toolName === "Bash" || toolName === "Monitor") && typeof input.command === "string" ? input.command : undefined;
+  return [{ kind: "tool", tool: toolName, input, cwd: o.cwd }, ...(command === undefined ? [] : [{ kind: "bash" as const, command, cwd: o.cwd, worktree: o.worktree }])];
+}
+
+/** One session's turn, as the rules need it. `granted` keeps the ids of the calls a yes let through: a yes is taken once. */
+export interface TurnRules {
+  rules: ResolvedRules;
+  gate?: CallGate;
+  granted: Set<string>;
+}
+
+const NOT_FROM_HERE = "Refused: a permission rule asks before this, and it cannot be put to the user from this turn.";
+
+/** Lets a call through that the user allowed; otherwise puts it to them and refuses it. */
+async function allowedOrAsked(turn: TurnRules, name: string, args: Record<string, unknown>, callId: string | undefined, entry: ValidRule | undefined): Promise<Verdict> {
+  if (callId !== undefined && turn.granted.has(callId)) return { ok: true };
+  if (turn.gate?.take({ name, args })) {
+    if (callId !== undefined) turn.granted.add(callId);
+    return { ok: true };
+  }
+  return { ok: false, reason: turn.gate ? await turn.gate.askRule({ name, args }, entry) : NOT_FROM_HERE };
+}
+
+/**
+ * The rules' say before a call runs: a deny of any form, and an ask that Claude Code will not put itself (a daemon form's, and anything
+ * run by Monitor). Returns the refusal, or undefined for the call to go on.
+ */
+export async function ruleRefusal(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; worktree?: string; own?: string; callId?: string }): Promise<Verdict | undefined> {
+  const calls = callsOf(toolName, input, o);
+  const hit = applyRules(turn.rules, calls);
+  if (hit?.action === "deny") return { ok: false, reason: denyText(hit.entry) };
+  const mine = toolName === "Monitor" ? turn.rules.ask : turn.rules.ask.filter((r) => r.parsed.form !== "native");
+  const ask = applyRules({ deny: [], ask: mine }, calls);
+  if (!ask) return undefined;
+  const verdict = await allowedOrAsked(turn, toolName, input, o.callId, ask.entry);
+  return verdict.ok ? undefined : verdict;
+}
+
+/** The answer for a call one of Claude Code's own ask rules sent to the permission callback. */
+export async function ruleAsked(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; callId?: string }): Promise<Verdict> {
+  return allowedOrAsked(turn, toolName, input, o.callId, askRuleFor(turn.rules, toolName, input, o.cwd));
+}
+
+/** Which of Claude Code's ask rules covers a call, as far as the daemon can tell. */
+export const askRuleFor = (rules: ResolvedRules, toolName: string, input: Record<string, unknown>, cwd: string): ValidRule | undefined => matchCall({ deny: [], ask: rules.ask }, { kind: "tool", tool: toolName, input, cwd });
+
+/** What a refused call is told. */
+export const denyText = (entry: PermissionEntry): string => `Refused by the permission rule ${entry.rule}.${entry.note ? ` (${entry.note})` : ""}`;
+
+/** What a session is told of a call that was put to the user. Without an entry the rule is one the daemon could not name. */
+export const askText = (entry: PermissionEntry | undefined): string => `Asked the user: ${entry?.rule ?? "a permission rule"} asks before this. If they allow it you are told; then make exactly the same call again in that turn.`;
+
+/** The reason shown on a `composio`, `mcp` or `browser` card a rule raised. */
+export const ruleWhy = (entry: PermissionEntry): string => `Permission rule ${entry.rule}${entry.note ? ` (${entry.note})` : ""}`;

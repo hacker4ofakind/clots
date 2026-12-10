@@ -162,13 +162,13 @@ describe("Clot", () => {
 
   it("gives each turn a connector gate for the row it runs", async () => {
     const rows: unknown[] = [];
-    extra = { connectors: (name, turn) => (rows.push({ name, ...turn }), { take: () => false, ask: async () => "" }) };
+    extra = { calls: (name, turn) => (rows.push({ name, ...turn }), { take: () => false, ask: async () => "", askRule: async () => "" }) };
     clot = build();
     await clot.onMessage(msg("first"));
     await clot.onMessage(msg("second"));
 
     expect(rows).toEqual([{ name: "graphite", outsider: false, row: "m1" }, { name: "graphite", outsider: false, row: "m2" }]);
-    expect(runner.calls[1].connectors).toBeDefined();
+    expect(runner.calls[1].calls).toBeDefined();
   });
 
   it("shows the Clot working from the moment a turn starts until it ends", async () => {

@@ -29,6 +29,8 @@ export interface LiveTargets {
   mcpServers(next: Config["mcpServers"], prev: Config["mcpServers"]): Promise<void>;
   /** `maxBrowsers` changed: browser starts that are waiting for a place are let in. */
   maxBrowsers?(): void;
+  /** The ask and deny rules: running sessions are given the new ones. */
+  permissions(next: Config["permissions"], prev: Config["permissions"]): void;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -48,6 +50,7 @@ export function registerLiveConfig(store: Pick<ConfigStore, "onChange">, t: Live
   store.onChange(["hold"], (next) => t.hold(next.hold));
   store.onChange(["publicUrl"], (next) => t.publicUrl(next.publicUrl));
   store.onChange(["mcpServers"], (next, prev) => t.mcpServers(next.mcpServers, prev.mcpServers));
+  store.onChange(["permissions"], (next, prev) => t.permissions(next.permissions, prev.permissions));
   // `sources` is shared with the Composio handler: this part is the mail accounts.
   store.onChange(["sources"], (next, prev): Applied | Promise<Applied> => {
     if (same(next.sources.email, prev.sources.email)) return;

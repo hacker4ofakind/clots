@@ -33,6 +33,7 @@ it("merges the config file and the environment", () => {
     sources: { email: [], composio: [] },
     composioApiKey: undefined,
     mcpServers: {},
+    permissions: [],
   });
 });
 

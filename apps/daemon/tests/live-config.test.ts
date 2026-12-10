@@ -36,6 +36,7 @@ const targets = (): LiveTargets => {
     timeZone: record("timeZone"),
     gates: record("gates"),
     sweep: record("sweep"),
+    permissions: record("permissions"),
     spend: record("spend"),
     hold: record("hold"),
     publicUrl: record("publicUrl"),
@@ -70,6 +71,7 @@ describe("every key of the configuration file is either live or reported as wait
       ["mcpServers", { docs: { url: "https://mcp.example/sse" } }, "mcpServers"],
       ["askTimeoutMinutes", 3, undefined],
       ["maxProposals", 5, undefined],
+      ["permissions", [{ rule: "WebSearch", action: "deny" }], "permissions"],
     ];
     for (const [key, value, target] of live) {
       const result = await store.save({ [key]: value });

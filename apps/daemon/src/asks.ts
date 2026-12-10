@@ -6,7 +6,7 @@ import type { UiEventType } from "./ui-api/events.js";
 export type { AskRow } from "./store.js";
 export type { AskResult } from "@clots/ui-api-schemas";
 
-export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector";
+export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector" | "tool" | "permission";
 
 /** The inbox row an ask's close hands to its Clot, stored in the same transaction as the close. */
 export interface HandOver {

@@ -393,7 +393,7 @@ describe("the MCP decision of a turn", () => {
     return {
       asked,
       yes,
-      gate: { take: (call: ConnectorCall) => yes.delete(`${call.name} ${JSON.stringify(call.args)}`), ask: async (call: ConnectorCall) => (asked.push(call), "Put to the user.") },
+      gate: { take: (call: ConnectorCall) => yes.delete(`${call.name} ${JSON.stringify(call.args)}`), ask: async (call: ConnectorCall) => (asked.push(call), "Put to the user."), askRule: async () => "" },
     };
   };
 

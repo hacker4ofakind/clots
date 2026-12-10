@@ -114,7 +114,7 @@
 
 **Done when:** `pnpm --filter @clots/daemon exec tsx scripts/spike-permissions.ts` prints all three as confirmed. Any "no" → stop and report.
 
-- [ ] Task 1 complete (run; two assumptions failed as planned, awaiting a decision: see Differences in execution)
+- [x] Task 1 complete (two assumptions failed as planned; the alternatives were accepted: see Differences in execution)
   - Native ask in `bypassPermissions` reaches `canUseTool`: yes (deny too, in both modes; mid-rule `*` matches).
   - `matchedAskRule` or `decisionReason` identifies a rule-forced ask: **no** (both absent). `decisionReasonType: "rule"` marks it, without naming the rule; a compound line can come as `"subcommandResults"`.
   - `applyFlagSettings` replaces the lists of a running session: **no** for rules given in the `settings` option (it only adds to them); yes for rules given only through `applyFlagSettings`, also when pushed before `init`.
@@ -149,7 +149,7 @@
 
 **Done when:** `pnpm --filter @clots/ui-api-schemas test` and the daemon config tests pass; `pnpm run typecheck` clean.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Rule engine in the runner and the `tool` ask
 **Files:** `apps/daemon/src/permissions/{rules,match,live}.ts` (create), `asks/tool.ts` (create), `asks/connector.ts`, `asks.ts`, `agent/runner.ts`, `agent/worker-guard.ts`, `daemon.ts` (wiring), tests `tests/permissions-*.test.ts`, `tests/runner*.test.ts`.
@@ -182,7 +182,7 @@
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/permissions` and runner tests pass; `pnpm run typecheck` clean.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: Rules in Composio, MCP and browser; fewer Haiku calls
 **Files:** `composio/actions.ts`, `composio/rating.ts`, `mcp/calls.ts`, `browser/checks.ts`, `browser/tools.ts` (pass rules in), their tests.
@@ -359,10 +359,22 @@
 
 ## Differences in execution
 
-Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Proposed, not yet accepted; nothing past Task 1 is built.**
+Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 
 - **Spec section 4 / Task 3 `turnOptions`:** native rules are never put in the `settings` option, because such a rule cannot be removed from a running session. Each session (main, worker; one-off with deny only) gets them with `applyFlagSettings` right after `query()`, its first message held until the push resolves; a failed first push fails the turn (it must not run without its denies). Task 3's "lands in `settings.permissions.deny`" tests assert the push instead.
 - **Key Decisions "Telling a rule-forced ask":** `matchedAskRule` is not set. A worker's every `canUseTool` call is rule-forced (nothing else reached it in `bypassPermissions`). A main session's is rule-forced when `decisionReasonType === "rule"` **or** the daemon's own match of the native ask rules hits.
 - **Naming the rule:** the daemon needs a matcher for native ask rules (Bash wildcards per subcommand, path forms, `WebFetch(domain:)`) to fill `<rule>` in the refusal text and card. Claude Code still decides what is asked; when the daemon's matcher finds none, the text says "a permission rule".
 - Other spike answers: an unparseable rule does not drop a valid deny beside it; the hook `cwd` follows a `cd` inside the project, and a `cd` outside it is reset; `Read(~/x)` and `Read(//abs)` work; a push binds subagents; Claude Code's rules do not look inside `bash -c`.
+
+**Tasks 2 and 3**
+
+- **Task 2 (seeding):** a file with no `permissions` key gets all the defaults even when their ids are already recorded (an absent key was never configured; `[]` stays empty). MV-1 expects this.
+- **Rule language:** a tool name that differs from a known one only in case (`delete(**)`) is refused. `Delete(x/**)` also matches the folder `x`, and a rule under a folder matches when that folder is deleted.
+- **Task 3 interfaces:** `RunnerOptions.permissions` is `{ rules(), native(), live }` per Clot; the per-turn half is one `CallGate { take, ask, askRule }` (`TurnRequest.calls`, replacing `connectors` / `ConnectorGate`; `ClotDeps.calls`, `WorkersDeps.calls`, which now also gets the worktree). The shared yes store and the "call it again" ask are in `asks/tool.ts` (`CallYeses`, `repeatKind`, `toolKind`); `asks/connector.ts` uses them.
+- **No `PermissionRules.onChange`:** live apply is `LiveTargets.permissions` → `LiveQueries.push` (the plan review's wording). `LiveQueries.register(clot, session, { denyOnly })`.
+- **`Delete` reader** is `permissions/deletes.ts`; `worker-guard.ts`'s `unwrap` is not exported or used, since it refuses what this reader must read.
+- **Native deny rules are also applied by the daemon's hook**, so a refusal carries the rule's text (MV-3); Claude Code's own deny stays behind it.
+- **Monitor:** ask rules for it are put by the daemon's hook, not left to Claude Code.
+- The SDK prints `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` for each worker turn (a `canUseTool` beside `bypassPermissions`); it is expected, as ask rules do reach it.
+- `@clots/ui-api-schemas` gained a `test` script and `vitest` as a dev dependency.
 

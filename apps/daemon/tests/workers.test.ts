@@ -798,10 +798,10 @@ describe("the main session's worker tools", () => {
 
   it("gives a worker's turn the connector gate, marked with the worker, its outsider mark and the turn's number", async () => {
     const asked: unknown[] = [];
-    await rebuild({ connectors: (clot, w) => (asked.push({ clot, ...w }), { take: () => false, ask: async () => "" }) });
+    await rebuild({ calls: (clot, w) => (asked.push({ clot, ...w }), { take: () => false, ask: async () => "", askRule: async () => "" }) });
     await workers.start("graphite", fix);
-    expect(asked).toEqual([{ clot: "graphite", id: "00000001-0000-0000-0000-000000000000", title: "Fix X", outsider: false, turn: 1 }]);
-    expect(runner.turns.at(-1)!.req.connectors).toBeDefined();
+    expect(asked).toEqual([{ clot: "graphite", id: "00000001-0000-0000-0000-000000000000", title: "Fix X", outsider: false, turn: 1, worktree: "/workspace/worktrees/00000001-0000-0000-0000-000000000000" }]);
+    expect(runner.turns.at(-1)!.req.calls).toBeDefined();
   });
 
   it("lets calendar_write run in a worker's turn", async () => {

@@ -185,6 +185,8 @@ const FileSchema = z.object({
   spend: z.strictObject({ weeklyWarnUsd: z.number().positive().optional() }).default({ weeklyWarnUsd: 50 }),
   sources: SourcesSchema,
   mcpServers: z.record(z.string().regex(NAME), McpServerSchema).default({}),
+  // Ask and deny rules. Only read here: a bad entry is skipped where the rules are applied, and never stops the file loading.
+  permissions: z.unknown().optional(),
 });
 
 /** The top-level keys of the configuration file. */
@@ -289,6 +291,8 @@ export interface Config {
   /** The Composio project's key. Only the daemon reads it; it never enters a container. */
   composioApiKey: string | undefined;
   mcpServers: Record<string, McpServer>;
+  /** The `permissions` list as the file has it, unchecked: PermissionRules reads it. */
+  permissions: unknown[];
 }
 
 function secret(env: Record<string, string | undefined>, key: string): string {
@@ -571,5 +575,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     sources,
     composioApiKey,
     mcpServers,
+    permissions: Array.isArray(file.permissions) ? file.permissions : file.permissions === undefined ? [] : [file.permissions],
   };
 }

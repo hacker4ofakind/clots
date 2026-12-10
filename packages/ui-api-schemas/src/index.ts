@@ -3,6 +3,7 @@ import { z } from "zod";
 export * from "./github";
 export * from "./import";
 export * from "./onboarding";
+export * from "./permissions";
 
 /**
  * Request and response shapes of the daemon's UI API (/api/v1), shared by the daemon and the web app.

@@ -10,7 +10,7 @@ import { DockerMemoryFolders, memoryDir } from "./agent/memory-folder.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
-import { applyChangeLive, check, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
+import { applyChangeLive, check, configValue, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
 import { configKind, restartKind } from "./asks/config.js";
 import { announceSkipped } from "./skipped-notice.js";
 import { aboutOf, calendarPollingCalls, type Config, isCalendar, type EmailAccount, legacyKeysIn, renamedKeysIn, type AccountBase, type NotionAccount } from "./config.js";
@@ -60,6 +60,13 @@ import { McpHub, newServerNote, oauthCallbackHandler, sdkOpener } from "./mcp/hu
 import { McpCalls, scopedHub } from "./mcp/calls.js";
 import { mcpKind } from "./asks/mcp.js";
 import { ConnectorCalls, connectorKind, mainTurnKey, workerTurnKey } from "./asks/connector.js";
+import { toolKind, type ToolPayload } from "./asks/tool.js";
+import { DAEMON_TOOL_SERVER } from "./agent/command-check.js";
+import { WORKER_TOOL_SERVER } from "./agent/tool-server.js";
+import { maskSecrets, serverSecrets } from "./mcp/clean.js";
+import { applyRules, callsOf, denyText } from "./permissions/gate.js";
+import { LiveQueries } from "./permissions/live.js";
+import { PermissionRules } from "./permissions/rules.js";
 import { Watcher, type Hub } from "./watch.js";
 import { composioHub } from "./composio/hub.js";
 import { readEnvFile } from "./env-file.js";
@@ -175,6 +182,9 @@ const configStore = new ConfigStore({
   },
 });
 let config = configStore.current;
+/** The ask and deny rules as the configuration has them now, and the running sessions a change goes to. */
+const permissionRules = new PermissionRules(() => config.permissions);
+const liveQueries = new LiveQueries();
 /** Tries whether a typed address reaches this server, through the intake. */
 const probe = addressProbe();
 /** The server's public address, looked for in Tailscale when something needs one and none is set. */
@@ -511,7 +521,7 @@ const workers = new Workers({
   // A worker's tools are its main session's shared ones, made for the turn that started it.
   promptNote: () => composioNote(config.sources.composio),
   tools: (ctx) => makeSharedTools(toolDeps, ctx),
-  connectors: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title } }),
+  calls: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title, worktree: w.worktree } }),
   // A worker writes in its main session's memory folder: what it wrote is checked after its turn, as an outsider's when it or a running main-session turn carries outsider text.
   memory: {
     beforeTurn: (clot) => memory.beforeTurn(clot),
@@ -581,10 +591,27 @@ const browserAsk = browserKind({
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
 /** A call on an MCP server that may change things. */
 // Connector calls that may change things: on a yes the session that asked makes the call again, in the turn that is told.
-const connectorCalls: ConnectorCalls = new ConnectorCalls({ store, ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }), now: () => Date.now() });
+const connectorCalls: ConnectorCalls = new ConnectorCalls({
+  store,
+  ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }),
+  askTool: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
+  // Every value of .env, and what the MCP servers are given: a command or an argument can carry one.
+  mask: (args) => maskSecrets(args, [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)]) as Record<string, unknown>,
+  now: () => Date.now(),
+});
 const connectorAsk = connectorKind({
   calls: connectorCalls,
   tellWorker: (clot, id, text) => workers.resume(clot, id, text),
+});
+/** A call a permission rule asks about: the session makes it again on a yes, unless a deny rule added since refuses it. */
+const toolAsk = toolKind({
+  calls: connectorCalls,
+  tellWorker: (clot, id, text) => workers.resume(clot, id, text),
+  denied: (clot: string, p: ToolPayload) => {
+    const cwd = p.worker?.worktree ?? (repoOf.get(clot) ? "/workspace/repo" : "/workspace");
+    const hit = applyRules(permissionRules.forClot(clot), callsOf(p.name, p.args, { cwd, worktree: p.worker?.worktree, own: p.worker ? WORKER_TOOL_SERVER : DAEMON_TOOL_SERVER }));
+    return hit?.action === "deny" ? denyText(hit.entry) : undefined;
+  },
 });
 const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o) } });
 const interventionAsk = interventionKind({
@@ -702,7 +729,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -748,9 +775,9 @@ function daemonConfigTools(): NonNullable<ToolDeps["daemonConfig"]> {
   };
   return {
     get(key) {
-      const file = readFile();
-      const value = key === undefined ? file : getAt(file, key.split("."));
-      return value === undefined ? `${key} is not set.` : show(value, 20_000);
+      const read = configValue(readFile(), key);
+      if ("refused" in read) return read.refused;
+      return read.value === undefined ? `${key} is not set.` : show(read.value, 20_000);
     },
     async set(clot, key, value) {
       const path = parseKey(key);
@@ -1117,6 +1144,8 @@ registerLiveConfig(configStore, {
     console.log(`[events] public at ${url === "" ? "no address" : url}`);
   },
   mcpServers: async (next, prev) => late.mcp?.(next, prev),
+  // Not waited for: a session slow to take them holds up neither the save nor the page that made it.
+  permissions: () => void liveQueries.push("all", (clot) => permissionRules.native(clot)),
 });
 registerPushRoutes(ui, { push, subscriptions: store.push, publicKey: () => liveEnv.get("VAPID_PUBLIC_KEY") ?? "", now: () => Date.now() });
 registerPrefsRoutes(ui, { store, emit: (prefs) => void bus.emit("config.changed", { ui: prefs }) });
@@ -1167,6 +1196,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     onAuthError: () => account.onAuthError(c.name),
     afterTool: (toolName, toolInput) => clapboards.afterTool(c.name, toolName, toolInput),
     clapboardPathOk: (path) => clapboards.pathOk(c.name, path),
+    permissions: { rules: () => permissionRules.forClot(c.name), native: () => permissionRules.native(c.name), live: liveQueries },
   });
   runners.set(c.name, runner);
   let started = false;
@@ -1215,7 +1245,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
-    connectors: (name, turn) => connectorCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
+    calls: (name, turn) => connectorCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
     reportHandoff: (id, text, outsider) => reportHandoff({ store, clots, note: sayWith }, id, text, outsider).catch((error) => console.error(`[${c.name}] reporting a hand-over failed:`, error)),
     roster,
     standingFor: (name, event) => matchStanding(rulebook.standingFor(name), event, event.kind === "batch" ? store.eventsMergedInto(event.id) : []),

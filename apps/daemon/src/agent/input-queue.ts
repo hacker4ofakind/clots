@@ -34,6 +34,12 @@ export class InputQueue<T> implements AsyncIterable<T> {
     this.wake?.();
   }
 
+  /** Closes a held queue and drops what waits in it: nothing of it is ever given. */
+  discard(): void {
+    this.items = [];
+    this.close();
+  }
+
   async *[Symbol.asyncIterator](): AsyncGenerator<T, void> {
     while (true) {
       while (!this.held && this.items.length > 0) yield this.items.shift()!;
