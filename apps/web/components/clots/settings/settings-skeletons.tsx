@@ -313,7 +313,7 @@ export function PermissionsSkeleton() {
       <Section title="All Clots">
         <ListCard>
           {[0, 1, 2, 3].map((i) => (
-            <ListRow key={i} className="py-2">
+            <ListRow key={i} className="p-2">
               <div className={cn(RULE_COLUMNS, "@max-xl:gap-y-1")}>
                 <Skeleton className="h-4 w-full max-w-56 bg-muted-strong" />
                 <Skeleton className="h-9 w-26 bg-muted-strong" />

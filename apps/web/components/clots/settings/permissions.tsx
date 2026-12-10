@@ -71,7 +71,7 @@ function AddRule({ clot, listed, onAdd }: { clot: string | undefined; listed: Pe
 
 function RuleRow({ entry, onAction, onRemove }: { entry: PermissionEntry; onAction: (action: PermissionAction) => void; onRemove: () => void }) {
   return (
-    <ListRow className="py-2" data-rule={entry.rule}>
+    <ListRow className="p-2" data-rule={entry.rule}>
       <div className={cn(RULE_COLUMNS, "@max-xl:gap-y-1")}>
         <span className="font-mono text-code break-words">{entry.rule}</span>
         <Segmented label={`Action of ${entry.rule}`} value={entry.action} options={ACTIONS} onValueChange={onAction} />
@@ -117,13 +117,13 @@ export function PermissionSettings() {
     <Section key={clot ?? "*"} title={scopeName(clot)}>
       <ListCard>
         {rules.length === 0 ? (
-          <ListRow className="py-3 text-body text-muted-foreground">{clot === undefined ? "No rule for every Clot." : "No rules of its own."}</ListRow>
+          <ListRow className="min-h-13 p-2 text-body text-muted-foreground">{clot === undefined ? "No rule for every Clot." : "No rules of its own."}</ListRow>
         ) : (
           rules.map((entry) => (
             <RuleRow key={entry.rule} entry={entry} onAction={(action) => void save((all) => all.map((r) => (sameRule(r, entry) ? { ...r, action } : r)))} onRemove={() => setRemoval(entry)} />
           ))
         )}
-        <ListRow className="py-2">
+        <ListRow className="p-2">
           <AddRule clot={clot} listed={rules} onAdd={(entry) => save((all) => [...all, entry])} />
         </ListRow>
       </ListCard>

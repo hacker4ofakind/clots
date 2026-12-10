@@ -357,3 +357,8 @@
 - Enforcing `curl`/webhook sends with `$GH_TOKEN` (recorded as a known gap in the spec).
 - Rules on arguments of daemon tools beyond the `Composio`, `Mcp`, `Browser` and `Delete` forms.
 - Changes to triage and routing Haiku calls.
+
+## Differences after polish
+
+- **Spec section 10 / Task 6 (rows):** the rules tables' rows, their skeleton included, are padded evenly (`p-2`), the empty row at the same height and inset.
+- Canvas only: the Ask / Deny control of the Permissions boards is its content's width, and `PermissionAsks` has no rail or shell and is 1320 tall.
