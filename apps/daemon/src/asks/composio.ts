@@ -34,7 +34,7 @@ export const COMPOSIO_FILED =
  * is a note, queued for its next message or event; anything else a yes ended in (it failed, its outcome is not
  * known, it was withdrawn, the daemon stopped) is handed to it as a message, which wakes it.
  */
-export function composioKind(d: { actions: Pick<ComposioActions, "executeWrite">; composio: Composio }): AskKind<ComposioPayload> {
+export function composioKind(d: { actions: Pick<ComposioActions, "executeWrite"> & Partial<Pick<ComposioActions, "denied">>; composio: Composio }): AskKind<ComposioPayload> {
   /** A call that did not run, handed to the Clot as a message from the daemon: it starts a turn, so the Clot tells the user. */
   const wake = (ask: { id: number; payload: ComposioPayload }, text: string) => ({
     inbox: { id: `composio-failed:${ask.id}`, text: `[From the daemon] ${text} Tell the user what happened, and ask again only if it is still needed.`, kind: "message" as const, outsider: ask.payload.outsider },
@@ -69,6 +69,11 @@ export function composioKind(d: { actions: Pick<ComposioActions, "executeWrite">
         return;
       }
       if (answer.action !== "allow" || !io.setBusy()) return;
+      const refused = d.actions.denied?.(ask.clot, p.slug);
+      if (refused !== undefined) {
+        await io.close("failed", null, `Not run: ${refused}`, wake(ask, `The user approved ${p.toolName} in ${p.account}, but it was not run. ${refused}`));
+        return;
+      }
       // What the user saw must still be what is there: the account may have been changed or removed since.
       const account = d.composio.account(p.account);
       const tool = account && (await d.composio.tool(p.slug).catch(() => undefined));

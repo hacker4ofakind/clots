@@ -22,6 +22,7 @@ function fakeLocator(o: { role?: string; name?: string; field?: { editable: bool
     fill: async (t: string) => void calls.push(`fill:${t}`),
     click: async () => void calls.push("click"),
     press: async (k: string) => void calls.push(`press:${k}`),
+    selectOption: async (values: string[]) => void calls.push(`select:${values.join(",")}`),
   };
   return loc as never as { calls: string[] } & import("playwright-core").Locator;
 }
@@ -162,7 +163,7 @@ describe("browser_type", () => {
 
   it("presses Enter for a newline or submit, and Enter goes through the checks", async () => {
     const loc = fakeLocator();
-    const decide = vi.fn(async () => ({ ask: "keyword" as const }));
+    const decide = vi.fn(async (_clot: string, i: { action: string }) => (i.action === "type" ? ({ go: true } as const) : ({ ask: "keyword" } as const)));
     const { worker } = setup({ loc, decide });
     const out = await worker.type({ ref: "e1", text: "hi", target: "the box", submit: true });
     expect(decide).toHaveBeenCalledWith("graphite", expect.objectContaining({ action: "enter" }));
@@ -253,6 +254,45 @@ describe("checked actions", () => {
     };
     const { worker } = setup({ loc });
     expect(await worker.click({ ref: "e9", target: "Old button", intent: "x" })).toMatch(/take a fresh snapshot/i);
+  });
+});
+
+describe("actions only the permission rules check", () => {
+  const act = {
+    type: (w: ReturnType<typeof setup>["worker"]) => w.type({ ref: "e1", text: "hello", target: "the box", submit: true }),
+    select: (w: ReturnType<typeof setup>["worker"]) => w.select({ ref: "e1", values: ["a"], target: "the list" }),
+    upload: (w: ReturnType<typeof setup>["worker"]) => w.upload({ ref: "e1", paths: ["/home/clot/a.png"], target: "the picker" }),
+  };
+
+  it.each(["type", "select", "upload"] as const)("does nothing for %s when a rule refuses the page", async (name) => {
+    const loc = fakeLocator();
+    const decide = vi.fn(async () => ({ deny: "Refused by the permission rule Browser(shop.test)." }));
+    const { worker } = setup({ loc, decide });
+    expect(await act[name](worker)).toBe("Refused by the permission rule Browser(shop.test).");
+    expect(decide).toHaveBeenCalledWith("graphite", expect.objectContaining({ action: name, pageUrl: "https://shop.test/cart" }));
+    expect(loc.calls).toEqual([]);
+  });
+
+  it("holds typing, with what would be typed, until the user allows it, then types and submits", async () => {
+    const loc = fakeLocator();
+    const askAction = vi.fn(async (_a: ActionContext) => "Asked the user.");
+    const { worker } = setup({ loc, decide: async () => ({ ask: "rule", reason: "Permission rule Browser(shop.test)" }), askAction });
+    expect(await act.type(worker)).toBe("Asked the user.");
+    const a = askAction.mock.calls[0]![0];
+    expect(a).toMatchObject({ action: "type", intent: 'type "hello" in the box and press Enter' });
+    expect(loc.calls).toEqual([]);
+    await a.perform();
+    expect(loc.calls).toEqual(["fill:hello", "press:Enter"]);
+  });
+
+  it("holds a choice until the user allows it", async () => {
+    const loc = fakeLocator();
+    const askAction = vi.fn(async (_a: ActionContext) => "Asked the user.");
+    const { worker } = setup({ loc, decide: async () => ({ ask: "rule" }), askAction });
+    await act.select(worker);
+    expect(loc.calls).toEqual([]);
+    await askAction.mock.calls[0]![0].perform();
+    expect(loc.calls).toEqual(["select:a"]);
   });
 });
 

@@ -67,9 +67,10 @@ const FIXED_REASON = { money: "it moves money", people: "it reaches people outsi
 /**
  * Rates one `composio_run` call, in the order of the spec: a read runs; the fixed list asks; a public
  * account asks; in a turn an outsider's text started, a destructive write on something no Clot made asks and
- * every other write is reviewed; a private account runs; a team account runs what is not destructive and
- * reviews what is. `targetCreatedByClot` is what the daemon checked against its own log, never what the
- * model said; "unknown" counts as not created by a Clot. Pure.
+ * every other write is reviewed; a private account runs; a team account runs what is not destructive, and
+ * what is destructive only on something a Clot made, asking otherwise. `targetCreatedByClot` is what the
+ * daemon checked against its own log, never what the model said: true only when every ID given is one a Clot's
+ * write created; "unknown" counts as not created by a Clot. Pure.
  */
 export function rateComposioCall(tool: Rated, audience: Audience, outsiderTurn: boolean, targetCreatedByClot: boolean | "unknown"): Rating {
   if (isRead(tool)) return { rating: "run", reason: "it only reads" };
@@ -81,5 +82,8 @@ export function rateComposioCall(tool: Rated, audience: Audience, outsiderTurn: 
     return { rating: "review", reason: "an outsider's text started this turn" };
   }
   if (audience === "private") return { rating: "run", reason: "this account is private" };
-  return isDestructive(tool) ? { rating: "review", reason: "it is destructive, in a team account" } : { rating: "run", reason: "it is not destructive, in a team account" };
+  if (!isDestructive(tool)) return { rating: "run", reason: "it is not destructive, in a team account" };
+  // What a passthrough does is in its arguments: the IDs among them say nothing.
+  if (targetCreatedByClot === true && !isPassthrough(tool)) return { rating: "run", reason: "it changes only what a Clot made" };
+  return { rating: "ask", reason: "it would delete or change something no Clot made" };
 }

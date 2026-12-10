@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { BrowserChecks, KEYWORD, isLocalUrl, matchesKeyword, reachesReviewer } from "../src/browser/checks.js";
+import { PermissionRules } from "../src/permissions/rules.js";
+import { BrowserChecks, KEYWORD, NAVIGATION_NAMES, isLocalUrl, matchesKeyword, reachesReviewer } from "../src/browser/checks.js";
 import { REVIEWER_SYSTEM_PROMPT, buildReviewPrompt, parseVerdict, sdkBrowserReviewer, type BrowserReviewer } from "../src/browser/reviewer.js";
 import type { CheckInput } from "../src/browser/tools.js";
 
@@ -36,6 +37,69 @@ describe("the local-host rule", () => {
     expect(await decide(input({ url: "http://localhost:3000/", name: "Delete account" }))).toEqual({ go: true });
     expect(await decide(input({ url: "http://127.0.0.1:3000/", name: "Delete account", dryRun: true }))).toEqual({ go: true });
     expect(review).not.toHaveBeenCalled();
+  });
+});
+
+describe("permission rules on the browser", () => {
+  const under = (list: unknown[]) => {
+    const review = vi.fn(async () => ({ rating: "low" as const, reason: "plain" }));
+    const permissions = new PermissionRules(() => list);
+    const checks = new BrowserChecks({ reviewer: { review }, rules: (clot) => permissions.forClot(clot) });
+    return { review, decide: (i: CheckInput) => checks.decide("graphite", i) };
+  };
+  const bank = "https://www.chase.com/pay";
+
+  it("asks or refuses on a host a rule names, before the keyword list and the reviewer", async () => {
+    const ask = under([{ rule: "Browser(*.chase.com)", action: "ask" }]);
+    expect(await ask.decide(input({ url: bank, name: "Delete" }))).toEqual({ ask: "rule", reason: "Permission rule Browser(*.chase.com)" });
+    const deny = under([{ rule: "Browser(*.chase.com)", action: "deny" }]);
+    expect(await deny.decide(input({ url: bank, name: "Next" }))).toEqual({ deny: "Refused by the permission rule Browser(*.chase.com)." });
+    expect(ask.review).not.toHaveBeenCalled();
+    expect(deny.review).not.toHaveBeenCalled();
+  });
+
+  it("matches the page's host or the acting frame's", async () => {
+    const { decide } = under([{ rule: "Browser(*.chase.com)", action: "deny" }]);
+    expect(await decide({ ...input({ url: "https://pay.vendor.example/f" }), pageUrl: bank })).toHaveProperty("deny");
+    expect(await decide({ ...input({ url: bank }), pageUrl: "https://shop.example/" })).toHaveProperty("deny");
+    expect(await decide({ ...input({ url: "http://localhost:3000/" }), pageUrl: bank })).toHaveProperty("deny");
+    expect(await decide(input({ url: "http://localhost:3000/", name: "Delete" }))).toEqual({ go: true });
+  });
+
+  it("covers typing, choosing and uploading, which nothing else checks", async () => {
+    const free = under([]);
+    for (const action of ["type", "select", "upload"] as const) {
+      expect(await free.decide(input({ action, name: "Delete reason" }))).toEqual({ go: true });
+      expect(await under([{ rule: "Browser(shop.example)", action: "ask" }]).decide(input({ action }))).toMatchObject({ ask: "rule" });
+    }
+    expect(free.review).not.toHaveBeenCalled();
+  });
+
+  it("in a dry run reports an ask and refuses a deny", async () => {
+    expect(await under([{ rule: "Browser(shop.example)", action: "ask" }]).decide(input({ dryRun: true, action: "type" }))).toEqual({ dryRun: true });
+    expect(await under([{ rule: "Browser(shop.example)", action: "deny" }]).decide(input({ dryRun: true }))).toHaveProperty("deny");
+  });
+});
+
+describe("the navigation list", () => {
+  it("lets a click that only moves around go with no reviewer call", async () => {
+    const { decide, review } = setup({ rating: "high", reason: "no" });
+    for (const name of NAVIGATION_NAMES) expect(await decide(input({ name: ` ${name.toUpperCase()} ` })), name).toEqual({ go: true });
+    expect(await decide(input({ role: "tab", name: "Billing" }))).toEqual({ go: true });
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it("takes the whole name only, and never Enter or a submit button", async () => {
+    const { decide, review } = setup();
+    await decide(input({ name: "Open account" }));
+    await decide(input({ action: "enter", role: "textbox", name: "Search" }));
+    await decide({ ...input(), element: { role: "button", name: "Search", isLink: false, isSubmit: true } });
+    expect(review).toHaveBeenCalledTimes(3);
+  });
+
+  it("comes after the keyword list, whatever role the page claims", async () => {
+    const { decide } = setup();
+    expect(await decide(input({ role: "tab", name: "Delete" }))).toMatchObject({ ask: "keyword" });
   });
 });
 

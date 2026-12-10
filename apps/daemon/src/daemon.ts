@@ -435,6 +435,7 @@ const mcpCalls: McpCalls = new McpCalls({
   store,
   ask: (clot, payload, o) => asks.open(mcpAsk, clot, payload, { ...o, max: config.maxProposals }),
   now: () => Date.now(),
+  rules: (clot) => permissionRules.forClot(clot),
 });
 /** The skills the user taught (per Clot and for every Clot), copied into the containers before each turn. */
 const skillStore = new SkillStore("data/skills");
@@ -452,7 +453,7 @@ browsers.on("state", (state) => void bus.emit("browser.state", state));
 browsers.on("frame", (frame) => void bus.emit("browser.frame", frame));
 /** The tools every browser caller uses. Its activity rows are posted by the conversation service, built below: reached late. */
 /** The checks on browser actions: local pages, keywords, then a Haiku reviewer whose cost is booked to the Clot, as the Composio reviewer's is. */
-const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer((usd, clot) => bookCall("triage")(usd, clot)) });
+const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer((usd, clot) => bookCall("triage")(usd, clot)), rules: (clot) => permissionRules.forClot(clot) });
 /** The actions held for an open browser ask, by the ask's key: only in memory, so a restart ends those asks. */
 const browserPending = new Map<string, PendingAction>();
 const browserTools = new BrowserTools({
@@ -587,6 +588,7 @@ const browserAsk = browserKind({
   resume: resumeWorker,
   release: (clot, key) => browsers.release(clot, `ask:${key}`),
   say: (clot, line) => conv.activityLine(clot, line),
+  denied: (clot, urls) => browserChecks.denied(clot, urls),
 });
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
 /** A call on an MCP server that may change things. */
@@ -613,7 +615,7 @@ const toolAsk = toolKind({
     return hit?.action === "deny" ? denyText(hit.entry) : undefined;
   },
 });
-const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o) } });
+const mcpAsk = mcpKind({ calls: { check: (clot, p) => mcpCalls.check(clot, p), execute: (o) => mcpCalls.execute(o), denied: (clot, p) => mcpCalls.denied(clot, p) } });
 const interventionAsk = interventionKind({
   store: store.browser,
   control: browserControl,
@@ -709,7 +711,7 @@ const composio =
         recipe: (toolkit) => rulebook.composioRecipe(toolkit),
       });
 let composioActions: ComposioActions | undefined;
-const composioAsk = composio === undefined ? undefined : composioKind({ composio, actions: { executeWrite: (o) => composioActions!.executeWrite(o) } });
+const composioAsk = composio === undefined ? undefined : composioKind({ composio, actions: { executeWrite: (o) => composioActions!.executeWrite(o), denied: (clot, slug) => composioActions!.denied(clot, slug) } });
 /** The calendars, each over its own connection. */
 const calendars = new Map(config.sources.composio.filter(isCalendar).map((account) => [account.account, calendarOverComposio(composio!, account, config.timeZone)]));
 const feeds = new Map<string, CalendarFeed>();
@@ -747,6 +749,7 @@ if (composio !== undefined && composioAsk !== undefined) {
     ask: (clot, payload, o) => asks.open(composioAsk, clot, payload, { summary: o.summary, dedupe: o.dedupe, max: 5, outsider: o.outsider }),
     say,
     now: () => Date.now(),
+    rules: (clot) => permissionRules.forClot(clot),
   });
   composioAuthoring = new ComposioAuthoring({
     composio,

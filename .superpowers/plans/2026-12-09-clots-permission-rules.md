@@ -206,7 +206,7 @@
 
 **Done when:** composio, mcp and browser test files pass.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Permission tools, the `permission` ask, `/permissions`
 **Files:** `tools.ts`, `agent/tool-server.ts`, `axes.ts`, `asks/permission.ts` (create), `permissions/rules.ts` (edit methods), `commands.ts` and its handler, tests.
@@ -377,4 +377,12 @@ Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 - **Monitor:** ask rules for it are put by the daemon's hook, not left to Claude Code.
 - The SDK prints `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` for each worker turn (a `canUseTool` beside `bypassPermissions`); it is expected, as ask rules do reach it.
 - `@clots/ui-api-schemas` gained a `test` script and `vitest` as a dev dependency.
+
+**Task 4**
+
+- A rule that asks about a read runs it on a yes without logging it as a write (`executeWrite` hands a read straight through), so it does not mark objects as the Clots' own.
+- Created ids are those of the one object nearest the top of a create's result that has any; several at that depth count as none.
+- For the Composio rating, every `TARGET_KEYS` argument must be Clot-made, which holds for the outsider branch's `targetCreatedByClot` too (stricter than before).
+- `BrowserAskPayload.action` also takes `type`, `select` and `upload`; a rule's ask on typing holds the whole action, its Enter included, and the card shows what would be typed.
+- Accepting a dialog counts as a submit, so a dialog saying "Next" is not skipped by the navigation list.
 

@@ -16,7 +16,7 @@ export interface BrowserAskPayload {
   url: string;
   /** Origin and path of the tab's page: the ask is about that page, and ends when the tab leaves it. */
   pageKey: string;
-  action: "click" | "enter" | "dialog";
+  action: ActionContext["action"];
   /** What the daemon read from the page, never what the model said. */
   role: string;
   name: string;
@@ -48,7 +48,17 @@ function endTurn(): string {
   return "End your turn now; you will be resumed with the outcome.";
 }
 
-const what = (p: BrowserAskPayload): string => (p.action === "enter" ? `pressing Enter (${p.target})` : p.action === "dialog" ? "accepting a dialog" : `clicking ${p.target}`);
+/** How each action is spoken of: in the chat's lines, on the card, and in the activity row once done. */
+const ACTIONS: Record<BrowserAskPayload["action"], { what(target: string): string; ask(name: string): string; short: string; done(target: string): ActivityLine }> = {
+  click: { what: (t) => `clicking ${t}`, ask: (n) => `click “${n}”`, short: "Allow a click?", done: (t) => ({ icon: "CursorClick", text: `Clicked ${t} (allowed)` }) },
+  enter: { what: (t) => `pressing Enter (${t})`, ask: () => "press Enter in a form", short: "Allow pressing Enter?", done: (t) => ({ icon: "Keyboard", text: `Pressed Enter in ${t} (allowed)` }) },
+  dialog: { what: () => "accepting a dialog", ask: () => "accept a dialog", short: "Allow accepting a dialog?", done: () => ({ icon: "ChatCircle", text: "Accepted a dialog (allowed)" }) },
+  type: { what: (t) => `typing in ${t}`, ask: (n) => `type in “${n}”`, short: "Allow typing?", done: (t) => ({ icon: "Keyboard", text: `Typed in ${t} (allowed)` }) },
+  select: { what: (t) => `choosing in ${t}`, ask: (n) => `choose an option in “${n}”`, short: "Allow choosing an option?", done: (t) => ({ icon: "CursorClick", text: `Chose an option in ${t} (allowed)` }) },
+  upload: { what: (t) => `uploading in ${t}`, ask: (n) => `upload a file in “${n}”`, short: "Allow an upload?", done: (t) => ({ icon: "CursorClick", text: `Chose files to upload in ${t} (allowed)` }) },
+};
+
+const what = (p: BrowserAskPayload): string => ACTIONS[p.action].what(p.target);
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -63,6 +73,8 @@ export interface BrowserKindDeps {
   release(clot: string, key: string): void;
   /** Posts an activity row in the Clot's chat. */
   say(clot: string, line: ActivityLine): void;
+  /** Why a deny rule refuses acting on these pages now, if one does. */
+  denied?(clot: string, urls: string[]): string | undefined;
 }
 
 /**
@@ -78,8 +90,8 @@ export function browserKind(d: BrowserKindDeps): AskKind<BrowserAskPayload> {
     forWorker: true,
     answers: ["allow", "block"],
     view: (clot, p) => ({
-      heading: p.action === "enter" ? `Allow ${labelOf(clot)} to press Enter in a form?` : p.action === "dialog" ? `Allow ${labelOf(clot)} to accept a dialog?` : `Allow ${labelOf(clot)} to click “${name(p)}”?`,
-      shortHeading: p.action === "enter" ? "Allow pressing Enter?" : p.action === "dialog" ? "Allow accepting a dialog?" : "Allow a click?",
+      heading: `Allow ${labelOf(clot)} to ${ACTIONS[p.action].ask(name(p))}?`,
+      shortHeading: ACTIONS[p.action].short,
       rows: [
         { label: "Site", value: hostOf(p.url) },
         { label: "Element", value: p.name === "" ? p.role : `${p.role} “${clip(p.name, 120)}”` },
@@ -103,6 +115,11 @@ export function browserKind(d: BrowserKindDeps): AskKind<BrowserAskPayload> {
         return;
       }
       if (answer.action !== "allow" || !io.setBusy()) return;
+      const refused = d.denied?.(ask.clot, [p.url, p.pageKey]);
+      if (refused !== undefined) {
+        await io.close("failed", `The user allowed ${what(p)}, but it was not done. ${refused}`, `Not done: ${refused}`);
+        return;
+      }
       const held = d.pending.get(askKey(p));
       if (!held) {
         await io.close("withdrawn", `The ask for ${what(p)} was withdrawn: it could not be carried out any more. Nothing was done; look at the page and ask again if it still makes sense.`, `Withdrawn: ${what(p)} could not be carried out any more.`);
@@ -167,12 +184,7 @@ export function browserKind(d: BrowserKindDeps): AskKind<BrowserAskPayload> {
   };
 }
 
-function activityOf(p: BrowserAskPayload): ActivityLine {
-  const target = clip(p.target, 80);
-  if (p.action === "enter") return { icon: "Keyboard", text: `Pressed Enter in ${target} (allowed)` };
-  if (p.action === "dialog") return { icon: "ChatCircle", text: "Accepted a dialog (allowed)" };
-  return { icon: "CursorClick", text: `Clicked ${target} (allowed)` };
-}
+const activityOf = (p: BrowserAskPayload): ActivityLine => ACTIONS[p.action].done(clip(p.target, 80));
 
 export interface AskBrowserDeps {
   asks: Pick<Asks, "open">;
