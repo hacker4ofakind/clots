@@ -114,7 +114,10 @@
 
 **Done when:** `pnpm --filter @clots/daemon exec tsx scripts/spike-permissions.ts` prints all three as confirmed. Any "no" → stop and report.
 
-- [ ] Task 1 complete
+- [ ] Task 1 complete (run; two assumptions failed as planned, awaiting a decision: see Differences in execution)
+  - Native ask in `bypassPermissions` reaches `canUseTool`: yes (deny too, in both modes; mid-rule `*` matches).
+  - `matchedAskRule` or `decisionReason` identifies a rule-forced ask: **no** (both absent). `decisionReasonType: "rule"` marks it, without naming the rule; a compound line can come as `"subcommandResults"`.
+  - `applyFlagSettings` replaces the lists of a running session: **no** for rules given in the `settings` option (it only adds to them); yes for rules given only through `applyFlagSettings`, also when pushed before `init`.
 
 ### Task 2: Rule language, config key and seeding
 **Files:** `packages/ui-api-schemas/src/permissions.ts` (create), `src/index.ts`, `apps/daemon/src/config-store.ts`, `live-config.ts`, `config-edit.ts`, `clots.config.example.json`, tests in both packages.
@@ -353,3 +356,13 @@
 - Enforcing `curl`/webhook sends with `$GH_TOKEN` (recorded as a known gap in the spec).
 - Rules on arguments of daemon tools beyond the `Composio`, `Mcp`, `Browser` and `Delete` forms.
 - Changes to triage and routing Haiku calls.
+
+## Differences in execution
+
+Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Proposed, not yet accepted; nothing past Task 1 is built.**
+
+- **Spec section 4 / Task 3 `turnOptions`:** native rules are never put in the `settings` option, because such a rule cannot be removed from a running session. Each session (main, worker; one-off with deny only) gets them with `applyFlagSettings` right after `query()`, its first message held until the push resolves; a failed first push fails the turn (it must not run without its denies). Task 3's "lands in `settings.permissions.deny`" tests assert the push instead.
+- **Key Decisions "Telling a rule-forced ask":** `matchedAskRule` is not set. A worker's every `canUseTool` call is rule-forced (nothing else reached it in `bypassPermissions`). A main session's is rule-forced when `decisionReasonType === "rule"` **or** the daemon's own match of the native ask rules hits.
+- **Naming the rule:** the daemon needs a matcher for native ask rules (Bash wildcards per subcommand, path forms, `WebFetch(domain:)`) to fill `<rule>` in the refusal text and card. Claude Code still decides what is asked; when the daemon's matcher finds none, the text says "a permission rule".
+- Other spike answers: an unparseable rule does not drop a valid deny beside it; the hook `cwd` follows a `cd` inside the project, and a `cd` outside it is reset; `Read(~/x)` and `Read(//abs)` work; a push binds subagents; Claude Code's rules do not look inside `bash -c`.
+
