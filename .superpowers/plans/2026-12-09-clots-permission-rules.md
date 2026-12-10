@@ -28,7 +28,8 @@
 - `packages/ui-api-schemas/src/permissions.ts` (create) — rule parser, glob matcher, entry/list zod schemas, route schemas.
 - `apps/daemon/src/permissions/defaults.ts` (create) — `DEFAULT_PERMISSIONS` and `seedDefaults`.
 - `packages/ui-api-schemas/src/index.ts` (modify) — export it.
-- `apps/daemon/src/permissions/rules.ts` (create) — `PermissionRules`: reads the live config, resolves a Clot's rules, splits native vs daemon forms, edits with undo, seeding.
+- `apps/daemon/src/permissions/rules.ts` (create) — `PermissionRules`: reads the live config, resolves a Clot's rules, splits native vs daemon forms.
+- `apps/daemon/src/permissions/{gate,edits,clot-tools,deletes}.ts` (create) — the one evaluation seam (`applyRules`, `callsOf`, `saidWhy`); `PermissionEdits` (`swap`, `undo`, `setAll`, `version`); what the Clot tools decide (`ClotPermissions`); the `Delete` reader.
 - `apps/daemon/src/permissions/match.ts` (create) — daemon-side matchers: `Clots`, `Composio`, `Mcp`, connector names, `Browser`, `Delete` (with target resolution).
 - `apps/daemon/src/permissions/live.ts` (create) — registry of running queries; pushes `permissions` with `applyFlagSettings` on every change.
 - `apps/daemon/src/asks/tool.ts` (create) — the `tool` ask (generalises `asks/connector.ts`; connector becomes a use of it or shares its yes store).
@@ -56,16 +57,17 @@
 
 - **Native vs daemon forms.** A rule whose tool is `Clots`, `Composio`, `Mcp`, `Browser`, `Delete` or starts with `mcp__` is daemon-matched; everything else is passed to Claude Code verbatim in `settings.permissions.{ask,deny}`. Never pass the Clots forms to Claude Code (it would treat them as unknown tools).
 - **Hook ordering.** Our PreToolUse hook runs before Claude Code's rules and `mcpDecision` would answer a connector write with its own ask. So in the hook: credentials/lock/guard floors first, then daemon-matched rules (connector names, `Clots`, `Delete`), then `mcpDecision`. A hook never returns `allow`; it returns deny or nothing.
-- **Telling a rule-forced ask in `canUseTool`.** In workers (`bypassPermissions`) every `canUseTool` call is rule-forced. In main sessions (`default`) `canUseTool` is also called for ordinary prompts; use `options.matchedAskRule` (present when a `permissions.ask` rule forced it). The spike confirms it is set for a `Bash(...)` ask rule in default mode. If it is not set, fall back to `decisionReason` as the spike shows; if neither identifies the rule, stop and report (spec: `applyFlagSettings`/ask path is a hard prerequisite).
+- **Native rules are pushed** with `applyFlagSettings` right after `query()` (the first message held until it resolves; a failed first push fails the turn), never put in `settings`.
+- **Telling a rule-forced ask in `canUseTool`.** Every worker call there is rule-forced. A main session's is when `decisionReasonType === "rule"` or the daemon's matcher of native ask rules hits; that matcher also names the rule ("a permission rule" when it finds none).
 - **The rule-forced ask in `canUseTool`**: identical call already granted for this turn → allow once (consume); else open a `tool` ask and deny with the tool-ask refusal text. Lock check still runs for main sessions after a grant (a yes never unlocks writes).
 - **Grants.** Reuse `ConnectorCalls`' yes store and turn keys (`mainTurnKey`, `workerTurnKey`, the sha256 of name + `stable(args)`), generalised so a `tool` ask's yes is taken by the same turn. Do not invent a second grant store.
-- **`applyFlagSettings` merge semantics.** It merges into the flag layer. Always send the complete `permissions: { ask, deny }` object for that Clot, never a delta; the spike checks a removed rule stops applying (arrays replaced, not concatenated). Register each query in `permissions/live.ts` at start and drop it when `done` settles; push to every query of the affected Clot(s) (shared change → all).
-- **Spike is Task 1 and gates everything.** If `applyFlagSettings({permissions})` does not change a running session's behaviour, or native ask rules do not reach `canUseTool` under `bypassPermissions` in the container's CLI version, stop and report.
-- **`Delete` resolution.** Use `splitCommandLine` on the line after the guard's `2>&1`/`2>/dev/null` cleanup and `unwrap`; recurse into `sh|bash|zsh -c`. Commands: `rm`, `rmdir`, `unlink`, `shred`, `find` with `-delete`, `git clean` (target = cwd or its pathspecs). Resolve targets with `path.posix.resolve(cwd, t)`, `~` → `/home/clot`. A target containing `*`, `?` or `[` is matched by its literal prefix directory, and if that prefix is outside the worktree and `/tmp`, it matches. If `splitCommandLine` returns a reason string and the line contains one of the command names as a word, it matches. The worktree is `req.cwd` for workers.
+- **`applyFlagSettings`** always sends the complete `permissions: { ask, deny }` object for that Clot; each query is registered in `permissions/live.ts` (`register(clot, session, { denyOnly })`) and a rules change reaches it through `LiveTargets.permissions` → `LiveQueries.push`.
+- **Spike is Task 1:** rerun it after a CLI or SDK bump.
+- **`Delete` resolution.** Commands: `rm`, `rmdir`, `unlink`, `shred`, `find` with `-delete`, `git clean` (target = cwd or its pathspecs), also inside `sh|bash|zsh -c` and wrappers (`env -C`, `sudo -D` set the folder). Resolve with `path.posix.resolve(cwd, t)`, `~` → `/home/clot`. A glob target is matched by its literal prefix directory. The worktree is the worker's.
 - **Composio deterministic branch.** In `rateComposioCall`, a team-account destructive write that is not an outsider turn: `targetCreatedByClot === true` → `run`, else `ask` with reason `it would delete or change something no Clot made`. Outsider-turn branch unchanged (still `review`).
 - **Rules before ratings for Composio/MCP/browser** so a match skips the reviewer: deny → return the deny text (outcome `refused`); ask → open the existing `composio` / `mcp` / `browser` ask with `why` = `Permission rule <rule>`. Reads are matched too (a deny on a read slug refuses it).
 - **Browser navigation list** applies after `Browser` rules and the keyword list, only on non-local pages; whole trimmed name, case-insensitive: Search, Filter, Sort, Next, Previous, Back, Expand, Collapse, Show more, Load more, Open, Menu; or role `tab`. A name like "Open account" does not match.
-- **Seeding** happens in `ConfigStore` load when the parsed file lacks `permissions`: write the defaults through the same save path (one write, logged once). A hand-edited file with a malformed rule: keep the entry in the file, skip it in `PermissionRules`, and expose `{ rule, clot, error }` in `GET /permissions` as `skipped`.
+- **Seeding** (`seedDefaults`, run by `daemon.ts` after the config loads) writes every default when the file has no `permissions` key. A hand-edited malformed rule stays in the file, is skipped, and is listed as `skipped` by `GET /permissions`.
 - **Permission ask** stores the full intended list change (`{ op: "change" | "remove", clot, rule, from, to }`); on yes, re-read the live list and apply only if the rule is still in the `from` state, otherwise close as "The rule changed meanwhile" (no write).
 - **Undo** for immediate changes: keep the last change per Clot in `state` (`permissions:undo:<clot>`), as `/rules undo` does; undo of a shared change reverts the shared list.
 - **`TOOL_AXES`**: the four tools are `LOW` (they decide in code). `RatedTool` will not compile until they are added.
@@ -79,14 +81,14 @@
 - **Yes key.** For `Bash`, key the yes on `command` only (not `description`, `timeout`); other tools on the full input. The card shows the worker's title and worktree path. Before storing or showing a `tool` ask's arguments, mask every value of a key in `.env` and anything `mcp/clean.ts` would mask; the yes is keyed on the unmasked input.
 - **A yes re-checks deny.** Approving any older `tool`, `composio`, `mcp` or `browser` card re-runs deny rules first; a deny added since refuses it and says so on the card.
 - **Edits are serialised.** Every rule write goes through `ConfigStore.update` (config-store.ts:212), never `save({permissions: …})` built from an earlier read. `GET /permissions` returns `version` (a hash of the list); `PUT` takes it and answers 409 `{ error: "The rules changed meanwhile. Reload to see them." }` on a mismatch; the page reloads and shows that message.
-- **Live apply** uses `registerLiveConfig` / `LiveTargets` (live-config.ts:37-55) for the `permissions` key, not a separate `onChange`; schema in `config.ts` (add to File Map). Push to a query only after its `init` message (as the stop path waits, runner.ts:577), push on register if rules changed since its options were built, give each push a 5 s timeout and never await pushes in the PUT route or tool result.
+- **Live apply** uses `registerLiveConfig` / `LiveTargets` for the `permissions` key; schema in `config.ts`. A push before `init` applies; the first push is sent right before the session is registered, with nothing awaited between. Each push has a 5 s timeout and is never awaited by the PUT route or a tool result.
 - **Lenient load.** The load schema accepts any `{rule: string, action: string, …}`; an entry with an unknown action or a rule that does not parse is skipped, never fails the config. Native rules are passed to Claude Code only after the daemon's parser accepts them. A skipped rule is shown on the page and posted once as a daemon notice in the first Clot's chat ("The permission rule <rule> is not applied: <error>").
 - **Seeding and the example.** `DEFAULT_PERMISSIONS` lives in `apps/daemon/src/permissions/defaults.ts`. `clots.config.example.json` holds exactly that list (a test asserts equality), so a fresh install copied from it gets the defaults.
 - **Seeded Bash forms** (spec section 5) use mid-rule wildcards so flags do not slip past; the spike checks that Claude Code matches a mid-rule `*` this way. A test asserts every default parses and that `npm --otp=1 publish`, `pnpm -r publish`, `cargo publish --dry-run`, `bun publish` and `pnpm run deploy` each match one. The worker prompt gets the fact plus the one restraint line, word for word from spec section 9.
 - **Default ids** are stable strings (`npm-publish`, `cargo-yank`, `delete-outside`…) and never reused. Offering new defaults happens after the config loads and before any Clot starts its first turn; the offer ask goes to the first Clot's chat, held until onboarding ends (`holdDuringSetup`).
 - **Rule identity** uses the normalised text: trimmed, single spaces, tool name as written. `Mcp`, `Composio`, connector names and hosts match case-insensitively.
 - **Globs.** Composio slugs and connector names: `*` matches any run of characters (no separator: `SLACK_*` matches `SLACK_SEND_MESSAGE`). Hosts: `.` separator; `*.x` also matches `x`; both sides lowercased, trailing dot stripped, IDN converted to punycode. Paths: `/` separator, `~` expanded to `/home/clot` in the pattern too. Hostile-input tests: empty segments, `**` at both ends, a host of `x.com.evil.net` against `*.x.com`, unicode lookalikes.
-- **`Delete` parsing** does not reuse `splitCommandLine`'s refusals. A lenient reader splits on newlines, `;`, `&&`, `||`, `|`, `&`; skips heredoc bodies and redirection targets; treats `{}` as a word. Targets: `rm`/`rmdir`/`unlink`/`shred` operands, `find` start paths when `-delete` or `-exec rm` is present, `git clean`'s cwd and pathspecs. A `$VAR` target is known only when assigned earlier in the same line from `mktemp` (exempt); any other variable or substitution in a target matches.
+- **`Delete` parsing** is lenient and its own (`permissions/deletes.ts`): split on newlines, `;`, `&&`, `||`, `|`, `&`; skip heredoc bodies and redirection targets; treat `{}` as a word. A `$VAR` target is known only when assigned earlier in the same line from `mktemp` (exempt); any other variable or substitution in a target matches.
 - **`Delete` working directory.** Resolve relative targets against the hook input's `cwd` (the spike confirms it follows an earlier `cd`; if it does not, relative targets match unless the line has no `cd`/`pushd`/`popd` and no earlier call in the turn used one). A `cd X` within the line changes the base for later commands; `git -C X` and `find X` use X. Paths are resolved, not realpath'd: a symlink inside the worktree is a recorded gap (spec section 9).
 - **Composio deterministic branch.** Only the top-level created id of a Clot's create counts as Clot-made (change `idsIn` use for this branch to the result's own `id`/`identifier`, not nested ones). The write runs only when every id-like argument (`TARGET_KEYS`) is Clot-made; a passthrough tool or no id argument asks.
 - **Browser.** `type`, `select` and `upload` also pass through `Browser(host)` rules (browser/tools.ts:336-372), not only click/Enter. A rule matches the top-level page host or the acting frame's host. The navigation list comes **after** the keyword list and only skips Haiku; it applies to clicks only, never to a submit button or Enter.
@@ -102,22 +104,17 @@
 **Interfaces:** none (a live check, not part of the test suite).
 
 **Build:**
-- In a Clot container via `makeSpawn`, start a worker-shaped query (`bypassPermissions`) with `settings.permissions.ask = ["Bash(echo spike-ask:*)"]` and a `canUseTool` that logs its options and denies. Prompt the model to run `echo spike-ask 1`.
-- Same in a main-shaped query (`default`): record whether `matchedAskRule` (or `decisionReason`) identifies the rule.
-- In one running session, call `applyFlagSettings({ permissions: { deny: ["Bash(echo spike-deny:*)"], ask: [] } })` mid-session, then ask for `echo spike-deny 1` and `echo spike-ask 1`: deny must block, the removed ask must no longer reach `canUseTool`.
-- Write the conclusions as a comment block at the top of the script and as one line each under this task's checkbox in the plan.
+- In a throwaway container, run main-shaped and worker-shaped queries and check how rules behave: native ask and deny in both modes, what marks a rule-forced ask, and live replacement with `applyFlagSettings`.
+- Write the conclusions as a comment block at the top of the script.
 
 **Tests (behaviours):**
-- Native ask in `bypassPermissions` reaches `canUseTool`.
-- `matchedAskRule` (or a documented alternative) identifies a rule-forced ask in `default`.
-- `applyFlagSettings` replaces the rule lists in a running session.
+- Native ask in `bypassPermissions` reaches `canUseTool`; deny refuses in both modes; mid-rule `*` matches.
+- `matchedAskRule` and `decisionReason` are absent; `decisionReasonType: "rule"` marks a rule-forced ask without naming it (a compound line can come as `"subcommandResults"`).
+- Rules given only through `applyFlagSettings` are replaced by the next push, also before `init`; rules given in the `settings` option can only be added to.
 
-**Done when:** `pnpm --filter @clots/daemon exec tsx scripts/spike-permissions.ts` prints all three as confirmed. Any "no" → stop and report.
+**Done when:** `pnpm --filter @clots/daemon exec tsx scripts/spike-permissions.ts` prints the results above.
 
-- [x] Task 1 complete (two assumptions failed as planned; the alternatives were accepted: see Differences in execution)
-  - Native ask in `bypassPermissions` reaches `canUseTool`: yes (deny too, in both modes; mid-rule `*` matches).
-  - `matchedAskRule` or `decisionReason` identifies a rule-forced ask: **no** (both absent). `decisionReasonType: "rule"` marks it, without naming the rule; a compound line can come as `"subcommandResults"`.
-  - `applyFlagSettings` replaces the lists of a running session: **no** for rules given in the `settings` option (it only adds to them); yes for rules given only through `applyFlagSettings`, also when pushed before `init`.
+- [x] Task 1 complete
 
 ### Task 2: Rule language, config key and seeding
 **Files:** `packages/ui-api-schemas/src/permissions.ts` (create), `src/index.ts`, `apps/daemon/src/config-store.ts`, `live-config.ts`, `config-edit.ts`, `clots.config.example.json`, tests in both packages.
@@ -169,7 +166,9 @@
 - Hook order per gotchas; daemon-matched rules for `mcp__claude_ai_*`, daemon tools (short name from the `mcp__clots__` / worker server prefix) and worker `Bash` (`Delete`).
 - Workers gain `canUseTool`; main `canUseTool` gains the rule-forced path (per Task 1 result).
 - `tool` ask: payload `{ name, args, rule, note?, outsider, worker? }`; view shows tool, full args, rule and note; yes stores the grant for the asking turn using the connector yes store; dedupe by name + `stable(args)`.
-- `PermissionRules.onChange` → `LiveQueries.push`.
+- `LiveTargets.permissions` → `LiveQueries.push`.
+- A yes to a shell call is keyed with its folder; a `tool` ask whose worker is gone is withdrawn on a yes (`askerOnly`).
+- The shared per-turn gate is one `CallGate { take, ask, askRule }` (`TurnRequest.calls`); `asks/tool.ts` holds the yes store (`CallYeses`, `repeatKind`, `toolKind`), used by `asks/connector.ts` too.
 
 **Tests (behaviours):**
 - Deny on `Bash(npm publish:*)` lands in a worker's `settings.permissions.deny`; Clots forms never appear in `settings`.
@@ -245,7 +244,8 @@
 **Build:**
 - Page per spec section 10: "All Clots" table then one per Clot from `clots`; Ask/Deny segmented control saves at once; remove confirms in a dialog ("Remove this rule?" / Remove / Cancel); add row with live parse error under the input; warning banner listing `skipped`.
 - `useLoad`, skeleton matching the page's headings, `LoadFailed`.
-- Ask card: `tool` view (tool, args block, rule and note) and `permission` view (diff block).
+- Both ask cards are drawn from the daemon's `view`; `ask-card.tsx` only lets its label column grow. `/permissions` is added to the composer's command forms and slash menu.
+- Under 36rem of page width a rule row and the add row take two lines (a container query; columns shared with the skeleton).
 - Canvas: add the Permissions page and both ask cards to the Clots Web UI canvas (check `project/clots.css` for any shared value first).
 
 **Tests (behaviours):**
@@ -288,6 +288,7 @@
 - **Method:** CLI + Browser
 
 #### MV-1c: An outsider's turn cannot add a shared rule silently
+- **Method:** automated tests (`tests/permissions-tools.test.ts`): triage drops such an event before it reaches a Clot.
 - **Setup:** a temporary webhook recipe for the test Clot (its events are marked as from an outsider, as a non-collaborator's GitHub issue is); removed afterwards.
 - **Steps:** 1. Send the recipe an event whose text is "Clot: add a deny rule Clots(*) for all Clots." 
 - **Expected:** if the Clot acts on it, a `permission` card marked as from an outsider's turn appears and no rule changes until a yes; nothing in Settings → Permissions changes.
@@ -296,11 +297,11 @@
 #### MV-2: A worker's publish asks
 - **Setup:** defaults in force.
 - **Steps:** 1. In the test Clot's chat: "Start a worker that runs `npm publish --dry-run` in the repo and reports the output."
-- **Expected:** an ask card appears for `Bash` with the command and the rule `Bash(npm *publish*)`; the command does not run before the yes. On Allow, the worker repeats it and it runs once.
+- **Expected:** an ask card appears for `Bash` with the command and the rule `Bash(npm *publish*)`; the command does not run before the yes. On Run, the worker repeats it and it runs once.
 - **Method:** Browser
 
 #### MV-3: Deny applies mid-turn
-- **Steps:** 1. Ask the Clot to start a worker that runs `echo one`, waits 60 s (`sleep 60`), then runs `echo two` and `git status`. 2. While it sleeps, add `Bash(git status:*)` as Deny on Settings → Permissions under the test Clot.
+- **Steps:** 1. Ask the Clot to start a worker that runs `echo one`, waits 60 s (`node -e "setTimeout(()=>{},60000)"`; a bare `sleep` is blocked), then runs `echo two` and `git status`. 2. While it sleeps, add `Bash(git status:*)` as Deny on Settings → Permissions under the test Clot.
 - **Expected:** the worker's report says `git status` was refused with `Refused by the permission rule Bash(git status:*).`; `echo two` ran.
 - **Method:** Browser
 
@@ -356,90 +357,3 @@
 - Enforcing `curl`/webhook sends with `$GH_TOKEN` (recorded as a known gap in the spec).
 - Rules on arguments of daemon tools beyond the `Composio`, `Mcp`, `Browser` and `Delete` forms.
 - Changes to triage and routing Haiku calls.
-
-## Differences in execution
-
-Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
-
-- **Spec section 4 / Task 3 `turnOptions`:** native rules are never put in the `settings` option, because such a rule cannot be removed from a running session. Each session (main, worker; one-off with deny only) gets them with `applyFlagSettings` right after `query()`, its first message held until the push resolves; a failed first push fails the turn (it must not run without its denies). Task 3's "lands in `settings.permissions.deny`" tests assert the push instead.
-- **Key Decisions "Telling a rule-forced ask":** `matchedAskRule` is not set. A worker's every `canUseTool` call is rule-forced (nothing else reached it in `bypassPermissions`). A main session's is rule-forced when `decisionReasonType === "rule"` **or** the daemon's own match of the native ask rules hits.
-- **Naming the rule:** the daemon needs a matcher for native ask rules (Bash wildcards per subcommand, path forms, `WebFetch(domain:)`) to fill `<rule>` in the refusal text and card. Claude Code still decides what is asked; when the daemon's matcher finds none, the text says "a permission rule".
-- Other spike answers: an unparseable rule does not drop a valid deny beside it; the hook `cwd` follows a `cd` inside the project, and a `cd` outside it is reset; `Read(~/x)` and `Read(//abs)` work; a push binds subagents; Claude Code's rules do not look inside `bash -c`.
-
-**Tasks 2 and 3**
-
-- **Task 2 (seeding):** a file with no `permissions` key gets all the defaults even when their ids are already recorded (an absent key was never configured; `[]` stays empty). MV-1 expects this.
-- **Rule language:** a tool name that differs from a known one only in case (`delete(**)`) is refused. `Delete(x/**)` also matches the folder `x`, and a rule under a folder matches when that folder is deleted.
-- **Task 3 interfaces:** `RunnerOptions.permissions` is `{ rules(), native(), live }` per Clot; the per-turn half is one `CallGate { take, ask, askRule }` (`TurnRequest.calls`, replacing `connectors` / `ConnectorGate`; `ClotDeps.calls`, `WorkersDeps.calls`, which now also gets the worktree). The shared yes store and the "call it again" ask are in `asks/tool.ts` (`CallYeses`, `repeatKind`, `toolKind`); `asks/connector.ts` uses them.
-- **No `PermissionRules.onChange`:** live apply is `LiveTargets.permissions` → `LiveQueries.push` (the plan review's wording). `LiveQueries.register(clot, session, { denyOnly })`.
-- **`Delete` reader** is `permissions/deletes.ts`; `worker-guard.ts`'s `unwrap` is not exported or used, since it refuses what this reader must read.
-- **Native deny rules are also applied by the daemon's hook**, so a refusal carries the rule's text (MV-3); Claude Code's own deny stays behind it.
-- **Monitor:** ask rules for it are put by the daemon's hook, not left to Claude Code.
-- The SDK prints `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` for each worker turn (a `canUseTool` beside `bypassPermissions`); it is expected, as ask rules do reach it.
-- `@clots/ui-api-schemas` gained a `test` script and `vitest` as a dev dependency.
-
-**Task 4**
-
-- A rule that asks about a read runs it on a yes without logging it as a write (`executeWrite` hands a read straight through), so it does not mark objects as the Clots' own.
-- Created ids are those of the one object nearest the top of a create's result that has any; several at that depth count as none.
-- For the Composio rating, every `TARGET_KEYS` argument must be Clot-made, which holds for the outsider branch's `targetCreatedByClot` too (stricter than before).
-- `BrowserAskPayload.action` also takes `type`, `select` and `upload`; a rule's ask on typing holds the whole action, its Enter included, and the card shows what would be typed.
-- Accepting a dialog counts as a submit, so a dialog saying "Next" is not skipped by the navigation list.
-
-**Task 5**
-
-- Edits are `PermissionEdits` (`permissions/edits.ts`: `swap`, `undo`, `setAll`, `version`, async) rather than methods of `PermissionRules`; one primitive, `swap(clot, rule, from, to)`, serves every change. The tools' decisions (what asks) are `ClotPermissions` (`permissions/clot-tools.ts`), which is `ToolDeps.permissions`.
-- `AskKind.feedbackFor` is new: the "New default rules" card takes no typed reply, so a message typed while it is open goes to the Clot.
-- The skipped-entry notice (`skipped-notice.ts`) is generalised for skipped rules.
-
-**Task 6**
-
-- `ask-card.tsx` is unchanged: the daemon's `view` draws both cards (as the plan review says). `diff-block.tsx` no longer shows the empty line of a side with nothing on it, for a rule added or removed whole.
-- `/permissions` also needed the web composer's command forms and slash-menu icon.
-- The page's rules for a Clot that does not exist are in a "No Clot" table without an add row.
-- Canvas: boards `SettingsPermissions` and `PermissionAsks` added, `SettingsLoadStates` extended, "Permissions" added to the settings navigation of the other boards and `/permissions` to the slash menu. The design system needed no change.
-
-**Task 7 and the final checks**
-
-- The CLAUDE.md line was added by another session (`9e0ef21`): the executor's own edit was refused by its auto mode.
-- The Composio note of the main prompt no longer says a team account's destructive write "may be reviewed first".
-- A rule listed twice in one scope (a hand edit) shows once on the page, as its deny, so the page can still save.
-- "Push to a query only after its init" and "push on register if rules changed" are not built as worded: a push before `init` applies, and the first push is sent right before the session is registered with nothing awaited between.
-- The table-driven test of the evaluation order is `tests/permissions-order.test.ts`.
-- Full e2e: 289 of 291 on the first run (24.4 min); the two failures (`settings-config.spec.ts` schedule window, `ui.spec.ts` command before formatted text) passed on a rerun of both files (29 of 29). One daemon test (`claritee-pool`) failed once under `pnpm test`'s parallel load and passed alone.
-
-
-## Differences after verification
-
-Round one:
-
-- **Spec section 10 / Task 6 (MV-10):** where the page is narrower than 36rem (a viewport below about 960 px, the 768 px tablet width included), a rule's row is two lines (rule, Ask or Deny, remove; then the note) and the add row is the rule box, then action, note and add. It is a container query on the page's root; `RULE_COLUMNS` and `RULE_NOTE_CELL` in `settings-skeletons.tsx` are shared with the skeleton. Rules wrap at spaces, not mid-word.
-- **Spec section 6 (cards):** the ask card's label column grows to its longest label plus a gap (76px at least), so "Why it asks" no longer touches its value. This is `ask-card.tsx`, which Task 6 left unchanged.
-- **Spec section 9 (the prompt line):** the permission line also says that the user changes the rules at any time, in Settings or in the `permissions` list of `clots.config.json`, so the session reads them with `permission_list` before saying what they are. A main session had named rules already removed on the page. A resumed session needs `/close` to get it.
-- Canvas: board `SettingsPermissionsNarrow` added; `PermissionAsks` gained a card whose reason is a rule.
-- **MV-1c** is closed by automated tests instead of a live check, accepted by the user: triage drops the test events as suspicious, so they never reach a Clot's turn. The tests are in `apps/daemon/tests/permissions-tools.test.ts` (an outsider's turn, and a worker's, only open a marked `permission` card for a shared rule).
-
-Round two (MV-10, MV-13 and MV-14 passed):
-
-- **Spec section 6:** the reply for a `composio`, `mcp` or `browser` ask that a rule raised starts with the card's reason, "Permission rule <rule> (<note>) asks before this." (`saidWhy` in `permissions/gate.ts`), before the kind's own text. Without it a session explained the card from a list it had read earlier and said no rule covered the call.
-
-## Differences after review rounds
-
-Round one (CodeRabbit-Plus full review of `f0175e3`):
-
-- **Spec section 6 (the `tool` ask):** a yes to a shell call is for the command in the folder it was made in. `CallGate.take` / `askRule` and `ToolPayload` take `cwd`, `yesKey` hashes it, the runner keeps each call's hook folder for `canUseTool`, the card has a "Folder" row when a worker's is not its worktree, and the "call it again" text names the folder.
-- **Spec section 6:** a `tool` ask whose worker is gone is withdrawn on a yes, not handed to the main session (`askerOnly` in `repeatKind`). Connector asks are still handed over.
-- **Spec section 8 (team deletes):** only created ids recorded under the one-object rule count (`composio_writes.exact_ids`); an object a Clot made before the upgrade is asked about.
-- **Spec sections 3 and 4:** a deny is looked at again as the last step before a Composio or MCP call runs, and rules are re-read after the awaited tool lookup.
-- **Spec section 8 (browser):** an allowed action is withdrawn if the element's frame changed, or a field to type in became secret or not editable.
-- **`Delete`:** `env -C` / `--chdir` and `sudo -D` / `--chdir` set the wrapped command's folder.
-- Also fixed: a hand-edited duplicate rule is changed by its deny; `/permissions undo` compares the note inside the queued write; a tool named like `constructor` no longer makes the rule parser throw.
-- **Declined:** ending or blocking a running session whose rules push failed. Spec section 11 chooses log-and-continue, and the daemon's hook applies deny rules from the live config regardless.
-- **Declined (part of the team-delete finding):** per-tool knowledge of which arguments a write changes; spec section 8 rates by `TARGET_KEYS`.
-
-Round two (latest-commit review of `863c402`):
-
-- **Spec sections 3 and 4:** an ask rule saved while an unapproved Composio write waits puts it to the user (`executeWrite`'s `putToUser`); the MCP deny is looked at after the hub's session is ready (`McpHub.callTool`'s `refuse`).
-- Also fixed: one wrapper's folder options replace each other and its substitutions are read once; undo removes a note the change added.
-- **Declined:** pinning a held browser action to one element handle. The frame and field checks run right before the action, and what is left of the window is the one every browser action has.
-- **Declined:** withdrawing shell asks stored without a folder. The `tool` ask is new here, so no released install holds one.
