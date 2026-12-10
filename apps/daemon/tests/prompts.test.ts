@@ -131,7 +131,7 @@ describe("composioNote", () => {
     expect(note).toContain("- linear:proton (team)\n- stripe:encryptify (public)");
     expect(note).toContain("composio_find");
     expect(note).toContain("composio_run");
-    expect(note).toContain("a destructive one in a team account may be reviewed first");
+    expect(note).toContain("a destructive one in a team account on what no Clot made is put to the user");
     expect(note).toContain("A write in a public account");
     expect(note).toContain("`/composio undo`");
     expect(note).toContain("calendar_write");
