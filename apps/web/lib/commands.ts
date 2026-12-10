@@ -3,7 +3,7 @@
  * (`@clots/daemon/commands`) is what runs them. Each entry is one way to write a command, word by word, and every shorter start of
  * it counts too (`/close`, `/composio reconnect`). `*` is any one word: the account `/composio reconnect` takes.
  */
-const FORMS = ["close nosummary", "close without summary", "effort low", "effort medium", "rules undo", "memory undo", "spend", "calendar undo", "composio undo", "composio reconnect *"].map((form) => form.split(" "));
+const FORMS = ["close nosummary", "close without summary", "effort low", "effort medium", "rules undo", "permissions undo", "memory undo", "spend", "calendar undo", "composio undo", "composio reconnect *"].map((form) => form.split(" "));
 
 /**
  * How many characters of `text`, counted from its start, are a command: 0 when it holds none. A word still being typed (nothing

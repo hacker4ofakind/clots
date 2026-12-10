@@ -297,3 +297,23 @@ export function SkillsSkeleton() {
     </Loading>
   );
 }
+
+/** Below the page's own header: the shared rules' table, with its add row. How many Clots there are is not known yet. */
+export function PermissionsSkeleton() {
+  return (
+    <Loading label="Permissions" className="flex flex-col gap-6">
+      <Section title="All Clots">
+        <ListCard>
+          {[0, 1, 2, 3].map((i) => (
+            <ListRow key={i} className="gap-3 py-2">
+              <Skeleton className="h-4 w-56 flex-1 bg-muted-strong" />
+              <Skeleton className="h-9 w-26 shrink-0 bg-muted-strong" />
+              <Skeleton className="h-3.5 w-40 shrink-0 bg-muted-strong" />
+              <Skeleton className="size-9 shrink-0 bg-muted-strong" />
+            </ListRow>
+          ))}
+        </ListCard>
+      </Section>
+    </Loading>
+  );
+}

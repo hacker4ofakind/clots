@@ -14,6 +14,7 @@ describe("the part of a message that is a command", () => {
     ["/effort low", "/effort low"],
     ["/effort medium", "/effort medium"],
     ["/rules undo", "/rules undo"],
+    ["/permissions undo", "/permissions undo"],
     ["/memory undo", "/memory undo"],
     ["/spend", "/spend"],
     ["/calendar undo", "/calendar undo"],

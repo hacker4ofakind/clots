@@ -65,6 +65,17 @@ const PAGES: Row[] = [
     hasSave: false,
   },
   {
+    name: "Permissions",
+    path: "/settings/permissions",
+    route: "/permissions",
+    header: "Permissions",
+    loaded: (page) => expect(page.getByRole("button", { name: "Remove Delete(**)" })).toBeVisible({ timeout: 15_000 }),
+    ready: (page) => expect(page.getByRole("button", { name: "Remove Delete(**)" })).toBeVisible({ timeout: 15_000 }),
+    // The Clots' own tables are not known until the list has loaded.
+    only: ["All Clots"],
+    hasSave: false,
+  },
+  {
     name: "Skills",
     path: "/settings/skills",
     route: "/plugins",

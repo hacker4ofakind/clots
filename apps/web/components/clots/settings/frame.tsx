@@ -9,6 +9,7 @@ const PAGES = [
   { href: "/settings/general", label: "General" },
   { href: "/settings/schedule", label: "Schedule" },
   { href: "/settings/clots", label: "Manage Clots" },
+  { href: "/settings/permissions", label: "Permissions" },
   { href: "/settings/integrations", label: "Integrations" },
   { href: "/settings/skills", label: "Skills and plugins" },
 ];

@@ -41,6 +41,7 @@ import { LiveEnv } from "./live-env.js";
 import { EventBus } from "./ui-api/events.js";
 import { registerClotRoutes } from "./ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "./ui-api/routes/prefs.js";
+import { registerPermissionRoutes } from "./ui-api/routes/permissions.js";
 import { registerPushRoutes } from "./ui-api/routes/push.js";
 import { newVapidKeys, Push, webPushSender } from "./push.js";
 import { ADDRESS_CHECK_PATH, addressProbe, fillAddressInFile, PublicAddress, tailnetHost } from "./public-address.js";
@@ -907,6 +908,7 @@ const onboarding = new OnboardingChat({
 });
 registerClotRoutes(ui, { store, conv, asks, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
 registerOnboardingRoutes(ui, onboarding);
+registerPermissionRoutes(ui, { rules: permissionRules, edits: permissionEdits, clots: () => names });
 registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });

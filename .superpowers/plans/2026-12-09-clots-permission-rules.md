@@ -254,7 +254,7 @@
 
 **Done when:** web unit tests, `pnpm run lint`, and `pnpm run test:e2e permissions --global-timeout=1800000` pass; canvas updated.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: Prompt and skill cleanup, docs
 **Files:** `agent/prompts.ts`, `plugin/skills/configuring-the-daemon/SKILL.md`, `plugin/skills/browser/SKILL.md`, prompt tests, `README.md`, `CLAUDE.md`.
@@ -391,4 +391,11 @@ Executor, Task 1 (SDK 0.3.296, CLI 2.1.335). **Accepted by the user.**
 - Edits are `PermissionEdits` (`permissions/edits.ts`: `swap`, `undo`, `setAll`, `version`, async) rather than methods of `PermissionRules`; one primitive, `swap(clot, rule, from, to)`, serves every change. The tools' decisions (what asks) are `ClotPermissions` (`permissions/clot-tools.ts`), which is `ToolDeps.permissions`.
 - `AskKind.feedbackFor` is new: the "New default rules" card takes no typed reply, so a message typed while it is open goes to the Clot.
 - The skipped-entry notice (`skipped-notice.ts`) is generalised for skipped rules.
+
+**Task 6**
+
+- `ask-card.tsx` is unchanged: the daemon's `view` draws both cards (as the plan review says). `diff-block.tsx` no longer shows the empty line of a side with nothing on it, for a rule added or removed whole.
+- `/permissions` also needed the web composer's command forms and slash-menu icon.
+- The page's rules for a Clot that does not exist are in a "No Clot" table without an add row.
+- Canvas: boards `SettingsPermissions` and `PermissionAsks` added, `SettingsLoadStates` extended, "Permissions" added to the settings navigation of the other boards and `/permissions` to the slash menu. The design system needed no change.
 
