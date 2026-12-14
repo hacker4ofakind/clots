@@ -53,6 +53,11 @@ interface TurnBase {
    * after its first tool call.
    */
   typed?: boolean;
+  /**
+   * What the daemon puts ahead of the prompt, which can quote a stranger. It goes as a text block of its own: Claude Code reads
+   * mentions from a message's last text block only, so none is read here even when the prompt is typed.
+   */
+  context?: string;
   /** How a call that needs the user's say (a connector's write, an ask rule's) is put to them. Without it such a call is refused. */
   calls?: CallGate;
 }
@@ -216,12 +221,13 @@ const MAX_STEP = 120;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
-/** A streamed message. Unless the user typed it, the CLI delivers its text as written (see `TurnRequest.typed`). */
-function userMessage(text: string, images: ImageInput[] = [], promptId?: string, typed?: boolean): SDKUserMessage {
+/** A streamed message. Unless the user typed it, the CLI delivers its text as written (see `TurnRequest.typed`). The text stays the last block (see `TurnRequest.context`). */
+function userMessage(text: string, images: ImageInput[] = [], promptId?: string, typed?: boolean, context?: string): SDKUserMessage {
   const valid = images.filter((image): image is ImageInput & { mediaType: ImageType } => (IMAGE_TYPES as readonly string[]).includes(image.mediaType));
   const extra = { ...(promptId === undefined ? {} : { uuid: promptId as SDKUserMessage["uuid"] }), ...(typed ? {} : { client_composed: true as const }) };
-  if (valid.length === 0) return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...extra };
-  const content = [...valid.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mediaType, data: image.data } })), { type: "text" as const, text }];
+  const before = context === undefined || context === "" ? [] : [{ type: "text" as const, text: `${context}\n\n` }];
+  if (valid.length === 0 && before.length === 0) return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...extra };
+  const content = [...valid.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mediaType, data: image.data } })), ...before, { type: "text" as const, text }];
   return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...extra };
 }
 
@@ -613,7 +619,7 @@ export class SdkRunner implements AgentRunner {
     const waitForLogin = this.onOwnLogin();
     // And for the permission rules, which the session has to hold before its first request.
     const rules = this.o.permissions;
-    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId, req.typed)], { held: waitForLogin || rules !== undefined });
+    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId, req.typed, req.context)], { held: waitForLogin || rules !== undefined });
     const finish = () => input.close();
 
     // A first turn cut off by a daemon restart leaves its transcript behind, and

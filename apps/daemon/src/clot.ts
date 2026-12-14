@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentRunner, CallGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
 import { promptIdOf } from "./agent/rewind.js";
-import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, recapPrompt } from "./agent/prompts.js";
+import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, promptContext, recapPrompt } from "./agent/prompts.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
 import type { Checker } from "./claritee/check.js";
 import { TurnWidgets } from "./claritee/lint-turn.js";
@@ -1149,7 +1149,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     store.appendTail(name, "user", text);
     store.setInboxStatus(row.id, "running");
-    const prompt = buildPrompt({ text, ...this.shared(session) });
+    // Apart from the user's words: it can quote a stranger, and only theirs may name a file to be read.
+    const before = promptContext(this.shared(session));
 
     this.liveKind = "chat";
     // The user's own words: the one text a write the Clot asks for may be judged against.
@@ -1158,7 +1159,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const images = this.imagesOf(row.id);
     this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
-      prompt,
+      prompt: text,
+      ...(before === "" ? {} : { context: before }),
       promptId: promptIdOf(row.id),
       typed: this.typed(row.id),
       ...(images.length === 0 ? {} : { images }),

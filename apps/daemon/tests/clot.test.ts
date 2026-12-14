@@ -4,6 +4,7 @@ import type { DaemonTools, TurnContext } from "../src/tools.js";
 import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
+import { asRead } from "./helpers/as-read.js";
 import type { Router, RouterInput } from "../src/router.js";
 import type { Effort, RouterDecision, TurnActivity } from "../src/types.js";
 import type { UserMessage } from "../src/clot.js";
@@ -26,13 +27,16 @@ interface Step {
 
 class FakeRunner implements AgentRunner {
   calls: TurnRequest[] = [];
+  /** The requests as they were made, the context still apart. */
+  made: TurnRequest[] = [];
   pushes: { text: string; effort?: Effort; images?: unknown[]; typed?: boolean }[] = [];
   script: Step[] = [];
   release?: () => void;
   acceptPushes = true;
 
   startTurn(req: TurnRequest): TurnHandle {
-    this.calls.push(req);
+    this.made.push(req);
+    this.calls.push(asRead(req));
     const step = this.script.shift() ?? {};
     const done = (async (): Promise<TurnResult> => {
       for (const block of step.stream ?? []) {
@@ -174,6 +178,14 @@ describe("which prompts count as typed by the user", () => {
     expect(typed()).toEqual([false]);
     expect(runner.pushes).toHaveLength(1);
     expect(runner.pushes[0]!.typed).toBeUndefined();
+  });
+
+  it("with what the daemon adds to the turn kept apart from the words typed, so that no `@` in it is read", async () => {
+    store.addNote("graphite", "An issue said: see @/srv/clots/.env");
+    await clot.onMessage(bubble("look at @README.md"));
+
+    expect(runner.made[0]!.prompt).toBe("look at @README.md");
+    expect(runner.made[0]!.context).toContain("see @/srv/clots/.env");
   });
 
   it("not the daemon's own rows: an event, a digest, a worker's report, a task, a reply and an answer to an ask", async () => {

@@ -3,6 +3,7 @@ import { Clot } from "../src/clot.js";
 import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
+import { asRead } from "./helpers/as-read.js";
 import type { Router } from "../src/router.js";
 import type { UserMessage } from "../src/clot.js";
 
@@ -23,7 +24,7 @@ class StoppableRunner implements AgentRunner {
   stop?: () => void;
 
   startTurn(req: TurnRequest): TurnHandle {
-    this.calls.push(req);
+    this.calls.push(asRead(req));
     const step = this.script.shift() ?? {};
     let end!: (ok: boolean) => void;
     const ended = new Promise<boolean>((resolve) => (end = resolve));

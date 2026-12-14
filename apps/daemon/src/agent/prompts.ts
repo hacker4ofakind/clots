@@ -193,7 +193,8 @@ export function tightLine(reason: string): string {
   return `[Usage is tight right now (${reason}). When you start a worker, choose one step cheaper than you otherwise would: ${CHEAPER_WORKERS.map(([from, to]) => `${from} → ${to}`).join(", ")}. Haiku stays as it is.]`;
 }
 
-export function buildPrompt(p: {
+/** A main session turn's text, and what goes ahead of it. */
+export interface PromptParts {
   text: string;
   seed: string | null;
   seedReason?: SeedReason;
@@ -210,7 +211,10 @@ export function buildPrompt(p: {
   workers?: string[];
   /** What makes usage tight, while a gate holds: the turn then opens with the line about cheaper workers. */
   tight?: string;
-}): string {
+}
+
+/** What the daemon puts ahead of a main turn's text; "" when there is nothing. Parts of it can quote a stranger (the recap, a note). */
+export function promptContext(p: Omit<PromptParts, "text">): string {
   const parts: string[] = [];
   if (p.tight) parts.push(tightLine(p.tight));
   if (p.seed) parts.push(seedBlock(p.seed, p.seedReason ?? "context"));
@@ -223,8 +227,11 @@ export function buildPrompt(p: {
     if (p.outsider) parts.push(OUTSIDER_NOTE);
     if (p.standing && p.standing.length > 0) parts.push(standingNote(p.standing));
   }
-  parts.push(p.text);
   return parts.join("\n\n");
+}
+
+export function buildPrompt(p: PromptParts): string {
+  return [promptContext(p), p.text].filter((part) => part !== "").join("\n\n");
 }
 
 export function standingNote(rules: { name: string; text: string }[]): string {

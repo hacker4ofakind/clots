@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Clot } from "../src/clot.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
+import { asRead } from "./helpers/as-read.js";
 import { rosterBlock, rosterChangeNote, SessionRoster, type RosterEntry } from "../src/roster.js";
 import { Store } from "../src/store.js";
 
@@ -96,7 +97,7 @@ describe("Clot and the roster", () => {
   class Runner implements AgentRunner {
     calls: TurnRequest[] = [];
     startTurn(req: TurnRequest): TurnHandle {
-      this.calls.push(req);
+      this.calls.push(asRead(req));
       const done = (async (): Promise<TurnResult> => {
         req.onText("ok");
         return { sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 10, ok: true };

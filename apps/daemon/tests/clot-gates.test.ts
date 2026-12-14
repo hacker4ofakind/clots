@@ -3,6 +3,7 @@ import { Clot, type ClotDeps } from "../src/clot.js";
 import { CONTINUE_TEXT } from "../src/agent/prompts.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
+import { asRead } from "./helpers/as-read.js";
 import type { DaemonTools, TurnContext } from "../src/tools.js";
 import type { GateState } from "../src/gates.js";
 import type { Router, RouterInput } from "../src/router.js";
@@ -25,7 +26,7 @@ class FakeRunner implements AgentRunner {
   release?: () => void;
 
   startTurn(req: TurnRequest): TurnHandle {
-    this.calls.push(req);
+    this.calls.push(asRead(req));
     const step = this.script.shift() ?? {};
     const done = (async (): Promise<TurnResult> => {
       for (const line of step.say ?? ["ok"]) req.onText(line);

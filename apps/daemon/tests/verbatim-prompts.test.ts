@@ -72,6 +72,15 @@ describe("a turn's prompt and pushes", () => {
     await turn.done;
   });
 
+  it("keep the daemon's context in a block ahead of the typed words, which stay the last one: the only block mentions are read from", async () => {
+    const images = [{ mediaType: "image/png", data: "aGk=" }];
+    const turn = runner().startTurn(main({ typed: true, prompt: "look at @README.md", context: canary, images }));
+    const [message] = await sent(1);
+    expect(message.message.content.map((block: any) => block.text ?? block.type)).toEqual(["image", `${canary}\n\n`, "look at @README.md"]);
+    turn.stop();
+    await turn.done;
+  });
+
   it("decide it message by message: a daemon push into a typed turn is verbatim", async () => {
     const turn = runner().startTurn(main({ typed: true }));
     turn.push(canary, undefined, [{ mediaType: "image/png", data: "aGk=" }]);
