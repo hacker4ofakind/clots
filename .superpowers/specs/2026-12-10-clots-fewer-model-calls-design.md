@@ -119,7 +119,8 @@ one the event clearly belongs to, or none.
 
 - Whether an event is unplaced is stored with it, so a restart, a hold or a change of
   rules in between does not alter it. A held batch is unplaced when all its events
-  are, and a pre-filter drops it when it drops them all.
+  are, and a pre-filter drops it when it drops them all. In a batch a rule placed, an
+  unplaced report still gets that Clot's pre-filters when the batch is released.
 - Per-Clot pre-filters of an unplaced event are the chosen Clot's, applied once it
   is chosen. The global ones apply first, as for any event.
 - Naming another Clot moves the event there: its pre-filters, then one side session
@@ -216,7 +217,11 @@ Editing starts from the saved entry and replaces only what the dialog shows. A
 trigger the dialog cannot render stays as it is, shown checked and fixed, and so
 does a key the dialog does not know. A changed field value replaces a key connection,
 and a tool with its own OAuth app keeps its sign-in: the daemon asks for a new one,
-on that app, when it has to.
+on that app, when it has to. A saved trigger Composio no longer lists counts as one the
+dialog cannot render.
+
+The job answers once the entry is written. A trigger Composio then cannot create leaves
+the connection shown as active, and the failure is told in chat after three tries.
 
 A connection made with no choices (the import) takes events off and the default
 fields. When a required field has no default the job fails with its name, and the
