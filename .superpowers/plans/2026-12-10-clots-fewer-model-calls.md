@@ -348,3 +348,13 @@ Tasks 6–7:
 - **Task 6:** the entry is built in `configure()` itself, where a choice that is not there to make answers 400. A required value with no default fails the job and marks its status `needsOptions` (new in `integrationStatusSchema`), which the import's services step reads. `identity` is not an entry key, so there is none to keep. A saved trigger Composio no longer lists is treated as one the dialog cannot render. `ToolkitInfo.schemes[].fields` holds the details beside `required`. The recorded metadata in `tests/fixtures/composio/meta` carries Composio's field and trigger details.
 - **Task 7:** `ToolOptions.triggers` is optional: absent means as the tool has them. Finish is off while the setup is loading or failed. Canvas: the options board, a new "Configure a tool: event triggers" board and the "Set it up" row on the import's services board.
 - **e2e:** the pinned Playwright browser (headless shell 1255) is not installed on this machine, so the runs used the installed 1254 through a temporary config.
+
+## Differences after verification
+
+Round one:
+
+- **Task 5, recap block (spec section 6):** it says to check "before you answer or act on it", and that `gh issue view`, `gh pr view` and the connectors that read work while locked. In MV-8 the recap listed `git fetch` and `gh api` as refused, and the new session never tried `gh`.
+- **Task 1's lock (not in the plan):** a refused `git` or `gh` subcommand is answered with the approved ones (`command-check.ts`), so one refusal is not read as the whole command being refused.
+- **Task 6, help texts (spec section 7):** `entry.ts` leaves out each sentence of Composio's help that names one of the toolkit's tools, in settings, fields and key steps.
+- **Task 7:** the options step wraps long words (`wrap-anywhere`), which had widened it past the dialog. No mockup shows such a word or such help, so the canvas is unchanged.
+- **Not changed:** a connection whose trigger Composio cannot create still ends as `active` in the dialog, and the failure is told in chat after three tries. The job answers once the entry is written, as before this plan.

@@ -107,10 +107,13 @@ const GIT_SUBCOMMANDS = new Set(["log", "diff", "show", "status", "blame", "ls-f
 const GIT_BRANCH_LISTING = new Set(["-a", "-r", "-v", "-vv", "--list", "--all", "--remotes", "--show-current"]);
 const GH_SUBCOMMANDS = new Set(["issue view", "issue list", "pr view", "pr list", "pr diff", "pr checks", "run view", "run list", "repo view", "repo list"]);
 
+/** A refused subcommand names those that run: told only of the refusal, a session takes it that the whole command is refused. */
+const notApproved = (command: string, sub: string, approved: ReadonlySet<string>): Verdict => no(`\`${command} ${sub}\` is not on the approved list; the approved \`${command}\` commands are ${[...approved].join(", ")}`);
+
 function checkGit(args: string[]): Verdict {
   const sub = args[0];
   if (sub === undefined || sub.startsWith("-")) return no("git options before the subcommand are not allowed");
-  if (!GIT_SUBCOMMANDS.has(sub)) return no(`\`git ${sub}\` is not on the approved list`);
+  if (!GIT_SUBCOMMANDS.has(sub)) return notApproved("git", sub, GIT_SUBCOMMANDS);
   const rest = args.slice(1);
   // `git grep` accepts a long option cut short, so `--op` is `--open-files-in-pager`, which runs a program.
   const writing = rest.find((a) => a.startsWith("--output") || a === "--ext-diff" || (sub === "grep" && (a.startsWith("--op") || /^-[^-]*O/.test(a))));
@@ -121,7 +124,7 @@ function checkGit(args: string[]): Verdict {
 
 function checkGh(args: string[]): Verdict {
   const sub = `${args[0] ?? ""} ${args[1] ?? ""}`.trim();
-  if (!GH_SUBCOMMANDS.has(sub)) return no(`\`gh ${sub}\` is not on the approved list`);
+  if (!GH_SUBCOMMANDS.has(sub)) return notApproved("gh", sub, GH_SUBCOMMANDS);
   // `gh` takes a value after `=` (`--web=true`, `-w=true`) and short options run together (`-cw`).
   if (args.some((a) => a === "--web" || a.startsWith("--web=") || /^-[a-zA-Z]*w/.test(a))) return no("`gh --web` opens a browser");
   return OK;

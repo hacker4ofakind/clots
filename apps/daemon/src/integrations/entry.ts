@@ -50,6 +50,21 @@ export function instructionsProblem(text: string): string | undefined {
   return undefined;
 }
 
+/** Composio's help texts point to its own tools (`POSTHOG_LIST_…`), which the person cannot run: each such sentence is left out. */
+function personHelp(toolkit: string, help: string): string {
+  const tool = new RegExp(`\\b${toolkit.toUpperCase()}_[A-Z0-9_]+\\b`);
+  return help
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !tool.test(sentence))
+    .join(" ");
+}
+
+/** The thing asked, with its help as a person reads it. */
+function forPerson<T extends { help?: string }>(toolkit: string, { help, ...asked }: T): Omit<T, "help"> & { help?: string } {
+  const text = help === undefined ? "" : personHelp(toolkit, help);
+  return { ...asked, ...(text === "" ? {} : { help: text }) };
+}
+
 type Scheme = ToolkitInfo["schemes"][number];
 
 const isOAuth = (s: Scheme) => s.scheme.startsWith("OAUTH");
@@ -139,13 +154,13 @@ export function setupView(o: { toolkit: string; info: ToolkitInfo; auth: Connect
       const named = Object.keys(record(o.entry?.fields));
       view.fields = plainFields(scheme)
         .filter((f) => !named.includes(f.name))
-        .map((f) => ({ name: f.name, label: f.label, type: "text" as const, ...(f.help === undefined ? {} : { help: f.help }), ...(f.default === undefined ? {} : { default: f.default }) }));
+        .map((f) => forPerson(o.toolkit, { name: f.name, label: f.label, type: "text" as const, help: f.help, ...(f.default === undefined ? {} : { default: f.default }) }));
     }
   }
 
   view.triggers = o.types.map((t): SetupTrigger => {
     const { settings, unsupported } = triggerSettings(t.config);
-    return { slug: t.slug, name: t.name, description: oneLine(t.description), polled: t.type === "poll", settings, ...(unsupported ? { unsupported } : {}) };
+    return { slug: t.slug, name: t.name, description: oneLine(t.description), polled: t.type === "poll", settings: settings.map((s) => forPerson(o.toolkit, s)), ...(unsupported ? { unsupported } : {}) };
   });
   // One the saved entry has and Composio no longer lists stays as it is.
   for (const t of triggersOf(o.entry)) {
@@ -291,8 +306,9 @@ export function buildEntry(req: EntryRequest): EntryResult {
 /** How to get the key: what Composio says of the secret field, then the daemon's own note for the toolkit. */
 export function keySteps(toolkit: string, info: ToolkitInfo, scheme: Scheme): string {
   const secret = secretFields(scheme)[0];
+  const help = personHelp(toolkit, secret?.help ?? "");
   const note = KEY_NOTES[toolkit];
-  const text = [secret?.help, note].filter((line): line is string => line !== undefined && line !== "").join("\n");
-  if (secret?.help && instructionsProblem(text) === undefined) return text;
+  const text = [help, note].filter((line): line is string => line !== undefined && line !== "").join("\n");
+  if (help !== "" && instructionsProblem(text) === undefined) return text;
   return [`Create the ${secret?.label ?? "key"} in ${info.name} and paste it above.`, ...(note === undefined ? [] : [note])].join("\n");
 }

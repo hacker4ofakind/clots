@@ -393,7 +393,8 @@ describe("the spend log", () => {
 });
 
 describe("a new session's recap", () => {
-  const CHECK = "Before you act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed.";
+  const CHECK = "Before you answer or act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed.";
+  const HOW = "`gh issue view`, `gh pr view` and the connectors that read work while you are locked";
 
   it("is checked by the new session itself: a /close runs the recap turn and nothing else, and the next prompt says to check", async () => {
     await clot.onMessage(msg("start"));
@@ -407,6 +408,7 @@ describe("a new session's recap", () => {
     await clot.onMessage(msg("go on"));
     expect(runner.calls).toHaveLength(3);
     expect(runner.calls[2]!.prompt).toContain(CHECK);
+    expect(runner.calls[2]!.prompt).toContain(HOW);
     expect(runner.calls[2]!.prompt).toContain("THE RECAP");
   });
 });

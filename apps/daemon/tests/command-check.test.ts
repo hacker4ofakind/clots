@@ -182,6 +182,13 @@ describe("checkCommand", () => {
   });
 });
 
+describe("a refused git or gh command", () => {
+  it("is told which ones run, so one refusal is not read as all of them", () => {
+    expect(checkCommand("gh api repos/o/r")).toEqual({ ok: false, reason: expect.stringContaining("`gh api repos/o/r` is not on the approved list; the approved `gh` commands are issue view, issue list, pr view,") });
+    expect(checkCommand("git fetch")).toEqual({ ok: false, reason: expect.stringContaining("`git fetch` is not on the approved list; the approved `git` commands are log, diff, show,") });
+  });
+});
+
 describe("lockDecision", () => {
   it("lets reading, searching, the web and subagents through", () => {
     for (const tool of ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Task", "Agent", "Skill", "ToolSearch", "TodoWrite", "TaskOutput"]) {

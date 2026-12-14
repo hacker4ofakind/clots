@@ -469,7 +469,8 @@ It covers:
 - what the user has held back or not yet approved.
 
 The new session is told to check the current state of everything the recap names as
-open or in progress before acting on it, to tell the user what has changed, and not
+open or in progress before answering or acting on it, with the reads that work while
+it is locked, to tell the user what has changed, and not
 to repeat what the recap says was done or declined. So the user hears of a change in
 the new session's first turn.
 

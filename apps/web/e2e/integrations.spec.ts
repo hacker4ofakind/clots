@@ -173,6 +173,9 @@ test("a key toolkit's fields and triggers: a checked trigger asks its settings, 
   await expect(captured).not.toBeChecked();
   await captured.click();
   await expect(finish).toBeDisabled();
+  // A long word in a setting's help wraps, so nothing is pushed out of the dialog's sides.
+  const scroller = dialog.locator('[data-slot="scroll-area-viewport"]');
+  expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await dialog.getByLabel("Project Id").fill("twelve");
   await expect(dialog.getByRole("alert")).toHaveText("Enter a whole number.");
   await dialog.getByLabel("Project Id").fill("12345");

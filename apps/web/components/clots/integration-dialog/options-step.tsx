@@ -76,7 +76,8 @@ export function OptionsStep({
       }
     >
       <ScrollArea className="-mx-5.5 min-h-0 flex-1">
-        <div className="px-5.5">
+        {/* Composio's texts hold long unbroken words: unwrapped, one widens the whole step past the dialog's sides. */}
+        <div className="px-5.5 wrap-anywhere">
           {view?.problem !== undefined ? (
             <p role="alert" className="py-2 text-body">
               {view.problem}

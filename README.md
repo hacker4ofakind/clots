@@ -147,7 +147,7 @@ The chat's own Clot takes no messages until setup ends, and it cannot be deleted
 
 ### Talking to a Clot
 
-Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place. The fresh session checks what the recap names as open before acting on it, and tells you what has changed.
+Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place. The fresh session checks what the recap names as open before answering or acting on it, and tells you what has changed.
 
 The copy button next to the time under a reply copies that reply, as the Clot wrote it. A widget in it comes out as its source.
 

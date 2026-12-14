@@ -181,7 +181,7 @@ const SEED_OPENING: Record<SeedReason, string> = {
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {
-  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Before you act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. Do not repeat anything it says was done or declined.]\n\n${seed}`;
+  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Before you answer or act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. \`gh issue view\`, \`gh pr view\` and the connectors that read work while you are locked, so try them even when the recap says another command was refused. Do not repeat anything it says was done or declined.]\n\n${seed}`;
 }
 
 function workersBlock(lines: string[]): string | undefined {

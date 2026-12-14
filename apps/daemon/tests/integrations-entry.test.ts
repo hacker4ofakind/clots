@@ -92,6 +92,18 @@ describe("the setup answer", () => {
     expect(captured.settings.map((s) => [s.name, s.type])).toEqual([["project_id", "integer"], ["event_names", "text-list"]]);
   });
 
+  it("leaves out each sentence that names one of the toolkit's tools, which the person cannot run", () => {
+    const view = setupView({ toolkit: "posthog", info: info("posthog"), auth: "key", types: types("posthog") });
+    const project = view.triggers.find((t) => t.slug === "POSTHOG_EVENT_CAPTURED")!.settings.find((s) => s.name === "project_id")!;
+    expect(project.help).toBe("The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required.");
+
+    const help = "Your region. Call ACME_LIST_REGIONS to see them.";
+    const acme = keyToolkit([scheme("API_KEY", [field("token", true, { help: "Run `ACME_CREATE_TOKEN` first." }), field("region", false, { help })])]);
+    expect(setupView({ toolkit: "acme", info: acme, auth: "key", types: [] }).fields).toEqual([{ name: "region", label: "region", type: "text", help: "Your region." }]);
+    // Nothing left of the key's own help: the daemon's line stands in for it.
+    expect(keySteps("acme", acme, keyScheme(acme)!)).toBe("Create the token in Acme and paste it above.");
+  });
+
   it("asks a sign-in toolkit for no field, and lists none for one with no triggers", () => {
     expect(setupView({ toolkit: "slack", info: info("slack"), auth: "oauth", types: types("slack") })).toMatchObject({ auth: "oauth", fields: [], triggers: expect.arrayContaining([expect.objectContaining({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", polled: false, settings: [] })]) });
     expect(setupView({ toolkit: "reddit", info: info("reddit"), auth: "oauth", types: types("reddit") }).triggers).toEqual([]);

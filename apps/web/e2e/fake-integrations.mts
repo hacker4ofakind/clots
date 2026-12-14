@@ -106,7 +106,7 @@ const SETUPS: Record<string, { fields?: Setting[]; triggers?: SetupTrigger[] }> 
   posthog: {
     fields: [setting("subdomain", "Sub Domain", "text", { default: "us", help: "us for US Cloud, eu for EU Cloud." })],
     triggers: [
-      trigger("POSTHOG_EVENT_CAPTURED", "Event Captured", "An analytics event was captured.", { settings: [setting("project_id", "Project Id", "integer"), setting("event_names", "Event Names", "text-list")] }),
+      trigger("POSTHOG_EVENT_CAPTURED", "Event Captured", "An analytics event was captured.", { settings: [setting("project_id", "Project Id", "integer", { help: "The id in https://us.posthog.com/project/settings/project-details#environment-and-project-identifiers-reference." }), setting("event_names", "Event Names", "text-list")] }),
       trigger("POSTHOG_PERSON_UPDATED", "Person Updated", "A person's properties changed."),
     ],
   },

@@ -138,10 +138,13 @@ run at low.
 ## 6. After a new session starts
 
 There is no separate check of the recap. The block that carries the recap into the
-new session says to check, before acting on it, the current state of everything it
-names as open or in progress (pull requests, issues, emails, workers), and to tell
-the user what has changed. So the user hears of a change in the new session's first
-turn.
+new session says to check, before answering or acting on it, the current state of
+everything it names as open or in progress (pull requests, issues, emails, workers),
+and to tell the user what has changed. So the user hears of a change in the new
+session's first turn. It also says that `gh issue view`, `gh pr view` and the
+connectors that read work while locked, whatever the recap says was refused. A
+refused `git` or `gh` subcommand is answered with the approved ones, so one refusal
+is not taken for all of them.
 
 ## 7. Connector setup
 
@@ -163,7 +166,8 @@ from Composio's metadata:
 The options step shows the fields and, under the Events switch, the triggers as a
 checklist. A checked trigger shows its required settings. No trigger is preselected
 for a new tool. A list longer than eight has a search box. "Check every" appears
-when a checked trigger is polled. Finish is off while a required value is missing or
+when a checked trigger is polled. A sentence of Composio's help that names one of
+its tools is left out, here and in the key steps. Finish is off while a required value is missing or
 not of its type. A toolkit with no triggers has no Events switch. The step loads
 with a skeleton and shows the failed panel with a retry when Composio cannot be
 read.
