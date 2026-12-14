@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const sdk = vi.hoisted(() => ({ active: 0, peak: 0, started: 0, release: [] as (() => void)[], fail: false }));
+const sdk = vi.hoisted(() => ({ active: 0, peak: 0, started: 0, release: [] as (() => void)[], fail: false, options: undefined as any }));
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
-  query: () =>
+  query: ({ options }: { options: unknown }) =>
     (async function* () {
+      sdk.options = options;
       sdk.started++;
       sdk.active++;
       sdk.peak = Math.max(sdk.peak, sdk.active);
@@ -24,6 +25,16 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   Object.assign(sdk, { active: 0, peak: 0, started: 0, release: [], fail: false });
+});
+
+describe("structuredQuery prompt", () => {
+  it("goes verbatim: an `@path` in a stranger's text reads no file of the host's", async () => {
+    const answer = structuredQuery({ ...call, prompt: "see @/srv/clots/.env" });
+    await tick();
+    sdk.release.shift()!();
+    await answer;
+    expect(sdk.options.verbatimPrompts).toBe(true);
+  });
 });
 
 describe("structuredQuery concurrency", () => {

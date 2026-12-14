@@ -176,7 +176,9 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const clot = d.clots().get(name);
       if (body.widget && !clot && !store.conversation.get(body.id)) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
       const at = d.now();
-      const { message, created } = conv.addUser(name, { id: body.id, text, images, at });
+      // A submit's text is put together from what a Clot wrote (the labels), not typed by the user (see `TurnRequest.typed`).
+      const composed = body.widget !== undefined || body.clapboard !== undefined;
+      const { message, created } = conv.addUser(name, { id: body.id, text, images, at, ...(composed ? { data: { composed } } : {}) });
       // A repeated ID is the same send retried: it is stored once and handled once.
       if (!created) return { message, duplicate: true };
       if (body.widget && store.conversation.addSubmission(body.widget.messageId, body.widget.block, body.widget.values ?? submittedValues(text), at)) conv.widgetSubmitted(name, body.widget.messageId, body.widget.block);

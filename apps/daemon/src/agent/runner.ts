@@ -46,6 +46,13 @@ interface TurnBase {
   images?: ImageInput[];
   /** The UUID the first prompt is sent under (`promptIdOf` of its chat message), which the transcript keeps. */
   promptId?: string;
+  /**
+   * The prompt is a chat message the user typed. Only then does Claude Code expand its `@path` and `@server:resource` mentions,
+   * which it does before the model runs, past every lock and hook: any other prompt can hold a stranger's text, and goes verbatim.
+   * A typed one also gets the CLI's turn-start context (skill and tool listings, nested CLAUDE.md), which a verbatim one only gets
+   * after its first tool call.
+   */
+  typed?: boolean;
   /** How a call that needs the user's say (a connector's write, an ask rule's) is put to them. Without it such a call is refused. */
   calls?: CallGate;
 }
@@ -139,8 +146,9 @@ export interface TurnHandle {
   /**
    * Feeds a message into the running turn. Returns false when the turn no longer accepts input; the message was then not delivered.
    * An effort, when given, applies from the model's next step. `promptId` is the UUID the message is sent under (`promptIdOf` of its chat message).
+   * `typed` says the text is a chat message the user typed (see `TurnRequest.typed`).
    */
-  push(text: string, effort?: Effort, images?: ImageInput[], promptId?: string): boolean;
+  push(text: string, effort?: Effort, images?: ImageInput[], promptId?: string, typed?: boolean): boolean;
   /** Ends the turn: closes its input and interrupts the session. `done` still resolves. */
   stop(): void;
   done: Promise<TurnResult>;
@@ -208,12 +216,13 @@ const MAX_STEP = 120;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
-function userMessage(text: string, images: ImageInput[] = [], promptId?: string): SDKUserMessage {
+/** A streamed message. Unless the user typed it, the CLI delivers its text as written (see `TurnRequest.typed`). */
+function userMessage(text: string, images: ImageInput[] = [], promptId?: string, typed?: boolean): SDKUserMessage {
   const valid = images.filter((image): image is ImageInput & { mediaType: ImageType } => (IMAGE_TYPES as readonly string[]).includes(image.mediaType));
-  const uuid = promptId === undefined ? {} : { uuid: promptId as SDKUserMessage["uuid"] };
-  if (valid.length === 0) return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...uuid };
+  const extra = { ...(promptId === undefined ? {} : { uuid: promptId as SDKUserMessage["uuid"] }), ...(typed ? {} : { client_composed: true as const }) };
+  if (valid.length === 0) return { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, ...extra };
   const content = [...valid.map((image) => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mediaType, data: image.data } })), { type: "text" as const, text }];
-  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...uuid };
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...extra };
 }
 
 /** A word that can only be a program's name: no URL, path, assignment or value. */
@@ -604,7 +613,7 @@ export class SdkRunner implements AgentRunner {
     const waitForLogin = this.onOwnLogin();
     // And for the permission rules, which the session has to hold before its first request.
     const rules = this.o.permissions;
-    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId)], { held: waitForLogin || rules !== undefined });
+    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId, req.typed)], { held: waitForLogin || rules !== undefined });
     const finish = () => input.close();
 
     // A first turn cut off by a daemon restart leaves its transcript behind, and
@@ -712,8 +721,8 @@ export class SdkRunner implements AgentRunner {
     void done.finally(unregister);
 
     return {
-      push: (text, effort, images, promptId) => {
-        if (!input.push(userMessage(text, images, promptId))) return false;
+      push: (text, effort, images, promptId, typed) => {
+        if (!input.push(userMessage(text, images, promptId, typed))) return false;
         tracker.onPush();
         if (effort) void session.applyFlagSettings({ effortLevel: effort }).catch(() => undefined);
         return true;
@@ -836,6 +845,7 @@ export class SdkRunner implements AgentRunner {
         sessionId,
         abortController: abort,
         maxTurns: ONE_OFF_MAX_TURNS,
+        verbatimPrompts: true,
         allowDangerouslySkipPermissions: true,
         systemPrompt: { type: "preset", preset: "claude_code", append: req.systemPrompt },
         outputFormat: { type: "json_schema", schema: req.schema },

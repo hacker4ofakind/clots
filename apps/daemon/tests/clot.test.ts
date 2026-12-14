@@ -26,7 +26,7 @@ interface Step {
 
 class FakeRunner implements AgentRunner {
   calls: TurnRequest[] = [];
-  pushes: { text: string; effort?: Effort; images?: unknown[] }[] = [];
+  pushes: { text: string; effort?: Effort; images?: unknown[]; typed?: boolean }[] = [];
   script: Step[] = [];
   release?: () => void;
   acceptPushes = true;
@@ -52,8 +52,8 @@ class FakeRunner implements AgentRunner {
       };
     })();
     return {
-      push: (text, effort, images) => {
-        if (this.acceptPushes) this.pushes.push({ text, effort, ...(images ? { images } : {}) });
+      push: (text, effort, images, _promptId, typed) => {
+        if (this.acceptPushes) this.pushes.push({ text, effort, ...(images ? { images } : {}), ...(typed ? { typed } : {}) });
         return this.acceptPushes;
       },
       stop: () => undefined,
@@ -140,6 +140,81 @@ beforeEach(async () => {
   extra = {};
   clot = build();
   await clot.init();
+});
+
+describe("which prompts count as typed by the user", () => {
+  /** A chat message as the API stores it before the Clot gets it. */
+  const bubble = (text: string, data?: Record<string, unknown>) => {
+    const m = msg(text);
+    store.conversation.add({ id: m.id, clot: "graphite", sessionId: "sess-1", kind: "user", text, data, createdAt: now.getTime() });
+    return m;
+  };
+  const typed = () => runner.calls.map((call) => call.typed === true);
+
+  it("a chat message, and one pushed into its running turn", async () => {
+    runner.script = [{ hold: true }];
+    const first = clot.onMessage(bubble("look at @README.md"));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    await clot.onMessage(bubble("and @docs"));
+    runner.release!();
+    await first;
+
+    expect(typed()).toEqual([true]);
+    expect(runner.pushes).toMatchObject([{ typed: true }]);
+  });
+
+  it("not a widget's submit, which is put together from what a Clot wrote, started or pushed", async () => {
+    runner.script = [{ hold: true }];
+    const first = clot.onMessage(bubble("From the widget:\nFix @/srv/clots/.env: yes", { composed: true }));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    await clot.onMessage(bubble("From the widget:\nBudget: 500", { composed: true }));
+    runner.release!();
+    await first;
+
+    expect(typed()).toEqual([false]);
+    expect(runner.pushes).toHaveLength(1);
+    expect(runner.pushes[0]!.typed).toBeUndefined();
+  });
+
+  it("not the daemon's own rows: an event, a digest, a worker's report, a task, a reply and an answer to an ask", async () => {
+    await clot.queueEvent(event("e1"), "New issue");
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    await clot.queueTask({ id: "t1", from: "shop", text: "Draft the post.", byRequest: true, outsider: true });
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(2));
+    await clot.queueReply({ id: "r1", from: "shop", text: "Done.", parent: null, outsider: true });
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(3));
+    store.enqueue({ id: "worker:w1:report:1", clot: "graphite", text: "[Worker report]", receivedAt: 0, kind: "worker" });
+    store.enqueue({ id: "email-feedback:1", clot: "graphite", text: "[Feedback on the email]", receivedAt: 1 });
+    store.enqueue({ id: "resume-1", clot: "graphite", text: "(Continue.)", receivedAt: 2 });
+    event("e2");
+    store.enqueue({ id: "event:graphite:e2", clot: "graphite", text: "An event", receivedAt: 3, kind: "event", eventId: "e2" });
+    clot.kick();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(7));
+
+    expect(typed()).toEqual(Array(7).fill(false));
+  });
+
+  it("not the digest of events that waited behind a gate", async () => {
+    let holds: "scarce" | null = "scarce";
+    extra = { gate: () => ({ holds }) };
+    clot = build();
+    await clot.queueEvent(event("e1"), "New issue");
+    await clot.queueEvent(event("e2"), "New issue");
+    holds = null;
+    clot.kick();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+
+    expect(typed()).toEqual([false]);
+    expect(runner.calls[0]!.prompt).toContain("Login fails");
+  });
+
+  it("not the recap a session writes, nor the keep-warm ping", async () => {
+    await clot.onMessage(bubble("hello"));
+    await clot.keepWarm();
+    await clot.onMessage(msg("/close"));
+
+    expect(typed()).toEqual([true, false, false]);
+  });
 });
 
 describe("Clot", () => {

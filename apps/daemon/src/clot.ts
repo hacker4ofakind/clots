@@ -248,7 +248,7 @@ export class Clot {
       // Refused once the turn's input has closed; the message then stays pending for the next turn,
       // and a one-off effort is kept for it.
       const images = this.imagesOf(m.id);
-      if (!live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images, promptIdOf(m.id))) return;
+      if (!live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
       if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${sent}`.trim();
       if (oneOff !== null) store.setNextEffort(name, null);
       store.appendTail(name, "user", sent);
@@ -960,6 +960,15 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     };
   }
 
+  /**
+   * Whether an inbox row is a chat message the user typed (see `TurnRequest.typed`). The daemon's own rows of the same kind (a reply
+   * to an ask, a continuation) have no user message of their ID, and a widget's or Clapboard's submit is marked as composed.
+   */
+  private typed(id: string): boolean {
+    const message = this.d.store.conversation.get(id);
+    return message?.kind === "user" && message.data?.composed !== true;
+  }
+
   /** The images stored with a message, in the form the runner takes. */
   private imagesOf(messageId: string): { mediaType: string; data: string }[] {
     return this.d.store.conversation.imagesOf(messageId).map((image) => ({ mediaType: image.mediaType, data: image.data.toString("base64") }));
@@ -1151,6 +1160,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt,
       promptId: promptIdOf(row.id),
+      typed: this.typed(row.id),
       ...(images.length === 0 ? {} : { images }),
       effort,
       role: "main",

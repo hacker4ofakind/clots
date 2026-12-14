@@ -9,6 +9,8 @@ import { PEER_MESSAGES_PER_DAY, Workers, type WorkersDeps } from "../src/workers
 interface Live {
   req: WorkerTurnRequest;
   pushes: string[];
+  /** Whether any push claimed to be the user's typing: a worker's never is. */
+  typed: boolean;
   acceptPushes: boolean;
   stopped: boolean;
   end(result?: Partial<TurnResult>): void;
@@ -22,13 +24,15 @@ class FakeRunner implements AgentRunner {
     const live: Live = {
       req: req as WorkerTurnRequest,
       pushes: [],
+      typed: false,
       acceptPushes: true,
       stopped: false,
       end: (result = {}) => resolve({ sessionId: "", contextPercent: 5, ok: true, responded: true, ...result }),
     };
     this.turns.push(live);
     return {
-      push: (text) => {
+      push: (text, _effort, _images, _promptId, typed) => {
+        if (typed) live.typed = true;
         if (live.acceptPushes) live.pushes.push(text);
         return live.acceptPushes;
       },
@@ -261,6 +265,7 @@ describe("Workers", () => {
     const t = runner.turns[0];
     await workers.message("graphite", "00000001", "Also b.ts.");
     expect(t.pushes).toEqual(["[From the main session]\nAlso b.ts."]);
+    expect([t.req, t.typed]).toEqual([expect.not.objectContaining({ typed: true }), false]);
     t.acceptPushes = false;
     await workers.message("graphite", "00000001", "And c.ts.");
     finishTurn(t);

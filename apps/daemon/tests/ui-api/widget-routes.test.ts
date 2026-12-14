@@ -92,6 +92,13 @@ describe("a message's widgets", () => {
     expect(page.messages.find((m: any) => m.id === messageId).blocks[0].submitted).toEqual({ Budget: "500" });
   });
 
+  it("mark a submit, a widget's or a Clapboard's, as composed and not typed", async () => {
+    await submit("submit-1");
+    await send({ id: "clapboard-1", text: "From the widget in the Clapboard \"Plan\":\nA: 1", clapboard: "plan" });
+    await send({ id: "typed-one", text: "hello @README.md" });
+    expect(["submit-1", "clapboard-1", "typed-one"].map((id) => store.conversation.get(id)!.data)).toEqual([{ composed: true }, { composed: true }, null]);
+  });
+
   it("take a retry of the same send as the same send", async () => {
     expect((await submit("submit-1")).status).toBe(201);
     const again = await submit("submit-1");

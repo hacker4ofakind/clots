@@ -316,6 +316,7 @@ export function sdkConfigurerModel(): ConfigurerModel {
         prompt,
         options: {
           abortController: abort,
+          verbatimPrompts: true,
           model: SONNET,
           effort: "medium",
           cwd: os.tmpdir(),

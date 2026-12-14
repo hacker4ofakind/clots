@@ -57,6 +57,8 @@ async function run(call: StructuredCall): Promise<{ output?: unknown; costUsd?: 
       prompt: call.prompt,
       options: {
         abortController: abort,
+        // The prompt holds strangers' text, and this runs on the daemon's host: no `@path` in it is read.
+        verbatimPrompts: true,
         model: call.model,
         effort: call.effort,
         cwd: os.tmpdir(),
