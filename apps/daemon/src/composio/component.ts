@@ -398,7 +398,7 @@ export class Composio implements ToolkitHost {
     if (auth === undefined) return;
     const { choice, name } = auth;
     const secrets = secretsOf(a);
-    const hash = authHash(choice, secrets);
+    const hash = authHash(choice, secrets, a.connect);
 
     if (choice.kind === "none") {
       store.composio.setAccount(user, { keyHash: hash, status: "active" });
@@ -429,7 +429,12 @@ export class Composio implements ToolkitHost {
   private async ensureKeyConnection(a: ComposioAccount, choice: Extract<AuthChoice, { kind: "key" }>, secrets: Record<string, string>, hash: string): Promise<string> {
     const { api, store } = this.d;
     const user = userOf(a);
-    const row = store.composio.account(user);
+    let row = store.composio.account(user);
+    // A hash stored without `connect` is of a connection made with the entry's: it is taken over, not replaced.
+    if (row?.connectionId !== undefined && row.keyHash !== hash && row.keyHash === authHash(choice, secrets)) {
+      store.composio.setAccount(user, { keyHash: hash });
+      row = { ...row, keyHash: hash };
+    }
     const connect = async () => {
       const authConfigId = await api.ensureAuthConfig(a.toolkit, choice, secrets);
       const made = await api.connectWithKey(user, authConfigId, choice.scheme, this.keyFields(a, choice, secrets));

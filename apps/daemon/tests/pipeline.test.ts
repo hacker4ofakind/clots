@@ -550,6 +550,19 @@ describe("unplaced events", () => {
     expect(asked).toEqual([{ clot: "shop" }]);
   });
 
+  it("applies the pre-filters to an unplaced report that joins the batch of a report a rule placed", async () => {
+    rules = (e) => (e.id === "m-1" ? "graphite" : undefined);
+    drops = { graphite: (e) => e.title.startsWith("noise") };
+    await pipeline.handle(mail("m-1", { automated: true, subject: "a" }));
+    await pipeline.handle(mail("m-2", { automated: true, subject: "a", title: "noise" }));
+    await pipeline.handle(mail("m-3", { automated: true, subject: "a", title: "a failure" }));
+    fire();
+    await vi.waitFor(() => expect(port.queued).toHaveLength(1));
+    expect(store.getEvent("m-2")).toMatchObject({ status: "dropped", note: "matched a pre-filter" });
+    expect(store.getEvent("m-3")).toMatchObject({ status: "merged", note: "into batch:m-1" });
+    expect(asked).toEqual([{ clot: "graphite" }]);
+  });
+
   it("drops an unplaced batch only when the pre-filter matches every member", async () => {
     drops = { graphite: (e) => e.title.startsWith("noise") };
     await pipeline.handle(mail("m-1", { automated: true, subject: "a", title: "noise one" }));

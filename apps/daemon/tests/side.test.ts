@@ -314,6 +314,18 @@ describe("Clot.side", () => {
     expect(clot.lastTurnAt()).toBe(now.getTime());
   });
 
+  it("books what it added to the total its fork was made from, though a turn booked the parent further meanwhile", async () => {
+    started();
+    store.bookSpend({ at: 1, clot: "graphite", who: "main", sessionId: "sess-1", total: 1 });
+    runner.script = [{ hold: true, say: ["{}"], total: 1.05 }];
+    const answer = clot.side("one");
+    await vi.waitFor(() => expect(runner.releases).toHaveLength(1));
+    store.bookSpend({ at: 2, clot: "graphite", who: "main", sessionId: "sess-1", total: 1.5 });
+    runner.releases[0]!();
+    await answer;
+    expect(triageSpend()).toBeCloseTo(0.05);
+  });
+
   it("books a new unsaved session's total whole, and leaves the clock alone", async () => {
     runner.script = [{ total: 0.2 }];
     await clot.side("one");

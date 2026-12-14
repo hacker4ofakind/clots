@@ -311,7 +311,10 @@ export class IntegrationJobs {
     if (known?.reconnect) throw new JobError(409, "A reconnect has no settings to change.");
 
     const info = await this.describe(body.toolkit);
-    const types = await this.triggerTypes(body.toolkit);
+    // With events off no trigger is chosen, so a list that cannot be read does not stop the connection.
+    const types = body.events ? await this.triggerTypes(body.toolkit) : [];
+    // Abandoned while Composio was read: it was cleaned up, and must not come back.
+    if (known !== undefined && this.jobs.get(known.id) !== known) throw new JobError(404, "That connection was cancelled. Start again.");
     const replaces = body.replaces ?? known?.replaces;
     const current = replaces === undefined ? undefined : this.entryOf(replaces, body.toolkit);
     const decided = current === undefined ? authFor(info) : authOfEntry(current, info);
@@ -395,6 +398,8 @@ export class IntegrationJobs {
   // ---- making the connection ready
 
   private async connect(job: Job, gen: number): Promise<void> {
+    // A tool with its own OAuth app keeps the sign-in it has: the component asks for a new one, on that app, when it has to.
+    if (job.replaces !== undefined && job.entry?.oauthApp !== undefined) return this.ready(job);
     if (job.auth === "oauth") return this.signIn(job, gen);
     if (job.auth === "none") return this.ready(job);
     // A key. Editing a tool whose key is already in `.env` asks for nothing; otherwise the dialog asks for it.

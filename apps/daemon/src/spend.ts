@@ -13,10 +13,10 @@ export interface BookArgs {
   /** The session whose running total this is. Without one the total is the call's own cost. */
   sessionId?: string;
   /**
-   * The session a side session was forked from. A fork's total includes what that session had cost, so the call is its total
-   * less the parent's last booked one (the total whole when it is smaller). The parent's record is left as it is.
+   * For a side session: what the session it was forked from had booked when the fork was made. A fork's total includes that,
+   * so the call is its total less this (the total whole when it is smaller). The parent's record is left as it is.
    */
-  forkOf?: string;
+  forkBase?: number;
   /** The SDK's `total_cost_usd`. Undefined (a turn that failed before its result) books nothing. */
   total: number | undefined;
 }
@@ -60,7 +60,7 @@ export class SpendLog {
   async book(a: BookArgs): Promise<void> {
     if (a.total === undefined || !Number.isFinite(a.total)) return;
     const now = this.d.now();
-    const booked = this.d.store.bookSpend({ at: now, clot: a.clot, who: a.who, ...(a.sessionId === undefined ? {} : { sessionId: a.sessionId }), ...(a.forkOf === undefined ? {} : { forkOf: a.forkOf }), total: a.total });
+    const booked = this.d.store.bookSpend({ at: now, clot: a.clot, who: a.who, ...(a.sessionId === undefined ? {} : { sessionId: a.sessionId }), ...(a.forkBase === undefined ? {} : { forkBase: a.forkBase }), total: a.total });
     if (booked > 0) await this.warn(a.clot, now);
   }
 

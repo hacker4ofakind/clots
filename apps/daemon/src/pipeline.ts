@@ -176,8 +176,14 @@ export class Pipeline {
       // Each report is enriched before the events are combined, or a batch would leave out what was read for it.
       const read: ClotEvent[] = [];
       for (const held of events) read.push(await this.withEnrichment(held));
-      const { event, absorbed } = combine(read);
-      const unplaced = events.every((member) => store.getEvent(member.id)?.unplaced === true);
+      const unplaced = read.every((member) => store.getEvent(member.id)?.unplaced === true);
+      // In a batch a rule placed, a report no rule matched gets this Clot's pre-filters here: run() left them to the choice.
+      const kept = read.filter((member) => {
+        if (unplaced || store.getEvent(member.id)?.unplaced !== true || !this.d.rulebook.dropsIn(clotName, member)) return true;
+        store.setEventStatus(member.id, "dropped", "matched a pre-filter");
+        return false;
+      });
+      const { event, absorbed } = combine(kept);
       // No longer held: if what follows fails, the event that goes on runs again at the next start.
       store.recordRelease({ event, clot: clotName, isNew: event.kind === "batch", absorbed: absorbed.map((other) => other.id), unplaced });
       await this.once(event.id, () => this.proceed(clotName, port, event));

@@ -390,6 +390,38 @@ describe("what was chosen", () => {
   });
 });
 
+describe("changes while Composio is read, and tools the dialog must not disturb", () => {
+  it("does not bring back a job abandoned while its retry was reading Composio", async () => {
+    const h = makeJobs();
+    const jobId = await slackToOAuth(h);
+    const retry = h.jobs.configure({ toolkit: "slack", ...SLACK, ...OPTIONS, jobId } as never);
+    await h.jobs.abandon(jobId);
+    await expect(retry).rejects.toThrow("cancelled");
+    await settle();
+    expect(() => h.jobs.get(jobId)).toThrow(JobError);
+    expect(composioEntries(h)).toEqual([]);
+  });
+
+  it("does not read the trigger list when events are off", async () => {
+    const h = makeJobs();
+    h.api.failNext.set("toolkitTriggers", new Error("down"));
+    const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false } as never);
+    await settle();
+    expect(h.jobs.get(jobId).state).toBe("oauth");
+    expect(h.api.of("toolkitTriggers")).toEqual([]);
+  });
+
+  it("edits a tool with its own OAuth app without touching its sign-in", async () => {
+    const h = makeJobs({ env: "APP_ID=a\nAPP_SECRET=b\n", extra: { sources: { composio: [{ toolkit: "slack", account: "shared", shared: true, audience: "team", oauthApp: { clientId: "APP_ID", clientSecret: "APP_SECRET" } }] } } });
+    const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false, replaces: "slack:shared" } as never);
+    await settle();
+    expect(h.jobs.get(jobId).state).toBe("active");
+    expect(h.api.of("linkManaged")).toEqual([]);
+    expect(h.api.of("deleteConnection")).toEqual([]);
+    expect(composioEntries(h)[0]).toMatchObject({ audience: "private", oauthApp: { clientId: "APP_ID", clientSecret: "APP_SECRET" } });
+  });
+});
+
 describe("the setup of a toolkit", () => {
   it("is what the options step asks, with what the tool being edited has", async () => {
     const h = makeJobs({ env: "POSTHOG_SHARED_KEY=phx\n", extra: { sources: { composio: [{ toolkit: "posthog", account: "shared", shared: true, audience: "team", apiKey: "POSTHOG_SHARED_KEY", connect: { subdomain: "eu" }, triggers: [] }] } } });

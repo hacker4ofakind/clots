@@ -376,18 +376,28 @@ describe("reconcile", () => {
       expect([...api.triggers.values()].find((t) => t.slug === "POSTHOG_EVENT_CAPTURED")?.config).toEqual({ project_id: 7, event_names: ["signup"] });
     });
 
-    it("keeps the connection when only connect changes, since it is not in the connection's hash, and replaces it with a reconnect", async () => {
+    it("replaces the connection when only connect changes", async () => {
       make([posthog]);
       await composio.reconcile();
       const first = store.composio.account("posthog:app")!.connectionId!;
       api.calls.length = 0;
       make([{ ...posthog, connect: { subdomain: "us" } }]);
       await composio.reconcile();
+      expect(api.of("connectWithKey").some((c) => c.includes('"subdomain":"us"'))).toBe(true);
+      expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
+    });
+
+    it("keeps a connection stored with a hash of the key alone, and replaces it when connect changes after", async () => {
+      make([posthog]);
+      await composio.reconcile();
+      const first = store.composio.account("posthog:app")!.connectionId!;
+      store.composio.setAccount("posthog:app", { keyHash: keyHash("phx_x") });
+      api.calls.length = 0;
+      await composio.reconcile();
       expect(api.of("connectWithKey")).toEqual([]);
       expect(store.composio.account("posthog:app")!.connectionId).toBe(first);
-      expect(await composio.reconnect("posthog:app")).toBe("Reconnecting posthog:app.");
-      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
-      expect(api.of("connectWithKey").some((c) => c.includes('"subdomain":"us"'))).toBe(true);
+      make([{ ...posthog, connect: { subdomain: "us" } }]);
+      await composio.reconcile();
       expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
     });
 
@@ -395,7 +405,7 @@ describe("reconcile", () => {
       make([posthog]);
       await composio.reconcile();
       const row = store.composio.account("posthog:app")!;
-      expect(row.keyHash).toBe(keyHash("phx_x"));
+      expect(row.keyHash).toMatch(new RegExp(`^${keyHash("phx_x")}\\+`));
       const trigger = [...api.triggers.keys()][0];
       api.calls.length = 0;
       make([posthog]);

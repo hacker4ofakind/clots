@@ -365,3 +365,13 @@ Round two:
 - **Recap block:** it also says that reading a state is not working on it, so work that was put off is still checked, and to give as current only what was checked.
 - **MV-8 live, on the final wording:** 7 of 7 new sessions read the closed issue unprompted and reported it closed, with "Where were we?" at low effort.
 - **Not changed:** at 375 px the dialog's help column is very narrow. Settings, New Clot and integrations send a phone back to the Clots list, so the dialog is not used at that width.
+
+## Differences after review rounds
+
+Round one (CodeRabbit-Plus):
+
+- **Task 1, booking (changed interface):** `BookArgs.forkBase` replaces `forkOf`: the parent's booked total is read before the fork starts, as a turn that ends while the fork runs books the parent past what the fork's total includes. `Store.sessionCost(id)` reads it.
+- **Task 3, batches:** in a batch a rule placed, an unplaced report gets that Clot's pre-filters when the batch is released.
+- **Task 6, connections (spec section 7, PostHog design section 3):** `connect` is part of the connection's hash (`authHash(choice, secrets, connect)`), so editing a field in the dialog replaces the connection. A stored hash of the key alone is taken over, so upgrading replaces nothing.
+- **Task 6, edits and retries:** a tool with its own OAuth app keeps its sign-in through a settings edit, a retry of a job abandoned while Composio was read is refused, and the trigger list is not read when events are off.
+- **Declined:** keeping several instances of one trigger type through an edit. The loader refuses an entry that lists a trigger twice (`config.ts`), so none exists.

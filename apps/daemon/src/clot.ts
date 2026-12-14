@@ -629,6 +629,8 @@ export class Clot {
     const reply: string[] = [];
     let result: TurnResult | undefined;
     let timer: NodeJS.Timeout | undefined;
+    // Read now: a turn that ends while the fork runs books the session further than the transcript the fork was made from.
+    const forkBase = session.started ? (store.sessionCost(session.id) ?? 0) : undefined;
     this.sides++;
     try {
       const turn = this.d.runner.startTurn({
@@ -659,7 +661,7 @@ export class Clot {
       this.sides--;
     }
     if (result === undefined) return undefined;
-    await this.d.spend?.book({ clot: name, who: "triage", total: result.totalCostUsd, ...(session.started ? { forkOf: session.id } : {}) }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
+    await this.d.spend?.book({ clot: name, who: "triage", total: result.totalCostUsd, ...(forkBase === undefined ? {} : { forkBase }) }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
     if (result.limit) {
       this.d.onLimit?.(result.limit.resetsAt);
       await this.pauseFor(result.limit.resetsAt);

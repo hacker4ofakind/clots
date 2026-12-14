@@ -1303,17 +1303,21 @@ export class Store {
     return this.db.prepare("INSERT OR IGNORE INTO state (key, value) VALUES (?, ?)").run(key, value).changes === 1;
   }
 
+  /** The last running total booked for a session. */
+  sessionCost(sessionId: string): number | undefined {
+    return this.db.prepare("SELECT total FROM session_costs WHERE session_id = ?").pluck().get(sessionId) as number | undefined;
+  }
+
   /**
    * Books the cost of a model call, in one transaction. With a session, the cost is the increase of its
    * running total since the last one booked (a total that dropped is the cost in full); without one it is
-   * the total. Nothing is booked for a cost of 0 or less. Returns what was booked.
+   * the total. A fork's cost is what its total adds to `forkBase`. Nothing is booked for a cost of 0 or less. Returns what was booked.
    */
-  bookSpend(a: { at: number; clot: string; who: string; sessionId?: string; forkOf?: string; total: number }): number {
+  bookSpend(a: { at: number; clot: string; who: string; sessionId?: string; forkBase?: number; total: number }): number {
     return this.inTransaction(() => {
       let usd = a.total;
-      const before = a.sessionId ?? a.forkOf;
-      if (before !== undefined) {
-        const last = this.db.prepare("SELECT total FROM session_costs WHERE session_id = ?").pluck().get(before) as number | undefined;
+      const last = a.sessionId === undefined ? a.forkBase : this.sessionCost(a.sessionId);
+      if (a.sessionId !== undefined || a.forkBase !== undefined) {
         usd = last !== undefined && a.total >= last ? a.total - last : a.total;
       }
       // A fork is not saved: only a session that goes on has a total to keep.

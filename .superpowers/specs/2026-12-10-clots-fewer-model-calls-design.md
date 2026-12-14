@@ -212,7 +212,9 @@ The entry then passes the same checks as any entry (`composioEntryProblems`,
 
 Editing starts from the saved entry and replaces only what the dialog shows. A
 trigger the dialog cannot render stays as it is, shown checked and fixed, and so
-does a key the dialog does not know.
+does a key the dialog does not know. A changed field value replaces a key connection,
+and a tool with its own OAuth app keeps its sign-in: the daemon asks for a new one,
+on that app, when it has to.
 
 A connection made with no choices (the import) takes events off and the default
 fields. When a required field has no default the job fails with its name, and the

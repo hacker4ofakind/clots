@@ -163,17 +163,18 @@ export function secretsOf(a: Pick<ComposioAccount, "apiKey" | "apiKeyName" | "fi
 }
 
 /**
- * A hash of what an account connects with, so that a change of any value replaces the connection. A lone
- * `generic_api_key` keeps the formula of stage 2e (the hash of the key), so upgrading replaces nothing.
+ * A hash of what an account connects with, so that a change of any value, the entry's `connect` among them, replaces the
+ * connection. A lone `generic_api_key` keeps the formula of stage 2e (the hash of the key), so upgrading replaces nothing.
  */
-export function authHash(choice: AuthChoice, secrets: Record<string, string>): string {
+export function authHash(choice: AuthChoice, secrets: Record<string, string>, connect: Record<string, string> = {}): string {
   if (choice.kind === "managed" || choice.kind === "none") return choice.kind;
   if (choice.kind === "oauthApp") return `oauth:${sha256(JSON.stringify([secrets[choice.clientId], secrets[choice.clientSecret]]))}`;
   const pairs = Object.entries(choice.fields)
     .sort(([x], [y]) => (x < y ? -1 : 1))
     .map(([name, key]) => [name, secrets[key]]);
-  if (choice.scheme === "API_KEY" && pairs.length === 1 && pairs[0][0] === "generic_api_key") return keyHash(String(pairs[0][1]));
-  return sha256(JSON.stringify([choice.scheme, ...pairs]));
+  const hash = choice.scheme === "API_KEY" && pairs.length === 1 && pairs[0][0] === "generic_api_key" ? keyHash(String(pairs[0][1])) : sha256(JSON.stringify([choice.scheme, ...pairs]));
+  const given = Object.entries(connect).sort(([x], [y]) => (x < y ? -1 : 1));
+  return given.length === 0 ? hash : `${hash}+${sha256(JSON.stringify(given))}`;
 }
 
 /** The fields a key connection is made with: the entry's values by field name. */
