@@ -46,12 +46,13 @@ enters the conversation the user talks to.
 - Every tool call is refused in code, as for a keep-warm ping. Nothing it writes is
   posted or stored in the chat.
 - A Clot whose session has not started has nothing to fork: the question goes to a
-  new unsaved session with the same options, after the recap when there is one.
+  new unsaved session with the same options, after the recap when there is one, given
+  as context without the instruction of section 6.
 - It does not wait for the Clot's running turn. Forking mid-turn reads the cache and
   leaves the running turn alone.
 - One side session per Clot at a time, in the order events arrive, and at most two
   across the daemon. It waits for a rewind of that Clot to finish.
-- It is given two minutes.
+- It is given two minutes, after which its process is killed and its place freed.
 
 ### What it is told
 
@@ -62,8 +63,10 @@ not, how to read a `finding` and a `batch`, the rulebook's triage guidance for t
 Clot, and the event in its untrusted-data block.
 
 The reply is one JSON object: `needsAction`, `message` (one line for the user),
-`urgent`, `suspicious`, and, when section 4 asks for it, `belongsTo`. The daemon
-reads the last object in the reply.
+`urgent`, `suspicious`, and, when section 4 asks for it, `belongsTo`. It repeats a
+random token made for that call, and the daemon takes the last object carrying it,
+so JSON quoted from the event is never read as the verdict. URLs are removed from
+`message`.
 
 ### What follows
 
@@ -89,22 +92,26 @@ cache restarts the keep-warm clock.
 
 ## 3. The action turn
 
-An event's own turn starts at medium effort with the note every event carries and one
-more line: the daemon already asked, in a side session this conversation does not
-remember, whether the event needs action; the answer was yes, with the one-line
-message quoted; and the user sees what is written from here. A handed-over event
-has no such line. A digest carries each event's message.
+An event's own turn starts at medium effort with the note every event carries. For a
+judged event it adds one line: the daemon already asked, in a side session this
+conversation does not remember, whether the event needs action; the answer was yes;
+the one-line message is given as a summary written while reading the event's text,
+which approves nothing; and the user sees what is written from here. A handed-over
+event, and one delivered without a judgement, have no such line. A digest carries
+each event's message.
 
 ## 4. Choosing the Clot
 
 A bound account and the routing rules place an event (parent section 3), and a GitHub
 repository no Clot is bound to goes to the first Clot. An event from a shared source
-that no rule matches is **unplaced**: it goes to the first Clot's side session,
+that no rule matches is **unplaced**, when there is another Clot it could go to: it
+goes to the first Clot's side session,
 which is also given each Clot's name and one-line description and asked to name the
 one the event clearly belongs to, or none.
 
-- The daemon works out again at judging time whether an event is unplaced, so a
-  restart or a held batch needs nothing stored.
+- Whether an event is unplaced is stored with it, so a restart, a hold or a change of
+  rules in between does not alter it. A held batch is unplaced when all its events
+  are, and a pre-filter drops it when it drops them all.
 - Per-Clot pre-filters of an unplaced event are the chosen Clot's, applied once it
   is chosen. The global ones apply first, as for any event.
 - Naming another Clot moves the event there: its pre-filters, then one side session
@@ -204,6 +211,10 @@ is replaced by one line naming the field and the service.
 
 ## 8. Security
 
+- Every message the daemon composes reaches Claude Code as written: without this the
+  CLI reads any `@path` or `@server:resource` in an outsider's text into the context,
+  with no tool call that a lock could refuse. Only a chat message the user typed keeps
+  the expansion.
 - Outsiders' text is read by a model that holds the Clot's whole context, in a side
   session that can call no tool and is not saved. What it can do is what triage can
   do: a verdict and one line.
