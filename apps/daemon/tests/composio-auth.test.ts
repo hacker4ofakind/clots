@@ -89,7 +89,7 @@ describe("every built-in toolkit resolves to what it uses today", () => {
 
   it("keeps the hash of a lone generic_api_key as stage 2e made it, so upgrading replaces nothing", () => {
     const choice = key("linear") as never;
-    expect(authHash(choice, { K: "lin_api_SECRET" })).toBe(keyHash("lin_api_SECRET"));
+    expect(authHash(choice, { K: "lin_api_SECRET" })).toBe(`${keyHash("lin_api_SECRET")}+`);
   });
 });
 
@@ -121,7 +121,7 @@ describe("connect: connection fields given in the entry itself", () => {
 
   it("is not in the connection's hash, so changing it replaces nothing, and a lone generic_api_key keeps its 2e hash", () => {
     const choice = posthog() as never;
-    expect(authHash(choice, { K: "phx_SECRET" })).toBe(keyHash("phx_SECRET"));
+    expect(authHash(choice, { K: "phx_SECRET" })).toBe(`${keyHash("phx_SECRET")}+`);
   });
 
   it("is in the entry's auth key by its names, so a new name makes the choice be made again, and its values do not", () => {

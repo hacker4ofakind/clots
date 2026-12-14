@@ -171,6 +171,8 @@ export class Clot {
   private preparing: Promise<unknown> | undefined;
   /** How many side sessions are running. */
   private sides = 0;
+  /** The running total the last finished turn reported. It is booked only after the turn's replies are posted. */
+  private ranTotal?: { id: string; total: number };
   private draining = false;
   /** Set by `stopTurn` when the user stopped the running turn: the turn's end is then a stop, not a failure. */
   private stopRequested = false;
@@ -294,6 +296,10 @@ export class Clot {
     if (this.liveKind === "keep-warm") return;
     this.stopRequested = true;
     live.stop();
+  }
+
+  private ran(sessionId: string, total: number | undefined): void {
+    if (total !== undefined) this.ranTotal = { id: sessionId, total };
   }
 
   /** Starts a turn of the main session. A stop asked for while the turn was being prepared ends it at once. */
@@ -584,6 +590,7 @@ export class Clot {
       }
       // Only a ping that worked starts the clock again; a failed one is tried again after the retry delay.
       if (result.ok) this.touch(result);
+      this.ran(session.id, result.totalCostUsd);
       await this.d.spend?.book({ clot: name, who: "main", sessionId: session.id, total: result.totalCostUsd }).catch((error) => console.error(`[${name}] booking the keep-warm turn's cost failed:`, error));
       this.d.keepWarmLog?.(name, result.ok ? `reply: ${reply.join(" ").trim() || "(none)"}` : "the turn did not finish");
       if (result.limit) {
@@ -629,8 +636,9 @@ export class Clot {
     const reply: string[] = [];
     let result: TurnResult | undefined;
     let timer: NodeJS.Timeout | undefined;
-    // Read now: a turn that ends while the fork runs books the session further than the transcript the fork was made from.
-    const forkBase = session.started ? (store.sessionCost(session.id) ?? 0) : undefined;
+    // What the session has spent, as the fork reads it: a turn may be ahead of its booking now, or end while the fork runs.
+    const spent = () => (this.ranTotal?.id === session.id ? this.ranTotal.total : (store.sessionCost(session.id) ?? 0));
+    let forkBase = session.started ? spent() : undefined;
     this.sides++;
     try {
       const turn = this.d.runner.startTurn({
@@ -645,6 +653,7 @@ export class Clot {
         roster: this.rosterPrompt(session),
         noTools: true,
         side: { id, abort },
+        onBegin: () => void (forkBase !== undefined && (forkBase = spent())),
         onText: (text) => void reply.push(text),
       });
       // Not left to the turn: a stop is held until its session has begun, and a `docker exec` that hangs never does.
@@ -863,6 +872,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       this.liveRow = undefined;
       this.liveContext = undefined;
     }
+    this.ran(session.id, result.totalCostUsd);
     const stopped = this.stopRequested;
     const notStarted = this.turnNotStarted;
     this.stopRequested = false;

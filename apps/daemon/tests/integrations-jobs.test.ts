@@ -402,6 +402,16 @@ describe("changes while Composio is read, and tools the dialog must not disturb"
     expect(composioEntries(h)).toEqual([]);
   });
 
+  it("does not let an older retry, still reading Composio, replace a newer one's settings", async () => {
+    const h = makeJobs();
+    const jobId = await slackToOAuth(h);
+    const older = h.jobs.configure({ toolkit: "slack", ...SLACK, ...OPTIONS, audience: "team", jobId } as never);
+    // Events off reads no trigger list, so this one is accepted first.
+    const newer = h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false, jobId } as never);
+    await expect(older).rejects.toThrow("Newer settings");
+    await expect(newer).resolves.toBe(jobId);
+  });
+
   it("does not read the trigger list when events are off", async () => {
     const h = makeJobs();
     h.api.failNext.set("toolkitTriggers", new Error("down"));

@@ -163,18 +163,24 @@ export function secretsOf(a: Pick<ComposioAccount, "apiKey" | "apiKeyName" | "fi
 }
 
 /**
- * A hash of what an account connects with, so that a change of any value, the entry's `connect` among them, replaces the
- * connection. A lone `generic_api_key` keeps the formula of stage 2e (the hash of the key), so upgrading replaces nothing.
+ * A hash of what a key connection's `.env` values are. A lone `generic_api_key` keeps the formula of stage 2e (the hash of the
+ * key). A stored hash that is only this is of a connection made before `connect` counted, and is taken over.
  */
-export function authHash(choice: AuthChoice, secrets: Record<string, string>, connect: Record<string, string> = {}): string {
-  if (choice.kind === "managed" || choice.kind === "none") return choice.kind;
-  if (choice.kind === "oauthApp") return `oauth:${sha256(JSON.stringify([secrets[choice.clientId], secrets[choice.clientSecret]]))}`;
+export function valuesHash(choice: Extract<AuthChoice, { kind: "key" }>, secrets: Record<string, string>): string {
   const pairs = Object.entries(choice.fields)
     .sort(([x], [y]) => (x < y ? -1 : 1))
     .map(([name, key]) => [name, secrets[key]]);
-  const hash = choice.scheme === "API_KEY" && pairs.length === 1 && pairs[0][0] === "generic_api_key" ? keyHash(String(pairs[0][1])) : sha256(JSON.stringify([choice.scheme, ...pairs]));
+  if (choice.scheme === "API_KEY" && pairs.length === 1 && pairs[0][0] === "generic_api_key") return keyHash(String(pairs[0][1]));
+  return sha256(JSON.stringify([choice.scheme, ...pairs]));
+}
+
+/** A hash of what an account connects with, so that a change of any value, the entry's `connect` among them, replaces the connection. */
+export function authHash(choice: AuthChoice, secrets: Record<string, string>, connect: Record<string, string> = {}): string {
+  if (choice.kind === "managed" || choice.kind === "none") return choice.kind;
+  if (choice.kind === "oauthApp") return `oauth:${sha256(JSON.stringify([secrets[choice.clientId], secrets[choice.clientSecret]]))}`;
   const given = Object.entries(connect).sort(([x], [y]) => (x < y ? -1 : 1));
-  return given.length === 0 ? hash : `${hash}+${sha256(JSON.stringify(given))}`;
+  // The `+` says `connect` was counted, also when there is none: a field added later then replaces the connection.
+  return `${valuesHash(choice, secrets)}+${given.length === 0 ? "" : sha256(JSON.stringify(given))}`;
 }
 
 /** The fields a key connection is made with: the entry's values by field name. */

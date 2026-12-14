@@ -387,6 +387,17 @@ describe("reconcile", () => {
       expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
     });
 
+    it("replaces the connection when connect is added to an account that had none", async () => {
+      const { connect: _connect, ...bare } = posthog;
+      const withFields = { ...bare, apiKey: undefined, apiKeyName: undefined, fields: { generic_api_key: "phx_x", subdomain: "eu" }, fieldKeys: { generic_api_key: "PH_KEY", subdomain: "PH_REGION" } };
+      make([withFields]);
+      await composio.reconcile();
+      const first = store.composio.account("posthog:app")!.connectionId!;
+      make([{ ...posthog, connect: { subdomain: "us" } }]);
+      await composio.reconcile();
+      expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
+    });
+
     it("keeps a connection stored with a hash of the key alone, and replaces it when connect changes after", async () => {
       make([posthog]);
       await composio.reconcile();

@@ -161,6 +161,7 @@ class FakeRunner implements AgentRunner {
   startTurn(req: TurnRequest): TurnHandle {
     this.calls.push(req);
     const step = this.script.shift() ?? {};
+    if (req.role === "main") req.onBegin?.();
     const done = (async (): Promise<TurnResult> => {
       for (const line of step.say ?? ["ok"]) req.onText(line);
       if (step.hold) await new Promise<void>((resolve) => this.releases.push(resolve));
@@ -323,6 +324,21 @@ describe("Clot.side", () => {
     store.bookSpend({ at: 2, clot: "graphite", who: "main", sessionId: "sess-1", total: 1.5 });
     runner.releases[0]!();
     await answer;
+    expect(triageSpend()).toBeCloseTo(0.05);
+  });
+
+  it("books only what it added when the turn before it has ended and is not booked yet", async () => {
+    started();
+    store.bookSpend({ at: 1, clot: "graphite", who: "main", sessionId: "sess-1", total: 1 });
+    // The main turn's booking never lands, as while its replies are still being posted.
+    const spend = new SpendLog({ store, now: () => now.getTime(), timeZone: "UTC", post: async () => undefined, gate: () => ({ holds: null }), meter: { refresh: async () => undefined, fiveHour: () => undefined, sevenDay: () => undefined } });
+    extra = { spend: { book: async (a) => void (a.who === "triage" && (await spend.book(a))), report: async () => "" } };
+    clot = build();
+    runner.script = [{ total: 1.5 }, { total: 1.55 }];
+
+    await clot.onMessage({ id: "m1", text: "hello", at: now });
+    await vi.waitFor(() => expect(store.pendingRows("graphite")).toEqual([]));
+    await clot.side("one");
     expect(triageSpend()).toBeCloseTo(0.05);
   });
 

@@ -375,3 +375,10 @@ Round one (CodeRabbit-Plus):
 - **Task 6, connections (spec section 7, PostHog design section 3):** `connect` is part of the connection's hash (`authHash(choice, secrets, connect)`), so editing a field in the dialog replaces the connection. A stored hash of the key alone is taken over, so upgrading replaces nothing.
 - **Task 6, edits and retries:** a tool with its own OAuth app keeps its sign-in through a settings edit, a retry of a job abandoned while Composio was read is refused, and the trigger list is not read when events are off.
 - **Declined:** keeping several instances of one trigger type through an edit. The loader refuses an entry that lists a trigger twice (`config.ts`), so none exists.
+
+Round two:
+
+- **Task 1, booking:** `forkBase` is read when the fork's session has begun (`MainTurnRequest.onBegin`), and takes the last finished turn's reported total, which is booked only after its replies are posted.
+- **Task 6, hashes:** a key connection's hash now ends in `+` and the hash of `connect` (empty without one); `valuesHash` is the older form, which is the only one taken over.
+- **Task 6, retries:** a Finish that came in before the one the job's settings are from is refused.
+- **Task 3, batches:** `recordRelease` takes `filtered`, the reports dropped in the same transaction as the release.

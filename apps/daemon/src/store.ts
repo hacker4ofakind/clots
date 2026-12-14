@@ -914,7 +914,7 @@ export class Store {
    * on (stored now when it is a new batch), and every event it stands in for as merged into it.
    * Done in one step so that a restart never finds some of a group merged and the rest still held.
    */
-  recordRelease(r: { event: ClotEvent; clot: string; isNew: boolean; absorbed: string[]; unplaced?: boolean }): void {
+  recordRelease(r: { event: ClotEvent; clot: string; isNew: boolean; absorbed: string[]; unplaced?: boolean; filtered?: string[] }): void {
     this.db.transaction(() => {
       if (r.isNew) {
         this.insertEvent(r.event);
@@ -924,6 +924,7 @@ export class Store {
         this.setEventStatus(r.event.id, "received");
       }
       for (const id of r.absorbed) this.setEventStatus(id, "merged", `into ${r.event.id}`);
+      for (const id of r.filtered ?? []) this.setEventStatus(id, "dropped", "matched a pre-filter");
     })();
   }
 

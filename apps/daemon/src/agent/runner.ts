@@ -120,6 +120,8 @@ export interface MainTurnRequest extends TurnBase {
    * process is found by when it is stopped, never the session it forked. Aborting `abort` ends the process.
    */
   side?: { id: string; abort: AbortController };
+  /** Called once the session has begun: by then a resumed session's transcript has been read. */
+  onBegin?: () => void;
   /**
    * Asked when the session is about to end its turn. An answer sends the turn on, with the text as the reason (the Claritee checker's
    * errors, so that a widget is written again); undefined lets it end. `lastMessage` is the text of the session's last reply.
@@ -683,6 +685,7 @@ export class SdkRunner implements AgentRunner {
           if (!begun && message.type === "system" && message.subtype === "init") {
             begun = true;
             if (stopping) interrupt();
+            if (req.role === "main") req.onBegin?.();
           }
           if (grace && isTurnActivity(message.type)) {
             clearTimeout(grace);

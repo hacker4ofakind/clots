@@ -86,6 +86,8 @@ interface Job {
   held: boolean;
   committed: boolean;
   needsRestart: boolean;
+  /** Which Finish the job's settings are from, counted across all jobs. */
+  asked: number;
   /** Bumped by each Finish and by abandon: a run that finds it changed is out of date and does nothing more. */
   gen: number;
   /** When the state last changed, for the hour a finished or failed job is kept. */
@@ -123,6 +125,8 @@ function secretKeyOf(entry: Record<string, unknown>): string | undefined {
  */
 export class IntegrationJobs {
   private jobs = new Map<string, Job>();
+  /** How many times Finish was asked for: the order in which requests came in. */
+  private finishes = 0;
   private toolkitCache?: { at: number; list: ToolkitSummaryView[] };
   private toolkitLoading?: Promise<ToolkitSummaryView[]>;
   /** Whether each toolkit has a webhook trigger type, read from Composio once per toolkit and kept for the day with the list. */
@@ -309,12 +313,14 @@ export class IntegrationJobs {
     if (body.jobId !== undefined && known === undefined) throw new JobError(404, "That connection was dropped after an hour. Start again.");
     if (known !== undefined && known.toolkit !== body.toolkit) throw new JobError(409, "That connection is for another service.");
     if (known?.reconnect) throw new JobError(409, "A reconnect has no settings to change.");
+    const asked = ++this.finishes;
 
     const info = await this.describe(body.toolkit);
     // With events off no trigger is chosen, so a list that cannot be read does not stop the connection.
     const types = body.events ? await this.triggerTypes(body.toolkit) : [];
     // Abandoned while Composio was read: it was cleaned up, and must not come back.
     if (known !== undefined && this.jobs.get(known.id) !== known) throw new JobError(404, "That connection was cancelled. Start again.");
+    if (known !== undefined && known.asked > asked) throw new JobError(409, "Newer settings replaced these.");
     const replaces = body.replaces ?? known?.replaces;
     const current = replaces === undefined ? undefined : this.entryOf(replaces, body.toolkit);
     const decided = current === undefined ? authFor(info) : authOfEntry(current, info);
@@ -358,12 +364,14 @@ export class IntegrationJobs {
       held: false,
       committed: false,
       needsRestart: false,
+      asked,
       gen: 0,
       touched: this.d.now(),
     };
     this.jobs.set(job.id, job);
     // The same job again (Back, then Finish): the new options replace the old, and whatever the last run made is kept or remade below.
     job.gen += 1;
+    job.asked = asked;
     job.clot = body.clot;
     job.replaces = replaces;
     job.auth = auth;
@@ -610,6 +618,7 @@ export class IntegrationJobs {
       held: false,
       committed: true,
       needsRestart: false,
+      asked: ++this.finishes,
       gen: 1,
       touched: this.d.now(),
     };
