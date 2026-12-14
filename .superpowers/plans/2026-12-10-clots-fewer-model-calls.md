@@ -382,3 +382,7 @@ Round two:
 - **Task 6, hashes:** a key connection's hash now ends in `+` and the hash of `connect` (empty without one); `valuesHash` is the older form, which is the only one taken over.
 - **Task 6, retries:** a Finish that came in before the one the job's settings are from is refused.
 - **Task 3, batches:** `recordRelease` takes `filtered`, the reports dropped in the same transaction as the release.
+
+Round three:
+
+- **Task 1, booking:** the parent's total is read both before the fork starts and when it begins; the later one is the baseline unless the fork's total is below it. `Clot.bookMain` is the one path for the main session's turns, the recap's included.

@@ -150,6 +150,8 @@ interface Step {
   hold?: boolean;
   total?: number;
   contextPercent?: number;
+  /** Runs after the fork has read its transcript and before it says it has begun. */
+  beforeBegin?: () => void;
 }
 
 class FakeRunner implements AgentRunner {
@@ -161,6 +163,7 @@ class FakeRunner implements AgentRunner {
   startTurn(req: TurnRequest): TurnHandle {
     this.calls.push(req);
     const step = this.script.shift() ?? {};
+    step.beforeBegin?.();
     if (req.role === "main") req.onBegin?.();
     const done = (async (): Promise<TurnResult> => {
       for (const line of step.say ?? ["ok"]) req.onText(line);
@@ -338,6 +341,15 @@ describe("Clot.side", () => {
 
     await clot.onMessage({ id: "m1", text: "hello", at: now });
     await vi.waitFor(() => expect(store.pendingRows("graphite")).toEqual([]));
+    await clot.side("one");
+    expect(triageSpend()).toBeCloseTo(0.05);
+  });
+
+  it("books only what it added when a turn ends after the fork read the transcript and before it began", async () => {
+    started();
+    const main = (total: number) => store.bookSpend({ at: 1, clot: "graphite", who: "main", sessionId: "sess-1", total });
+    main(1);
+    runner.script = [{ total: 1.05, beforeBegin: () => void main(1.5) }];
     await clot.side("one");
     expect(triageSpend()).toBeCloseTo(0.05);
   });

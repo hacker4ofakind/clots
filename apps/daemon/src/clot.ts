@@ -302,6 +302,12 @@ export class Clot {
     if (total !== undefined) this.ranTotal = { id: sessionId, total };
   }
 
+  /** Books what a turn of the main session added to its session's cost, and keeps the total it reported for a side session's baseline. */
+  private async bookMain(sessionId: string, total: number | undefined, what: string): Promise<void> {
+    this.ran(sessionId, total);
+    await this.d.spend?.book({ clot: this.d.name, who: "main", sessionId, total }).catch((error) => console.error(`[${this.d.name}] booking ${what} cost failed:`, error));
+  }
+
   /** Starts a turn of the main session. A stop asked for while the turn was being prepared ends it at once. */
   private begin(req: TurnRequest): TurnHandle {
     if (this.stopRequested) {
@@ -590,8 +596,7 @@ export class Clot {
       }
       // Only a ping that worked starts the clock again; a failed one is tried again after the retry delay.
       if (result.ok) this.touch(result);
-      this.ran(session.id, result.totalCostUsd);
-      await this.d.spend?.book({ clot: name, who: "main", sessionId: session.id, total: result.totalCostUsd }).catch((error) => console.error(`[${name}] booking the keep-warm turn's cost failed:`, error));
+      await this.bookMain(session.id, result.totalCostUsd, "the keep-warm turn's");
       this.d.keepWarmLog?.(name, result.ok ? `reply: ${reply.join(" ").trim() || "(none)"}` : "the turn did not finish");
       if (result.limit) {
         this.d.onLimit?.(result.limit.resetsAt);
@@ -638,7 +643,8 @@ export class Clot {
     let timer: NodeJS.Timeout | undefined;
     // What the session has spent, as the fork reads it: a turn may be ahead of its booking now, or end while the fork runs.
     const spent = () => (this.ranTotal?.id === session.id ? this.ranTotal.total : (store.sessionCost(session.id) ?? 0));
-    let forkBase = session.started ? spent() : undefined;
+    const before = session.started ? spent() : undefined;
+    let atBegin = before;
     this.sides++;
     try {
       const turn = this.d.runner.startTurn({
@@ -653,7 +659,7 @@ export class Clot {
         roster: this.rosterPrompt(session),
         noTools: true,
         side: { id, abort },
-        onBegin: () => void (forkBase !== undefined && (forkBase = spent())),
+        onBegin: () => void (atBegin = before === undefined ? undefined : spent()),
         onText: (text) => void reply.push(text),
       });
       // Not left to the turn: a stop is held until its session has begun, and a `docker exec` that hangs never does.
@@ -670,6 +676,8 @@ export class Clot {
       this.sides--;
     }
     if (result === undefined) return undefined;
+    // A turn may have ended between the fork reading the transcript and its beginning: a total below the later figure cannot hold it.
+    const forkBase = atBegin !== undefined && result.totalCostUsd !== undefined && atBegin > result.totalCostUsd ? before : atBegin;
     await this.d.spend?.book({ clot: name, who: "triage", total: result.totalCostUsd, ...(forkBase === undefined ? {} : { forkBase }) }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
     if (result.limit) {
       this.d.onLimit?.(result.limit.resetsAt);
@@ -882,7 +890,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
     this.widgets = undefined;
     this.touch(result);
-    await this.d.spend?.book({ clot: name, who: "main", sessionId: session.id, total: result.totalCostUsd }).catch((error) => console.error(`[${name}] booking the turn's cost failed:`, error));
+    await this.bookMain(session.id, result.totalCostUsd, "the turn's");
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
       await conv.postActivity(name, result.activity).catch(() => undefined);
     }
@@ -1267,7 +1275,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       conv.setState(name, "working");
       const recapResult = await recapTurn.done.finally(() => conv.setState(name, "idle"));
       this.touch(recapResult);
-      await this.d.spend?.book({ clot: name, who: "main", sessionId: old.id, total: recapResult.totalCostUsd }).catch((error) => console.error(`[${name}] booking the recap's cost failed:`, error));
+      await this.bookMain(old.id, recapResult.totalCostUsd, "the recap's");
       if (recapResult.limit) {
         this.d.onLimit?.(recapResult.limit.resetsAt);
         return this.pause(recapResult.limit.resetsAt);

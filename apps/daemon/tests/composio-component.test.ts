@@ -8,7 +8,7 @@ import { LINEAR } from "../src/composio/toolkits/linear.js";
 import type { ComposioAccount } from "../src/config.js";
 import { Supervisor } from "../src/listeners.js";
 import { Store } from "../src/store.js";
-import { FakeComposioApi } from "./fake-composio.js";
+import { FakeComposioApi, toolkitMeta } from "./fake-composio.js";
 
 const LINEAR_KEY = "lin_api_SECRETVALUE";
 const NOTION_KEY = "ntn_SECRETVALUE";
@@ -388,13 +388,17 @@ describe("reconcile", () => {
     });
 
     it("replaces the connection when connect is added to an account that had none", async () => {
-      const { connect: _connect, ...bare } = posthog;
-      const withFields = { ...bare, apiKey: undefined, apiKeyName: undefined, fields: { generic_api_key: "phx_x", subdomain: "eu" }, fieldKeys: { generic_api_key: "PH_KEY", subdomain: "PH_REGION" } };
-      make([withFields]);
+      const info = toolkitMeta("posthog").info;
+      api.meta.set("posthog", { ...info, schemes: info.schemes.map((s) => ({ ...s, optional: ["extra"] })) });
+      const { connect: _connect, apiKey: _apiKey, apiKeyName: _apiKeyName, ...rest } = posthog;
+      const bare = { ...rest, fields: { generic_api_key: "phx_x", subdomain: "eu" }, fieldKeys: { generic_api_key: "PH_KEY", subdomain: "PH_REGION" } };
+      make([bare]);
       await composio.reconcile();
       const first = store.composio.account("posthog:app")!.connectionId!;
-      make([{ ...posthog, connect: { subdomain: "us" } }]);
+      api.calls.length = 0;
+      make([{ ...bare, connect: { extra: "on" } }]);
       await composio.reconcile();
+      expect(api.of("connectWithKey").some((c) => c.includes('"extra":"on"'))).toBe(true);
       expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
     });
 
