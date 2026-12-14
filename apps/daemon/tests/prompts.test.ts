@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AXES_NOTE, buildPrompt, CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "../src/agent/prompts.js";
+import { AXES_NOTE, buildPrompt, CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT, noRepoWorkerSystemPrompt, recapPrompt, workerSystemPrompt } from "../src/agent/prompts.js";
 
 const base = { text: "hello", seed: null, interrupted: false };
 
@@ -135,6 +135,18 @@ describe("a new session's recap block", () => {
     const prompt = buildPrompt({ ...base, seed: "`gh api` was refused." });
     expect(prompt).toContain("Before you answer or act on it, check the current state");
     expect(prompt).toContain("`gh issue view`, `gh pr view` and the connectors that read work while you are locked, so try them even when the recap says another command was refused.");
+  });
+
+  it("says not to give as current what was not checked, such as something the user asked it to leave alone", () => {
+    const prompt = buildPrompt({ ...base, seed: "Leave issue #7 alone until asked." });
+    expect(prompt).toContain("Reading a state is not working on it: check it even where the work is put off.");
+    expect(prompt).toContain("Give as current only what you have checked: of anything you leave unchecked, say that this is how the recap had it.");
+  });
+});
+
+describe("the recap asked of a session", () => {
+  it("keeps what was asked for or ruled out in one reply from being carried on as a limit", () => {
+    expect(recapPrompt("user")).toContain("What the user asked for or ruled out for one reply ended with that reply: record it as what happened, never as something that still holds.");
   });
 });
 

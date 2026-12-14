@@ -358,3 +358,10 @@ Round one:
 - **Task 6, help texts (spec section 7):** `entry.ts` leaves out each sentence of Composio's help that names one of the toolkit's tools, in settings, fields and key steps.
 - **Task 7:** the options step wraps long words (`wrap-anywhere`), which had widened it past the dialog. No mockup shows such a word or such help, so the canvas is unchanged.
 - **Not changed:** a connection whose trigger Composio cannot create still ends as `active` in the dialog, and the failure is told in chat after three tries. The job answers once the entry is written, as before this plan.
+
+Round two:
+
+- **Recap prompt (spec section 6, parent section 6):** it asks that what the user asked for or ruled out for one reply be recorded as what happened, not as a limit that still holds. In R2-MV-8, and in live trials after round one's fix, "run nothing else" or "do not look it up now" reached the next session as a ban on reading the issue. A restriction meant to last is still carried (checked live).
+- **Recap block:** it also says that reading a state is not working on it, so work that was put off is still checked, and to give as current only what was checked.
+- **MV-8 live, on the final wording:** 7 of 7 new sessions read the closed issue unprompted and reported it closed, with "Where were we?" at low effort.
+- **Not changed:** at 375 px the dialog's help column is very narrow. Settings, New Clot and integrations send a phone back to the Clots list, so the dialog is not used at that width.

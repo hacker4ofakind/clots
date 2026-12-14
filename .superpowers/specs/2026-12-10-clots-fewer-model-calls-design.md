@@ -141,10 +141,17 @@ There is no separate check of the recap. The block that carries the recap into t
 new session says to check, before answering or acting on it, the current state of
 everything it names as open or in progress (pull requests, issues, emails, workers),
 and to tell the user what has changed. So the user hears of a change in the new
-session's first turn. It also says that `gh issue view`, `gh pr view` and the
-connectors that read work while locked, whatever the recap says was refused. A
+session's first turn. It says that reading a state is not working on it, so what was
+put off is checked too, and to give as current only what was checked: something
+left unchecked, such as an item the user asked to be left alone, is reported as the
+recap had it. It also says that `gh issue view`, `gh pr view` and the connectors
+that read work while locked, whatever the recap says was refused. A
 refused `git` or `gh` subcommand is answered with the approved ones, so one refusal
 is not taken for all of them.
+
+The recap itself is asked to record what the user asked for or ruled out in one reply
+as what happened, never as a limit that still holds: carried on, it keeps the new
+session from checking.
 
 ## 7. Connector setup
 

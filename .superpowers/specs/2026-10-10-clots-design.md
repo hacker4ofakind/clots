@@ -468,6 +468,9 @@ It covers:
   branch, its pull request and what its result should look like;
 - what the user has held back or not yet approved.
 
+What the user asked for or ruled out in one reply ended with that reply: the recap
+records it as what happened, never as a limit that still holds.
+
 The new session is told to check the current state of everything the recap names as
 open or in progress before answering or acting on it, with the reads that work while
 it is locked, to tell the user what has changed, and not

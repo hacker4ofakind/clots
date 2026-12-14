@@ -171,6 +171,8 @@ Asks and choices still awaiting an answer
 Workers running or waiting to be resumed (each with its brief in a line, its branch and its pull request, and what its result should look like)
 What the user has held back or not yet approved
 
+What the user asked for or ruled out for one reply ended with that reply: record it as what happened, never as something that still holds.
+
 Be specific and complete. Leave out how full this session is. Do not use any tools. Reply with the recap only.`;
 
 const SEED_OPENING: Record<SeedReason, string> = {
@@ -181,7 +183,7 @@ const SEED_OPENING: Record<SeedReason, string> = {
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {
-  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Before you answer or act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. \`gh issue view\`, \`gh pr view\` and the connectors that read work while you are locked, so try them even when the recap says another command was refused. Do not repeat anything it says was done or declined.]\n\n${seed}`;
+  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Before you answer or act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. Reading a state is not working on it: check it even where the work is put off. Give as current only what you have checked: of anything you leave unchecked, say that this is how the recap had it. \`gh issue view\`, \`gh pr view\` and the connectors that read work while you are locked, so try them even when the recap says another command was refused. Do not repeat anything it says was done or declined.]\n\n${seed}`;
 }
 
 function workersBlock(lines: string[]): string | undefined {
