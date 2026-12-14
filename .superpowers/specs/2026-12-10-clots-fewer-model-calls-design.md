@@ -92,7 +92,9 @@ event keeps the Clot that routing gave it, and survives a restart.
 
 Each call is booked to the Clot as `triage`. A resumed session reports the cost of
 the conversation it was resumed from, so the daemon books the side session's total
-less the main session's last booked total, or the total as it is when it is smaller.
+less what the main session had spent as the fork was made, or the total as it is when
+it is smaller. A main turn that ends while the fork is starting can leave the call
+booked low, never high.
 It never changes the main session's recorded total. A side session that reads the
 cache restarts the keep-warm clock.
 

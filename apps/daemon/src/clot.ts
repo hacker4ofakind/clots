@@ -677,6 +677,7 @@ export class Clot {
     }
     if (result === undefined) return undefined;
     // A turn may have ended between the fork reading the transcript and its beginning: a total below the later figure cannot hold it.
+    // Where it could hold either, the later one is taken: then the call is booked short by at most that turn, never over.
     const forkBase = atBegin !== undefined && result.totalCostUsd !== undefined && atBegin > result.totalCostUsd ? before : atBegin;
     await this.d.spend?.book({ clot: name, who: "triage", total: result.totalCostUsd, ...(forkBase === undefined ? {} : { forkBase }) }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
     if (result.limit) {

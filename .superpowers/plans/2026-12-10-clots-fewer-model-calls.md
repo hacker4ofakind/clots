@@ -386,3 +386,8 @@ Round two:
 Round three:
 
 - **Task 1, booking:** the parent's total is read both before the fork starts and when it begins; the later one is the baseline unless the fork's total is below it. `Clot.bookMain` is the one path for the main session's turns, the recap's included.
+
+Round four:
+
+- **Declined, booking:** a main turn that ends between the fork reading the transcript and beginning, while the side call costs more than that turn, books the side call short by that turn. The SDK gives no total for the transcript a fork read, and holding main turns while a fork starts would make them wait for judging. The log is a floor (spec section 2 says so now).
+- **Declined, test:** the race test does run `onBegin`, as a side request's role is `main`; it fails with the fallback removed.
