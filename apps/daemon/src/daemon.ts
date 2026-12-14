@@ -53,7 +53,6 @@ import { UiApi } from "./ui-api/server.js";
 import { githubCommentSender } from "./events/github-comment.js";
 import { isSelfCaused, repoSlug } from "./events/github.js";
 import { enricherBySource, type Enricher } from "./enrich.js";
-import { SdkRoutingCall } from "./routing-call.js";
 import { bindingResolver, EventRouter } from "./routing.js";
 import type { ClotEvent } from "./events/types.js";
 import { inlineCommentReader } from "./events/review-comments.js";
@@ -116,13 +115,12 @@ import { handOver, reportHandoff } from "./hand-over.js";
 import { Supervisor } from "./listeners.js";
 import { githubHandler, startIntake, type Handler, type PullRequestChange } from "./intake.js";
 import { Pipeline } from "./pipeline.js";
-import { SdkRouter } from "./router.js";
 import { RuleWriter } from "./rule-writer.js";
 import { Rulebook, watchTarget } from "./rulebook.js";
 import { matchStanding } from "./standing.js";
 import { Store } from "./store.js";
 import { makeSharedTools, makeTools, showRules, type ToolDeps } from "./tools.js";
-import { SdkTriage } from "./triage.js";
+import { SessionJudge } from "./judge.js";
 import { Workers } from "./workers.js";
 import { connectCdp } from "./browser/cdp.js";
 import { containerExec, dockerBrowserHost } from "./browser/docker-host.js";
@@ -151,7 +149,6 @@ import { UsageMeter } from "./usage-meter.js";
 import { SpendLog } from "./spend.js";
 import { skipList, Sweeper } from "./sweep.js";
 import { CacheKeeper } from "./keep-warm.js";
-import { makeReground } from "./reground.js";
 
 // The daemon starts with `node --env-file`, so a key written to .env later never reaches process.env: secrets are read through this.
 const bus = new EventBus();
@@ -257,7 +254,7 @@ console.log(`[events] listening for webhooks on http://127.0.0.1:${config.intake
 /** Every Clot the daemon runs, in the order of the configuration: one per entry, with or without a repository. */
 const definitions: { name: string; repoUrl?: string; testCommand?: string }[] = [...config.clots];
 const names = definitions.map((c) => c.name);
-/** The first Clot: where an event no rule, routing call or account places goes, and whose channel hears what belongs to the daemon and not to one Clot. */
+/** The first Clot: where an event no rule or account places goes, and whose channel hears what belongs to the daemon and not to one Clot. */
 const firstClot = (): string | undefined => names[0];
 /** The first Clot as a list of one, for what is told to it alone. */
 const firstOnly = (): string[] => names.slice(0, 1);
@@ -293,9 +290,8 @@ const clapboards = new ClapboardService({ store, bus, lint: lintPool.lint, fs: d
 store.files.gc();
 // What the phone is told: only what waits on the user (see Push.onEvent). A reply or a Clot being done never pushes.
 bus.subscribe((event) => void push.onEvent(event)?.catch(() => undefined));
-/** What the router, triage and the routing call cost, booked to the Clot they were for; the routing call belongs to the daemon. */
-const bookCall = (who: "triage" | "routing") => (usd: number, clot: string | null) => void spend.book({ clot: clot ?? "daemon", who, total: usd }).catch((error) => console.error("booking a call's cost failed:", error));
-const router = new SdkRouter({ onCost: bookCall("triage") });
+/** What the permission reviewers cost, booked as triage to the Clot they were for. */
+const bookCall = (usd: number, clot: string | null) => void spend.book({ clot: clot ?? "daemon", who: "triage", total: usd }).catch((error) => console.error("booking a call's cost failed:", error));
 const clots = new Map<string, Clot>();
 /** Parts built late in this file that a change to the configuration reaches: set when each exists. */
 const late: { sweeper?: Sweeper; pipeline?: Pipeline; email?: (accounts: EmailAccount[]) => Promise<void>; mcp?: (next: Config["mcpServers"], prev: Config["mcpServers"]) => void } = {};
@@ -458,7 +454,7 @@ browsers.on("state", (state) => void bus.emit("browser.state", state));
 browsers.on("frame", (frame) => void bus.emit("browser.frame", frame));
 /** The tools every browser caller uses. Its activity rows are posted by the conversation service, built below: reached late. */
 /** The checks on browser actions: local pages, keywords, then a Haiku reviewer whose cost is booked to the Clot, as the Composio reviewer's is. */
-const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer((usd, clot) => bookCall("triage")(usd, clot)), rules: (clot) => permissionRules.forClot(clot) });
+const browserChecks = new BrowserChecks({ reviewer: sdkBrowserReviewer(bookCall), rules: (clot) => permissionRules.forClot(clot) });
 /** The actions held for an open browser ask, by the ask's key: only in memory, so a restart ends those asks. */
 const browserPending = new Map<string, PendingAction>();
 const browserTools = new BrowserTools({
@@ -658,7 +654,7 @@ const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skill
 /** What was imported from the user's Claude Code setup. */
 const importer = createImporter({
   store,
-  workerRunning: (clot) => store.workersOf(clot).some((w) => w.status === "running"),
+  workerRunning: (clot) => store.workersOf(clot).some((w) => w.status === "running") || clots.get(clot)?.sideRunning() === true,
   isBusy: (clot) => clots.get(clot)?.isBusy() ?? false,
   cwdOf: (clot) => (repoOf.get(clot) ? "/workspace/repo" : "/workspace"),
   say,
@@ -758,8 +754,8 @@ if (composio !== undefined && composioAsk !== undefined) {
   composioActions = new ComposioActions({
     composio,
     store,
-    // The reviewer's cost is booked to the Clot the write is for, as the triage calls are.
-    reviewer: sdkWriteReviewer((usd, clot) => bookCall("triage")(usd, clot)),
+    // The reviewer's cost is booked to the Clot the write is for, as triage.
+    reviewer: sdkWriteReviewer(bookCall),
     ask: (clot, payload, o) => asks.open(composioAsk, clot, payload, { summary: o.summary, dedupe: o.dedupe, max: 5, outsider: o.outsider }),
     say,
     now: () => Date.now(),
@@ -966,7 +962,7 @@ const integrationJobs =
           toolkitInfo: (slug) => composio.toolkitInfo(slug),
           toolkitText: (a) => composioAuthoring!.toolkit(a),
           triggerTypes: (toolkit) => composioApi.toolkitTriggers(toolkit),
-          onCost: (usd) => bookCall("triage")(usd, null),
+          onCost: (usd) => bookCall(usd, null),
         }),
         emit: (type, data) => void bus.emit(type, data),
         now: () => Date.now(),
@@ -1251,19 +1247,19 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     name: c.name,
     store,
     conv,
-    router,
     runner,
     workerLines: (name) => workers.lines(name),
     workers: { stop: (clot, id) => workers.stop(clot, id) },
     asks: { withdraw: (id, reason) => asks.withdraw(id, reason) },
     onLimit: (resetsAt) => workers.onLimit(resetsAt),
+    // The pipeline may not exist yet for a pause that ran out while the daemon was down: its own resume takes those up.
+    onResume: (name) => void late.pipeline?.judgeWaiting(name),
     keepWarmLog: (name, text) => console.log(`[${name}] keep-warm: ${text}`),
     timeZone: config.timeZone,
     gate,
     held: () => onboarding.running(c.name),
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
     widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
-    reground: makeReground({ run: (name, req) => runners.get(name)!.runOneOff(req), workerLines: (name) => workers.lines(name), book: (a) => spend.book(a) }),
     rolloverPercent: config.rolloverPercent,
     usageRollover: () => meter.rolloverWindow(),
     now: () => new Date(),
@@ -1585,9 +1581,6 @@ const eventRouter = new EventRouter({
     recipes: (name) => rulebook.recipeBinding(name),
   }),
   rules: () => rulebook.routing(),
-  call: new SdkRoutingCall({ onCost: bookCall("routing") }),
-  clots: () => config.clots.map((c) => ({ name: c.name, about: aboutOf(c) })),
-  guidance: () => rulebook.guidance("global"),
   first: firstClot,
 });
 
@@ -1595,7 +1588,8 @@ const pipeline = new Pipeline({
   store,
   conv,
   rulebook,
-  triage: new SdkTriage({ onCost: bookCall("triage") }),
+  triage: new SessionJudge({ side: async (clot, question) => clots.get(clot)?.side(question), timeZone: () => config.timeZone }),
+  candidates: () => config.clots.map((c) => ({ name: c.name, about: aboutOf(c) })),
   clots,
   route: (event) => eventRouter.route(event),
   selfCaused: (event) => event.source === "github" && isSelfCaused(event, clotLogin),
@@ -1640,7 +1634,8 @@ const sweeper = new Sweeper({
 });
 sweepTick = () => sweeper.tick();
 late.sweeper = sweeper;
-await pipeline.resume();
+// Not waited for: judging what waited takes long, and a deploy waits for the daemon to be ready.
+void pipeline.resume().catch((error) => console.error("[pipeline] catching up failed:", error));
 // A hand edit is picked up from here on. A file changed while the daemon was starting is read once now, so that change is not missed.
 await configStore.reload();
 configStore.watch();

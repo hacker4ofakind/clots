@@ -103,7 +103,7 @@ export class PluginSync {
     }
     const wanted = this.d.store.wantedFor(clot);
     let waiting = false;
-    // A worker's session reads the plugin folders it started with: nothing it may be reading is replaced or removed.
+    // A worker's session, or a side session, reads the plugin folders it started with: nothing it may be reading is replaced or removed.
     const busy = () => this.d.workerRunning(clot);
     for (const plugin of wanted) {
       if (state.have.get(plugin.name) === plugin.hash) continue;

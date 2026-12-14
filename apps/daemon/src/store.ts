@@ -8,7 +8,7 @@ import { FileStore } from "./files/store.js";
 import { ImportStore } from "./import/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
-import type { Effort, MainEffort, SeedReason, TailMessage, WorkerModel } from "./types.js";
+import type { Effort, MainEffort, SeedReason, WorkerModel } from "./types.js";
 
 export interface ClotRow {
   name: string;
@@ -282,6 +282,10 @@ export interface EventRow extends ClotEvent {
   note: string | null;
   triageMessage: string | null;
   urgent: boolean;
+  /** Whether a side session judged it, so that its turn may quote what was written then. */
+  judged: boolean;
+  /** No routing rule placed it: the Clot it is with is asked which one it belongs to. */
+  unplaced: boolean;
 }
 
 const SCHEMA = `
@@ -330,12 +334,6 @@ CREATE TABLE IF NOT EXISTS events (
   note TEXT,
   triage_message TEXT,
   urgent INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS tail (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  clot TEXT NOT NULL,
-  role TEXT NOT NULL,
-  text TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS notes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -511,6 +509,8 @@ function toEvent(r: any): EventRow {
     note: r.note,
     triageMessage: r.triage_message,
     urgent: r.urgent === 1,
+    judged: r.judged === 1,
+    unplaced: r.unplaced === 1,
   };
 }
 
@@ -555,6 +555,8 @@ export class Store {
     this.addColumn("inbox", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.addColumn("sessions", "interrupted_kind", "TEXT NOT NULL DEFAULT 'message'");
     this.addColumn("events", "enriched", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("events", "judged", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("events", "unplaced", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("events", "subject", "TEXT NOT NULL DEFAULT ''");
     this.addColumn("events", "automated", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("inbox", "event_id", "TEXT");
@@ -812,18 +814,6 @@ export class Store {
     this.db.prepare("UPDATE sessions SET seed = NULL WHERE id = ?").run(id);
   }
 
-  clearTail(clot: string): void {
-    this.db.prepare("DELETE FROM tail WHERE clot = ?").run(clot);
-  }
-
-  /** Replaces a Clot's recent exchange (what the routing call is shown) with these messages. */
-  replaceTail(clot: string, messages: TailMessage[]): void {
-    this.inTransaction(() => {
-      this.clearTail(clot);
-      for (const m of messages) this.appendTail(clot, m.role, m.text);
-    });
-  }
-
   upsertClot(name: string): void {
     this.db.prepare("INSERT OR IGNORE INTO clots (name) VALUES (?)").run(name);
   }
@@ -924,24 +914,26 @@ export class Store {
    * on (stored now when it is a new batch), and every event it stands in for as merged into it.
    * Done in one step so that a restart never finds some of a group merged and the rest still held.
    */
-  recordRelease(r: { event: ClotEvent; clot: string; isNew: boolean; absorbed: string[] }): void {
+  recordRelease(r: { event: ClotEvent; clot: string; isNew: boolean; absorbed: string[]; unplaced?: boolean }): void {
     this.db.transaction(() => {
       if (r.isNew) {
         this.insertEvent(r.event);
-        this.setEventClot(r.event.id, r.clot);
+        this.setEventClot(r.event.id, r.clot, r.unplaced);
       } else {
+        this.setEventClot(r.event.id, r.clot, r.unplaced);
         this.setEventStatus(r.event.id, "received");
       }
       for (const id of r.absorbed) this.setEventStatus(id, "merged", `into ${r.event.id}`);
     })();
   }
 
-  setEventClot(id: string, clot: string): void {
-    this.db.prepare("UPDATE events SET clot = ? WHERE id = ?").run(clot, id);
+  /** The Clot an event is with, and whether it is yet to say which Clot the event belongs to. */
+  setEventClot(id: string, clot: string, unplaced = false): void {
+    this.db.prepare("UPDATE events SET clot = ?, unplaced = ? WHERE id = ?").run(clot, unplaced ? 1 : 0, id);
   }
 
-  recordTriage(id: string, message: string, urgent: boolean): void {
-    this.db.prepare("UPDATE events SET triage_message = ?, urgent = ? WHERE id = ?").run(message, urgent ? 1 : 0, id);
+  recordTriage(id: string, message: string, urgent: boolean, judged: boolean): void {
+    this.db.prepare("UPDATE events SET triage_message = ?, urgent = ?, judged = ? WHERE id = ?").run(message, urgent ? 1 : 0, judged ? 1 : 0, id);
   }
 
   nextPending(clot: string): InboxRow | undefined {
@@ -1025,15 +1017,6 @@ export class Store {
 
   requeueRunning(clot: string): number {
     return this.db.prepare("UPDATE inbox SET status = 'pending' WHERE clot = ? AND status = 'running'").run(clot).changes;
-  }
-
-  appendTail(clot: string, role: TailMessage["role"], text: string): void {
-    this.db.prepare("INSERT INTO tail (clot, role, text) VALUES (?, ?, ?)").run(clot, role, text);
-  }
-
-  tail(clot: string, n: number): TailMessage[] {
-    const rows: any[] = this.db.prepare("SELECT role, text FROM tail WHERE clot = ? ORDER BY seq DESC LIMIT ?").all(clot, n);
-    return rows.reverse().map((r) => ({ role: r.role, text: r.text }));
   }
 
   /** The events that were gathered into a batch, oldest first. */
@@ -1325,12 +1308,16 @@ export class Store {
    * running total since the last one booked (a total that dropped is the cost in full); without one it is
    * the total. Nothing is booked for a cost of 0 or less. Returns what was booked.
    */
-  bookSpend(a: { at: number; clot: string; who: string; sessionId?: string; total: number }): number {
+  bookSpend(a: { at: number; clot: string; who: string; sessionId?: string; forkOf?: string; total: number }): number {
     return this.inTransaction(() => {
       let usd = a.total;
-      if (a.sessionId !== undefined) {
-        const last = this.db.prepare("SELECT total FROM session_costs WHERE session_id = ?").pluck().get(a.sessionId) as number | undefined;
+      const before = a.sessionId ?? a.forkOf;
+      if (before !== undefined) {
+        const last = this.db.prepare("SELECT total FROM session_costs WHERE session_id = ?").pluck().get(before) as number | undefined;
         usd = last !== undefined && a.total >= last ? a.total - last : a.total;
+      }
+      // A fork is not saved: only a session that goes on has a total to keep.
+      if (a.sessionId !== undefined) {
         this.db.prepare("INSERT INTO session_costs (session_id, total) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET total = excluded.total").run(a.sessionId, a.total);
       }
       if (!(usd > 0)) return 0;

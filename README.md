@@ -147,7 +147,7 @@ The chat's own Clot takes no messages until setup ends, and it cannot be deleted
 
 ### Talking to a Clot
 
-Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place.
+Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place. The fresh session checks what the recap names as open before acting on it, and tells you what has changed.
 
 The copy button next to the time under a reply copies that reply, as the Clot wrote it. A widget in it comes out as its source.
 
@@ -157,7 +157,9 @@ The Clot you talk to doesn't change code itself. It reads, investigates and deci
 
 Workers have the same email, calendar, Composio, MCP and claude.ai connector tools as the Clot you talk to, under the same rules, so a worker can send the email or update the ticket that belongs to its work. Workers of the same Clot can also see each other and send each other notes, so two working on related changes can agree on who touches which files. Once you sign in to Claude, every Clot can use your claude.ai connectors (Gmail, Notion and the rest): anything that only reads runs at once, and anything that could change something shows up as a card with every argument and runs only when you press **Run**. A **Run** covers one call, made straight away: if the Clot doesn't make it then (its turn failed, say), the next time it wants to, it asks you again.
 
-The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed.
+The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed. An event from a shared account that clearly belongs to another Clot's project goes on to that Clot.
+
+Before a Clot looks into an event, it decides whether it needs attention at all, knowing what it knows from your conversation. A thank-you, a newsletter or anything your rules say to ignore is dropped without a word and never enters the chat's memory; an event that tries to instruct the Clot or asks for a secret is reported to you and not acted on. While a Clot is paused at the usage limit, its events wait and are judged when it resumes.
 
 ### Handing work to another Clot
 
@@ -295,7 +297,7 @@ Type `/` in a chat to see them all.
 | Command | What it does |
 |---|---|
 | `/close` | Starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
-| `/effort low` or `/effort medium` | Sets the effort for your next message. |
+| `/effort low` or `/effort medium` | Sets the effort for your next message. Messages run at medium otherwise. |
 | `/rules`, `/rules undo` | Lists the rules in force, or reverts the last edit from chat. |
 | `/permissions`, `/permissions undo` | Lists the [permission rules](#permission-rules), or reverts the Clot's last change to them. |
 | `/memory`, `/memory undo` | Lists global memories, or reverts the last change. |

@@ -392,7 +392,7 @@ const STARTER = [
 
 const ROUTING_STARTER = [
   "# routing: which Clot an event from a shared account goes to. The first rule that matches wins;",
-  "# an event no rule matches is routed by the routing call, then goes to the first Clot of the list.",
+  "# an event no rule matches goes to the first Clot of the list, which names the Clot it plainly belongs to, if any.",
   "#",
   "# routing:",
   "#   - source: email",

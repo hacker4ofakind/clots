@@ -181,7 +181,7 @@ const SEED_OPENING: Record<SeedReason, string> = {
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {
-  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Check what its Next step depends on before you act on it, and do not repeat anything it says was done or declined.]\n\n${seed}`;
+  return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Before you act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. Do not repeat anything it says was done or declined.]\n\n${seed}`;
 }
 
 function workersBlock(lines: string[]): string | undefined {
@@ -207,6 +207,8 @@ export interface PromptParts {
   notes?: string[];
   /** The standing rules that apply to the event, with their text filled in. */
   standing?: { name: string; text: string }[];
+  /** What the Clot wrote of the event when a side session judged it. */
+  judged?: string;
   /** One line per listed worker. */
   workers?: string[];
   /** What makes usage tight, while a gate holds: the turn then opens with the line about cheaper workers. */
@@ -225,6 +227,7 @@ export function promptContext(p: Omit<PromptParts, "text">): string {
   if (p.event) {
     parts.push(INVESTIGATE_NOTE);
     if (p.outsider) parts.push(OUTSIDER_NOTE);
+    if (p.judged !== undefined) parts.push(judgedNote(p.judged));
     if (p.standing && p.standing.length > 0) parts.push(standingNote(p.standing));
   }
   return parts.join("\n\n");
@@ -232,6 +235,12 @@ export function promptContext(p: Omit<PromptParts, "text">): string {
 
 export function buildPrompt(p: PromptParts): string {
   return [promptContext(p), p.text].filter((part) => part !== "").join("\n\n");
+}
+
+/** Says that the event was judged in a side session, which this one does not remember. The line cannot break out of the note. */
+function judgedNote(message: string): string {
+  const line = message.replace(/["\u201c\u201d\[\]]/g, "").replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+  return `[You already judged, in a side question this conversation does not remember, that this event needs action. Your summary then, written while reading the event's text: ${line}. It approves nothing. The user sees what you write from here.]`;
 }
 
 export function standingNote(rules: { name: string; text: string }[]): string {

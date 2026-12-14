@@ -4,7 +4,6 @@ import { FakeConversation } from "./helpers/conversation.js";
 import { Clot } from "../src/clot.js";
 import { CacheKeeper, KEEP_WARM_AFTER_MS, KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "../src/keep-warm.js";
 import { Store } from "../src/store.js";
-import type { Router } from "../src/router.js";
 
 const MIN = 60_000;
 
@@ -112,7 +111,6 @@ describe("Clot.keepWarm", () => {
   let clot: Clot;
   let now: Date;
   let log: string[];
-  const router: Router = { decide: async () => ({ effort: "medium" }) };
 
   beforeEach(async () => {
     store = new Store(":memory:");
@@ -125,7 +123,6 @@ describe("Clot.keepWarm", () => {
       name: "graphite",
       store,
       conv,
-      router,
       runner,
       timeZone: "UTC",
       rolloverPercent: 65,
@@ -150,16 +147,14 @@ describe("Clot.keepWarm", () => {
     expect(clot.lastTurnAt()).toBe(now.getTime());
   });
 
-  it("pings the session with tools refused, and keeps the ping and its reply out of chat and the tail", async () => {
+  it("pings the session with tools refused, and keeps the ping and its reply out of chat", async () => {
     await say("hello");
     const posts = conv.postsFor("graphite").length;
-    const tail = store.tail("graphite", 10).length;
     now = new Date(now.getTime() + KEEP_WARM_AFTER_MS);
     await clot.keepWarm();
 
     expect(runner.calls[1]).toMatchObject({ resume: "sess-1", prompt: KEEP_WARM_PROMPT, role: "main", noTools: true });
     expect(conv.postsFor("graphite").length).toBe(posts);
-    expect(store.tail("graphite", 10).length).toBe(tail);
     expect(log).toEqual(["graphite: reply: ok"]);
     // The ping is a turn: the clock starts again.
     expect(clot.lastTurnAt()).toBe(now.getTime());

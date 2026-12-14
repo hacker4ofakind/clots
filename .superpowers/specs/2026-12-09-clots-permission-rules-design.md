@@ -275,8 +275,8 @@ never as the daemon's.
 - Accepting a dialog counts as a submit. An allowed action is withdrawn if the
   element's frame changed, or a field to type in became secret or not editable.
 
-Triage and routing also use Haiku; they are not permission checks and are
-unchanged.
+These two reviewers are the only Haiku calls: triage and the choice of Clot are
+side sessions of the main session (`2026-12-10-clots-fewer-model-calls-design.md`).
 
 ## 9. Prompt and skill cleanup
 

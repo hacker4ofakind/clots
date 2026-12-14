@@ -5,8 +5,7 @@ import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
 import { asRead } from "./helpers/as-read.js";
-import type { Router, RouterInput } from "../src/router.js";
-import type { Effort, RouterDecision, TurnActivity } from "../src/types.js";
+import type { Effort, TurnActivity } from "../src/types.js";
 import type { UserMessage } from "../src/clot.js";
 import type { ClotEvent } from "../src/events/types.js";
 
@@ -66,18 +65,8 @@ class FakeRunner implements AgentRunner {
   }
 }
 
-class FakeRouter implements Router {
-  inputs: RouterInput[] = [];
-  next: RouterDecision[] = [];
-  async decide(input: RouterInput): Promise<RouterDecision> {
-    this.inputs.push(input);
-    return this.next.shift() ?? { effort: "medium" };
-  }
-}
-
 let store: Store;
 let conv: FakeConversation;
-let router: FakeRouter;
 let runner: FakeRunner;
 let clot: Clot;
 let now: Date;
@@ -98,7 +87,6 @@ function build(rolloverPercent = 65): Clot {
     name: "graphite",
     store,
     conv,
-    router,
     runner,
     timeZone: "UTC",
     rolloverPercent,
@@ -134,7 +122,6 @@ function event(id: string, overrides: Partial<ClotEvent> = {}): ClotEvent {
 beforeEach(async () => {
   store = new Store(":memory:");
   conv = new FakeConversation();
-  router = new FakeRouter();
   runner = new FakeRunner();
   now = new Date("2026-10-10T12:00:00Z");
   ids = 0;
@@ -229,6 +216,39 @@ describe("which prompts count as typed by the user", () => {
   });
 });
 
+describe("an event turn's judged line", () => {
+  /** An event as the pipeline leaves it: judged, or delivered without a judgement. */
+  const queued = async (id: string, judged: boolean, handoff?: { id: string; from: string; byRequest: boolean }) => {
+    const e = event(id);
+    store.recordTriage(id, "Login fails. Looking into it.", false, judged);
+    await clot.queueEvent(e, "Login fails. Looking into it.", true, handoff);
+    await vi.waitFor(() => expect(runner.calls.length).toBeGreaterThan(0));
+    return runner.calls.at(-1)!.prompt;
+  };
+  const LINE = "Your summary then, written while reading the event's text: Login fails. Looking into it.";
+
+  it("quotes the message of a judged event", async () => {
+    expect(await queued("e1", true)).toContain(LINE);
+  });
+
+  it("is absent for one delivered by the fallback", async () => {
+    expect(await queued("e1", false)).not.toContain("You already judged");
+  });
+
+  it("is absent for one handed over", async () => {
+    expect(await queued("e1", true, { id: "h1", from: "shop", byRequest: false })).not.toContain("You already judged");
+  });
+
+  it("is absent when a cut-off investigation is picked up again", async () => {
+    event("e1");
+    store.recordTriage("e1", "Login fails.", false, true);
+    store.enqueue({ id: "resume-1", clot: "graphite", text: "(Continue.)", receivedAt: 1, kind: "event", eventId: "e1" });
+    clot.kick();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(runner.calls[0]!.prompt).not.toContain("You already judged");
+  });
+});
+
 describe("Clot", () => {
   it("creates its session on init, without announcing anything", () => {
     expect(store.activeSession("graphite")).toMatchObject({ id: "sess-1", started: false });
@@ -237,12 +257,11 @@ describe("Clot", () => {
   });
 
   it("starts a new session on the first message and posts the reply", async () => {
-    router.next = [{ effort: "low" }];
     runner.script = [{ say: ["On it."] }];
 
     await clot.onMessage(msg("check the footer link"));
 
-    expect(runner.calls[0]).toMatchObject({ newSessionId: "sess-1", effort: "low", role: "main", prompt: "check the footer link" });
+    expect(runner.calls[0]).toMatchObject({ newSessionId: "sess-1", effort: "medium", role: "main", prompt: "check the footer link" });
     expect(runner.calls[0].resume).toBeUndefined();
     expect(conv.postsFor("graphite")).toContain("On it.");
   });
@@ -270,7 +289,7 @@ describe("Clot", () => {
     expect(conv.stateOf("graphite").state).toBe("idle");
   });
 
-  it("posts what the turn changed and ran, after the reply, and keeps it out of the router's context", async () => {
+  it("posts what the turn changed and ran, after the reply, and keeps it out of the next prompt", async () => {
     const activity = { files: [{ path: "src/a.ts", added: 2, removed: 1 }], commands: ["npm test"] };
     runner.script = [{ say: ["Done."], activity }, {}];
 
@@ -278,7 +297,6 @@ describe("Clot", () => {
     await clot.onMessage(msg("thanks"));
 
     expect(conv.activities).toEqual([{ clot: "graphite", activity }]);
-    expect(router.inputs[1].tail.map((t) => t.text)).toEqual(["fix it", "Done."]);
     expect(runner.calls[1].prompt).toBe("thanks");
   });
 
@@ -296,7 +314,6 @@ describe("Clot", () => {
     expect(new Set(conv.deltas.map((d) => d.id)).size).toBe(1);
     const post = conv.posts.find((p) => p.text === "On it.")!;
     expect(post.id).toBe(conv.deltas[0]!.id);
-    expect(store.tail("graphite", 4).at(-1)).toEqual({ role: "clot", text: "On it." });
   });
 
   it("posts a reply that was not streamed under an ID of its own", async () => {
@@ -345,18 +362,21 @@ describe("Clot", () => {
     expect(store.activeSession("graphite")!.started).toBe(false);
   });
 
-  it("gives the router the last four messages", async () => {
-    runner.script = [{ say: ["a1"] }, { say: ["a2"] }, { say: ["a3"] }];
-    await clot.onMessage(msg("q1"));
-    await clot.onMessage(msg("q2"));
-    await clot.onMessage(msg("q3"));
-    expect(router.inputs[2].tail.map((t) => t.text)).toEqual(["q1", "a1", "q2", "a2"]);
+  it("runs a message pushed into a running turn at medium, also in a turn started at low, unless it says otherwise", async () => {
+    runner.script = [{ hold: true }];
+    const first = clot.onMessage(msg("/effort low build the page"));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    await clot.onMessage(msg("and the footer"));
+    await clot.onMessage(msg("/effort low thanks"));
+    runner.release!();
+    await first;
+
+    expect(runner.calls[0]!.effort).toBe("low");
+    expect(runner.pushes.map((p) => p.effort)).toEqual(["medium", "low"]);
   });
 
   it("pushes a message that arrives during a turn instead of starting another", async () => {
     runner.script = [{ hold: true }];
-    router.next = [{ effort: "medium" }, { effort: "low" }];
-
     const first = clot.onMessage(msg("build the page"));
     await vi.waitFor(() => expect(runner.release).toBeDefined());
     await clot.onMessage(msg("meanwhile, check if Fable 5.5 is out"));
@@ -364,7 +384,7 @@ describe("Clot", () => {
     await first;
 
     expect(runner.calls).toHaveLength(1);
-    expect(runner.pushes).toEqual([{ text: "[sent while you were working]\nmeanwhile, check if Fable 5.5 is out", effort: "low" }]);
+    expect(runner.pushes).toEqual([{ text: "[sent while you were working]\nmeanwhile, check if Fable 5.5 is out", effort: "medium" }]);
     expect(store.nextPending("graphite")).toBeUndefined();
   });
 
@@ -586,22 +606,18 @@ describe("Clot", () => {
 
   describe("commands", () => {
     it("/effort with a message sets that message's effort and is stripped from the prompt", async () => {
-      router.next = [{ effort: "low" }];
       await clot.onMessage(msg("/effort medium refactor the auth module"));
       expect(runner.calls[0]).toMatchObject({ effort: "medium", prompt: "refactor the auth module" });
-      expect(router.inputs[0].text).toBe("refactor the auth module");
     });
 
     it("/effort alone applies to the next message only", async () => {
-      router.next = [{ effort: "low" }, { effort: "low" }];
-
-      await clot.onMessage(msg("/effort medium"));
+      await clot.onMessage(msg("/effort low"));
       expect(runner.calls).toHaveLength(0);
-      expect(conv.postsFor("graphite").at(-1)).toBe("Effort for your next message: medium.");
+      expect(conv.postsFor("graphite").at(-1)).toBe("Effort for your next message: low.");
 
       await clot.onMessage(msg("plan the migration"));
       await clot.onMessage(msg("and the rollback"));
-      expect(runner.calls.map((c) => c.effort)).toEqual(["medium", "low"]);
+      expect(runner.calls.map((c) => c.effort)).toEqual(["low", "medium"]);
     });
 
     it("answers /effort high with the usage text and starts no turn", async () => {
@@ -614,7 +630,6 @@ describe("Clot", () => {
       await clot.onMessage(msg("/effort max do it"));
       await clot.onMessage(msg("/clsoe"));
       expect(runner.calls).toHaveLength(0);
-      expect(router.inputs).toHaveLength(0);
       expect(conv.postsFor("graphite").slice(-2).every((p) => p.includes("/close nosummary"))).toBe(true);
     });
 
@@ -658,7 +673,7 @@ describe("Clot", () => {
       expect(store.notes("graphite")).toHaveLength(1);
     });
 
-    it("/close nosummary starts from scratch: no recap turn, no seed, empty router context", async () => {
+    it("/close nosummary starts from scratch: no recap turn and no seed", async () => {
       await clot.onMessage(msg("do the thing"));
 
       await clot.onMessage(msg("/close nosummary"));
@@ -670,38 +685,33 @@ describe("Clot", () => {
 
       await clot.onMessage(msg("hello"));
       expect(runner.calls[1]).toMatchObject({ newSessionId: "sess-2", prompt: "hello", role: "main" });
-      expect(router.inputs.at(-1)!.tail).toEqual([]);
     });
 
     it("/effort alone is used up by the next message even when that message joins a running turn", async () => {
       runner.script = [{ hold: true }, {}];
-      router.next = [{ effort: "medium" }, { effort: "low" }, { effort: "low" }];
-
       const first = clot.onMessage(msg("build the page"));
       await vi.waitFor(() => expect(runner.release).toBeDefined());
-      await clot.onMessage(msg("/effort medium"));
+      await clot.onMessage(msg("/effort low"));
       await clot.onMessage(msg("also check the footer"));
-      expect(runner.pushes).toEqual([{ text: "[sent while you were working]\nalso check the footer", effort: "medium" }]);
+      expect(runner.pushes).toEqual([{ text: "[sent while you were working]\nalso check the footer", effort: "low" }]);
       runner.release!();
       await first;
 
       await clot.onMessage(msg("and the header"));
-      expect(runner.calls[1].effort).toBe("low");
+      expect(runner.calls[1].effort).toBe("medium");
     });
 
     it("/effort alone is kept when the running turn refuses the message", async () => {
       runner.script = [{ hold: true }, {}];
       runner.acceptPushes = false;
-      router.next = [{ effort: "medium" }, { effort: "low" }, { effort: "low" }];
-
       const first = clot.onMessage(msg("build the page"));
       await vi.waitFor(() => expect(runner.release).toBeDefined());
-      await clot.onMessage(msg("/effort medium"));
+      await clot.onMessage(msg("/effort low"));
       await clot.onMessage(msg("also check the footer"));
       runner.release!();
       await first;
 
-      expect(runner.calls[1]).toMatchObject({ prompt: "also check the footer", effort: "medium" });
+      expect(runner.calls[1]).toMatchObject({ prompt: "also check the footer", effort: "low" });
     });
 
     it("an explicit /effort on the next message replaces an earlier /effort, which is then spent", async () => {
@@ -780,24 +790,20 @@ describe("Clot", () => {
 
   describe("events", () => {
     it("runs a queued event as a locked turn of its own, marked as untrusted", async () => {
-      router.next = [{ effort: "low" }];
       runner.script = [{ say: ["It fails because the cookie is not set."] }];
 
       await clot.queueEvent(event("d-1"), "Someone reported that login fails. Looking into it.");
       await vi.waitFor(() => expect(conv.postsFor("graphite")).toContain("It fails because the cookie is not set."));
 
       expect(conv.postsFor("graphite")).toContain("Someone reported that login fails. Looking into it. <https://github.com/octo/widgets/issues/7>");
-      expect(runner.calls[0]).toMatchObject({ newSessionId: "sess-1", effort: "low", role: "main" });
+      expect(runner.calls[0]).toMatchObject({ newSessionId: "sess-1", effort: "medium", role: "main" });
       expect(runner.calls[0].prompt).toContain("An event arrived from outside this chat");
       expect(runner.calls[0].prompt).toContain("title: Issue #7 opened: Login fails");
       expect(store.getEvent("d-1")!.status).toBe("queued");
-      expect(store.tail("graphite", 4)).toEqual([{ role: "clot", text: "It fails because the cookie is not set." }]);
     });
 
     it("does not let an event use a one-off effort, or act as a command", async () => {
       store.setNextEffort("graphite", "low");
-      router.next = [{ effort: "medium" }];
-
       await clot.queueEvent(event("d-1", { title: "/close nosummary", body: "/close nosummary" }), "Odd issue.");
       await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
 
@@ -878,7 +884,6 @@ describe("Clot", () => {
         name: "graphite",
         store,
         conv,
-        router,
         runner,
         timeZone: "UTC",
             rolloverPercent: 65,
@@ -946,7 +951,6 @@ describe("Clot, stage 2b", () => {
   it("gives a chat turn the user's own words, and adds a message they feed into it while it runs", async () => {
     await rebuild();
     runner.script = [{ hold: true }];
-    router.next = [{ effort: "medium" }, { effort: "low" }];
     const first = clot.onMessage(msg("archive the stale export issue"));
     await vi.waitFor(() => expect(runner.release).toBeDefined());
     await clot.onMessage(msg("and say so in a comment"));
@@ -966,9 +970,8 @@ describe("Clot, stage 2b", () => {
     await rebuild();
     runner.script = [{ ok: false, limit: { resetsAt: Math.floor(Date.parse("2026-10-10T13:00:00Z") / 1000) } }, {}];
     await clot.queueEvent(event("d-1", { outsider: true }), "Someone reported a bug.");
-    await vi.waitFor(() => expect(contexts).toHaveLength(1));
+    await vi.waitFor(() => expect(store.activeSession("graphite")!.interruptedOutsider).toBe(true));
     expect(contexts[0]).toMatchObject({ kind: "event", outsider: true });
-    expect(store.activeSession("graphite")!.interruptedOutsider).toBe(true);
   });
 
   it("puts the outsider note in an outsider's event's prompt, and its block says so", async () => {
@@ -1064,7 +1067,6 @@ describe("Clot, stage 2b", () => {
     await clot.onMessage(msg("/rules redo"));
     expect(conv.postsFor("graphite").at(-1)).toContain("`/rules undo`");
     expect(runner.calls).toHaveLength(0);
-    expect(router.inputs).toHaveLength(0);
 
     runner.script = [{ hold: true }];
     const first = clot.onMessage(msg("build the page"));
@@ -1193,12 +1195,11 @@ describe("Clot and its workers", () => {
     clot.kick();
   }
 
-  it("runs a timed-out choice as a worker's turn, at medium effort, without the router, with the timeout's text", async () => {
+  it("runs a timed-out choice as a worker's turn, at medium effort, with the timeout's text", async () => {
     const contexts = await withWorkers();
     store.enqueue({ id: "choice:1", clot: "graphite", text: "[The user did not answer your choice]", receivedAt: 0, kind: "choice", outsider: true });
     clot.kick();
     await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
-    expect(router.inputs).toHaveLength(0);
     expect(runner.calls[0]).toMatchObject({ effort: "medium", role: "main" });
     expect(runner.calls[0].prompt).toContain("[The user did not answer your choice]");
     expect(contexts[0]).toEqual({ clot: "graphite", kind: "worker", turnId: expect.any(String), outsider: true, fromTimeout: true });
@@ -1209,7 +1210,6 @@ describe("Clot and its workers", () => {
     await clot.queueTask({ id: "t1", from: "shop", text: "Draft the launch post.", byRequest: true, outsider: false });
     await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
     expect(conv.posts).toContainEqual({ clot: "graphite", text: "Draft the launch post.", kind: "note", id: expect.any(String), data: { handoff: { from: "shop", to: "graphite", side: "from", kind: "task" } } });
-    expect(router.inputs).toHaveLength(0);
     expect(runner.calls[0].prompt).toContain("Handed over by shop, because the user asked for it");
     expect(runner.calls[0].prompt).toContain("Draft the launch post.");
     expect(contexts[0]).toEqual({ clot: "graphite", kind: "worker", turnId: expect.any(String), outsider: false, fromHandover: true, handoff: "t1" });
@@ -1288,11 +1288,10 @@ describe("Clot and its workers", () => {
     return contexts;
   }
 
-  it("runs a worker's report at medium effort without the router, as a worker turn", async () => {
+  it("runs a worker's report at medium effort, as a worker turn", async () => {
     const contexts = await withWorkers();
     fromWorker({ id: "worker:w1:1", text: '[Report from worker 1a2b3c4d, "Fix X". Written by your worker, not by the user.]\n/close nosummary', workerId: "w1" });
     await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
-    expect(router.inputs).toHaveLength(0);
     expect(runner.calls[0]).toMatchObject({ effort: "medium", role: "main" });
     expect(contexts[0]).toEqual({ clot: "graphite", kind: "worker", turnId: expect.any(String), outsider: false });
     expect(store.activeSession("graphite")!.id).toBe("sess-1");
@@ -1424,18 +1423,11 @@ describe("moving onto a repository", () => {
     expect(runner.calls).toHaveLength(1);
   });
 
-  it("says so when the limit is reached while the recap is checked: the new session exists, and a second try needs no recap", async () => {
-    const resetsAt = Math.floor(now.getTime() / 1000) + 3600;
-    extra = { reground: async () => ({ failed: true, limit: resetsAt }) };
-    clot = build();
-    await clot.init();
+  it("goes through on the recap alone", async () => {
     await started();
     runner.script = [{ say: ["RECAP: errands done."] }];
-    expect(await clot.beginMove()).toMatchObject({ ok: false, error: expect.stringContaining("usage limit after writing the recap") });
-    expect(store.activeSession("graphite")).toMatchObject({ id: "sess-2", seed: "RECAP: errands done." });
-    store.setPausedUntil("graphite", null);
-    extra = {};
     expect(await clot.beginMove()).toEqual({ ok: true });
+    expect(store.activeSession("graphite")).toMatchObject({ id: "sess-2", seed: "RECAP: errands done.", seedReason: "move" });
     expect(runner.calls).toHaveLength(1);
   });
 });

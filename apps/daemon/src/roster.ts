@@ -4,7 +4,7 @@ import type { Store } from "./store.js";
 export interface RosterEntry {
   name: string;
   about: string;
-  /** The first Clot: it gets what no rule, routing call or account places. */
+  /** The first Clot: it gets what no rule or account places. */
   first?: boolean;
 }
 

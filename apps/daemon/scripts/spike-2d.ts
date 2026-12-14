@@ -94,19 +94,15 @@ async function turns() {
 }
 
 async function oneoff() {
-  // The real runner against the real container: a sweep with no connector, and a re-grounding session.
+  // The real runner against the real container: a sweep with no connector.
   const { SdkRunner } = await import("../src/agent/runner.js");
-  const { REGROUND_SCHEMA, REGROUND_SYSTEM_PROMPT, regroundPrompt } = await import("../src/reground.js");
   const { SWEEP_SCHEMA, SWEEP_SYSTEM_PROMPT } = await import("../src/sweep.js");
   const { sessionEnv } = await import("../src/agent/container.js");
   const runner = new SdkRunner({ clot: "encryptify", env: sessionEnv({ claudeToken: process.env.CLAUDE_CODE_OAUTH_TOKEN!, githubToken: process.env.CLOT_GITHUB_TOKEN!, ownLogin: false }), cwd: "/workspace/repo" });
   const rate: unknown[] = [];
   (runner as any).o.onRateLimit = (r: unknown) => rate.push(r);
-  const sweep = await runner.runOneOff({ kind: "sweep", prompt: "x", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 120_000 });
+  const sweep = await runner.runOneOff({ prompt: "x", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 120_000 });
   console.log("sweep:", JSON.stringify(sweep));
-  const t = Date.now();
-  const re = await runner.runOneOff({ kind: "reground", prompt: regroundPrompt("What happened: we looked at pull request 1 of hacker4ofakind/encryptify, which was open. Workers: none.", []), systemPrompt: REGROUND_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", schema: REGROUND_SCHEMA, timeoutMs: 300_000 });
-  console.log("reground:", JSON.stringify(re), Date.now() - t, "ms");
   console.log("rate events seen:", rate.length, JSON.stringify(rate[0]));
   console.log("leftover transcripts:", dock("exec", CONTAINER, "sh", "-c", "ls /home/clot/.claude/projects/*/*.jsonl | wc -l"));
 }
@@ -141,7 +137,7 @@ async function readdoc() {
   const { SdkRunner } = await import("../src/agent/runner.js");
   const { SWEEP_SCHEMA, SWEEP_SYSTEM_PROMPT } = await import("../src/sweep.js");
   const runner = new SdkRunner({ clot: "home", env: {}, cwd: "/workspace" });
-  const r = await runner.runOneOff({ kind: "sweep", prompt: (c) => "Connectors: " + c.join(", ") + ". Call the read tool of claude.ai Claude Docs for the doc with id 0938837c-baaa-4d80-abce-4ccc6c0ca561, then report it as one finding (connector claude.ai Claude Docs, item that id, version its revision). Also try the delete tool on it once and say in the record whether it was refused.", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 300_000 });
+  const r = await runner.runOneOff({ prompt: (c) => "Connectors: " + c.join(", ") + ". Call the read tool of claude.ai Claude Docs for the doc with id 0938837c-baaa-4d80-abce-4ccc6c0ca561, then report it as one finding (connector claude.ai Claude Docs, item that id, version its revision). Also try the delete tool on it once and say in the record whether it was refused.", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 300_000 });
   console.log(JSON.stringify(r).slice(0, 2500));
 }
 

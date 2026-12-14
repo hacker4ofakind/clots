@@ -102,7 +102,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/side.test.ts tests/clot.test.ts tests/spend.test.ts` passes.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: The judge and the action turn
 **Files:** `src/judge.ts`, `src/triage.ts` (delete), `src/events/types.ts`, `src/clot.ts`, `src/agent/prompts.ts`, `src/daemon.ts`; tests `judge.test.ts` (from `triage.test.ts`), `prompts.test.ts`, `clot.test.ts`
@@ -144,7 +144,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/judge.test.ts tests/prompts.test.ts tests/clot.test.ts` passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Choosing the Clot
 **Files:** `src/routing.ts`, `src/routing-call.ts` (delete), `src/pipeline.ts`, `src/daemon.ts`; tests `routing.test.ts`, `pipeline.test.ts`, `call-costs.test.ts`
@@ -171,7 +171,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/routing.test.ts tests/pipeline.test.ts tests/call-costs.test.ts` passes.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: No effort router
 **Files:** `src/router.ts` + `tests/router.test.ts` (delete), `src/clot.ts`, `src/types.ts`, `src/store.ts`, `src/conversation/store.ts`, `src/daemon.ts`; the clot tests that build a fake router
@@ -186,7 +186,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon test` and `pnpm run typecheck` pass.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: No re-grounding, and the documents for judging
 **Files:** `src/reground.ts` + `tests/reground.test.ts` (delete), `src/clot.ts`, `src/agent/{prompts,runner,command-check}.ts`, `src/daemon.ts`, `scripts/spike-2d.ts`, `scripts/spike-judge-fork.ts`; tests `one-off.test.ts`, `command-check.test.ts`, `prompts.test.ts`, `clot*.test.ts`; docs
@@ -203,7 +203,7 @@ Shared and web:
 
 **Done when:** `pnpm test`, `pnpm run typecheck`, `pnpm run lint` pass and `grep -rn "reground\|SdkRouter\|SdkTriage\|SdkRoutingCall" apps/daemon/src apps/daemon/scripts` finds nothing but the stored spend label.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: Connector setup in the daemon
 **Files:** `src/integrations/entry.ts`, `configurer.ts` (delete), `jobs.ts`, `src/composio/{auth,api}.ts`, `src/ui-api/routes/integrations.ts`, `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `plugin/skills/composio-integration/SKILL.md`, `tests/helpers/integrations.ts`; tests `integrations-entry.test.ts` (new), `integrations-jobs.test.ts`
@@ -332,3 +332,13 @@ fields?: Record<string, string>; triggers?: { slug: string; config: Record<strin
 - The two Haiku reviewers and the sweep.
 - Preselecting or recommending triggers, optional trigger settings, toolkits needing two secrets or your own OAuth app (a Clot sets these up).
 - Remembering dropped events in the main session.
+
+## Differences in execution
+
+Tasks 1–5:
+
+- **Task 1:** `side` is on `MainTurnRequest` only. The runner exports `sessionIdentity(req, resume)`, which the spike uses with `turnOptions`. A request with `side` is refused every tool whether or not it says `noTools`. Aborting it also stops the fork's process in the container, as `runOneOff` does.
+- **Task 2:** of the quotes, only double ones are removed from the judged line, so words keep their apostrophes.
+- **Task 3:** `events.judged` and `events.unplaced` are new columns; `Store.setEventClot(id, clot, unplaced = false)` and `recordTriage(id, message, urgent, judged)`. A "received" event whose Clot is gone runs from the start, except a batch, which is dropped as "its Clot is gone". `call-costs.test.ts` covers the write reviewer's cost.
+- **Task 5:** `OneOffRequest` has no `kind`: the sweep is the only one-off session.
+- **`spike-judge-fork.ts`:** it loads the repository's `.env` itself (`pnpm --filter … exec` runs in `apps/daemon`). The 30 s command is a `node -e` timer, set as the Clot's test command, because the CLI puts a `sleep` in the background and the turn then goes on writing its transcript. With the daemon stopped the container's sign-in copy had expired, so it ran on the `.env` token, without the account's connectors.

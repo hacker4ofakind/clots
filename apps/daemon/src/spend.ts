@@ -3,15 +3,20 @@ import { modelLabel } from "./models.js";
 import type { Store } from "./store.js";
 import { clockLabel, hhmm, shortDay, weekStart } from "./time.js";
 
-/** What a booked call was: the main session, re-grounding, triage and the router, one worker, the routing call, or the sweep. */
+/** What a booked call was: the main session, triage (side sessions and the permission reviewers), one worker or the sweep. `regrounding` and `routing` are in stored rows only. */
 export type SpendWho = "main" | "regrounding" | "triage" | "routing" | "sweep" | `worker:${string}`;
 
 export interface BookArgs {
-  /** The Clot's name, "daemon" for the routing call, "sweep" for the sweep. */
+  /** The Clot's name, "daemon" for a call that is no Clot's, "sweep" for the sweep. */
   clot: string;
   who: SpendWho;
   /** The session whose running total this is. Without one the total is the call's own cost. */
   sessionId?: string;
+  /**
+   * The session a side session was forked from. A fork's total includes what that session had cost, so the call is its total
+   * less the parent's last booked one (the total whole when it is smaller). The parent's record is left as it is.
+   */
+  forkOf?: string;
   /** The SDK's `total_cost_usd`. Undefined (a turn that failed before its result) books nothing. */
   total: number | undefined;
 }
@@ -55,7 +60,7 @@ export class SpendLog {
   async book(a: BookArgs): Promise<void> {
     if (a.total === undefined || !Number.isFinite(a.total)) return;
     const now = this.d.now();
-    const booked = this.d.store.bookSpend({ at: now, clot: a.clot, who: a.who, ...(a.sessionId === undefined ? {} : { sessionId: a.sessionId }), total: a.total });
+    const booked = this.d.store.bookSpend({ at: now, clot: a.clot, who: a.who, ...(a.sessionId === undefined ? {} : { sessionId: a.sessionId }), ...(a.forkOf === undefined ? {} : { forkOf: a.forkOf }), total: a.total });
     if (booked > 0) await this.warn(a.clot, now);
   }
 

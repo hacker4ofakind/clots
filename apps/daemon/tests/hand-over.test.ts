@@ -34,7 +34,7 @@ beforeEach(() => {
   noted = [];
   store.insertEvent({ id: "e-1", source: "email", account: "gmail", kind: "email", place: "me@gmail.com", actor: "jane@x.com", title: "Refund for order 7", body: "", url: "", ref: "<1@x>", subject: "thread:<1@x>", automated: false, outsider: false, receivedAt: 0 });
   store.setEventClot("e-1", "graphite");
-  store.recordTriage("e-1", "Jane asks for a refund. Looking into it.", false);
+  store.recordTriage("e-1", "Jane asks for a refund. Looking into it.", false, true);
 });
 
 describe("handOver", () => {

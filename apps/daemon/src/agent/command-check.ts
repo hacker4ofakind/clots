@@ -277,18 +277,6 @@ export function sweepDecision(toolName: string, connectorTools: ConnectorTools):
   return toolName === ANSWER_TOOL || connectorTools.has(toolName) ? OK : no(`Refused: ${toolName} is not available. Only read-only connector tools may be called.`);
 }
 
-/** Tools the re-grounding session may not use on top of the lock: it has no subagents or skills, and writes nothing, not even its memory. */
-const REGROUND_REFUSED = new Set(["Task", "Agent", "Skill", "Edit", "Write"]);
-
-/** Re-grounding is the lock without memory writes, subagents and skills, plus the read-only connector tools. It only reads and looks things up. */
-export function regroundDecision(toolName: string, input: Record<string, unknown>, testCommand?: string, connectorTools?: ConnectorTools): Verdict {
-  if (toolName === ANSWER_TOOL || connectorTools?.has(toolName)) return OK;
-  // No MCP tool but the validated connector ones: a server a project or the user configured may be named like the daemon's (mcp__clots__).
-  if (toolName.startsWith("mcp__")) return no(`Refused: ${toolName} is not available while checking a recap.`);
-  if (REGROUND_REFUSED.has(toolName)) return no(`Refused: ${toolName} is not available while checking a recap. This session only reads and looks things up.`);
-  return lockDecision(toolName, input, testCommand, connectorTools);
-}
-
 /**
  * The answer of the hook that runs before every tool call of a locked turn. A hook is asked
  * before Claude Code looks at its permission rules, so nothing a settings file allows, and

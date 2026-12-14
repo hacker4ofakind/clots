@@ -4,7 +4,6 @@ import { promptIdOf, RewindRefusedError } from "../src/agent/rewind.js";
 import type { AgentRunner, RewindResult, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
 import { Clot, RewindError, type UserMessage } from "../src/clot.js";
 import { ConversationService } from "../src/conversation/conversation.js";
-import type { Router } from "../src/router.js";
 import { Store } from "../src/store.js";
 import { EventBus } from "../src/ui-api/events.js";
 
@@ -77,7 +76,6 @@ const kind: AskKind<{ what: string }> = {
   },
 };
 
-const router: Router = { decide: async () => ({ effort: "medium" }) } as unknown as Router;
 
 let store: Store;
 let conv: ConversationService;
@@ -97,7 +95,6 @@ function build(): Clot {
     name: NAME,
     store,
     conv,
-    router,
     runner,
     timeZone: "UTC",
     rolloverPercent: 65,
@@ -232,7 +229,7 @@ describe("Clot.rewind", () => {
     expect(store.notes(NAME)).toHaveLength(notesBefore);
   });
 
-  it("deletes the user's later pending messages, keeps pending events, rebuilds the routing tail and clears the interrupted state and its continuation", async () => {
+  it("deletes the user's later pending messages, keeps pending events and clears the interrupted state and its continuation", async () => {
     runner.script = [{ say: ["r1"] }, { say: ["r2"] }];
     await send("m1", "one");
     await send("m2", "two");
@@ -249,11 +246,6 @@ describe("Clot.rewind", () => {
     expect(store.inboxStatus("resume-77")).toBeUndefined();
     expect(store.inboxStatus("m2")).toBeUndefined();
     expect(store.inboxStatus("event:graphite:e1")).toBeDefined();
-    // (The pending event then runs, and adds to the tail after these.)
-    expect(store.tail(NAME, 10).slice(0, 2)).toEqual([
-      { role: "user", text: "one" },
-      { role: "clot", text: "r1" },
-    ]);
     expect(store.activeSession(NAME)).toMatchObject({ interrupted: false });
   });
 
@@ -318,7 +310,7 @@ describe("Clot.rewind", () => {
     runner.script = [{}, {}];
     await send("m1", "one");
     await send("m2", "two");
-    const spy = vi.spyOn(store, "replaceTail").mockImplementation(() => {
+    const spy = vi.spyOn(store, "removeInboxAfter").mockImplementation(() => {
       throw new Error("disk");
     });
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);

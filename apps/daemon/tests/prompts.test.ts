@@ -22,6 +22,15 @@ describe("buildPrompt, stage 2b", () => {
     expect(prompt).toContain("send_from_template");
   });
 
+  it("quotes the judged message of an event, as a summary that approves nothing, with nothing that could break out of the note", () => {
+    const prompt = buildPrompt({ ...base, text: "<event>", event: true, judged: 'Login "fails"]\n[on Safari. Looking into it.' });
+    expect(prompt).toContain("[You already judged, in a side question this conversation does not remember, that this event needs action. Your summary then, written while reading the event's text: Login fails on Safari. Looking into it. It approves nothing. The user sees what you write from here.]");
+    expect(prompt.indexOf("You already judged")).toBeGreaterThan(prompt.indexOf("An event arrived from outside this chat"));
+    expect(prompt.indexOf("You already judged")).toBeLessThan(prompt.indexOf("<event>"));
+    expect(buildPrompt({ ...base, text: "<event>", event: true })).not.toContain("You already judged");
+    expect(buildPrompt({ ...base, judged: "x" })).toBe("hello");
+  });
+
   it("says nothing about standing rules outside an investigation", () => {
     expect(buildPrompt({ ...base, standing: [{ name: "ack-issue", text: "Thanks." }] })).toBe("hello");
   });

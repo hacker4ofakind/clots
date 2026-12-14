@@ -698,7 +698,7 @@ describe("the main session's worker tools", () => {
 
   it("starts a worker as urgent from an urgent event's turn only", async () => {
     store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
-    store.recordTriage("e1", "x", true);
+    store.recordTriage("e1", "x", true, true);
     const spy = vi.spyOn(workers, "start");
     await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
     await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "high" });
@@ -823,7 +823,7 @@ describe("workers under a gate", () => {
   const start = (kind: "chat" | "event" | "worker", o: { urgent?: boolean } = {}) => {
     if (o.urgent) {
       store.insertEvent({ id: "u1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
-      store.recordTriage("u1", "x", true);
+      store.recordTriage("u1", "x", true, true);
     }
     return makeTools(
       { rulebook: { file: () => ({}) as never, standingFor: () => [] }, writer: { apply: () => ({ ok: true }) as never, wasUndone: () => false }, asks: { rule: async () => "" }, store, senders: {}, say: async () => undefined, handOver: async () => "", workers },

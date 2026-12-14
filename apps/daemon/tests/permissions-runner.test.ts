@@ -7,6 +7,7 @@ const fake = vi.hoisted(() => ({
   log: [] as string[],
   push: undefined as undefined | ((settings: unknown) => Promise<void>),
   closed: 0,
+  servers: [] as unknown[],
   /** Lets a turn's result through. */
   finish: undefined as undefined | (() => void),
 }));
@@ -24,7 +25,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
       close: () => void fake.closed++,
       interrupt: async () => undefined,
       getContextUsage: async () => ({ percentage: 1 }),
-      mcpServerStatus: async () => [],
+      mcpServerStatus: async () => fake.servers,
       async *[Symbol.asyncIterator]() {
         for await (const message of prompt) {
           fake.log.push(`prompt ${message.message.content}`);
@@ -260,12 +261,15 @@ describe("Claude Code's rules in a running session", () => {
   });
 
   it("are the denies only in a one-off session, which also refuses what they refuse", async () => {
-    list = [{ rule: "Read(~/x)", action: "deny" }, { rule: "WebSearch", action: "ask" }, { rule: "mcp__claude_ai_Slack__*", action: "deny" }];
-    const done = runner().runOneOff({ kind: "reground", prompt: "check", systemPrompt: "s", model: "m", effort: "low", schema: { type: "object" }, timeoutMs: 60_000 });
+    list = [{ rule: "Read(~/x)", action: "deny" }, { rule: "WebSearch", action: "ask" }, { rule: "mcp__claude_ai_Docs__*", action: "deny" }];
+    // A one-off session sends its prompt only when there is a connector to read.
+    fake.servers = [{ name: "claude.ai Docs", status: "connected", scope: "claudeai", tools: [{ name: "search", annotations: { readOnly: true } }] }];
+    const done = runner().runOneOff({ prompt: "check", systemPrompt: "s", model: "m", effort: "low", schema: { type: "object" }, timeoutMs: 60_000 });
     await vi.waitFor(() => expect(fake.log).toEqual(['push {"permissions":{"ask":[],"deny":["Read(~/x)"]}}', "prompt check"]));
     const hook = fake.options[0].hooks.PreToolUse[0].hooks[0];
-    const answer = await hook({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: "/home/clot/x" }, tool_use_id: "a", cwd: "/workspace/repo" }, "a", {});
-    expect(answer.hookSpecificOutput.permissionDecisionReason).toBe("Refused by the permission rule Read(~/x).");
+    // A connector tool that reads, which the one-off session could otherwise call.
+    const answer = await hook({ hook_event_name: "PreToolUse", tool_name: "mcp__claude_ai_Docs__search", tool_input: {}, tool_use_id: "a", cwd: "/workspace/repo" }, "a", {});
+    expect(answer.hookSpecificOutput.permissionDecisionReason).toBe("Refused by the permission rule mcp__claude_ai_Docs__*.");
     fake.finish!();
     await done;
   });

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * composes can hold a stranger's text, so it has to be sent verbatim: `client_composed` on a streamed message, `verbatimPrompts`
  * on a one-shot query. Only what the user typed goes as it is.
  */
-const fake = vi.hoisted(() => ({ sent: [] as any[], options: [] as any[] }));
+const fake = vi.hoisted(() => ({ sent: [] as any[], options: [] as any[], servers: [] as any[] }));
 
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>()),
@@ -13,7 +13,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
     fake.options.push(options);
     return {
       interrupt: async () => undefined,
-      mcpServerStatus: async () => [],
+      mcpServerStatus: async () => fake.servers,
       async *[Symbol.asyncIterator]() {
         if (typeof prompt === "string") return;
         for await (const message of prompt) {
@@ -49,6 +49,7 @@ const sent = async (n: number) => {
 beforeEach(() => {
   fake.sent = [];
   fake.options = [];
+  fake.servers = [];
 });
 
 describe("a turn's prompt and pushes", () => {
@@ -91,18 +92,12 @@ describe("a turn's prompt and pushes", () => {
 });
 
 describe("a one-shot session", () => {
-  const oneOff = (kind: "sweep" | "reground") => runner().runOneOff({ kind, prompt: canary, systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 60_000 });
-
-  it("sends re-grounding's prompt verbatim", async () => {
-    await oneOff("reground");
+  it("sends the sweep's prompt verbatim", async () => {
+    // It sends its prompt only when a connector is there to read.
+    fake.servers = [{ name: "claude.ai Docs", status: "connected", scope: "claudeai", tools: [{ name: "search", annotations: { readOnly: true } }] }];
+    await runner().runOneOff({ prompt: canary, systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 60_000 });
     expect(fake.options.at(-1).verbatimPrompts).toBe(true);
     expect(fake.sent.map((message) => message.client_composed)).toEqual([true]);
-  });
-
-  it("starts the sweep verbatim too", async () => {
-    // With no connector the sweep sends no prompt at all: its option is what counts.
-    await oneOff("sweep");
-    expect(fake.options.at(-1).verbatimPrompts).toBe(true);
   });
 
   it("sends the integration configurer's prompt verbatim", async () => {

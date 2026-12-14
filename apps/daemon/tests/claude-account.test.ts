@@ -225,7 +225,7 @@ describe("ClaudeAccount", () => {
 });
 
 describe("accountRun (the sweep's run)", () => {
-  const request = { kind: "sweep" } as never;
+  const request = {} as never;
 
   it("skips when no Clot holds the login", async () => {
     const run = accountRun({ names: () => ["Home", "Test"], ownLogins: new Set<string>(), runnerOf: () => ({ runOneOff: async (): Promise<Result> => ({ ok: true }) }) });

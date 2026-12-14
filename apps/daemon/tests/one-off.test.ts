@@ -37,7 +37,7 @@ vi.mock("../src/agent/container.js", async (importOriginal) => ({
 
 import { SdkRunner, type OneOffRequest } from "../src/agent/runner.js";
 
-const req = (over: Partial<OneOffRequest> = {}): OneOffRequest => ({ kind: "sweep", prompt: (c) => `connectors: ${c.join(",")}`, systemPrompt: "s", model: "m", effort: "low", schema: { type: "object" }, timeoutMs: 60_000, ...over });
+const req = (over: Partial<OneOffRequest> = {}): OneOffRequest => ({ prompt: (c) => `connectors: ${c.join(",")}`, systemPrompt: "s", model: "m", effort: "low", schema: { type: "object" }, timeoutMs: 60_000, ...over });
 const docs = { name: "claude.ai Docs", status: "connected", scope: "claudeai", tools: [{ name: "search", annotations: { readOnly: true } }] };
 const success = (output: unknown, cost = 0.3) => ({ type: "result", subtype: "success", is_error: false, structured_output: output, total_cost_usd: cost });
 const runner = (o: Partial<ConstructorParameters<typeof SdkRunner>[0]> = {}) => new SdkRunner({ clot: "home", env: { GH_TOKEN: "ghp_secret" }, cwd: "/workspace", ...o });
@@ -64,14 +64,11 @@ describe("runOneOff", () => {
     expect(fake.options.mcpServers).toBeUndefined();
   });
 
-  it("gives the sweep no built-in tools and no GitHub token, and re-grounding the token", async () => {
+  it("gives a one-off session no built-in tools and no GitHub token", async () => {
     await runner().runOneOff(req());
     expect(fake.options.tools).toEqual([]);
     expect(fake.spawn.env.GH_TOKEN).toBeUndefined();
     expect(fake.spawn.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
-    await runner().runOneOff(req({ kind: "reground" }));
-    expect(fake.options.tools).toBeUndefined();
-    expect(fake.spawn.env.GH_TOKEN).toBe("ghp_secret");
   });
 
   it("answers the lock's refusals in its hook, after the connectors are known", async () => {
@@ -83,17 +80,12 @@ describe("runOneOff", () => {
     expect((await fake.options.canUseTool("mcp__claude_ai_Docs__search", { q: 1 })).behavior).toBe("allow");
   });
 
-  it("fails a sweep with no connector, sends no prompt, and still cleans up", async () => {
+  it("fails a run with no connector, sends no prompt, and still cleans up", async () => {
     fake.statuses = [{ name: "project-server", status: "connected", scope: "project", tools: [{ name: "x", annotations: { readOnly: true } }] }];
     const got = await runner().runOneOff(req());
     expect(got).toMatchObject({ ok: false, error: "no connector available" });
     expect(fake.pushed).toEqual([]);
     expect(fake.deleted).toHaveLength(1);
-  });
-
-  it("lets re-grounding go on with no connector", async () => {
-    fake.statuses = [];
-    expect(await runner({ env: { GH_TOKEN: "g", CLAUDE_CODE_OAUTH_TOKEN: "t" } }).runOneOff(req({ kind: "reground" }))).toMatchObject({ ok: true });
   });
 
   it("stops the process in the container and deletes the transcript when it runs out of time", async () => {

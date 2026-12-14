@@ -11,12 +11,9 @@ export interface StructuredCall {
   timeoutMs?: number;
 }
 
-/** Called with what a call cost in USD, and the Clot it is for (null when it is the daemon's). */
-export type OnCost = (usd: number, clot: string | null) => void;
-
 /**
- * A one-shot model call without tools, answering with JSON that fits a schema. Triage, the router and
- * the routing call all run this. `output` is the structured answer of a successful result; `costUsd` is
+ * A one-shot model call without tools, answering with JSON that fits a schema. The permission reviewers
+ * run this. `output` is the structured answer of a successful result; `costUsd` is
  * the result's own cost, success or not. Never throws: a failed call answers nothing.
  */
 export async function structuredQuery(call: StructuredCall): Promise<{ output?: unknown; costUsd?: number }> {

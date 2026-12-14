@@ -124,7 +124,6 @@ describe("Clot and the roster", () => {
       name: "graphite",
       store,
       conv,
-      router: { decide: async () => ({ effort: "medium" }) },
       runner,
       timeZone: "UTC",
       rolloverPercent: 65,

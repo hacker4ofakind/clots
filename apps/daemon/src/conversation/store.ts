@@ -197,12 +197,6 @@ export class ConversationStore {
     })();
   }
 
-  /** The last `n` messages of the two sides of the conversation (the user's and the Clot's), oldest first. */
-  lastExchange(clot: string, n: number): { role: "user" | "clot"; text: string }[] {
-    const rows: any[] = this.db.prepare("SELECT kind, text FROM messages WHERE clot = ? AND kind IN ('user', 'clot') ORDER BY seq DESC LIMIT ?").all(clot, n);
-    return rows.reverse().map((r) => ({ role: r.kind, text: r.text }));
-  }
-
   /** The text of a message, replaced: a streamed reply's final text, or a widget rewritten after the checker's errors. */
   setText(id: string, text: string): void {
     this.db.prepare("UPDATE messages SET text = ? WHERE id = ?").run(text, id);
