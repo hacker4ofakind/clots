@@ -11,54 +11,287 @@
           "generic_api_key"
         ],
         "optional": [],
-        "creationRequired": []
+        "creationRequired": [],
+        "fields": [
+          {
+            "name": "subdomain",
+            "label": "Sub Domain",
+            "help": "The subdomain for your PostHog instance. US Cloud: \"us.i\" (public) or \"us\" (private). EU Cloud: \"eu.i\" (public) or \"eu\" (private). For self-hosted, use your custom subdomain. Confirm yours by checking your PostHog instance URL.",
+            "default": "us",
+            "secret": false
+          },
+          {
+            "name": "generic_api_key",
+            "label": "API Key",
+            "help": "Your personal API key starting with 'phx_' (not the 'phc_' project key). Create it under Settings → Personal API keys and copy it right away — it's shown only once.",
+            "secret": true
+          }
+        ]
       }
     ]
   },
   "triggers": [
     {
       "slug": "POSTHOG_ACTION_PERFORMED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Action Performed",
+      "description": "Triggers when an event matches one of the saved PostHog Actions you configure. Use this instead of Event Captured when the behaviour you care about spans several event names or element matches, and you want PostHog's Action definition to stay the single place it is described. Deliveries count toward your PostHog data pipelines usage, so it pays to watch just the Actions you act on.",
+      "config": {
+        "description": "Which project's events reach you, and which saved Actions to watch.",
+        "properties": {
+          "action_ids": {
+            "description": "The saved PostHog Actions to fire on, by id. Pass one or more. Use POSTHOG_LIST_PROJECT_ACTIONS to find ids. At least one is required.",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Action Ids",
+            "type": "array"
+          },
+          "filter_test_accounts": {
+            "description": "When true, PostHog drops events from the project's configured internal and test users before this trigger fires. Leave unset to receive everything.",
+            "title": "Filter Test Accounts",
+            "type": "boolean"
+          },
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "action_ids"
+        ],
+        "title": "ActionPerformedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ACTIVITY_LOG_ENTRY_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Activity Log Entry Created",
+      "description": "Triggers when PostHog records an activity-log entry for the project — any audited change to a feature flag, insight, dashboard, destination, experiment or survey. This is the whole audit stream, so it is high volume; branch on `scope` and `activity` for the changes you care about.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_EARLY_ACCESS_FEATURE_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Early Access Feature Updated",
+      "description": "Triggers when an early-access feature changes — most usefully when it moves between stages, such as concept to beta to general availability. The payload carries the whole feature both before and after, so compare `previous` with `next` to see what moved.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ERROR_TRACKING_ISSUE_ASSIGNED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Error Tracking Issue Assigned",
+      "description": "Triggers when an error-tracking issue is assigned to a user, a group or a role. Reassigning an already-assigned issue fires it again; clearing an assignee fires Error Tracking Issue Unassigned instead.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ERROR_TRACKING_ISSUE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Error Tracking Issue Created",
+      "description": "Triggers when PostHog groups an exception into an error-tracking issue it has never seen before. Fires once per issue, on the first occurrence — later occurrences of the same fingerprint do not fire it.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ERROR_TRACKING_ISSUES_MERGED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Error Tracking Issues Merged",
+      "description": "Triggers when two or more error-tracking issues are merged into one. The payload is the surviving issue; `merged_issue_ids` names the ones that were absorbed, so anything you track against those ids should be repointed.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ERROR_TRACKING_ISSUE_SPLIT",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Error Tracking Issue Split",
+      "description": "Triggers when fingerprints are split out of an error-tracking issue into new issues of their own. The payload is the original issue; `split_issue_ids` names the issues that were created.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ERROR_TRACKING_ISSUE_STATUS_CHANGED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Error Tracking Issue Status Changed",
+      "description": "Triggers when an error-tracking issue is resolved, reopened or suppressed. One trigger covers all three moves because PostHog sends an identical body for each; branch on `previous_status` and `status` to tell them apart.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_ERROR_TRACKING_ISSUE_UNASSIGNED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Error Tracking Issue Unassigned",
+      "description": "Triggers when an error-tracking issue's assignee is cleared, leaving it unowned. Reassigning to a different person fires Error Tracking Issue Assigned instead, not this.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_EVENT_CAPTURED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Event Captured",
+      "description": "Triggers when PostHog captures one of the analytics events you name. Fires on every matching event, including ones your backend or a third-party integration sent, not only browser events. Deliveries count toward your PostHog data pipelines usage, so it pays to name just the events you act on.",
+      "config": {
+        "description": "Which project's events reach you, and which of its events to watch.",
+        "properties": {
+          "event_names": {
+            "description": "The analytics events to fire on, by name. Pass one or more. Only these events are delivered; PostHog applies the filter before it calls the webhook, so nothing else reaches you or counts against your PostHog usage. To follow a set of events that is defined by rules rather than by name, define a PostHog Action and use the Action Performed trigger instead.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Event Names",
+            "type": "array"
+          },
+          "filter_test_accounts": {
+            "description": "When true, PostHog drops events from the project's configured internal and test users before this trigger fires. Leave unset to receive everything.",
+            "title": "Filter Test Accounts",
+            "type": "boolean"
+          },
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "event_names"
+        ],
+        "title": "EventCapturedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "POSTHOG_PERSON_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Person Updated",
+      "description": "Triggers when a person's profile changes in PostHog — a property set, updated or removed, or two people merged into one. Everything the trigger reports is in `person`: PostHog synthesises the event around the updated profile, so `event` carries no properties and `event.distinct_id` holds the person's id rather than a distinct_id. Every profile change in the project is a delivery and deliveries count toward your PostHog data pipelines usage, which is worth knowing if your project updates people in bulk.",
+      "config": {
+        "description": "The PostHog project this trigger watches.",
+        "properties": {
+          "project_id": {
+            "description": "The PostHog project (PostHog calls it a Team) to watch. A personal API key can span projects and the connection names none, so this is required. Use POSTHOG_LIST_ALL_PROJECTS_ACROSS_ORGANIZATIONS to list your project ids.",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "PostHogProjectConfig",
+        "type": "object"
+      }
     }
   ],
   "payloadSchemaField": "payload"

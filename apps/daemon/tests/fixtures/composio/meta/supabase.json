@@ -15,6 +15,15 @@
         "creationRequired": [
           "client_id",
           "client_secret"
+        ],
+        "fields": [
+          {
+            "name": "full",
+            "label": "Base URL",
+            "help": "The web address for the Supabase Management API. Most accounts can keep the default https://api.supabase.com — change it only if you self-host Supabase.",
+            "default": "https://api.supabase.com",
+            "secret": false
+          }
         ]
       },
       {
@@ -24,7 +33,22 @@
           "bearer_token"
         ],
         "optional": [],
-        "creationRequired": []
+        "creationRequired": [],
+        "fields": [
+          {
+            "name": "full",
+            "label": "Base URL",
+            "help": "The web address for the Supabase Management API. Most accounts can keep the default https://api.supabase.com — change it only if you self-host Supabase.",
+            "default": "https://api.supabase.com",
+            "secret": false
+          },
+          {
+            "name": "bearer_token",
+            "label": "Supabase Personal Token",
+            "help": "A personal access token starting with 'sbp_'. Create one at https://supabase.com/dashboard/account/tokens — it's shown only once, so copy it right away.",
+            "secret": true
+          }
+        ]
       }
     ]
   },

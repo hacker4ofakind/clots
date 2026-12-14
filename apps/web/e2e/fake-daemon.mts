@@ -160,7 +160,7 @@ const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.c
 const late: { onboarding?: ReturnType<typeof registerFakeOnboarding> } = {};
 const heldBySetup = (name: string) => () => late.onboarding?.chat.running(name) === true;
 for (const name of NAMES) {
-  const clot = new Clot({ name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name) });
+  const clot = new Clot({ name, store, conv, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name) });
   clots.set(name, clot);
   await clot.init();
 }
@@ -227,7 +227,7 @@ registerSettingsRoutes(api, {
   locked: (name) => (late.onboarding?.chat.running(name) ? "Finish setup first" : undefined),
   accountKeys: { save: (name, value) => late.onboarding!.chat.saveKey(name, value), restart: () => late.onboarding?.chat.keyRestart() },
 });
-// The integrations are fake too (a fake Composio and configurer), so the dialog can be driven end to end.
+// The integrations are fake too (a fake Composio), so the dialog can be driven end to end.
 const integrations = registerFakeIntegrations(api, bus, () => configStore.current.publicUrl !== "");
 // The importer and what it brought are fake too.
 const imports = registerFakeImport(api, async () => configStore.current.publicUrl !== "");
@@ -324,7 +324,7 @@ const creator = new ClotCreator({
       throw error;
     }
     if (!clots.has(def.name)) {
-      const clot = new Clot({ name: def.name, store, conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(def.name) });
+      const clot = new Clot({ name: def.name, store, conv, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(def.name) });
       clots.set(def.name, clot);
       await clot.init();
     }
@@ -533,6 +533,7 @@ const control = http.createServer(async (req, res) => {
   } else if (url === "/onboard-done") onboardingDone.add(data.step);
   else if (url === "/integrations/activate") out = integrations.activate(data.jobId);
   else if (url === "/integrations/reset") integrations.reset();
+  else if (url === "/integrations/posted") out = integrations.posted();
   // Signed out with no attempt under way; or signed in without the card.
   else if (url === "/claude-login/reset") claudeLogin.reset();
   else if (url === "/claude-login/signed-in") await claudeLogin.signedIn();

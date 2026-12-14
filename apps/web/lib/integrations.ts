@@ -1,6 +1,6 @@
 "use client";
 
-import type { McpServerView } from "@clots/ui-api-schemas";
+import { parseSettingValue, type McpServerView, type Setting, type SettingValue, type SetupView } from "@clots/ui-api-schemas";
 import { useEffect, useState } from "react";
 import { composioLogo } from "@/components/clots/connection-icon";
 import { api } from "@/lib/api-client";
@@ -20,7 +20,7 @@ export interface Toolkit {
   webhooks?: boolean;
 }
 
-/** A connected Composio tool. The options the configurer was given are returned when the daemon knows them. */
+/** A connected Composio tool. The options it was set up with are returned when the daemon knows them. */
 export interface ToolRow {
   id: string;
   toolkit: string;
@@ -72,6 +72,8 @@ export interface Job {
   instructions?: string;
   keyName?: string;
   error?: string;
+  /** It failed for a value the options step can give. */
+  needsOptions?: boolean;
   oauthReadyAt?: number;
   /** The tool is saved, but only a restart of the daemon finishes wiring it. */
   needsRestart?: boolean;
@@ -89,9 +91,61 @@ export interface ToolOptions {
   leadTimes: string;
   /** Stripe: also tell the Clot when a customer finishes paying at checkout. */
   checkoutCompleted: boolean;
+  /** The connection fields, as typed. */
+  fields: Record<string, string>;
+  /** The chosen triggers, each with its settings as typed. Absent: as the tool has them, or none for a new one. */
+  triggers?: Record<string, TypedSettings>;
 }
 
-export const DEFAULT_OPTIONS: ToolOptions = { audience: "team", selfIsUser: true, shared: false, events: true, pollMinutes: 30, leadTimes: "24h", checkoutCompleted: false };
+export type TypedSettings = Record<string, string | boolean>;
+
+export const DEFAULT_OPTIONS: ToolOptions = { audience: "team", selfIsUser: true, shared: false, events: true, pollMinutes: 30, leadTimes: "24h", checkoutCompleted: false, fields: {} };
+
+/** What a setting holds before anything is typed. */
+const starting = (setting: Setting): string | boolean => (setting.type === "switch" ? setting.default === "true" : (setting.default ?? ""));
+const asTyped = (value: unknown): string | boolean => (typeof value === "boolean" ? value : Array.isArray(value) ? value.join(", ") : String(value ?? ""));
+
+/** The options with every field and every chosen trigger's setting filled: with what was typed, else what the tool has, else the default. */
+export function withSetup(options: ToolOptions, view: SetupView): ToolOptions {
+  const fields = Object.fromEntries(view.fields.map((f) => [f.name, options.fields[f.name] ?? view.current?.fields[f.name] ?? f.default ?? ""]));
+  const chosen = options.triggers ?? Object.fromEntries(Object.entries(view.current?.triggers ?? {}).map(([slug, config]) => [slug, Object.fromEntries(Object.entries(config).map(([name, value]) => [name, asTyped(value)]))]));
+  const triggers = Object.fromEntries(
+    Object.entries(chosen).map(([slug, typed]) => {
+      const settings = view.triggers.find((t) => t.slug === slug)?.settings ?? [];
+      return [slug, Object.fromEntries(settings.map((s) => [s.name, typed[s.name] ?? starting(s)]))];
+    }),
+  );
+  return { ...options, fields, triggers };
+}
+
+/** What Finish sends of the choices a toolkit's setup asks for, or undefined while a value is missing or not of its type. */
+export function choicesOf(options: ToolOptions, view: SetupView): { events: boolean; fields?: Record<string, string>; triggers?: { slug: string; config: Record<string, SettingValue> }[]; polled: boolean } | undefined {
+  // The daemon's own toolkits keep their fixed entries: nothing of theirs is chosen here.
+  if (view.builtin) return { events: options.events, polled: options.events };
+  const filled = withSetup(options, view);
+  const fields: Record<string, string> = {};
+  for (const field of view.fields) {
+    const value = parseSettingValue(field, filled.fields[field.name]);
+    if (!value.ok) return undefined;
+    fields[field.name] = String(value.value);
+  }
+  const events = options.events && view.triggers.length > 0;
+  const triggers: { slug: string; config: Record<string, SettingValue> }[] = [];
+  let polled = false;
+  for (const trigger of view.triggers) {
+    const typed = events ? filled.triggers![trigger.slug] : undefined;
+    if (typed === undefined) continue;
+    const config: Record<string, SettingValue> = {};
+    for (const setting of trigger.settings) {
+      const value = parseSettingValue(setting, typed[setting.name]);
+      if (!value.ok) return undefined;
+      config[setting.name] = value.value;
+    }
+    triggers.push({ slug: trigger.slug, config });
+    polled ||= trigger.polled;
+  }
+  return { events, fields, triggers, polled };
+}
 
 /** Lead times typed as "24h, 90m" to a list, or undefined when one of them is not a number with m, h or d. */
 export function parseLeadTimes(text: string): string[] | undefined {

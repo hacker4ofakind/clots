@@ -1,10 +1,10 @@
-import { readableText, type ConfigureBody, type IntegrationJob, type IntegrationStatus, type ToolkitSummaryView } from "@clots/ui-api-schemas";
+import { readableText, type ConfigureBody, type IntegrationJob, type IntegrationStatus, type SetupView, type ToolkitSummaryView } from "@clots/ui-api-schemas";
 import type { ComposioApi } from "../composio/api.js";
 import type { ToolkitInfo } from "../composio/auth.js";
 import type { ConfigStore } from "../config-store.js";
 import { CLOT_NAME, sameClot } from "../clot-name.js";
 import { isBuiltinToolkit } from "../events/kinds.js";
-import { keyNameFor, type ConfigureRequest, type ConfigureResult, type ConnectAuth } from "./configurer.js";
+import { buildEntry, keyNameFor, setupView, type ConnectAuth, type EntryResult, type TriggerType } from "./entry.js";
 
 const HOUR_MS = 3_600_000;
 /** The toolkit list is read from Composio once a day. */
@@ -30,8 +30,8 @@ export class JobError extends Error {
 const BUILTIN_WEBHOOKS: Record<string, boolean> = { linear: true, notion: true, stripe: true, googlecalendar: false };
 
 /**
- * How a toolkit connects from the dialog, or why it cannot: the daemon decides this from what Composio says of the toolkit (the
- * configurer never does, and neither does the toolkit's name: Linear signs in through Composio, PostHog takes a key). A sign-in that
+ * How a toolkit connects from the dialog, or why it cannot: the daemon decides this from what Composio says of the toolkit, not
+ * from the toolkit's name (Linear signs in through Composio, PostHog takes a key). A sign-in that
  * Composio manages and that asks for nothing first goes through it; otherwise a key scheme is a key.
  */
 export function authFor(info: ToolkitInfo): ConnectAuth | { error: string } {
@@ -61,15 +61,9 @@ interface Job {
   /** The account in `sources.composio`. */
   account: string;
   clot?: string;
-  audience: ConfigureBody["audience"];
-  selfIsUser: boolean;
-  events: boolean;
-  pollMinutes?: number;
-  leadTimes?: string[];
-  checkoutCompleted?: boolean;
   /** `<toolkit>:<account>` of the tool being edited. */
   replaces?: string;
-  /** A reconnect of a tool that exists: no configurer, no entry written. */
+  /** A reconnect of a tool that exists: no entry is written. */
   reconnect?: true;
   /** `<toolkit>:<account>` of the entry this job wrote, so a second Finish replaces it. */
   writtenId?: string;
@@ -79,6 +73,8 @@ interface Job {
   keyWritten: boolean;
   state: IntegrationStatus["state"];
   error?: string;
+  /** It failed for a value the options step can give. */
+  needsOptions?: true;
   instructions?: string;
   entry?: Record<string, unknown>;
   link?: string;
@@ -99,7 +95,6 @@ interface Job {
 export interface JobsDeps {
   config: Pick<ConfigStore, "current" | "json" | "save" | "setKey" | "removeKey" | "usersOf" | "keys" | "skipped">;
   api: Pick<ComposioApi, "listToolkits" | "toolkitTriggers" | "toolkitInfo" | "ensureAuthConfig" | "linkManaged" | "connection" | "deleteConnection" | "findConnection">;
-  configurer: { configure(req: ConfigureRequest): Promise<ConfigureResult> };
   emit(type: "integration.status", data: IntegrationStatus): void;
   now(): number;
   newId(): string;
@@ -122,7 +117,7 @@ function secretKeyOf(entry: Record<string, unknown>): string | undefined {
 }
 
 /**
- * The connection attempts of the dialog: one job per toolkit and scope, from Finish to a tool that works. A job runs the configurer, then
+ * The connection attempts of the dialog: one job per toolkit and scope, from Finish to a tool that works. A job builds the entry, then
  * makes the connection ready (a sign-in link Composio is watched for, or the person's key written to `.env`), and only then writes the
  * entry, so the configuration never holds a tool that cannot work yet. Jobs live in memory and are dropped an hour after their last change.
  */
@@ -219,6 +214,7 @@ export class IntegrationJobs {
       ...(job.state === "oauth" && job.link !== undefined ? { link: job.link, oauthReadyAt: (job.linkedAt ?? this.d.now()) + OAUTH_READY_AFTER_MS } : {}),
       ...(job.state === "key" ? { keyName: job.keyName, ...(job.instructions === undefined ? {} : { instructions: job.instructions }) } : {}),
       ...(job.error === undefined || job.state !== "failed" ? {} : { error: job.error }),
+      ...(job.needsOptions && job.state === "failed" ? { needsOptions: true as const } : {}),
       ...(job.needsRestart ? { needsRestart: true } : {}),
     };
   }
@@ -240,6 +236,44 @@ export class IntegrationJobs {
     const job = this.jobs.get(jobId);
     if (job === undefined) throw new JobError(404, "There is no such connection in progress.");
     return this.view(job);
+  }
+
+  // ---- what the dialog asks
+
+  private async describe(toolkit: string): Promise<ToolkitInfo> {
+    try {
+      return await this.d.api.toolkitInfo(toolkit);
+    } catch (e) {
+      this.log(`describing ${toolkit} failed: ${message(e)}`);
+      throw new JobError(404, `Composio could not load the settings for ${toolkit}. Check the name or try again in a moment.`);
+    }
+  }
+
+  /** The toolkit's trigger types. A built-in toolkit's events are fixed, so none is read for it. */
+  private async triggerTypes(toolkit: string): Promise<TriggerType[]> {
+    if (isBuiltinToolkit(toolkit)) return [];
+    try {
+      return await this.d.api.toolkitTriggers(toolkit);
+    } catch (e) {
+      this.log(`listing the triggers of ${toolkit} failed: ${message(e)}`);
+      throw new JobError(404, `Composio could not load the settings for ${toolkit}. Check the name or try again in a moment.`);
+    }
+  }
+
+  /** The saved entry of the tool being edited. */
+  private entryOf(id: string, toolkit: string): Record<string, unknown> {
+    const current = this.composioEntries().find((e) => idOf(e) === id);
+    if (current === undefined) throw new JobError(404, "The tool being edited is gone.");
+    if (current.toolkit !== toolkit) throw new JobError(409, "That tool is for another service.");
+    return current;
+  }
+
+  /** What the Options step asks for a toolkit; with `tool`, what that tool's entry holds now. */
+  async setup(toolkit: string, tool?: string): Promise<SetupView> {
+    const current = tool === undefined ? undefined : this.entryOf(tool, toolkit);
+    const info = await this.describe(toolkit);
+    const auth = current === undefined ? authFor(info) : authOfEntry(current, info);
+    return setupView({ toolkit, info, auth, types: await this.triggerTypes(toolkit), ...(current === undefined ? {} : { entry: current }) });
   }
 
   // ---- starting a job
@@ -268,102 +302,90 @@ export class IntegrationJobs {
     return keyNameFor(toolkit, account, (name) => this.d.config.usersOf(name).length > 0 || used.has(name));
   }
 
-  /** Finish: starts a job, or updates the one named by `jobId`, and runs the configurer. Answers the job's ID at once. */
+  /** Finish: starts a job, or updates the one named by `jobId`, and builds its entry. Answers the job's ID at once. */
   async configure(body: ConfigureBody): Promise<string> {
     if (body.clot !== undefined && !CLOT_NAME.test(body.clot)) throw new JobError(400, "That is not a Clot's name.");
-    let job = body.jobId === undefined ? undefined : this.jobs.get(body.jobId);
-    if (body.jobId !== undefined && job === undefined) throw new JobError(404, "That connection was dropped after an hour. Start again.");
-    if (job !== undefined && job.toolkit !== body.toolkit) throw new JobError(409, "That connection is for another service.");
-    if (job?.reconnect) throw new JobError(409, "A reconnect has no settings to change.");
+    const known = body.jobId === undefined ? undefined : this.jobs.get(body.jobId);
+    if (body.jobId !== undefined && known === undefined) throw new JobError(404, "That connection was dropped after an hour. Start again.");
+    if (known !== undefined && known.toolkit !== body.toolkit) throw new JobError(409, "That connection is for another service.");
+    if (known?.reconnect) throw new JobError(409, "A reconnect has no settings to change.");
 
-    let info: ToolkitInfo;
-    try {
-      info = await this.d.api.toolkitInfo(body.toolkit);
-    } catch (e) {
-      this.log(`describing ${body.toolkit} failed: ${message(e)}`);
-      throw new JobError(404, `Composio could not load the settings for ${body.toolkit}. Check the name or try again in a moment.`);
-    }
-
-    const replaces = body.replaces ?? job?.replaces;
-    let current: Record<string, unknown> | undefined;
-    if (replaces !== undefined) {
-      current = this.composioEntries().find((e) => idOf(e) === replaces);
-      if (current === undefined) throw new JobError(404, "The tool being edited is gone.");
-      if (current.toolkit !== body.toolkit) throw new JobError(409, "That tool is for another service.");
-    }
+    const info = await this.describe(body.toolkit);
+    const types = await this.triggerTypes(body.toolkit);
+    const replaces = body.replaces ?? known?.replaces;
+    const current = replaces === undefined ? undefined : this.entryOf(replaces, body.toolkit);
     const decided = current === undefined ? authFor(info) : authOfEntry(current, info);
     if (typeof decided !== "string") throw new JobError(400, decided.error);
     const auth: ConnectAuth = decided;
 
-    if (job === undefined) {
-      const account = current === undefined ? this.accountFor(body.toolkit, body.clot) : String(current.account);
-      job = {
-        id: this.d.newId(),
-        toolkit: body.toolkit,
-        name: info.name || body.toolkit,
-        account,
-        audience: body.audience,
-        selfIsUser: body.selfIsUser,
-        events: body.events,
-        auth,
-        keyWritten: false,
-        state: "working",
-        ownConnection: false,
-        held: false,
-        committed: false,
-        needsRestart: false,
-        gen: 0,
-        touched: this.d.now(),
-      };
-      this.jobs.set(job.id, job);
-    }
+    const account = known?.account ?? (current === undefined ? this.accountFor(body.toolkit, body.clot) : String(current.account));
+    // A tool that names several keys has them in `.env` already: it is asked for none.
+    const keyName = auth !== "key" ? undefined : current !== undefined && hasKey(current) ? secretKeyOf(current) : (known?.keyName ?? this.newKeyName(body.toolkit, account));
+    const built = buildEntry({
+      toolkit: body.toolkit,
+      info,
+      account,
+      ...(body.clot === undefined ? {} : { clot: body.clot }),
+      audience: body.audience,
+      selfIsUser: body.selfIsUser,
+      events: body.events,
+      pollMinutes: body.pollMinutes,
+      leadTimes: body.leadTimes,
+      checkoutCompleted: body.checkoutCompleted,
+      fields: body.fields,
+      triggers: body.triggers,
+      auth,
+      keyName,
+      current,
+      types,
+      clots: [...this.d.config.current.clots.map((c) => c.name), ...(body.clot !== undefined && !this.clotExists(body.clot) ? [body.clot] : [])],
+    });
+    // What names something that is not there to choose never becomes a job; what cannot be connected as given becomes a failed one.
+    if (!built.ok && built.kind === "refused") throw new JobError(400, built.error);
+
+    const job = known ?? {
+      id: this.d.newId(),
+      toolkit: body.toolkit,
+      name: info.name || body.toolkit,
+      account,
+      auth,
+      keyWritten: false,
+      state: "working" as const,
+      ownConnection: false,
+      held: false,
+      committed: false,
+      needsRestart: false,
+      gen: 0,
+      touched: this.d.now(),
+    };
+    this.jobs.set(job.id, job);
     // The same job again (Back, then Finish): the new options replace the old, and whatever the last run made is kept or remade below.
     job.gen += 1;
     job.clot = body.clot;
-    job.audience = body.audience;
-    job.selfIsUser = body.selfIsUser;
-    job.events = body.events;
-    job.pollMinutes = body.pollMinutes;
-    job.leadTimes = body.leadTimes;
-    job.checkoutCompleted = body.checkoutCompleted;
     job.replaces = replaces;
     job.auth = auth;
     job.instructions = undefined;
     job.entry = undefined;
+    job.needsOptions = undefined;
     job.held = false;
-    job.keyName = auth === "key" ? ((current === undefined ? undefined : secretKeyOf(current)) ?? job.keyName ?? this.newKeyName(job.toolkit, job.account)) : undefined;
+    job.keyName = keyName;
     this.set(job, "working");
-    void this.run(job, job.gen, current, info);
+    void this.run(job, job.gen, built);
     return job.id;
   }
 
-  private async run(job: Job, gen: number, current: Record<string, unknown> | undefined, info: ToolkitInfo): Promise<void> {
+  private async run(job: Job, gen: number, built: EntryResult): Promise<void> {
     const stale = () => job.gen !== gen || this.jobs.get(job.id) !== job;
+    // The job's ID is answered first: what follows is told as it happens.
+    await Promise.resolve();
+    if (stale()) return;
     try {
-      const clots = [...this.d.config.current.clots.map((c) => c.name), ...(job.clot !== undefined && !this.clotExists(job.clot) ? [job.clot] : [])];
-      const result = await this.d.configurer.configure({
-        toolkit: job.toolkit,
-        name: info.name || job.toolkit,
-        account: job.account,
-        ...(job.clot === undefined ? {} : { clot: job.clot }),
-        audience: job.audience,
-        selfIsUser: job.selfIsUser,
-        events: job.events,
-        ...(job.pollMinutes === undefined ? {} : { pollMinutes: job.pollMinutes }),
-        ...(job.leadTimes === undefined ? {} : { leadTimes: job.leadTimes }),
-        ...(job.checkoutCompleted === undefined ? {} : { checkoutCompleted: job.checkoutCompleted }),
-        auth: job.auth,
-        ...(job.keyName === undefined ? {} : { keyName: job.keyName }),
-        ...(current === undefined ? {} : { current }),
-        clots,
-      });
-      if (stale()) return;
-      if (!result.ok) {
-        if (result.detail !== undefined) this.log(`${job.toolkit}:${job.account} configurer: ${result.detail}`);
-        return this.fail(job, result.error);
+      if (!built.ok) {
+        job.needsOptions = built.needsOptions;
+        return this.fail(job, built.error);
       }
-      job.entry = result.entry;
-      job.instructions = result.instructions;
+      job.entry = built.entry;
+      job.instructions = built.instructions;
       await this.connect(job, gen);
     } catch (e) {
       if (!stale()) this.fail(job, message(e));
@@ -376,7 +398,7 @@ export class IntegrationJobs {
     if (job.auth === "oauth") return this.signIn(job, gen);
     if (job.auth === "none") return this.ready(job);
     // A key. Editing a tool whose key is already in `.env` asks for nothing; otherwise the dialog asks for it.
-    if (job.replaces !== undefined && this.d.config.keys().some((k) => k.name === job.keyName)) return this.ready(job);
+    if (job.replaces !== undefined && (job.keyName === undefined || this.d.config.keys().some((k) => k.name === job.keyName))) return this.ready(job);
     this.set(job, "key");
   }
 
@@ -572,9 +594,6 @@ export class IntegrationJobs {
       name: info.name || toolkit,
       account: String(entry.account),
       ...(typeof entry.clot === "string" ? { clot: entry.clot } : {}),
-      audience: entry.audience as ConfigureBody["audience"],
-      selfIsUser: entry.selfIsUser === true,
-      events: true,
       replaces: toolId,
       reconnect: true,
       auth,

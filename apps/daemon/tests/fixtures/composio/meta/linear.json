@@ -21,58 +21,285 @@
           "generic_api_key"
         ],
         "optional": [],
-        "creationRequired": []
+        "creationRequired": [],
+        "fields": [
+          {
+            "name": "generic_api_key",
+            "label": "API Key",
+            "help": "Your Linear personal API key (starts with 'lin_api_'). Create one in Linear under Settings → Security & access → Personal API keys; full access is simplest.",
+            "secret": true
+          }
+        ]
       }
     ]
   },
   "triggers": [
     {
       "slug": "LINEAR_COMMENT_EVENT_TRIGGER",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Comment Received Trigger",
+      "description": "Triggered when a comment is received.",
+      "config": {
+        "properties": {
+          "team_id": {
+            "description": "ID of the team to filter issues by",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "title": "LinearTriggerConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_ISSUE_CREATED_TRIGGER",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Issue Created Trigger",
+      "description": "Triggered when a new issue is created.",
+      "config": {
+        "properties": {
+          "team_id": {
+            "description": "ID of the team to filter issues by",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "title": "LinearTriggerConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_ISSUE_UPDATED_TRIGGER",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Issue Updated Trigger",
+      "description": "Triggered when an issue is updated. For example labels are changed, issue status is changed, etc.",
+      "config": {
+        "properties": {
+          "team_id": {
+            "description": "ID of the team to filter issues by",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "title": "LinearTriggerConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PRIVATE_TEAM_COMMENT_CREATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Private Team Comment Created",
+      "description": "Fires when a new comment is posted on an issue in a private Linear team (polled with the connected user's token).",
+      "config": {
+        "description": "Shared config for every private-team polling trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "team_id": {
+            "description": "UUID of the private Linear team to monitor. The connected user must be a member. Use `LINEAR_LIST_LINEAR_TEAMS` to discover valid team UUIDs.",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "title": "PrivateTeamScopedPollingConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PRIVATE_TEAM_ISSUE_CREATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Private Team Issue Created",
+      "description": "Fires when a new issue appears in a private Linear team (polled with the connected user's token).",
+      "config": {
+        "description": "Shared config for every private-team polling trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "team_id": {
+            "description": "UUID of the private Linear team to monitor. The connected user must be a member. Use `LINEAR_LIST_LINEAR_TEAMS` to discover valid team UUIDs.",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "title": "PrivateTeamScopedPollingConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PRIVATE_TEAM_ISSUE_PROPERTIES_UPDATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Private Team Issue Properties Updated",
+      "description": "Fires when properties on an issue change in a private Linear team (polled with the connected user's token).",
+      "config": {
+        "description": "Shared config for every private-team polling trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "team_id": {
+            "description": "UUID of the private Linear team to monitor. The connected user must be a member. Use `LINEAR_LIST_LINEAR_TEAMS` to discover valid team UUIDs.",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "title": "PrivateTeamScopedPollingConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PROJECT_CREATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Project Created",
+      "description": "Fires when a new Linear project is created. Covers projects in both public and private teams — polls with the connected user's token, so visibility matches what the connected user can see in Linear.",
+      "config": {
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          }
+        },
+        "title": "PollTriggerConfigSchema",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PROJECT_PROPERTIES_UPDATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Project Properties Updated",
+      "description": "Fires when properties on a Linear project change (status, lead, target date, priority, etc.). Covers projects in both public and private teams — polls with the connected user's token.",
+      "config": {
+        "description": "Shared config for the project polling triggers\n(``ProjectPropertiesUpdated`` and ``ProjectUpdatePosted``).",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "project_id": {
+            "description": "Optional Linear project UUID. When set, polls only this project. Use `LINEAR_LIST_LINEAR_PROJECTS` to discover valid project UUIDs.",
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "title": "ProjectScopedPollingConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PROJECT_UPDATE_POSTED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Project Update Posted",
+      "description": "Fires when a project status update is posted on the Linear project's Updates tab. Covers projects in both public and private teams — polls with the connected user's token.",
+      "config": {
+        "description": "Shared config for the project polling triggers\n(``ProjectPropertiesUpdated`` and ``ProjectUpdatePosted``).",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "project_id": {
+            "description": "Optional Linear project UUID. When set, polls only this project. Use `LINEAR_LIST_LINEAR_PROJECTS` to discover valid project UUIDs.",
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "title": "ProjectScopedPollingConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PUBLIC_TEAM_COMMENT_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Public Team Comment Created",
+      "description": "Fires only when a new comment is posted on a *public-team* Linear issue; comments on project updates, documents or initiatives don't fire it. For private teams (lock icon in Linear's sidebar) use `LINEAR_PRIVATE_TEAM_COMMENT_CREATED`.",
+      "config": {
+        "description": "Shared config for every public-team webhook trigger.",
+        "properties": {
+          "team_id": {
+            "description": "Optional Linear team UUID. Leave unset to fire workspace-wide. Use `LINEAR_LIST_LINEAR_TEAMS` to discover valid team UUIDs.",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "title": "PublicTeamScopedWebhookConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PUBLIC_TEAM_ISSUE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Public Team Issue Created",
+      "description": "Fires when a new issue is created in a Linear *public* team. For private teams (lock icon in Linear's sidebar) use `LINEAR_PRIVATE_TEAM_ISSUE_CREATED`.",
+      "config": {
+        "description": "Shared config for every public-team webhook trigger.",
+        "properties": {
+          "team_id": {
+            "description": "Optional Linear team UUID. Leave unset to fire workspace-wide. Use `LINEAR_LIST_LINEAR_TEAMS` to discover valid team UUIDs.",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "title": "PublicTeamScopedWebhookConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "LINEAR_PUBLIC_TEAM_ISSUE_PROPERTIES_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Public Team Issue Properties Updated",
+      "description": "Fires when properties on a *public-team* Linear issue change (status, assignee, priority, labels, etc.). For private teams (lock icon in Linear's sidebar) use `LINEAR_PRIVATE_TEAM_ISSUE_PROPERTIES_UPDATED`.",
+      "config": {
+        "description": "Shared config for every public-team webhook trigger.",
+        "properties": {
+          "team_id": {
+            "description": "Optional Linear team UUID. Leave unset to fire workspace-wide. Use `LINEAR_LIST_LINEAR_TEAMS` to discover valid team UUIDs.",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "title": "PublicTeamScopedWebhookConfig",
+        "type": "object"
+      }
     }
   ],
   "payloadSchemaField": "payload"

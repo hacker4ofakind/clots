@@ -22,7 +22,7 @@ function ConnectSkeleton() {
 }
 
 /**
- * Step three: the configurer is working, shown as skeletons. There is no close button, so a stray click cannot cancel a
+ * Step three: the daemon is setting the tool up, shown as skeletons. There is no close button, so a stray click cannot cancel a
  * half-made connection; Back returns to the options. When it fails, the error shows with Try again and Back.
  */
 export function WorkingStep({ toolkit, error, onBack, onRetry }: { toolkit: Toolkit; error?: string; onBack: () => void; onRetry: () => void }) {

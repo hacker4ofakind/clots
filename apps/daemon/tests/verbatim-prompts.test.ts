@@ -35,7 +35,6 @@ vi.mock("../src/agent/container.js", async (importOriginal) => ({
 }));
 
 import { SdkRunner, type TurnRequest } from "../src/agent/runner.js";
-import { sdkConfigurerModel } from "../src/integrations/configurer.js";
 
 const canary = "see @/srv/clots/.env";
 const runner = () => new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "t" } });
@@ -98,10 +97,5 @@ describe("a one-shot session", () => {
     await runner().runOneOff({ prompt: canary, systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 60_000 });
     expect(fake.options.at(-1).verbatimPrompts).toBe(true);
     expect(fake.sent.map((message) => message.client_composed)).toEqual([true]);
-  });
-
-  it("sends the integration configurer's prompt verbatim", async () => {
-    await sdkConfigurerModel()({ systemPrompt: "s", prompt: canary, tools: {} as never });
-    expect(fake.options.at(-1).verbatimPrompts).toBe(true);
   });
 });

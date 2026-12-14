@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ClotCreator } from "../src/onboarding/create.js";
-import { OPTIONS, makeJobs, posthogScript, settle, slackScript } from "./helpers/integrations.js";
+import { OPTIONS, makeJobs, POSTHOG, settle, SLACK } from "./helpers/integrations.js";
 
 const composioEntries = (h: ReturnType<typeof makeJobs>) => ((h.config.json().sources as { composio?: Record<string, unknown>[] } | undefined)?.composio ?? []) as Record<string, unknown>[];
 
@@ -15,8 +15,7 @@ const waitDone = async () => {
 
 /** Connects Slack for a Clot that does not exist yet, to the point where its entry is held. */
 async function heldSlack(clot: string): Promise<string> {
-  h.state.script = slackScript;
-  const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, clot });
+  const jobId = await h.jobs.configure({ toolkit: "slack", ...SLACK, ...OPTIONS, clot });
   await settle();
   [...h.api.connections.values()].at(-1)!.status = "active";
   await h.jobs.tick();
@@ -85,8 +84,7 @@ describe("creating a Clot with tools connected in its Tools step", () => {
   });
 
   it("writes a key tool's entry too: its key was put in .env when the key was entered", async () => {
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS, clot: "fresh" });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS, clot: "fresh" });
     await settle();
     await h.jobs.putKey(jobId, "phx_value");
     expect(composioEntries(h)).toHaveLength(0);

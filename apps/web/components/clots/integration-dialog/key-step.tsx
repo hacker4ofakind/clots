@@ -12,7 +12,7 @@ import { StepFrame } from "./step-frame";
 
 const URL = /(https:\/\/[^\s<>"')]+[^\s<>"')\].,;:!?])/g;
 
-/** The configurer's instructions as steps: one per line, numbering stripped (the list numbers them), https links made clickable. */
+/** The instructions for getting a key as steps: one per line, numbering stripped (the list numbers them), https links made clickable. */
 export function instructionSteps(text: string | undefined): string[] {
   return (text ?? "")
     .split("\n")
@@ -38,7 +38,7 @@ function Linked({ text }: { text: string }) {
 
 /**
  * Step four for a toolkit that takes an API key: the key field (its value only ever goes to the daemon's `.env`) and the
- * configurer's instructions for getting one. Done is off while the field is empty.
+ * instructions for getting one. Done is off while the field is empty.
  */
 export function KeyStep({ toolkit, instructions, saving, error, onBack, onDone }: { toolkit: Toolkit; instructions?: string; saving: boolean; error?: string; onBack: () => void; onDone: (value: string) => void }) {
   const [value, setValue] = useState("");

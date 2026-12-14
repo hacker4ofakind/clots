@@ -11,13 +11,13 @@ import { api } from "@/lib/api-client";
 import { labelOfName } from "@/lib/clots";
 import { matchRequest, serviceRows, type ComposioServiceRow, type Current, type ImportClot, type McpServiceRow, type ServiceRow } from "@/lib/import/rows";
 import type { Manifest } from "@/lib/import/scan";
-import type { Job } from "@/lib/integrations";
+import { DEFAULT_OPTIONS, type Job } from "@/lib/integrations";
 import { readableError, readableText } from "@/lib/readable-error";
 import { AddressNeeded } from "../address-form";
 import { IntegrationDialog } from "../integration-dialog";
 
 /** `caveat`: it was added but does not work yet, said wherever its name is passed on. `address`: it waits for the public address. */
-type Outcome = { state: "running"; text: string } | { state: "done"; text: string; caveat?: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string } | { state: "address"; text: string };
+type Outcome = { state: "running"; text: string } | { state: "done"; text: string; caveat?: string } | { state: "failed"; text: string } | { state: "connect"; text: string; jobId: string } | /** A value is missing that the dialog's options step asks for. */ { state: "options"; text: string; jobId: string; name: string } | { state: "address"; text: string };
 
 const POLL_MS = 1500;
 const STARTING = "still starting";
@@ -54,7 +54,7 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
-  const [finishing, setFinishing] = useState<{ jobId: string; open: boolean }>();
+  const [finishing, setFinishing] = useState<Finishing>();
   const live = useRef(true);
   const started = useRef(false);
 
@@ -86,7 +86,7 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
   const secretsOf = (row: McpServiceRow) => ({ ...row.service.secrets, ...values[row.key] });
   const lacks = (row: ServiceRow) => row.kind === "mcp" && row.needs.some((need) => !secretsOf(row)[need]);
   const waiting = rows.filter((row) => wanted(row) && !done(row));
-  const toSetUp = waiting.filter((row) => outcomes[row.key]?.state !== "connect");
+  const toSetUp = waiting.filter((row) => outcomes[row.key]?.state !== "connect" && outcomes[row.key]?.state !== "options");
   const typed = Object.values(values).some((fields) => Object.values(fields).some((v) => v !== ""));
   // Set up by themselves, they are unfinished from the start: closing while they are looked up would lose them too.
   const unfinished = (auto === true && found === undefined) || waiting.length > 0 || (typed && rows.some((row) => !done(row) && values[row.key]));
@@ -109,7 +109,10 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
     while (live.current) {
       const job = await api<Job>(`/integrations/jobs/${jobId}`);
       if (job.state === "active") return outcome(row.key, { state: "done", text: job.needsRestart ? "Connected. Restart Clots to finish." : "Connected" });
-      if (job.state === "failed") return outcome(row.key, { state: "failed", text: readableText(job.error, "The connection could not be made.") });
+      if (job.state === "failed") {
+        const text = readableText(job.error, "The connection could not be made.");
+        return outcome(row.key, job.needsOptions ? { state: "options", text, jobId, name: job.name ?? row.slug } : { state: "failed", text });
+      }
       if (job.state === "oauth" || job.state === "key") return outcome(row.key, { state: "connect", text: job.state === "key" ? "It needs a key" : "It needs a sign-in", jobId });
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
@@ -150,7 +153,7 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
   const recheck = async (jobId: string) => {
     const row = rows.find((r) => {
       const state = outcomes[r.key];
-      return state?.state === "connect" && state.jobId === jobId;
+      return (state?.state === "connect" || state?.state === "options") && state.jobId === jobId;
     });
     if (row?.kind === "composio") await follow(row, jobId).catch(() => undefined);
   };
@@ -192,6 +195,13 @@ export function useServiceSetup({ manifest, clots, current, chosen, auto, onUnfi
 }
 export type ServiceSetup = ReturnType<typeof useServiceSetup>;
 
+/** The job the integration dialog is finishing; with `retool`, from its options, for the Clot in `scope`. */
+interface Finishing {
+  jobId: string;
+  open: boolean;
+  retool?: { name: string; slug: string; scope: string | null };
+}
+
 /** The services being set up, a row each, with what each still needs and how it went. */
 export function ServiceRows({ setup }: { setup: ServiceSetup }) {
   const { found, matchFailed, load, outcomes, running, finishing, setFinishing, recheck } = setup;
@@ -230,6 +240,7 @@ export function ServiceRows({ setup }: { setup: ServiceSetup }) {
             values={setup.values[row.key] ?? {}}
             onValues={(next) => setup.setValues((all) => ({ ...all, [row.key]: next }))}
             onFinishConnecting={(jobId) => setFinishing({ jobId, open: true })}
+            onSetOptions={(jobId, name) => row.kind === "composio" && setFinishing({ jobId, open: true, retool: { name, slug: row.slug, scope: row.scope } })}
           />
         ))}
       </ul>
@@ -239,8 +250,17 @@ export function ServiceRows({ setup }: { setup: ServiceSetup }) {
           setFinishing((f) => (f ? { ...f, open } : f));
           if (!open && finishing) void recheck(finishing.jobId);
         }}
-        resume={finishing?.jobId}
-        connectOnly
+        {...(finishing?.retool
+          ? {
+              clot: finishing.retool.scope ?? undefined,
+              retool: {
+                jobId: finishing.jobId,
+                toolkit: { slug: finishing.retool.slug, name: finishing.retool.name, auth: "key" as const },
+                // What the import asked for, to start from: the user's own account, read by the team, with no events.
+                options: { ...DEFAULT_OPTIONS, audience: "team" as const, selfIsUser: true, events: false, shared: finishing.retool.scope === null },
+              },
+            }
+          : { resume: finishing?.jobId, connectOnly: true })}
         onAdded={() => undefined}
       />
     </>
@@ -285,6 +305,7 @@ function ServiceItem({
   values,
   onValues,
   onFinishConnecting,
+  onSetOptions,
 }: {
   row: ServiceRow;
   outcome?: Outcome;
@@ -294,6 +315,7 @@ function ServiceItem({
   values: Record<string, string>;
   onValues: (values: Record<string, string>) => void;
   onFinishConnecting: (jobId: string) => void;
+  onSetOptions: (jobId: string, name: string) => void;
 }) {
   const id = useId();
   const problem = row.kind === "mcp" ? row.disabled : undefined;
@@ -326,6 +348,11 @@ function ServiceItem({
       {outcome?.state === "connect" ? (
         <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => onFinishConnecting(outcome.jobId)}>
           Finish connecting
+        </Button>
+      ) : null}
+      {outcome?.state === "options" ? (
+        <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => onSetOptions(outcome.jobId, outcome.name)}>
+          Set it up
         </Button>
       ) : null}
     </li>

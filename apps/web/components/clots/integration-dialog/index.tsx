@@ -14,7 +14,7 @@ import { useAppState } from "../app-state";
 import { AddressStep } from "./address-step";
 import { KeyStep } from "./key-step";
 import { OAuthStep } from "./oauth-step";
-import { OptionsStep } from "./options-step";
+import { OptionsStep, type Choices } from "./options-step";
 import { PickStep } from "./pick-step";
 import { StepFrame } from "./step-frame";
 import { WorkingStep } from "./working-step";
@@ -54,7 +54,7 @@ interface Layout {
 }
 
 /**
- * The dialog that connects a Composio tool: pick a toolkit, set its options, wait while the configurer works, then sign in
+ * The dialog that connects a Composio tool: pick a toolkit, set its options, wait while the daemon sets it up, then sign in
  * (OAuth) or paste a key. The working and connect steps have no close button and ignore Escape and outside clicks, so a stray
  * click cannot cancel a half-made connection; Back returns to the options.
  */
@@ -111,6 +111,8 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
   const [saving, setSaving] = useState(false);
   const [keyError, setKeyError] = useState<string>();
   const jobId = useRef<string | undefined>(retool?.jobId);
+  // What the options step chose of the toolkit's own fields and triggers, kept for a try that follows it.
+  const chosen = useRef<Choices | undefined>(undefined);
   const stepRef = useRef(step);
   const kindRef = useRef<"oauth" | "key" | undefined>(undefined);
   const finished = useRef(false);
@@ -203,7 +205,7 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
           if (loaded.clot) setEditClot(loaded.clot);
           setOptions({ ...DEFAULT_OPTIONS, audience: "team", selfIsUser: true, events: false, shared: !loaded.clot });
         }
-        if (tool) setOptions({ audience: tool.audience, selfIsUser: tool.selfIsUser ?? true, shared: tool.shared, events: tool.events ?? true, pollMinutes: tool.pollMinutes ?? 30, leadTimes: tool.leadTimes?.join(", ") ?? DEFAULT_OPTIONS.leadTimes, checkoutCompleted: tool.checkoutCompleted ?? false });
+        if (tool) setOptions({ audience: tool.audience, selfIsUser: tool.selfIsUser ?? true, shared: tool.shared, events: tool.events ?? true, pollMinutes: tool.pollMinutes ?? 30, leadTimes: tool.leadTimes?.join(", ") ?? DEFAULT_OPTIONS.leadTimes, checkoutCompleted: tool.checkoutCompleted ?? false, fields: {} });
         if (loaded) {
           jobId.current = loaded.jobId;
           applyJob(loaded);
@@ -225,7 +227,8 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
     kindRef.current = undefined;
     setKind(undefined);
     go("working");
-    const polls = options.events;
+    const choices = chosen.current;
+    const events = choices?.events ?? options.events;
     try {
       const res = await api<{ jobId: string }>("/integrations/configure", {
         method: "POST",
@@ -234,8 +237,10 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
           ...(clot !== undefined && !options.shared ? { clot } : {}),
           audience: options.audience,
           selfIsUser: options.selfIsUser,
-          events: options.events,
-          ...(polls ? { pollMinutes: Math.max(1, options.pollMinutes) } : {}),
+          events,
+          ...((choices?.polled ?? events) ? { pollMinutes: Math.max(1, options.pollMinutes) } : {}),
+          ...(choices?.fields === undefined ? {} : { fields: choices.fields }),
+          ...(choices?.triggers === undefined ? {} : { triggers: choices.triggers }),
           ...(toolkit.slug === "googlecalendar" ? { leadTimes: parseLeadTimes(options.leadTimes) ?? parseLeadTimes(DEFAULT_OPTIONS.leadTimes) } : {}),
           ...(toolkit.slug === "stripe" ? { checkoutCompleted: options.checkoutCompleted } : {}),
           ...(jobId.current === undefined ? {} : { jobId: jobId.current }),
@@ -272,6 +277,7 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
         added={added}
         onPick={(picked) => {
           setToolkit(picked);
+          chosen.current = undefined;
           setOptions({ ...DEFAULT_OPTIONS });
           go("options");
         }}
@@ -297,6 +303,7 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
       <OptionsStep
         toolkit={toolkit}
         clot={clot === undefined ? undefined : labelOfName(clot)}
+        tool={edit}
         options={options}
         onChange={setOptions}
         editing={edit !== undefined || retool !== undefined}
@@ -306,7 +313,10 @@ function Flow({ clot: given, edit, resume, connectOnly = false, added = [], reto
           setJob(undefined);
           go("pick");
         }}
-        onFinish={() => void configure()}
+        onFinish={(choices) => {
+          chosen.current = choices;
+          void configure();
+        }}
       />
     );
   }

@@ -21,42 +21,164 @@
           "generic_api_key"
         ],
         "optional": [],
-        "creationRequired": []
+        "creationRequired": [],
+        "fields": [
+          {
+            "name": "generic_api_key",
+            "label": "API Key",
+            "help": "Your Notion integration secret (starts with 'ntn_' or 'secret_'). Create one at notion.so/profile/integrations, then share your pages with the integration.",
+            "secret": true
+          }
+        ]
       }
     ]
   },
   "triggers": [
     {
       "slug": "NOTION_COMMENT_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Comment Created",
+      "description": "Triggers when a new comment is created in Notion.\n\nOptional `page_id` filter scopes to comments on a specific page. When\nomitted, fires for any new comment in the workspace the integration\nhas access to.\n\nRequires the 'Read comments' capability on the Notion integration. If\na connection was authorized before that capability was enabled, the\nuser must re-authorize the connection for comment events to flow.",
+      "config": {
+        "properties": {
+          "page_id": {
+            "description": "Optional page ID to scope comment events. When omitted, the trigger fires for any new comment in the workspace. Requires the 'Read comments' capability on the Notion integration.",
+            "title": "Page Id",
+            "type": "string"
+          }
+        },
+        "title": "CommentCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_DATABASE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Database Created",
+      "description": "Triggers when a new Notion database (the container) is created.\n\nA database is the post-2025-09-03 container that holds one or more data\nsources. This trigger fires for the container's creation event\n(`database.created`), distinct from `NOTION_DATASOURCE_CREATED` which\nfires when a new data source is added to an existing database.\n\nMost customers calling Notion's `POST /v1/databases` (the legacy API)\nor creating a database via the Notion UI will see this event. Adding a\nnew data source to an existing database fires `data_source.created`\ninstead — use `NOTION_DATASOURCE_CREATED` for that.\n\nNotion's payload puts `entity.type: \"block\"` (the container is a\n`child_database` block in the content tree) and `entity.id` is the\ndatabase id.",
+      "config": {
+        "description": "No customer config — fires workspace-wide for every new database\nthe integration has access to.",
+        "properties": {},
+        "title": "DatabaseCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_DATASOURCE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Data Source Created",
+      "description": "Triggers when a new Notion data source is created.\n\nFires workspace-wide. The payload's `data.parent` carries the data\nsource's tree parent (typically the teamspace) for downstream\nfiltering.\n\nA single template-based database creation can fire multiple\n`data_source.created` events at once — one per data source the\ntemplate instantiates.",
+      "config": {
+        "description": "No customer config — fires workspace-wide for every new data source\nthe integration has access to.",
+        "properties": {},
+        "title": "DatasourceCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_DATASOURCE_SCHEMA_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Data Source Schema Updated",
+      "description": "Triggers when a Notion data source's schema is updated.\n\nFires on column add / remove / rename. Payload includes\n`data.updated_properties: [{id, name, action}]` so consumers can\ndiscriminate the kind of change downstream.\n\nOptional `data_source_id` filter scopes to schema changes on a single\ndata source. When omitted, fires for any schema change in the\nworkspace the integration has access to.\n\nNote: adding a column also fires `page.properties_updated` once per\nexisting row in the data source. Customers wanting a single\nstructural-change signal should use this trigger.",
+      "config": {
+        "properties": {
+          "data_source_id": {
+            "description": "Optional data source ID to scope schema-change events. When omitted, the trigger fires for any data source schema change in the workspace the integration has access to.",
+            "title": "Data Source Id",
+            "type": "string"
+          }
+        },
+        "title": "DatasourceSchemaUpdatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_PAGE_CONTENT_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Page Content Updated",
+      "description": "Triggers when the body content of a Notion page is updated.\n\nCustomer optionally scopes with at most one of:\n  - data_source_id: any row in this data source\n  - page_id: this specific page\n  - parent_page_id: any page whose immediate parent is this page\n\nWith none set, fires for any page content edit in the workspace the\nintegration has access to. Notion aggregates content edits within a\nshort window (~60s typical).",
+      "config": {
+        "properties": {
+          "data_source_id": {
+            "description": "Optional data source ID to scope to body-content edits on any row in this Notion data source. Mutually exclusive with page_id and parent_page_id.",
+            "title": "Data Source Id",
+            "type": "string"
+          },
+          "page_id": {
+            "description": "Optional page ID to scope to body-content edits on this specific Notion page. Mutually exclusive with data_source_id and parent_page_id.",
+            "title": "Page Id",
+            "type": "string"
+          },
+          "parent_page_id": {
+            "description": "Optional parent page ID to scope to body-content edits on any page whose immediate parent is this Notion page (does not match grandchildren). Mutually exclusive with data_source_id and page_id.",
+            "title": "Parent Page Id",
+            "type": "string"
+          }
+        },
+        "title": "PageContentUpdatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_PAGE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Page Created",
+      "description": "Triggers when a new Notion page is created.\n\nCustomer optionally scopes with at most one of:\n  - data_source_id: new row in this data source\n  - parent_page_id: new sub-page under this page (immediate parent only)\n\nWith neither set, fires for any new page in the workspace the\nintegration has access to. Notion sends ~60s aggregation latency on\nmost events.",
+      "config": {
+        "properties": {
+          "data_source_id": {
+            "description": "Optional data source ID to scope to new rows in this Notion data source. Mutually exclusive with parent_page_id. Find the data source ID via Notion's API (GET /v1/databases/{id}.data_sources[].id) or the data source URL.",
+            "title": "Data Source Id",
+            "type": "string"
+          },
+          "parent_page_id": {
+            "description": "Optional parent page ID to scope to new sub-pages whose immediate parent is this Notion page (does not match grandchildren). Mutually exclusive with data_source_id.",
+            "title": "Parent Page Id",
+            "type": "string"
+          }
+        },
+        "title": "PageCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_PAGE_PROPERTIES_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Page Properties Updated",
+      "description": "Triggers when properties of a Notion page are updated.\n\nCustomer optionally scopes with at most one of:\n  - data_source_id: any row in this data source\n  - page_id: this specific page\n  - parent_page_id: any page whose immediate parent is this page\n\nWith none set, fires for any property change in the workspace the\nintegration has access to. Adding a column to a data source fires this\ntrigger once per existing row. Customers can branch on\n`data.updated_properties` (array of property IDs) to filter downstream.",
+      "config": {
+        "properties": {
+          "data_source_id": {
+            "description": "Optional data source ID to scope to property changes on any row in this Notion data source. Mutually exclusive with page_id and parent_page_id.",
+            "title": "Data Source Id",
+            "type": "string"
+          },
+          "page_id": {
+            "description": "Optional page ID to scope to property changes on this specific Notion page. Mutually exclusive with data_source_id and parent_page_id.",
+            "title": "Page Id",
+            "type": "string"
+          },
+          "parent_page_id": {
+            "description": "Optional parent page ID to scope to property changes on any page whose immediate parent is this Notion page (does not match grandchildren). Mutually exclusive with data_source_id and page_id.",
+            "title": "Parent Page Id",
+            "type": "string"
+          }
+        },
+        "title": "PagePropertiesUpdatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "NOTION_VIEW_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "View Created",
+      "description": "Triggers when a new Notion view is created.\n\nFires workspace-wide. The payload includes `data.view_type`\n(`table`, `board`, `gallery`, `calendar`, `list`, `timeline`, `gantt`)\nand `data.parent` pointing at the view's tree parent (typically the\nteamspace), so customers can filter downstream.",
+      "config": {
+        "description": "No customer config — fires workspace-wide for every new view the\nintegration has access to.",
+        "properties": {},
+        "title": "ViewCreatedConfig",
+        "type": "object"
+      }
     }
   ],
   "payloadSchemaField": "payload"

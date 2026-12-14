@@ -81,7 +81,6 @@ import { CalendarFeed } from "./sources/calendar.js";
 import { calendarOverComposio } from "./sources/calendar-composio.js";
 import { composioKind } from "./asks/composio.js";
 import { sourcesApplier } from "./integrations/apply.js";
-import { Configurer, sdkConfigurerModel } from "./integrations/configurer.js";
 import { IntegrationJobs } from "./integrations/jobs.js";
 import { ComposioActions } from "./composio/actions.js";
 import { ComposioAuthoring } from "./composio/authoring.js";
@@ -957,13 +956,6 @@ const integrationJobs =
     : new IntegrationJobs({
         config: configStore,
         api: composioApi,
-        configurer: new Configurer({
-          model: sdkConfigurerModel(),
-          toolkitInfo: (slug) => composio.toolkitInfo(slug),
-          toolkitText: (a) => composioAuthoring!.toolkit(a),
-          triggerTypes: (toolkit) => composioApi.toolkitTriggers(toolkit),
-          onCost: (usd) => bookCall(usd, null),
-        }),
         emit: (type, data) => void bus.emit(type, data),
         now: () => Date.now(),
         newId: randomUUID,

@@ -239,7 +239,7 @@ fields?: Record<string, string>; triggers?: { slug: string; config: Record<strin
 
 **Done when:** `pnpm --filter @clots/daemon test` and `pnpm run typecheck` pass.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: The dialog
 **Files:** `apps/web/lib/integrations.ts`, `components/clots/integration-dialog/{index,options-step,trigger-list}.tsx`, comments naming the configurer there, `components/clots/import/services-step.tsx`, `e2e/fake-integrations.mts`, `e2e/integrations.spec.ts`; canvas
@@ -261,7 +261,7 @@ fields?: Record<string, string>; triggers?: { slug: string; config: Record<strin
 
 **Done when:** `pnpm run lint`, `pnpm run typecheck`, `pnpm test` pass and `pnpm run test:e2e integrations --global-timeout=1800000` passes.
 
-- [ ] Task 7 complete
+- [x] Task 7 complete
 
 ## Manual Verification Checklist
 
@@ -342,3 +342,9 @@ Tasks 1–5:
 - **Task 3:** `events.judged` and `events.unplaced` are new columns; `Store.setEventClot(id, clot, unplaced = false)` and `recordTriage(id, message, urgent, judged)`. A "received" event whose Clot is gone runs from the start, except a batch, which is dropped as "its Clot is gone". `call-costs.test.ts` covers the write reviewer's cost.
 - **Task 5:** `OneOffRequest` has no `kind`: the sweep is the only one-off session.
 - **`spike-judge-fork.ts`:** it loads the repository's `.env` itself (`pnpm --filter … exec` runs in `apps/daemon`). The 30 s command is a `node -e` timer, set as the Clot's test command, because the CLI puts a `sleep` in the background and the turn then goes on writing its transcript. With the daemon stopped the container's sign-in copy had expired, so it ran on the `.env` token, without the account's connectors.
+
+Tasks 6–7:
+
+- **Task 6:** the entry is built in `configure()` itself, where a choice that is not there to make answers 400. A required value with no default fails the job and marks its status `needsOptions` (new in `integrationStatusSchema`), which the import's services step reads. `identity` is not an entry key, so there is none to keep. A saved trigger Composio no longer lists is treated as one the dialog cannot render. `ToolkitInfo.schemes[].fields` holds the details beside `required`. The recorded metadata in `tests/fixtures/composio/meta` carries Composio's field and trigger details.
+- **Task 7:** `ToolOptions.triggers` is optional: absent means as the tool has them. Finish is off while the setup is loading or failed. Canvas: the options board, a new "Configure a tool: event triggers" board and the "Set it up" row on the import's services board.
+- **e2e:** the pinned Playwright browser (headless shell 1255) is not installed on this machine, so the runs used the installed 1254 through a temporary config.

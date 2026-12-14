@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Composio } from "../src/composio/component.js";
 import { sourcesApplier } from "../src/integrations/apply.js";
-import { keyNameFor, instructionsProblem } from "../src/integrations/configurer.js";
 import { composioEntryProblems, type ComposioAccount, type Config } from "../src/config.js";
 import { Supervisor } from "../src/listeners.js";
 import { Store } from "../src/store.js";
@@ -168,22 +167,6 @@ describe("forget", () => {
     expect(api.of("deleteConnection")).toEqual([`deleteConnection:${id}`]);
     expect(store.composio.account("posthog:shared")?.connectionId).toBeUndefined();
     expect(api.of("connectWithKey")).toHaveLength(1);
-  });
-});
-
-describe("names and instructions", () => {
-  it("makes the key name from the toolkit and account, and numbers one that is taken", () => {
-    expect(keyNameFor("posthog", "my-team")).toBe("POSTHOG_MY_TEAM_KEY");
-    expect(keyNameFor("google_sheets", "shared", (n) => n === "GOOGLE_SHEETS_SHARED_KEY")).toBe("GOOGLE_SHEETS_SHARED_KEY_2");
-  });
-
-  it("accepts plain numbered steps with https links, and nothing else", () => {
-    expect(instructionsProblem("1. Open https://example.com/settings\n2. Copy the key.")).toBeUndefined();
-    expect(instructionsProblem("see http://example.com")).toContain("https");
-    expect(instructionsProblem("see ftp://example.com")).toContain("https");
-    expect(instructionsProblem("javascript:alert(1)")).toContain("not https");
-    expect(instructionsProblem("<img src=x>")).toContain("plain text");
-    expect(instructionsProblem("a".repeat(1201))).toContain("1201");
   });
 });
 

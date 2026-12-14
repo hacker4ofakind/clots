@@ -1,6 +1,16 @@
 import crypto from "node:crypto";
 import type { ComposioAccount } from "../config.js";
 
+/** What Composio says of one connection field. */
+export interface ConnectionField {
+  name: string;
+  label: string;
+  help?: string;
+  default?: string;
+  /** Its value is not to be shown or written to an entry. */
+  secret: boolean;
+}
+
 /** What Composio says of a toolkit's way of connecting, read once per toolkit per daemon life. */
 export interface ToolkitInfo {
   slug: string;
@@ -12,6 +22,8 @@ export interface ToolkitInfo {
   schemes: {
     scheme: string;
     required: string[];
+    /** What Composio says of the required ones. A field it says nothing of is secret. */
+    fields?: ConnectionField[];
     optional: string[];
     /** Fields an auth config of this scheme needs (a user's own OAuth app needs client_id and client_secret). */
     creationRequired: string[];
@@ -23,6 +35,16 @@ export interface ToolkitInfo {
 /** One toolkit's `toolkits.get` answer as `ToolkitInfo`. */
 export function toolkitInfoFrom(raw: any): ToolkitInfo {
   const names = (list: any): string[] => (Array.isArray(list) ? list.map((f: any) => String(f?.name)).filter((n) => n !== "undefined") : []);
+  const details = (list: any): ConnectionField[] =>
+    (Array.isArray(list) ? list : [])
+      .filter((f: any) => typeof f?.name === "string")
+      .map((f: any) => ({
+        name: f.name,
+        label: String(f.displayName || f.name),
+        ...(typeof f.description === "string" && f.description !== "" ? { help: f.description } : {}),
+        ...(f.default === undefined || f.default === null || f.default === "" ? {} : { default: String(f.default) }),
+        secret: f.isSecret !== false,
+      }));
   return {
     slug: String(raw?.slug ?? "").toLowerCase(),
     name: String(raw?.name ?? raw?.slug ?? ""),
@@ -33,6 +55,7 @@ export function toolkitInfoFrom(raw: any): ToolkitInfo {
       .map((d: any) => ({
         scheme: String(d?.mode),
         required: names(d?.fields?.connectedAccountInitiation?.required),
+        fields: details(d?.fields?.connectedAccountInitiation?.required),
         optional: names(d?.fields?.connectedAccountInitiation?.optional),
         creationRequired: names(d?.fields?.authConfigCreation?.required),
       })),

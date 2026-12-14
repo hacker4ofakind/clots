@@ -50,8 +50,8 @@ export interface ComposioApi {
   search(toolkit: string, query: string): Promise<ToolInfo[]>;
   /** A toolkit's tools, for `composio_toolkit`. At most `limit`. */
   toolkitTools(toolkit: string, limit: number): Promise<ToolInfo[]>;
-  /** A toolkit's trigger types: each trigger's slug and whether Composio delivers it by webhook or polls for it. */
-  toolkitTriggers(toolkit: string): Promise<{ slug: string; type: "webhook" | "poll" }[]>;
+  /** A toolkit's trigger types: each with whether Composio delivers it by webhook or polls for it, and the JSON schema of its settings. */
+  toolkitTriggers(toolkit: string): Promise<{ slug: string; name: string; description: string; type: "webhook" | "poll"; config: unknown }[]>;
   /** One trigger type's details: its config schema and the schema of the payload it delivers. Undefined for an unknown slug. */
   triggerType(slug: string): Promise<{ slug: string; name: string; type: string; config: unknown; payload: unknown } | undefined>;
   execute(user: string, toolkit: string, slug: string, args: Record<string, unknown>): Promise<ExecResult>;
@@ -291,7 +291,7 @@ export function sdkComposioApi(apiKey: string): ComposioApi {
 
     async toolkitTriggers(toolkit) {
       const page: any = await timed("listing trigger types", composio.triggers.listTypes({ toolkits: [toolkit], limit: 100 }));
-      return (page.items ?? []).map((t: any) => ({ slug: t.slug, type: t.type === "poll" ? "poll" : "webhook" }));
+      return (page.items ?? []).map((t: any) => ({ slug: t.slug, name: String(t.name ?? t.slug), description: String(t.description ?? ""), type: t.type === "poll" ? "poll" : "webhook", config: t.config }));
     },
 
     async triggerType(slug) {

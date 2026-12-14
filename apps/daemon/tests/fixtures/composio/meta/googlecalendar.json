@@ -20,27 +20,261 @@
   "triggers": [
     {
       "slug": "GOOGLECALENDAR_ATTENDEE_RESPONSE_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Attendee Response Changed",
+      "description": "Polling trigger that fires when any attendee's RSVP changes to\naccepted, declined, or tentative. Returns attendee info and current status.",
+      "config": {
+        "description": "Configuration for Attendee Response Changed trigger",
+        "properties": {
+          "calendarId": {
+            "default": "primary",
+            "description": "The unique identifier for the calendar",
+            "examples": [
+              "primary",
+              "example@gmail.com"
+            ],
+            "title": "Calendar Id",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "showDeleted": {
+            "default": true,
+            "description": "Whether to include deleted events in the results",
+            "examples": [
+              true,
+              false
+            ],
+            "title": "Show Deleted",
+            "type": "boolean"
+          }
+        },
+        "title": "AttendeeResponseChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GOOGLECALENDAR_EVENT_CANCELED_DELETED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Event Canceled or Deleted",
+      "description": "Triggers when a Google Calendar event is cancelled or deleted.\nReturns minimal data: event_id, summary (if available), and cancellation timestamp.",
+      "config": {
+        "description": "Configuration for Google Calendar Event Canceled/Deleted polling trigger",
+        "properties": {
+          "calendarId": {
+            "default": "primary",
+            "description": "The unique identifier for the calendar to monitor",
+            "examples": [
+              "primary",
+              "example@gmail.com"
+            ],
+            "title": "Calendar Id",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          }
+        },
+        "title": "EventCanceledDeletedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GOOGLECALENDAR_EVENT_STARTING_SOON_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Event Starting Soon",
+      "description": "Triggers when a calendar event is within a configured number of minutes from starting.\nReturns event details, time remaining, attendees, and join links when available.",
+      "config": {
+        "description": "Configuration for Event Starting Soon polling trigger.",
+        "properties": {
+          "calendarId": {
+            "default": "primary",
+            "description": "The unique identifier for the calendar to monitor",
+            "examples": [
+              "primary",
+              "user@example.com"
+            ],
+            "title": "Calendar Id",
+            "type": "string"
+          },
+          "countdownWindowMinutes": {
+            "default": 60,
+            "description": "Look-ahead window (in minutes) for upcoming events to evaluate",
+            "examples": [
+              30,
+              60
+            ],
+            "maximum": 4320,
+            "minimum": 1,
+            "title": "Countdown Window Minutes",
+            "type": "integer"
+          },
+          "includeAllDay": {
+            "default": false,
+            "description": "Whether to consider all-day events (default False)",
+            "title": "Include All Day",
+            "type": "boolean"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "minutesBeforeStart": {
+            "default": 10,
+            "description": "Trigger when an event is within this many minutes from starting",
+            "examples": [
+              5,
+              10,
+              15
+            ],
+            "maximum": 1440,
+            "minimum": 1,
+            "title": "Minutes Before Start",
+            "type": "integer"
+          }
+        },
+        "title": "EventStartingSoonConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GOOGLECALENDAR_GOOGLE_CALENDAR_EVENT_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Event Created",
+      "description": "Polling trigger that fires when a new calendar event is created.\nReturns event ID, summary, start/end times, and organizer info.",
+      "config": {
+        "description": "Configuration for Google Calendar 'Event Created' polling trigger",
+        "properties": {
+          "calendarId": {
+            "default": "primary",
+            "description": "The unique identifier for the calendar",
+            "examples": [
+              "primary",
+              "example@gmail.com"
+            ],
+            "title": "Calendar Id",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "showDeleted": {
+            "default": false,
+            "description": "Whether to include deleted events in the results",
+            "examples": [
+              false
+            ],
+            "title": "Show Deleted",
+            "type": "boolean"
+          }
+        },
+        "title": "GoogleCalendarEventCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GOOGLECALENDAR_GOOGLE_CALENDAR_EVENT_SYNC_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Calendar Event Sync",
+      "description": "Polling trigger that returns full event data including details, attendees, and metadata.\nFor real-time notifications with basic info, use Calendar Event Changes (webhook).",
+      "config": {
+        "description": "Configuration for Google Calendar event polling",
+        "properties": {
+          "calendarId": {
+            "default": "primary",
+            "description": "The unique identifier for the calendar",
+            "examples": [
+              "primary",
+              "example@gmail.com"
+            ],
+            "title": "Calendar Id",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "showDeleted": {
+            "default": true,
+            "description": "Whether to include deleted events in the results",
+            "examples": [
+              true,
+              false
+            ],
+            "title": "Show Deleted",
+            "type": "boolean"
+          }
+        },
+        "title": "GoogleCalendarEventSyncConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GOOGLECALENDAR_GOOGLE_CALENDAR_EVENT_UPDATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Event Updated",
+      "description": "Triggers when an existing Google Calendar event is modified. Returns the event ID,\nchange type, and the specific fields that changed with their previous and new values.",
+      "config": {
+        "description": "Configuration for Google Calendar Event Updated polling trigger",
+        "properties": {
+          "calendarId": {
+            "default": "primary",
+            "description": "The unique identifier for the calendar",
+            "examples": [
+              "primary",
+              "example@gmail.com"
+            ],
+            "title": "Calendar Id",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "showDeleted": {
+            "default": true,
+            "description": "Whether to include deleted (cancelled) events in the results",
+            "examples": [
+              true,
+              false
+            ],
+            "title": "Show Deleted",
+            "type": "boolean"
+          },
+          "tracked_fields": {
+            "description": "List of event fields to track for changes. start and end are compared as RFC3339 strings (preferring dateTime over date). Attendees are compared by email, displayName, responseStatus, and optional flag.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tracked Fields",
+            "type": "array"
+          }
+        },
+        "title": "GoogleCalendarEventUpdatedConfig",
+        "type": "object"
+      }
     }
   ],
   "payloadSchemaField": "payload"
