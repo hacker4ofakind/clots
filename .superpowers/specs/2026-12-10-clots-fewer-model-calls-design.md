@@ -77,10 +77,16 @@ so JSON quoted from the event is never read as the verdict. URLs are removed fro
 
 ### When it cannot answer
 
-A reply that does not parse, an error, a timeout, a stopped container, a dead
-sign-in, or a Clot paused at the usage limit (no call is made) delivers the event as
-needing action, with its title as the notice. A side session that hits the usage
-limit pauses the Clot as any turn does, and its event is delivered.
+A reply that does not parse, an error, a timeout, a stopped container or a dead
+sign-in delivers the event as needing action, with its title as the notice.
+
+### While a Clot is paused
+
+A Clot paused at the usage limit is not asked. Its events wait, stored and
+unjudged, with no notice, and are judged oldest first when the pause ends, so noise
+that arrived meanwhile never becomes a turn. A side session that hits the usage
+limit pauses the Clot as any turn does, and its event waits the same way. A waiting
+event keeps the Clot that routing gave it, and survives a restart.
 
 ### Cost and cache
 
@@ -231,7 +237,8 @@ Unit tests, with fakes for the models and Composio:
 
 - the side session's options match a main turn's but for effort, fork, persistence
   and the refusal of tools;
-- verdict parsing, every fallback, serial order and the limit of two;
+- verdict parsing, every fallback, waiting through a pause, serial order and the
+  limit of two;
 - unplaced events: kept, moved, filtered, never moved twice;
 - cost booking with and without a restored total;
 - effort for chat, mid-turn, event, digest and worker turns;

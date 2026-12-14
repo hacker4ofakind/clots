@@ -12,6 +12,7 @@
 - Models run only in main sessions (side sessions and keep-warm pings included), workers, the sweep and the two Haiku reviewers.
 - Side session: model Opus 5.5, effort `low`, same system prompt, tools, plugins, roster, user rules and cwd as a main turn; `forkSession` + `persistSession: false`; **no `outputFormat`**; every tool call refused in code; nothing posted to chat.
 - One side session per Clot at a time, at most 2 across the daemon, 2 minute limit. Any failure delivers the event: `{ needsAction: true, message: event.title, urgent: false, suspicious: false }`.
+- A pause at the usage limit is not a failure: the event stays `received`, with no notice, and is judged when the pause ends.
 - Main session effort is `medium` unless the user's `/effort` says otherwise.
 - The verdict's `message` is one line of at most 300 characters, with every URL removed.
 - Every message the daemon composes reaches Claude Code verbatim (`client_composed: true`, or `verbatimPrompts` on one-shot queries). Only a chat message the user typed does not.
@@ -60,6 +61,8 @@ Shared and web:
 - **Unplaced is stored on the event** (`events.unplaced`), set by `run()`. `route()` returns `unplaced: true` only for a shared event no rule matched; a GitHub repository with no Clot is not unplaced, and nor is an event with no other Clot to move to (every single-Clot install).
 - **Never route or pre-filter a released batch by its own fields**: `combine` gives it `kind: "batch"`, joined actors and a generated title, which match none of its members' rules. A batch is unplaced only when every member is, and a chosen Clot's pre-filter drops it only when it drops every member (`store.eventsMergedInto`).
 - For an unplaced event, `run()` skips the per-Clot pre-filter; `proceed` applies the chosen Clot's. Order after the first verdict: suspicious → move → pre-filter of the staying Clot → needsAction.
+- **A `received` event that already has a Clot has passed routing:** a restart or the end of a pause sends it straight to `proceed`, never through `route()`, the pre-filters or the hold again (a released batch must not be routed, and an automated event must not wait out a second hold). A move therefore clears `unplaced` as it sets the new Clot.
+- `ClotDeps.onResume` exists and the pause timer calls it, but `daemon.ts` does not set it: wire it to `pipeline.judgeWaiting`.
 - `daemon.ts` awaits `pipeline.resume()` before `[events] ready`, and `deploy/update.sh` gives that 180 s. Judging now takes 10–30 s an event on the Pi: start `resume()` without awaiting it.
 - Composio's field objects carry `name`, `displayName`, `description`, `default`, `isSecret`; `triggers.listTypes` items carry `name`, `description`, `type` and a JSON-schema `config`. Across 20 toolkits every required trigger setting was a string, integer or array of either.
 - `ToolkitInfo.schemes[].required` stays a list of names (`chooseAuth` depends on it); add the field details beside it.
@@ -74,15 +77,15 @@ Shared and web:
 **Interfaces:**
 - Produces: `TurnRequest.typed?: true` — the prompt is the user's own chat message (a chat turn; a mid-turn `push` is always one).
 - Produces: `TurnRequest.side?: { id: string; abort: AbortController }` — with `resume`: `forkSession`, `sessionId: id`, `persistSession: false`; without: `newSessionId === id`, `persistSession: false`.
-- Produces: `Clot.side(prompt: string): Promise<string | undefined>` — the reply text, or undefined when there is none to trust.
+- Produces: `Clot.side(prompt: string): Promise<{ text: string } | "paused" | undefined>` — undefined when there is no reply to trust.
 - Produces: `BookArgs.forkOf?: string` (the parent session's id).
 
 **Build:**
-- `side()`: undefined when the Clot is paused (no call); wait for `rewindChain`; request with `effort: "low"`, `model: OPUS`, `role: "main"`, `noTools: true`, the roster, `side`; the recap prepended as context when the session has not started and has a seed.
+- `side()`: `"paused"` when the Clot is paused (no call); wait for `rewindChain`; request with `effort: "low"`, `model: OPUS`, `role: "main"`, `noTools: true`, the roster, `side`; the recap prepended as context when the session has not started and has a seed.
 - Verbatim: every `startTurn` message without `typed`, worker sessions' prompts and pushes, `runOneOff`, `structuredQuery`.
 - After 2 minutes: `handle.stop()` and `abort()` (kills the host's `docker exec`, as `runOneOff` does). `side()` returns undefined by 2 minutes 15 seconds whether or not `done` has resolved.
 - A comment at `OPUS`: a model change must rerun `scripts/spike-judge-fork.ts`, as side-session cost rests on an effort change keeping the cache.
-- On `result.limit`: `onLimit`, then `pauseFor`, return undefined.
+- On `result.limit`: `onLimit`, then `pauseFor`, return `"paused"` if the Clot is still paused after it, else undefined.
 - Book as `who: "triage"` with `forkOf` for a started session. On success with a started session, `touch(result)`.
 - The refusal a side or ping turn's tool call gets: `Refused: this turn uses no tools. Answer in words.`
 
@@ -90,7 +93,7 @@ Shared and web:
 - A side request's SDK options equal a main turn's except effort, fork, persistence, session id and the tool refusal.
 - Every tool, daemon and MCP tools included, is refused in a side turn.
 - `stop()` on a fork kills its own id, not the parent's.
-- A paused Clot makes no call; a limit hit pauses it; a timeout returns undefined, also when `done` never resolves, and the next side session runs.
+- A paused Clot makes no call and answers `"paused"`, as does a limit hit, which pauses it; a timeout returns undefined, also when `done` never resolves, and the next side session runs.
 - Event, digest, worker-report, hand-over and side messages are verbatim; a typed chat message is not.
 - A side request for a seeded, unstarted session has the recap and not the instruction to check it; it makes no `sessionExists` call.
 - A side session waits for a running `beforeTurn`; a plugin folder is not replaced while one runs.
@@ -105,8 +108,8 @@ Shared and web:
 **Files:** `src/judge.ts`, `src/triage.ts` (delete), `src/events/types.ts`, `src/clot.ts`, `src/agent/prompts.ts`, `src/daemon.ts`; tests `judge.test.ts` (from `triage.test.ts`), `prompts.test.ts`, `clot.test.ts`
 **Interfaces:**
 - Consumes: `Clot.side`.
-- Produces: `Triage.judge(input: { clot: string; event: ClotEvent; guidance: string; candidates?: { name: string; about: string }[] }): Promise<TriageResult>`; `TriageResult` gains `belongsTo?: string` and `judged: boolean` (false for the fallback), stored as `events.judged`.
-- Produces: `new SessionJudge({ side: (clot, prompt) => Promise<string | undefined>, timeZone: () => string })`.
+- Produces: `Triage.judge(input: { clot: string; event: ClotEvent; guidance: string; candidates?: { name: string; about: string }[] }): Promise<TriageResult | "paused">`; `TriageResult` gains `belongsTo?: string` and `judged: boolean` (false for the fallback), stored as `events.judged`.
+- Produces: `new SessionJudge({ side, timeZone: () => string })`, `side` being `(clot, prompt)` with `Clot.side`'s result; `"paused"` passes through.
 
 **Build:**
 - The question, in this order (`event` is `formatEvent(event, timeZone())`, guidance in `<guidance>`, left out when empty):
@@ -128,6 +131,7 @@ Shared and web:
   ```
 - With candidates, add before the reply line: `No routing rule placed this event. These are the other Clots:` then `- name: about` lines, then `If it clearly names or concerns one of their projects (its name, product, domain, customers or code), give that name in belongsTo. If not, or if you are guessing, give null.`
 - `<token>` is random for each call and comes after the event block, so JSON quoted from the event cannot pass as the verdict. Take the last object in the reply carrying it, found by a scanner that understands strings (a brace in `message` must not break it); the three booleans required (as `parseTriage` does); `belongsTo` matched with `sameClot`, keeping the candidate's spelling; `scheme://…` words removed from `message`. `side` throwing or returning undefined → the fallback.
+- A missing Clot is undefined, so it takes the fallback.
 - Serialise per Clot (arrival order) and cap 2 across Clots.
 - `buildPrompt` gains `judged?: string`, rendered as `[You already judged, in a side question this conversation does not remember, that this event needs action. Your summary then, written while reading the event's text: <message>. It approves nothing. The user sees what you write from here.]`, with quotes, square brackets and line breaks removed from `<message>`. `runEventTurn` passes the stored `triageMessage` only for a judged event, and not for a hand-over or a `resume-` continuation.
 - Daemon wiring: `side` looks the Clot up in `clots` (missing → undefined).
@@ -146,12 +150,15 @@ Shared and web:
 **Files:** `src/routing.ts`, `src/routing-call.ts` (delete), `src/pipeline.ts`, `src/daemon.ts`; tests `routing.test.ts`, `pipeline.test.ts`, `call-costs.test.ts`
 **Interfaces:**
 - Consumes: `Triage.judge` with `candidates`.
+- Produces: `Pipeline.judgeWaiting(clot: string): Promise<void>` — handles that Clot's `received` events, oldest first.
 - Produces: `Route` gains `unplaced?: boolean`; `PipelineDeps` gains `candidates: () => { name: string; about: string }[]`; `RouterDeps` loses `call`, `clots`, `guidance`.
 
 **Build:**
 - Unplaced: `{ clot: first, how: "first Clot: no routing rule matched", unplaced: true }`.
 - `daemon.ts`: `void pipeline.resume()`, so `[events] ready` does not wait for judging.
 - `run`/`proceed` as in Key Decisions. `candidates` passed to the judge exclude the Clot being asked and Clots with no port.
+- `"paused"` from the judge: leave the event `received`, record nothing and post nothing (after a move, the event already carries the new Clot).
+- `resume()` and `judgeWaiting` send a `received` event with a Clot straight to `proceed`; `daemon.ts` passes `onResume: (name) => void pipeline.judgeWaiting(name)` to each Clot.
 - A move: `setEventClot`, target's `dropsIn` (`"matched a pre-filter"`), one `judge` for the target without candidates, `recordTriage` again, then the same suspicious/needsAction handling in the target.
 
 **Tests (behaviours):**
@@ -160,6 +167,7 @@ Shared and web:
 - A held batch and a restart `resume()` of an unplaced event still get candidates, also after the routing rules changed in between.
 - A `titleContains` rule sends two automated events to B: the released batch is judged in B without candidates. A pre-filter matching every member drops an unplaced batch.
 - With one Clot, its pre-filter drops an unplaced event before any judgement.
+- While a Clot is paused its event stays `received` with no notice; `judgeWaiting` judges it, oldest first; so does `resume()` after a restart. A waiting batch is not re-routed, a waiting automated event is not held again, and an event moved to a paused Clot is judged there, without candidates.
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/routing.test.ts tests/pipeline.test.ts tests/call-costs.test.ts` passes.
 
