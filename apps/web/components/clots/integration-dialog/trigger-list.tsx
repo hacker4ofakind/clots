@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { TypedSettings, ToolOptions } from "@/lib/integrations";
@@ -63,8 +64,9 @@ export function TriggerList({ triggers, chosen, onChange }: { triggers: SetupTri
     else delete next[slug];
     onChange(next);
   };
+  // Takes the height the rows around it leave, and never so little that no trigger shows.
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-h-30 flex-1 basis-0 flex-col gap-1">
       {triggers.length > SEARCH_ABOVE ? (
         <InputGroup className="mb-1">
           <InputGroupAddon>
@@ -73,34 +75,38 @@ export function TriggerList({ triggers, chosen, onChange }: { triggers: SetupTri
           <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search triggers" aria-label="Search triggers" autoComplete="off" />
         </InputGroup>
       ) : null}
-      {shown.length === 0 ? <p className="py-2 text-body text-muted-foreground">No trigger matches “{query.trim()}”.</p> : null}
-      <ul aria-label="Triggers" className="flex flex-col">
-        {shown.map((trigger) => {
-          const id = `trigger-${trigger.slug}`;
-          const typed = chosen[trigger.slug];
-          return (
-            <li key={trigger.slug} className="py-1.5">
-              <div className="flex items-start gap-3">
-                <Checkbox id={id} className="mt-0.5" checked={typed !== undefined} disabled={trigger.unsupported} onCheckedChange={(on) => check(trigger.slug, on === true)} />
-                <div className="min-w-0">
-                  <Label htmlFor={id} className="text-ui font-[550]">
-                    {trigger.name}
-                  </Label>
-                  {trigger.description ? <p className="mt-px line-clamp-2 text-label leading-normal font-normal text-muted-foreground">{trigger.description}</p> : null}
-                  {trigger.unsupported ? <p className="text-label leading-normal font-normal text-foreground-soft">Ask a Clot to set this one up</p> : null}
-                </div>
-              </div>
-              {typed !== undefined && trigger.settings.length > 0 ? (
-                <div className="pl-7">
-                  {trigger.settings.map((setting) => (
-                    <SettingRow key={setting.name} id={`${id}-${setting.name}`} setting={setting} value={typed[setting.name] ?? ""} onChange={(value) => onChange({ ...chosen, [trigger.slug]: { ...typed, [setting.name]: value } })} />
-                  ))}
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+      <ScrollArea className="-mx-5.5 min-h-0 flex-1">
+        <div className="px-5.5">
+          {shown.length === 0 ? <p className="py-2 text-body text-muted-foreground">No trigger matches “{query.trim()}”.</p> : null}
+          <ul aria-label="Triggers" className="flex flex-col">
+            {shown.map((trigger) => {
+              const id = `trigger-${trigger.slug}`;
+              const typed = chosen[trigger.slug];
+              return (
+                <li key={trigger.slug} className="py-1.5">
+                  <div className="flex items-start gap-3">
+                    <Checkbox id={id} className="mt-0.5" checked={typed !== undefined} disabled={trigger.unsupported} onCheckedChange={(on) => check(trigger.slug, on === true)} />
+                    <div className="min-w-0">
+                      <Label htmlFor={id} className="text-ui font-[550]">
+                        {trigger.name}
+                      </Label>
+                      {trigger.description ? <p className="mt-px line-clamp-2 text-label leading-normal font-normal text-muted-foreground">{trigger.description}</p> : null}
+                      {trigger.unsupported ? <p className="text-label leading-normal font-normal text-foreground-soft">Ask a Clot to set this one up</p> : null}
+                    </div>
+                  </div>
+                  {typed !== undefined && trigger.settings.length > 0 ? (
+                    <div className="pl-7">
+                      {trigger.settings.map((setting) => (
+                        <SettingRow key={setting.name} id={`${id}-${setting.name}`} setting={setting} value={typed[setting.name] ?? ""} onChange={(value) => onChange({ ...chosen, [trigger.slug]: { ...typed, [setting.name]: value } })} />
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </ScrollArea>
     </div>
   );
 }

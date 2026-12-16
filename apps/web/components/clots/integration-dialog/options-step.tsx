@@ -4,7 +4,6 @@ import type { ComponentType } from "react";
 import type { SetupView } from "@clots/ui-api-schemas";
 import { ArrowLeftIcon, GlobeIcon, LockSimpleIcon, UsersThreeIcon, type IconProps } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -75,58 +74,59 @@ export function OptionsStep({
         </>
       }
     >
-      <ScrollArea className="-mx-5.5 min-h-0 flex-1">
-        {/* Composio's texts hold long unbroken words: unwrapped, one widens the whole step past the dialog's sides. */}
-        <div className="px-5.5 wrap-anywhere">
-          {view?.problem !== undefined ? (
-            <p role="alert" className="py-2 text-body">
-              {view.problem}
-            </p>
-          ) : (
-            <>
-              <FieldRow label="Audience" help={`Who can see what ${clot ?? "the Clots"} ${clot ? "writes" : "write"} there`} htmlFor="tool-audience">
-                <Select value={options.audience} onValueChange={(value) => set("audience", value as Audience)}>
-                  <SelectTrigger id="tool-audience" className="w-37.5">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {AUDIENCES.map(({ value, label, icon: Icon }) => (
-                      <SelectItem key={value} value={value}>
-                        <Icon aria-hidden className="text-muted-foreground" />
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </FieldRow>
-              <FieldRow label="Is this your own account?" htmlFor="tool-self">
-                <Switch id="tool-self" checked={options.selfIsUser} onCheckedChange={(on) => set("selfIsUser", on)} />
-              </FieldRow>
-              {clot ? (
-                <FieldRow label="Share with every Clot" help={`Off: only ${clot} uses it`} htmlFor="tool-shared">
-                  <Switch id="tool-shared" checked={options.shared} onCheckedChange={(on) => set("shared", on)} />
-                </FieldRow>
-              ) : null}
-              {view !== undefined ? (
-                <ToolkitRows view={view} toolkit={toolkit} clot={clot} options={options} onChange={onChange} leadError={leadError} />
-              ) : status === "failed" ? (
-                <div className="py-2.75">
-                  <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
-                </div>
-              ) : (
-                <div aria-busy className="flex flex-col gap-5 py-3">
-                  {[24, 40].map((width) => (
-                    <div key={width} className="flex items-center justify-between">
-                      <Skeleton className="h-4 bg-muted-strong" style={{ width: `${width * 4}px` }} />
-                      <Skeleton className="h-6 w-10 rounded-full bg-muted-strong" />
-                    </div>
+      {/*
+        Only the trigger list scrolls, the rows above it stay put. In a window too short for that, the whole step scrolls.
+        Composio's texts hold long unbroken words: unwrapped, one widens the step past the dialog's sides.
+      */}
+      <div className="-mx-5.5 flex min-h-0 flex-1 flex-col overflow-y-auto px-5.5 wrap-anywhere">
+        {view?.problem !== undefined ? (
+          <p role="alert" className="py-2 text-body">
+            {view.problem}
+          </p>
+        ) : (
+          <>
+            <FieldRow label="Audience" help={`Who can see what ${clot ?? "the Clots"} ${clot ? "writes" : "write"} there`} htmlFor="tool-audience">
+              <Select value={options.audience} onValueChange={(value) => set("audience", value as Audience)}>
+                <SelectTrigger id="tool-audience" className="w-37.5">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {AUDIENCES.map(({ value, label, icon: Icon }) => (
+                    <SelectItem key={value} value={value}>
+                      <Icon aria-hidden className="text-muted-foreground" />
+                      {label}
+                    </SelectItem>
                   ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </ScrollArea>
+                </SelectContent>
+              </Select>
+            </FieldRow>
+            <FieldRow label="Is this your own account?" htmlFor="tool-self">
+              <Switch id="tool-self" checked={options.selfIsUser} onCheckedChange={(on) => set("selfIsUser", on)} />
+            </FieldRow>
+            {clot ? (
+              <FieldRow label="Share with every Clot" help={`Off: only ${clot} uses it`} htmlFor="tool-shared">
+                <Switch id="tool-shared" checked={options.shared} onCheckedChange={(on) => set("shared", on)} />
+              </FieldRow>
+            ) : null}
+            {view !== undefined ? (
+              <ToolkitRows view={view} toolkit={toolkit} clot={clot} options={options} onChange={onChange} leadError={leadError} />
+            ) : status === "failed" ? (
+              <div className="py-2.75">
+                <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
+              </div>
+            ) : (
+              <div aria-busy className="flex flex-col gap-5 py-3">
+                {[24, 40].map((width) => (
+                  <div key={width} className="flex items-center justify-between">
+                    <Skeleton className="h-4 bg-muted-strong" style={{ width: `${width * 4}px` }} />
+                    <Skeleton className="h-6 w-10 rounded-full bg-muted-strong" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </StepFrame>
   );
 }
