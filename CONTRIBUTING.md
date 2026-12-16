@@ -1,6 +1,6 @@
 # Contributing
 
-[CLAUDE.md](CLAUDE.md) describes the architecture, the commands and the project's conventions. The design and the stage-by-stage plans are in `.superpowers/specs/` and `.superpowers/plans/`; start with `2026-10-10-clots-design.md`. Self-improvement's are in `.pro-skills/specs/` and `.pro-skills/plans/`.
+[CLAUDE.md](CLAUDE.md) describes the architecture, the commands and the project's conventions. The design and the stage-by-stage plans are in `.pro-skills/specs/` and `.pro-skills/plans/`; start with `2026-10-10-clots-design.md`.
 
 ## Layout
 

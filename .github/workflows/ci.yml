@@ -47,7 +47,7 @@ jobs:
           files=$(git diff --name-only "$BASE" "$HEAD")
           echo "$files"
           # Docs and tooling that no check reads.
-          ignored='^(\.claude/|\.impeccable/|\.superpowers/|sketches/)|(^|/)[^/]*\.md$|^(LICENSE|\.gitignore|\.gitattributes|\.env\.example)$'
+          ignored='^(\.claude/|\.impeccable/|\.pro-skills/|sketches/)|(^|/)[^/]*\.md$|^(LICENSE|\.gitignore|\.gitattributes|\.env\.example)$'
           # Read by the daemon's tests, though they look like docs: the plugin's skills.
           tested='^apps/daemon/plugin/'
           # What the e2e stack (the web app, the packages and the fake daemon, which imports from apps/daemon/src/) is built from.

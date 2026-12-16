@@ -15,7 +15,7 @@ playwright-report/
 .turbo/
 
 # Notes between sessions
-.superpowers/handoffs/
+.pro-skills/handoffs/
 
 # Hand-drawn UI sketch scans (large PNGs, kept locally only)
 sketches/

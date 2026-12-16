@@ -3,7 +3,7 @@
 These are the decisions, with their reasons and the options rejected, from a brainstorm on the "Cloud" Computer. They are not a spec. They are the basis a spec will be written from once the work starts, so a decision here can still be reopened.
 
 
-Brainstormed 2026-11-27, before stage 4b was built. The computer comes after the first five stages and builds on stage 5 (browser and live view). When the spec is written, treat everything below as decided unless the project owner reopens it; only the open questions at the end remain. Parent spec: `.superpowers/specs/2026-10-10-clots-design.md` (§10 "The Clot's computer" currently says native desktop apps are out of scope; this feature changes that).
+Brainstormed 2026-11-27, before stage 4b was built. The computer comes after the first five stages and builds on stage 5 (browser and live view). When the spec is written, treat everything below as decided unless the project owner reopens it; only the open questions at the end remain. Parent spec: `.pro-skills/specs/2026-10-10-clots-design.md` (§10 "The Clot's computer" currently says native desktop apps are out of scope; this feature changes that).
 
 ## Goal and framing
 - "Cloud" in quotes: self-hosted on the user's Pi or a bigger future machine, but remote when used from phone or laptop.
@@ -116,7 +116,7 @@ Brainstormed 2026-11-27, before stage 4b was built. The computer comes after the
 - The exact idle timeout before the desktop stops.
 
 ## Settled since, in the stage 5 spec (2026-11-29)
-`.superpowers/specs/2026-11-29-clots-stage-5-browser-live-view-design.md` supersedes the browser parts above where they differ:
+`.pro-skills/specs/2026-11-29-clots-stage-5-browser-live-view-design.md` supersedes the browser parts above where they differ:
 - Browser tools are **daemon tools** on `playwright-core` (not an in-container MCP); Chromium stays in the Clot's own container (user rejected a browser sidecar: local testing, plumbing, and the computer's features need one container), so click checks are guidance, a stated risk.
 - The "your turn" tool is `ask_for_computer_intervention(instruction)`; the instruction shows in the live view's frame with a Done button.
 - The browser-only live view has a frame drawn by the web app (tabs labelled by worker, user picks the tab, no auto-follow); Chromium runs in kiosk mode.

@@ -4,7 +4,7 @@ import type { Config, McpServer } from "./config.js";
 /**
  * What each top-level key of `clots.config.json` does when it changes, and which keys cannot do it live. A key listed here applies at
  * once; a key listed in `RESTART_KEYS` (config-store.ts) is read once at startup; a key that is in neither is reported as needing a
- * restart by the store, never silently ignored. The table of why is in `.superpowers/handoffs/4a-C-daemon-notes.md`.
+ * restart by the store, never silently ignored. The table of why is in `.pro-skills/handoffs/4a-C-daemon-notes.md`.
  */
 export interface LiveTargets {
   /** The workers' limit of live turns. */

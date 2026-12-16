@@ -1,7 +1,7 @@
 /**
  * A fake Composio for the end-to-end tests: the toolkit list, what each toolkit's setup asks for, jobs that move working ->
  * oauth or key -> active, the connected tools and the inboxes, all in memory, speaking the routes and the `integration.status` event of the
- * builder contract (.superpowers/handoffs/4a-builder-contract.md). The test's controls (in fake-daemon.mts) complete an
+ * builder contract (.pro-skills/handoffs/4a-builder-contract.md). The test's controls (in fake-daemon.mts) complete an
  * OAuth sign-in: POST /integrations/activate {jobId?}, and put everything back: POST /integrations/reset.
  */
 import { NEEDS_ADDRESS, type Setting, type SetupTrigger, type SetupView } from "@clots/ui-api-schemas";
