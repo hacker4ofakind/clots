@@ -63,3 +63,27 @@ export function withGlobalBlock(index: string, lines: string[]): string {
   if (lines.length === 0) return kept.join("\n");
   return [BLOCK_START, ...lines, BLOCK_END, ...kept].join("\n");
 }
+
+/** A link of the index: its words and its target. */
+export const LINK = /\[([^\]]*)\]\((?:\.\/)?([^)]*)\)/g;
+
+/**
+ * `MEMORY.md` with a file's entry set to `entry`, or taken out when it is null. Every other line stays as it was; a line that
+ * also links elsewhere keeps its words and loses only the link to this file.
+ */
+export function withEntry(index: string, file: string, entry: string | null): string {
+  let done = false;
+  const lines = index.split("\n").flatMap((line) => {
+    const links = [...line.matchAll(LINK)];
+    if (!links.some((m) => m[2] === file)) return [line];
+    if (links.every((m) => m[2] === file)) {
+      const replacement = done || entry === null ? [] : [entry];
+      done = true;
+      return replacement;
+    }
+    return [entry === null ? line.replace(LINK, (whole, title: string, target: string) => (target === file ? title : whole)) : line];
+  });
+  if (done || entry === null || lines.some((line) => [...line.matchAll(LINK)].some((m) => m[2] === file))) return lines.join("\n");
+  const own = lines.join("\n").replace(/\n+$/, "");
+  return `${own === "" ? "" : `${own}\n`}${entry}\n`;
+}

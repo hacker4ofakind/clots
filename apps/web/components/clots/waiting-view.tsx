@@ -69,7 +69,7 @@ function AskRow({ ask, clot }: { ask: AskSnapshot; clot: ClotSummary }) {
         <div className="flex items-center gap-1.5 text-caption font-semibold text-muted-foreground md:hidden">
           <ClotIcon icon={clot.icon} noRepo={clot.repository === null} size={16} tile={16} />
           {clotLabel(clot)}
-          <Timer deadline={ask.deadline} className="px-1.5 py-0 [&_svg]:hidden" />
+          {ask.deadline !== null ? <Timer deadline={ask.deadline} className="px-1.5 py-0 [&_svg]:hidden" /> : null}
         </div>
         {isEmail ? (
           <HoverCard openDelay={150}>
@@ -87,7 +87,7 @@ function AskRow({ ask, clot }: { ask: AskSnapshot; clot: ClotSummary }) {
         )}
         {outcome ? <span className="text-caption text-muted-foreground">{outcome}</span> : null}
       </div>
-      <Timer deadline={ask.deadline} className="shrink-0 max-md:hidden" />
+      {ask.deadline !== null ? <Timer deadline={ask.deadline} className="shrink-0 max-md:hidden" /> : null}
       <div className="shrink-0 max-md:hidden">
         <AskActions {...actions} onEdit={isEmail ? () => router.push(`${chat}&edit=1`) : undefined} />
       </div>
@@ -105,7 +105,7 @@ function AskRow({ ask, clot }: { ask: AskSnapshot; clot: ClotSummary }) {
  */
 export function WaitingView() {
   const { asks, clots } = useAppState();
-  const now = useNow(asks[0]?.deadline);
+  const now = useNow(asks.find((a) => a.deadline !== null)?.deadline ?? undefined);
   const groups = clots.map((clot) => ({ clot, asks: asks.filter((a) => a.clot === clot.name).sort((a, b) => a.openedAt - b.openedAt) })).filter((g) => g.asks.length > 0);
   const urgent = countUrgent(asks, now);
 

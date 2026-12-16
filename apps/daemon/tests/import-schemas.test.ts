@@ -1,6 +1,6 @@
 import { componentPaths, declaredFeatures, emptyReason, excludedFiles, importItemSchema, isReservedPluginName, isSafeRelativePath, marketplaceSourceSchema, mcpServerName, memoryFolderName, PLUGIN_NAME, serviceProblem, type ServiceServer } from "@clots/ui-api-schemas";
 import { describe, expect, it } from "vitest";
-import { memoryDir } from "../src/agent/memory-folder.js";
+import { legacyMemoryDir } from "../src/agent/memory-folder.js";
 
 describe("memoryFolderName", () => {
   it("names a folder as Claude Code does", () => {
@@ -9,9 +9,9 @@ describe("memoryFolderName", () => {
     expect(memoryFolderName("C:\\Users\\Sam P\\Documents\\clots\\")).toBe("C--Users-Sam-P-Documents-clots");
   });
 
-  it("leaves memoryDir as it was for both working directories", () => {
-    expect(memoryDir("/workspace/repo")).toBe("/home/clot/.claude/projects/-workspace-repo/memory");
-    expect(memoryDir("/workspace")).toBe("/home/clot/.claude/projects/-workspace/memory");
+  it("names the folders memory was in before the daemon owned it, for both working directories", () => {
+    expect(legacyMemoryDir("/workspace/repo")).toBe("/home/clot/.claude/projects/-workspace-repo/memory");
+    expect(legacyMemoryDir("/workspace")).toBe("/home/clot/.claude/projects/-workspace/memory");
   });
 });
 

@@ -41,6 +41,7 @@ import { ClotCreator, noRepoReadyText, onboardingMessage, type HeldTools } from 
 import { IconStore } from "@clots/daemon/onboarding/icons.js";
 import { registerSettingsRoutes } from "@clots/daemon/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
+import { createFakeMemory } from "./fake-memory.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
 import { reaches, registerFakeOnboarding } from "./fake-onboarding.mts";
@@ -109,7 +110,10 @@ const permissionAsk = permissionKind({ edits: { swap: (...args) => permissionEdi
 const toolAsk = toolKind({ calls: { allowKey: () => undefined }, tellWorker: async () => undefined, denied: () => undefined });
 let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
-const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
+// Memory: the real proposals, decisions and delivery over folders held in memory (see fake-memory.mts).
+const fakeMemory = createFakeMemory({ store, conv, names: NAMES });
+const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk, fakeMemory.kind], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
+fakeMemory.attach(asks);
 
 /**
  * A session that answers by streaming the words of "You said: <message>" a few at a time. A message that says "slowly" keeps
@@ -117,10 +121,13 @@ const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clot
  * nothing to cut.
  */
 class FakeRunner implements AgentRunner {
+  constructor(private clot: string) {}
+
   startTurn(req: TurnRequest): TurnHandle {
-    const text = `You said: ${req.prompt.split("\n").pop()}`;
     let stopped = false;
     const done = (async () => {
+      // A memory phrase calls the memory tools, and the reply is what they said.
+      const text = (await fakeMemory.act(this.clot, req)) ?? `You said: ${req.prompt.split("\n").pop()}`;
       const key = `msg_${randomUUID()}:0`;
       for (const part of text.match(/.{1,6}/g) ?? [text]) {
         if (stopped) break;
@@ -160,7 +167,7 @@ const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.c
 const late: { onboarding?: ReturnType<typeof registerFakeOnboarding> } = {};
 const heldBySetup = (name: string) => () => late.onboarding?.chat.running(name) === true;
 for (const name of NAMES) {
-  const clot = new Clot({ name, store, conv, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name) });
+  const clot = new Clot({ name, store, conv, runner: new FakeRunner(name), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name), ...fakeMemory.clotDeps(name) });
   clots.set(name, clot);
   await clot.init();
 }
@@ -324,7 +331,7 @@ const creator = new ClotCreator({
       throw error;
     }
     if (!clots.has(def.name)) {
-      const clot = new Clot({ name: def.name, store, conv, runner: new FakeRunner(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(def.name) });
+      const clot = new Clot({ name: def.name, store, conv, runner: new FakeRunner(def.name), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(def.name), ...fakeMemory.clotDeps(def.name) });
       clots.set(def.name, clot);
       await clot.init();
     }
@@ -472,7 +479,15 @@ const control = http.createServer(async (req, res) => {
   const data = body ? JSON.parse(body) : {};
   const url = req.url ?? "";
   let out: unknown = { ok: true };
-  if (url === "/ask") {
+  if (url.startsWith("/improve/")) out = (await fakeMemory.control(url, data, clots)) ?? { error: "no such control" };
+  // An event for a Clot, as a source would deliver one: { clot, title }.
+  else if (url === "/event") {
+    const id = `e2e-${randomUUID()}`;
+    const event = { id, source: "github", kind: "issue_opened", account: "github", place: "octo/Truecast", actor: "someone", title: data.title ?? "Issue #7 opened", body: "", url: "https://github.com/octo/Truecast/issues/7", ref: "7", subject: id, automated: false, outsider: false, receivedAt: Date.now() };
+    store.insertEvent(event);
+    await clots.get(data.clot ?? "Truecast")!.queueEvent(event, data.title ?? "New issue.");
+  }
+  else if (url === "/ask") {
     if (data.kind === "intervention") out = await asks.open(intervention, data.clot ?? "Truecast", { instruction: data.text ?? "Tick the box and solve the captcha" }, { summary: "Intervention", dedupe: "intervention", max: 1, outsider: false });
     else if (data.kind === "config") out = await asks.open(configAsk, data.clot ?? "home", { key: "sources.composio", value: data.value ?? [{ toolkit: "github", on: true, events: 3 }], current: data.current ?? [{ toolkit: "github", on: false, events: 3 }] }, { summary: "Change sources.composio", dedupe: "config", max: 3, outsider: false });
     else if (data.kind === "permission") out = await asks.open(permissionAsk, data.clot ?? "Truecast", { op: "change", rule: "Composio(LINEAR_DELETE_*)", from: "deny", to: "ask", outsider: false }, { summary: "Change a permission rule", dedupe: "permission", max: 3, outsider: false });

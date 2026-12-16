@@ -338,7 +338,7 @@ describe("Store, global memory", () => {
     store.addMemoryRestore("shop", "global-clot-a.md");
     expect(store.memoryRestores("home")).toEqual(["global-clot-a.md", "global-clot-b.md"]);
     expect(store.memoryRestores("shop")).toEqual(["global-clot-a.md"]);
-    store.clearMemoryRestores("home", ["global-clot-a.md"]);
+    store.clearMemoryRestores("home", store.memoryRestoreMarks("home").filter((m) => m.file === "global-clot-a.md"));
     expect(store.memoryRestores("home")).toEqual(["global-clot-b.md"]);
     expect(store.memoryRestores("shop")).toEqual(["global-clot-a.md"]);
   });

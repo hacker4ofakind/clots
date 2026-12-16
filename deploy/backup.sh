@@ -41,7 +41,7 @@ if [ -d data/import/memory ]; then mkdir -p "$work/import" && cp -a data/import/
 # The configuration is gitignored and the Clots edit it, so it is kept too. It names .env keys and holds no secret; .env itself is not backed up here.
 if [ -f clots.config.json ]; then cp -a clots.config.json "$work/clots.config.json"; fi
 
-# Each Clot's home volume holds its session transcripts and memories. The work volumes are left out:
+# Each Clot's home volume holds its session transcripts, and its memory volume (root's) its memory. The work volumes are left out:
 # they are clones GitHub already holds. So is the Claude sign-in's volume (clots-claude-home): its refresh
 # token is replaced several times a day, so a backed-up one is dead. Sign in again after a restore.
 # A Clot's .credentials.json (its short-lived copy of the sign-in) is mode 600 and owned by the
@@ -57,7 +57,7 @@ while read -r vol; do
   [ -n "$vol" ] || continue
   docker run --rm -v "$vol:/v:ro" -v "$work:/out" --user 0 --entrypoint sh "$IMAGE" \
     -c "tar cf /out/$vol.tar --exclude=./.npm --exclude=./.cache -C /v .; rc=\$?; [ \$rc -le 1 ] && chown $uid:$gid /out/$vol.tar"
-done < <(grep -E '^clot-.*-home$' <<< "$all_volumes" || true)
+done < <(grep -E '^clot-.*-(home|memory)$' <<< "$all_volumes" || true)
 
 # Write under a temp name, then rename, so a failed run never leaves a half archive.
 tar czf "$dest/.$today.tar.gz.part" -C "$work" .

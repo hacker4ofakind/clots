@@ -16,7 +16,7 @@ describe("the container's docker run arguments", () => {
   });
 
   it("keep the volumes and end with the image", () => {
-    expect(args).toEqual(expect.arrayContaining(["-v", "clot-graphite-home:/home/clot", "-v", "clot-graphite-work:/workspace"]));
+    expect(args).toEqual(expect.arrayContaining(["-v", "clot-graphite-home:/home/clot", "-v", "clot-graphite-work:/workspace", "-v", "clot-graphite-memory:/var/lib/clots/memory"]));
     expect(args.at(-1)).toBe("clots-clot:dev");
   });
 });

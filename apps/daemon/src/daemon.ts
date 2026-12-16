@@ -6,7 +6,10 @@ import { accountRun, ClaudeAccount } from "./agent/claude-account.js";
 import { ClaudeLogin, LOGIN_TIMEOUTS } from "./agent/claude-login.js";
 import { killLoginProcesses, LOGIN_CONTAINER, loginHome, moveAttemptCredentials, removeAttemptFolder, spawnLogin, writeLoginCopy } from "./agent/login-container.js";
 import { slugOf } from "./clot-name.js";
-import { DockerMemoryFolders, memoryDir } from "./agent/memory-folder.js";
+import { DockerMemoryFolders, FolderLocks, MEMORY_ROOT } from "./agent/memory-folder.js";
+import { improvementCards, improvementKind } from "./asks/improvement.js";
+import { MemoryEffects } from "./improvements/memory.js";
+import { Improvements } from "./improvements/service.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
@@ -526,7 +529,7 @@ const workers = new Workers({
   // A worker writes in its main session's memory folder: what it wrote is checked after its turn, as an outsider's when it or a running main-session turn carries outsider text.
   memory: {
     beforeTurn: (clot) => memory.beforeTurn(clot),
-    afterTurn: (clot, turn) => memory.afterTurn(clot, { outsider: turn.outsider || clots.get(clot)?.outsiderTurnRunning() === true }),
+    afterTurn: (clot) => memory.afterTurn(clot),
   },
   browser: browserFor,
   // A Teach writer: its first turn is a dry run, and its report goes to its card, never to the main session.
@@ -574,7 +577,18 @@ const sendMail = mailer({ store, transport: smtpTransport, saveSent, log: (text,
 const ruleAsk = ruleKind({ writer, store });
 const emailAsk = emailKind({ store, accounts: () => config.sources.email, send: sendMail });
 let memory: GlobalMemory;
-const memoryAsk = memoryKind({ resolve: (clot, payload, answer) => memory.resolve(clot, payload, answer), restore: (clot, payload) => memory.restore(clot, payload), inForce: (payload) => memory.inForce(payload) });
+const memoryAsk = memoryKind({
+  resolve: (clot, payload, answer) => memory.resolve(clot, payload, answer),
+  restore: (clot, payload) => memory.restore(clot, payload),
+  inForce: (payload) => memory.inForce(payload),
+  moot: (clot, payload) => memory.moot(clot, payload),
+  secret: (text) => memory.holdsSecret(text),
+});
+/** The Clots' memory folders, written only by the daemon, each under one lock. */
+const memoryFolders = new DockerMemoryFolders();
+const memoryLocks = new FolderLocks();
+let improvements: Improvements;
+const improvementAsk = improvementKind(() => improvements);
 const mergeAsk = mergeKind(githubAccount);
 const choiceAsk = choiceKind();
 /** Tells a worker that waited on the user how it ended. Its turn's number is only of use to a connector's yes. */
@@ -655,7 +669,8 @@ const importer = createImporter({
   store,
   workerRunning: (clot) => store.workersOf(clot).some((w) => w.status === "running") || clots.get(clot)?.sideRunning() === true,
   isBusy: (clot) => clots.get(clot)?.isBusy() ?? false,
-  cwdOf: (clot) => (repoOf.get(clot) ? "/workspace/repo" : "/workspace"),
+  memoryFolders,
+  memoryLocks,
   say,
   onImported: (e) => onboarding.imported(e.importId, e.summary),
   settingUp: (clot) => onboarding.running(clot),
@@ -740,7 +755,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, improvementAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -833,18 +848,37 @@ const toolDeps: ToolDeps = {
   workers,
 };
 
+/** Every value of `.env` and what the MCP servers are given: none of it is ever kept in memory or passed between Clots. */
+const daemonSecrets = (): string[] => [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)];
 memory = new GlobalMemory({
   store,
-  // A Clot's memory folder is named after the directory its turns start in: a Clot with no repository has no clone.
-  folders: new DockerMemoryFolders((name) => (repoOf.get(name) === null ? "/workspace" : "/workspace/repo")),
+  folders: memoryFolders,
+  locks: memoryLocks,
   clots: names,
   say,
-  isBusy: (name) => clots.get(name)?.isBusy() ?? false,
-  asks: {
-    open: (clot, payload) => asks.open(memoryAsk, clot, payload, { summary: `Global memory \`${payload.file}\` from an outsider's turn`, dedupe: `${payload.file}:${payload.text}`, max: config.maxProposals }),
-    withdraw: (id, reason) => asks.withdraw(id, reason),
-  },
+  asks: { withdraw: (id, reason) => asks.withdraw(id, reason) },
+  secrets: daemonSecrets,
 });
+improvements = new Improvements({
+  store,
+  effects: new MemoryEffects({
+    store,
+    folders: memoryFolders,
+    locks: memoryLocks,
+    memory,
+    clots: names,
+    // A user's deny rule over the memory folder stops an approved change too.
+    denied: (clot, file) => {
+      const hit = applyRules(permissionRules.forClot(clot), callsOf("Write", { file_path: `${MEMORY_ROOT}/${file}` }, { cwd: "/workspace", own: DAEMON_TOOL_SERVER }));
+      return hit?.action === "deny" ? denyText(hit.entry) : undefined;
+    },
+  }),
+  clots: names,
+  now: () => Date.now(),
+  secrets: daemonSecrets,
+  cards: improvementCards(() => asks, improvementAsk, () => store.openAsks()),
+});
+toolDeps.improvements = improvements;
 
 // The UI's API: loopback only, on a port of its own (8788), refusing every request without the shared secret.
 const UI_API_PORT = 8788;
@@ -1043,8 +1077,8 @@ const creator: ClotCreator = new ClotCreator({
         image: config.image,
         repoUrl: def.repoUrl,
         githubToken: githubToken(),
-        // A Clot with no repository was working in /workspace: its memory folder, named for that, is copied to the one its turns will use in the clone.
-        ...(def.adopt ? { adopt: { memoryFrom: memoryDir("/workspace"), memoryTo: memoryDir("/workspace/repo") } } : {}),
+        // A Clot with no repository takes its workspace's files with it; its memory is in a volume of its own, the same after.
+        adopt: def.adopt === true,
         // The files are copied and the clone has worked. A resumed session keeps its system prompt and working directory, so the Clot gets a new one
         // from a recap, written on the old runner while the old workspace is still the Clot's. A recap that fails ends the move here.
         beforeSwap: async () => {
@@ -1208,6 +1242,13 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   console.log(`[${c.name}] preparing container`);
   const login = await ensureContainer({ clot: c.name, image: config.image, repoUrl: c.repoUrl, githubToken: githubToken() });
   if (login) clotLogin = login;
+  // Once for each Clot: its memory from the home volume into the folder only the daemon writes.
+  try {
+    const left = await memoryFolders.migrate(c.name, c.repoUrl === undefined ? "/workspace" : "/workspace/repo");
+    if (left.length > 0) await say(c.name, `I moved my memory to a folder only the daemon can write. I left out what was not a plain file there: ${left.map((name) => `\`${name}\``).join(", ")}.`);
+  } catch (error) {
+    console.error(`[${c.name}] moving its memory failed; it is tried again at the next start:`, error instanceof Error ? error.message : error);
+  }
   // The daemon's own skills go into every container at every start, so they change with the daemon. A failed copy is logged: the Clot starts without them.
   await installPlugin(containerName(c.name), PLUGIN_SOURCE).catch((error) => console.warn(`[${c.name}] could not install the daemon's plugin; the Clot starts without its skills: ${error instanceof Error ? error.message : String(error)}`));
   // The imported plugins go in at every start too: the folder is in the container's own layer.
@@ -1258,9 +1299,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     newId: randomUUID,
     schedule: (ms, fn) => void setTimeout(fn, ms),
     // After each Clot's turns, and once at its start, its global memories are looked at.
-    onTurnEnd: async (name: string, turn: { outsider: boolean }) => {
-      // Its workers write in the same memory folder: a change is an outsider's when a running worker carries outsider text too.
-      await memory.afterTurn(name, { outsider: turn.outsider || workers.outsiderRunning(name) });
+    onTurnEnd: async (name: string) => {
+      await memory.afterTurn(name);
       // Project memories held for this Clot go in once at its start, after its global memories; later ones before its next turn.
       if (!started) {
         started = true;
@@ -1276,7 +1316,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
       // The main session cannot pull, so the daemon keeps its clone on the latest default branch. Old code is better than none.
       if (repoOf.get(name)) await refreshMainCheckout(containerName(name), githubToken()).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
     },
-    memory: { list: () => memory.list(), undo: () => memory.undo() },
+    memory: { list: (name) => memory.list(name), undo: (commandId) => memory.undo(commandId) },
+    memoryReady: (name) => memory.ready(name),
     permissions: {
       list: (name) => clotPermissions.list(name),
       undo: async (name) => {
@@ -1300,6 +1341,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     },
   });
   clots.set(c.name, clot);
+  // A memory change a stop caught half-way is finished before anything of the Clot's queue runs.
+  await improvements.reconcile(c.name);
   await clot.init();
   console.log(`[${c.name}] ready`);
 }
@@ -1336,6 +1379,13 @@ setInterval(() => void ticker.tick(), 60_000);
 // then every hour. Deadlines are scheduled once the Clots can take what they hand over.
 await asks.sweep(true);
 asks.startTimers();
+/** Cards that could not be posted, and memory folders that could not be written, are tried again each minute. */
+const tendMemory = () => {
+  void improvements.repair().catch((error) => console.error("[memory] putting proposal cards up again failed:", error));
+  void memory.replicate().catch((error) => console.error("[memory] writing memory folders failed:", error));
+};
+tendMemory();
+setInterval(tendMemory, 60_000);
 setInterval(() => void asks.sweep(false).catch((error) => console.error("[asks] the hourly sweep failed:", error)), 60 * 60_000);
 
 // Once per distinct problem, kept across restarts; an entry that is fixed or removed is forgotten.

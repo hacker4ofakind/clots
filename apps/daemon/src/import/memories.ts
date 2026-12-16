@@ -142,9 +142,9 @@ export class HeldMemories {
       /** `data/import/memory`. */
       dir: string;
       folders: ProjectMemoryFolders;
-      /** The directory a Clot's turns start in, which names its memory folder: decided as the memories are written. */
-      cwdOf(clot: string): string;
       isBusy(clot: string): boolean;
+      /** Runs a step while nothing else writes in the Clot's folder. */
+      locked?<T>(clot: string, step: () => Promise<T>): Promise<T>;
       log?(line: string): void;
     },
   ) {}
@@ -185,7 +185,8 @@ export class HeldMemories {
       try {
         for (const batch of this.batches(clot)) {
           if (this.d.isBusy(clot)) break;
-          beyond += await this.applyBatch(clot, batch);
+          const step = () => this.applyBatch(clot, batch);
+          beyond += await (this.d.locked ? this.d.locked(clot, step) : step());
         }
       } catch (error) {
         (this.d.log ?? console.warn)(`[${clot}] writing imported memories failed; they are kept for the next try: ${error instanceof Error ? error.message : String(error)}`);
@@ -210,12 +211,8 @@ export class HeldMemories {
     const index = newIndex ? batch.index : batch.index?.split(/\r?\n/).filter(linking).join("\n") || undefined;
 
     if (incoming.length > 0 || index !== undefined) {
-      const dir = memoryDir(this.d.cwdOf(clot));
-      const state = await folders.readAll(clot, dir);
-      // A missing folder is about to be made. Every global memory in force is marked to be written into it, so that the
-      // next global sync does not read a file missing from it as the Clot having deleted it.
-      if (state === undefined) for (const name of store.approvedMemories().keys()) store.addMemoryRestore(clot, name);
-      const existing = state ?? { files: new Map<string, string>(), index: "" };
+      const dir = memoryDir();
+      const existing = (await folders.readAll(clot, dir)) ?? { files: new Map<string, string>(), index: "" };
       const skip = new Set(batch.files.filter(known).map((item) => item.name));
       const merged = mergeMemories(existing, { files: incoming, ...(index === undefined ? {} : { index }), skip });
       if (Object.keys(merged.put).length > 0 || merged.index !== existing.index) await folders.writeAll(clot, dir, { put: merged.put, index: merged.index });

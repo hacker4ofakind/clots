@@ -6,6 +6,7 @@ import { ClapboardStore } from "./clapboards/store.js";
 import { ConversationStore } from "./conversation/store.js";
 import { FileStore } from "./files/store.js";
 import { ImportStore } from "./import/store.js";
+import { ImprovementStore } from "./improvements/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
 import type { Effort, MainEffort, SeedReason, WorkerModel } from "./types.js";
@@ -34,8 +35,8 @@ export interface SessionRow {
   active: boolean;
 }
 
-/** "digested": an event gathered into a digest row, which carries it from there. */
-export type InboxStatus = "pending" | "running" | "done" | "digested";
+/** "digested": an event gathered into a digest row, which carries it from there. "command": one answered without a turn, still being carried out. */
+export type InboxStatus = "pending" | "running" | "done" | "digested" | "command";
 
 /**
  * A message from the user, an event waiting for its own turn, a worker's report, question or
@@ -220,6 +221,8 @@ export interface AskRow<P = unknown> {
   dedupe: string;
   /** Opened from a turn an outsider's text started. */
   outsider: boolean;
+  /** Waits for the user however long that takes: it has no deadline, and no timer or sweep decides it. */
+  persistent: boolean;
 }
 
 export type AskState = "open" | "busy";
@@ -266,6 +269,8 @@ export interface MemoryChangeRow {
   newText: string | null;
   /** The Clot whose folder the change came from; null for a change logged before Clots were told apart. */
   clot: string | null;
+  /** The memory proposal that made it; null for one made before proposals, or by the answer to an outsider's memory. */
+  proposalId: number | null;
 }
 
 /**
@@ -481,6 +486,7 @@ function toAsk(r: any): AskRow {
     deadline: r.deadline ?? null,
     dedupe: r.dedupe,
     outsider: r.outsider === 1,
+    persistent: r.persistent === 1,
   };
 }
 
@@ -531,6 +537,8 @@ export class Store {
   readonly browser: BrowserStore;
   /** The plugins, skills, rules and memories imported from the user's Claude Code setup. */
   readonly imports: ImportStore;
+  /** The memory proposals, the Clots' own versions of global memories and the notes waiting for their Clots. */
+  readonly improvements: ImprovementStore;
 
   constructor(path: string, o: { filesDir?: string; clapboardsDir?: string; importDir?: string } = {}) {
     this.db = new Database(path);
@@ -545,9 +553,13 @@ export class Store {
     this.clapboards = new ClapboardStore(this.db, o.clapboardsDir ?? (path === ":memory:" ? undefined : "data/clapboards"));
     this.browser = new BrowserStore(this.db);
     this.imports = new ImportStore(this.db, o.importDir ?? (path === ":memory:" ? undefined : "data"));
+    this.improvements = new ImprovementStore(this.db);
     this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
     this.files.keepIf((id) => this.clapboards.usesFile(id));
     this.addColumn("memory_changes", "clot", "TEXT");
+    this.addColumn("memory_changes", "proposal_id", "INTEGER");
+    this.addColumn("memory_restores", "version", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("user_asks", "persistent", "INTEGER NOT NULL DEFAULT 0");
     if ((this.db.pragma("table_info(memory_restores_old)") as unknown[]).length > 0) this.db.exec("INSERT OR IGNORE INTO memory_restores (clot, file) SELECT 'home', file FROM memory_restores_old; DROP TABLE memory_restores_old");
     this.addColumn("sessions", "seed_reason", "TEXT NOT NULL DEFAULT 'context'");
     this.addColumn("sessions", "first_seed", "TEXT");
@@ -1016,6 +1028,11 @@ export class Store {
     this.db.prepare("UPDATE inbox SET status = 'done' WHERE clot = ? AND status = 'running'").run(clot);
   }
 
+  /** The commands a stop caught being carried out, oldest first: they run again, and replay what they recorded. */
+  requeueCommands(clot: string): InboxRow[] {
+    return this.db.prepare("SELECT * FROM inbox WHERE clot = ? AND status = 'command' ORDER BY rowid").all(clot).map(toInbox);
+  }
+
   requeueRunning(clot: string): number {
     return this.db.prepare("UPDATE inbox SET status = 'pending' WHERE clot = ? AND status = 'running'").run(clot).changes;
   }
@@ -1026,10 +1043,10 @@ export class Store {
   }
 
   /** Stores an ask, open, and returns its ID. IDs are never reused. */
-  createAsk(a: Pick<AskRow, "kind" | "clot" | "payload" | "summary" | "openedAt" | "deadline" | "dedupe" | "outsider">): number {
+  createAsk(a: Pick<AskRow, "kind" | "clot" | "payload" | "summary" | "openedAt" | "deadline" | "dedupe" | "outsider"> & { persistent?: boolean }): number {
     const info = this.db
-      .prepare("INSERT INTO user_asks (kind, clot, payload, summary, opened_at, deadline, dedupe, outsider) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(a.kind, a.clot, JSON.stringify(a.payload), a.summary, a.openedAt, a.deadline, a.dedupe, a.outsider ? 1 : 0);
+      .prepare("INSERT INTO user_asks (kind, clot, payload, summary, opened_at, deadline, dedupe, outsider, persistent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(a.kind, a.clot, JSON.stringify(a.payload), a.summary, a.openedAt, a.persistent ? null : a.deadline, a.dedupe, a.outsider ? 1 : 0, a.persistent ? 1 : 0);
     return Number(info.lastInsertRowid);
   }
 
@@ -1046,7 +1063,7 @@ export class Store {
 
   /** Sets the deadline of an ask that has none: one an earlier version opened. */
   setAskDeadline(id: number, deadline: number): void {
-    this.db.prepare("UPDATE user_asks SET deadline = ? WHERE id = ? AND deadline IS NULL").run(deadline, id);
+    this.db.prepare("UPDATE user_asks SET deadline = ? WHERE id = ? AND deadline IS NULL AND persistent = 0").run(deadline, id);
   }
 
   /** Moves an ask from one state to another, with a new payload if given. Returns false when it was not in that state: only the caller that gets true goes on. */
@@ -1221,19 +1238,32 @@ export class Store {
     else this.db.prepare("INSERT INTO global_memories (file, text) VALUES (?, ?) ON CONFLICT(file) DO UPDATE SET text = excluded.text").run(file, text);
   }
 
-  /** Puts a change in force and logs it for undo, all or nothing. Null text removes the memory. */
-  applyMemoryChange(file: string, newText: string | null, clot: string): void {
-    this.db.transaction(() => {
+  /** Puts a change in force and logs it for undo, all or nothing. Null text removes the memory. Returns the change's ID. */
+  applyMemoryChange(file: string, newText: string | null, clot: string, proposalId: number | null = null): number {
+    return this.db.transaction(() => {
       const oldText = this.approvedMemories().get(file) ?? null;
       this.setApprovedMemory(file, newText);
-      this.db.prepare("INSERT INTO memory_changes (file, old_text, new_text, clot) VALUES (?, ?, ?, ?)").run(file, oldText, newText, clot);
+      return Number(this.db.prepare("INSERT INTO memory_changes (file, old_text, new_text, clot, proposal_id) VALUES (?, ?, ?, ?, ?)").run(file, oldText, newText, clot, proposalId).lastInsertRowid);
     })();
+  }
+
+  private toMemoryChange(r: any): MemoryChangeRow | undefined {
+    return r && { id: r.id, file: r.file, oldText: r.old_text, newText: r.new_text, clot: r.clot ?? null, proposalId: r.proposal_id ?? null };
   }
 
   /** The most recent change that has not been undone. */
   lastMemoryChange(): MemoryChangeRow | undefined {
-    const r: any = this.db.prepare("SELECT * FROM memory_changes WHERE undone = 0 ORDER BY id DESC LIMIT 1").get();
-    return r && { id: r.id, file: r.file, oldText: r.old_text, newText: r.new_text, clot: r.clot ?? null };
+    return this.toMemoryChange(this.db.prepare("SELECT * FROM memory_changes WHERE undone = 0 ORDER BY id DESC LIMIT 1").get());
+  }
+
+  /** A change that has not been undone, by its ID. */
+  memoryChange(id: number): MemoryChangeRow | undefined {
+    return this.toMemoryChange(this.db.prepare("SELECT * FROM memory_changes WHERE id = ? AND undone = 0").get(id));
+  }
+
+  /** Every text a global memory has had in force: a folder holding one of them is only behind, not edited. */
+  memoryTexts(file: string): string[] {
+    return this.db.prepare("SELECT new_text FROM memory_changes WHERE file = ? AND new_text IS NOT NULL UNION SELECT old_text FROM memory_changes WHERE file = ? AND old_text IS NOT NULL").pluck().all(file, file) as string[];
   }
 
   /** Puts back what a change replaced and marks it undone, all or nothing. */
@@ -1244,21 +1274,35 @@ export class Store {
     })();
   }
 
-  /** Marks a Clot's copy of a file to be put back to the approved text, or removed when there is none. */
+  /** Marks a Clot's copy of a file to be brought to what it should hold. A mark made again is a new one. */
   addMemoryRestore(clot: string, file: string): void {
-    this.db.prepare("INSERT OR IGNORE INTO memory_restores (clot, file) VALUES (?, ?)").run(clot, file);
+    this.db.prepare("INSERT OR REPLACE INTO memory_restores (clot, file, version) VALUES (?, ?, ?)").run(clot, file, this.nextCounter("memory-restore-version"));
   }
 
-  /** The files whose copy in a Clot's folder is to be put back to the approved text. */
+  /** The files whose copy in a Clot's folder is waiting to be brought up to date. */
   memoryRestores(clot: string): string[] {
     return this.db.prepare("SELECT file FROM memory_restores WHERE clot = ? ORDER BY file").pluck().all(clot) as string[];
   }
 
-  clearMemoryRestores(clot: string, files: string[]): void {
-    const remove = this.db.prepare("DELETE FROM memory_restores WHERE clot = ? AND file = ?");
+  /** The same, each with its mark's version: what a write clears, so a mark made while it ran stays. */
+  memoryRestoreMarks(clot: string): { file: string; version: number }[] {
+    return this.db.prepare("SELECT file, version FROM memory_restores WHERE clot = ? ORDER BY file").all(clot) as { file: string; version: number }[];
+  }
+
+  clearMemoryRestores(clot: string, marks: { file: string; version: number }[]): void {
+    const remove = this.db.prepare("DELETE FROM memory_restores WHERE clot = ? AND file = ? AND version = ?");
     this.db.transaction(() => {
-      for (const file of files) remove.run(clot, file);
+      for (const mark of marks) remove.run(clot, mark.file, mark.version);
     })();
+  }
+
+  /** The next number of a counter that only goes up, kept across restarts. */
+  nextCounter(key: string): number {
+    return this.inTransaction(() => {
+      const next = Number(this.getState(key) ?? "0") + 1;
+      this.setState(key, String(next));
+      return next;
+    });
   }
 
   /**

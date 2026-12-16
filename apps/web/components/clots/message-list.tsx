@@ -1,11 +1,11 @@
 "use client";
 
-import { Fragment, useMemo } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import { handoffOf, type AskSnapshot, type MessageView } from "@clots/ui-api-schemas";
 import { isBrowserActivity, PhoneThumbnail, useLatestFrame } from "@/components/browser/phone-thumbnail";
 import { TeachCard } from "@/components/browser/teach-card";
 import { cn } from "@/lib/utils";
-import { AskCard, AskOutcome } from "./ask-card";
+import { AskCard, AskOutcome, forgetAnswerFocus } from "./ask-card";
 import { endedOutcomes, stampedIds, time, type Ended, type Item } from "./chat-items";
 import { Activity, CopyReply, Note, UserBubble } from "./chat-parts";
 import { Markdown } from "./markdown";
@@ -26,6 +26,9 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
   const older = (m: MessageView) => currentSession !== undefined && m.sessionId !== null && m.sessionId !== currentSession;
 
   const frame = useLatestFrame(items[0]?.message.clot);
+  const chat = items[0]?.message.clot;
+  // An answer given in a chat that was left takes no focus when the user comes back.
+  useEffect(() => forgetAnswerFocus, [chat]);
   // On a phone the latest browser activity gets a thumbnail under its run of activity rows.
   const thumbnailAfter = useMemo(() => {
     const last = items.findLastIndex((i) => i.message.kind === "activity" && isBrowserActivity(i.message.data));
@@ -85,7 +88,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
             const open = openAsks.find((a) => a.id === id);
             if (open) return <AskCard key={message.id} card={{ id, state: open.state, snapshot: open }} focus={focusAsk === id} />;
             const done = ended.get(id);
-            return done !== undefined ? <AskOutcome key={message.id} text={done.text} result={done.result} /> : null;
+            return done !== undefined ? <AskOutcome key={message.id} askId={id} text={done.text} result={done.result} /> : null;
           }
         }
       })}

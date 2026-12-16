@@ -1,5 +1,5 @@
 import path from "node:path";
-import { DockerProjectMemoryFolders } from "../agent/memory-folder.js";
+import { FolderLocks, DockerMemoryFolders, type MemoryFolders } from "../agent/memory-folder.js";
 import type { Store } from "../store.js";
 import { PluginFetcher } from "./fetcher.js";
 import { beyondNote, HeldMemories, type IncomingMemory, type ProjectMemoryFolders } from "./memories.js";
@@ -19,8 +19,6 @@ export interface ImporterDeps {
   workerRunning(clot: string): boolean;
   /** Whether a turn of the Clot is running: its memory folder is not written then. */
   isBusy(clot: string): boolean;
-  /** The directory a Clot's turns start in. */
-  cwdOf(clot: string): string;
   /** `data/import`. */
   importDir?: string;
   /** Posts a note in a Clot's chat. */
@@ -41,18 +39,32 @@ export interface ImporterDeps {
   /** The Clot whose chat hears of updates. */
   firstClot(): string | undefined;
   containers?: PluginContainers;
-  memoryFolders?: ProjectMemoryFolders;
+  /** The Clots' memory folders, and the lock everything that writes them shares. */
+  memoryFolders?: MemoryFolders;
+  memoryLocks?: FolderLocks;
   now?(): number;
   log?(line: string): void;
 }
 
+/** The memory folders as the project memories' import reads and writes them: every file, and only new ones written. */
+function projectFolders(folders: MemoryFolders): ProjectMemoryFolders {
+  return {
+    async readAll(clot) {
+      const state = await folders.read(clot);
+      return state && { files: state.files, index: state.index ?? "" };
+    },
+    writeAll: (clot, _dir, change) => folders.write(clot, { put: change.put, remove: [], index: change.index }),
+  };
+}
+
 export function createImporter(d: ImporterDeps) {
   const sync = new PluginSync({ store: d.store.imports, containers: d.containers ?? new DockerPluginContainers(), workerRunning: d.workerRunning, ...(d.now ? { now: d.now } : {}), ...(d.log ? { log: d.log } : {}) });
+  const locks = d.memoryLocks ?? new FolderLocks();
   const memories = new HeldMemories({
     store: d.store,
     dir: path.join(d.importDir ?? "data/import", "memory"),
-    folders: d.memoryFolders ?? new DockerProjectMemoryFolders(),
-    cwdOf: d.cwdOf,
+    folders: projectFolders(d.memoryFolders ?? new DockerMemoryFolders()),
+    locked: (clot, step) => locks.run(clot, step),
     isBusy: d.isBusy,
     ...(d.log ? { log: d.log } : {}),
   });

@@ -105,9 +105,13 @@ Use the existing chat ask surface, with durable outcomes independent of the orig
 
 Render natural-language content as ordinary body text, including proposed memories and rules. Reserve monospace for actual commands, code, paths and technical identifiers. Keep prose in diffs readable as prose. Make every option accessible on mobile and desktop without relying on colour or a preselected approval.
 
-Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recommends and the owner decides. For shared content, a local action must be a genuine local override or exclusion. Never silently mutate the shared original. Show only supported scopes for integrations. Project cards offer Deny and Apply to this project. Show the actual effect of each choice before approval.
+Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recommends and the owner decides. For shared content, a local action must be a genuine local override or exclusion. Never silently mutate the shared original. A shared change that would replace the proposing Clot's own version says so on the card, is stale when that version changed, and gives it back on undo. Show only supported scopes for integrations. Project cards offer Deny and Apply to this project. Show the actual effect of each choice before approval.
+
+Choosing a scope shows its wording, file and effect, and a separate Confirm carries it out. Deny applies at once. A card has no deadline. The recommended scope is the primary button until a scope is picked, and is never selected for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
 
 ### Enforcement and recovery
+
+Sessions read memory and cannot write it. Each Clot's memory is a root-owned volume of its own, and only the daemon writes it. Text found there that was never in force is set aside and reported in that chat, never spread. A turn started by an outsider's text cannot propose, revise or undo, and only a chat turn can explain a denial, stop suggestions or resume them.
 
 The daemon mediates audit effects. Permit reading and ordinary non-mutating commands under existing permissions. Prevent unapproved writes, edits, removals and external effects across shell, tools, delegated work and indirect paths. Command-name matching alone is insufficient. Use confined inspection and typed change requests where effects cannot otherwise be guaranteed. Audit bookkeeping and rendering cards are daemon duties.
 
@@ -121,7 +125,7 @@ A simple denial suppresses equivalent suggestions until meaningful new evidence 
 
 After a successful instance-wide change, durably queue a concise note for each other Clot. Include what changed, why it matters and where to find it. Omit private evidence and secrets. Tell the originating session directly.
 
-Bundle notes with the next message, handover or event, without creating a turn. Coalesce repeated updates to the same target and preserve distinct changes. Preserve delivery through retries, restarts and session replacement, including no-summary closes. A recap alone must not consume these notes. Let already-running sessions learn about startup guidance changes without requiring a restart. Distinguish guidance from permissions enforced live by the daemon.
+Bundle notes with the next message, reply, handover, event or digest, without creating a turn. A worker's report and a timed-out choice carry none, and a rewind gives again what the removed turns were told. Coalesce repeated updates to the same target and preserve distinct changes. Preserve delivery through retries, restarts and session replacement, including no-summary closes. A recap alone must not consume these notes. Let already-running sessions learn about startup guidance changes without requiring a restart. Distinguish guidance from permissions enforced live by the daemon.
 
 Delivery is at least once for each outstanding notice after coalescing. Include a stable ID per recipient and revision. If the daemon crashes after the session receives a notice but before acknowledgement is durable, replay it with the same ID. Treat a repeated ID as the same update. A replay must never reapply the change or request another approval.
 

@@ -1186,6 +1186,176 @@ describe("Clot, global memory", () => {
   });
 });
 
+describe("Clot, memory updates", () => {
+  const UPDATE = "The global memory changed.";
+  const queue = (revision = 1, text = UPDATE) => store.improvements.queue("graphite", "memory:global-clot-a.md", revision, text);
+  const ID = "(graphite:memory:global-clot-a.md:1)";
+  const prompts = () => runner.calls.map((c) => c.prompt);
+
+  it("goes with the next message, event or hand-over once, and with no worker's report", async () => {
+    for (const send of [() => clot.onMessage(msg("hello")), () => clot.queueEvent(event(`d-${seq++}`), "New issue."), () => clot.queueTask({ id: `h${seq++}`, from: "home", text: "Do it", byRequest: false, outsider: false })]) {
+      runner.calls.length = 0;
+      store.improvements.queue("graphite", `memory:t${seq}`, 1, UPDATE);
+      await send();
+      await vi.waitFor(() => expect(store.improvements.pending("graphite")).toEqual([]));
+      await clot.onMessage(msg("again"));
+      expect(prompts()[0]).toContain("[Memory updates");
+      expect(prompts()[0]).toContain(UPDATE);
+      expect(prompts()[1]).not.toContain(UPDATE);
+    }
+    runner.calls.length = 0;
+    queue();
+    store.enqueue({ id: "w1", clot: "graphite", text: "report", receivedAt: 0, kind: "worker" });
+    clot.kick();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
+    expect(prompts()[0]).not.toContain(UPDATE);
+    await vi.waitFor(() => expect(store.pendingRows("graphite")).toEqual([]));
+    expect(store.improvements.pending("graphite")).toHaveLength(1);
+  });
+
+  it("starts no turn of its own", async () => {
+    queue();
+    await clot.init();
+    expect(runner.calls).toEqual([]);
+  });
+
+  it("stays for the next input when the turn failed, under the same id", async () => {
+    runner.script = [{ ok: false }];
+    queue();
+    await clot.onMessage(msg("one"));
+    expect(store.improvements.pending("graphite")).toHaveLength(1);
+    await clot.onMessage(msg("two"));
+    expect(prompts()[1]).toContain(ID);
+    expect(store.improvements.pending("graphite")).toEqual([]);
+  });
+
+  it("is kept when the usage limit cuts the turn off, and goes with the continuation", async () => {
+    runner.script = [{ ok: false, limit: { resetsAt: now.getTime() / 1000 + 60 } }];
+    queue();
+    await clot.onMessage(msg("one"));
+    expect(store.improvements.pending("graphite")).toHaveLength(1);
+    now = new Date(now.getTime() + 120_000);
+    timers.at(-1)!.fn();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(2));
+    expect(prompts()[1]).toContain(ID);
+    await vi.waitFor(() => expect(store.improvements.pending("graphite")).toEqual([]));
+  });
+
+  it("is kept when the user stops the turn", async () => {
+    runner.script = [{ hold: true }];
+    queue();
+    const first = clot.onMessage(msg("one"));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    await clot.stopTurn();
+    runner.release!();
+    await first;
+    expect(store.improvements.pending("graphite")).toHaveLength(1);
+    await clot.onMessage(msg("two"));
+    expect(prompts()[1]).toContain(ID);
+  });
+
+  it("keeps a newer revision queued while the turn ran for the next input", async () => {
+    runner.script = [{ act: () => queue(2, "It changed again.") }];
+    queue();
+    await clot.onMessage(msg("one"));
+    expect(store.improvements.pending("graphite").map((d) => d.revision)).toEqual([2]);
+    await clot.onMessage(msg("two"));
+    expect(prompts()[1]).toContain("It changed again.");
+  });
+
+  it("is replayed with the same id after a stop between the turn's success and its record, and not once recorded", async () => {
+    queue();
+    const ack = store.improvements.ack.bind(store.improvements);
+    store.improvements.ack = () => {
+      throw new Error("the daemon died");
+    };
+    await clot.onMessage(msg("one")).catch(() => undefined);
+    store.improvements.ack = ack;
+    expect(store.inboxStatus("m1")).toBe("running");
+    clot = build();
+    await clot.init();
+    await vi.waitFor(() => expect(store.inboxStatus("m1")).toBe("done"));
+    expect(prompts().filter((p) => p.includes(ID))).toHaveLength(2);
+    expect(store.improvements.pending("graphite")).toEqual([]);
+    expect(store.openAsks()).toEqual([]);
+    runner.calls.length = 0;
+    clot = build();
+    await clot.init();
+    await clot.onMessage(msg("two"));
+    expect(prompts()[0]).not.toContain(ID);
+  });
+
+  it("survives a close with no summary into the new session", async () => {
+    await clot.onMessage(msg("start"));
+    queue();
+    await clot.onMessage(msg("/close nosummary"));
+    expect(store.improvements.pending("graphite")).toHaveLength(1);
+    await clot.onMessage(msg("fresh"));
+    expect(prompts().at(-1)).toContain(ID);
+  });
+
+  it("is not passed by a follow-up pushed into a running turn: that waits and carries it", async () => {
+    runner.script = [{ hold: true }];
+    const first = clot.onMessage(msg("one"));
+    await vi.waitFor(() => expect(runner.release).toBeDefined());
+    queue();
+    await clot.onMessage(msg("follow-up"));
+    expect(runner.pushes).toEqual([]);
+    runner.release!();
+    await first;
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(2));
+    expect(prompts()[1]).toContain("follow-up");
+    expect(prompts()[1]).toContain(ID);
+  });
+
+  it("is given again after a rewind takes the turn that had it", async () => {
+    await clot.onMessage(msg("zero"));
+    queue();
+    conv = conv as FakeConversation;
+    await clot.onMessage(msg("one"));
+    expect(store.improvements.pending("graphite")).toEqual([]);
+    store.improvements.reopenAfter("graphite", "m2");
+    expect(store.improvements.pending("graphite")).toHaveLength(1);
+  });
+
+  it("holds the input, saying so once, while the Clot's memory cannot be brought up to date", async () => {
+    let up = false;
+    extra = { memoryReady: async () => up };
+    clot = build();
+    await clot.init();
+    await clot.onMessage(msg("one"));
+    await clot.onMessage(msg("two"));
+    expect(runner.calls).toEqual([]);
+    expect(store.pendingRows("graphite").map((r) => r.id)).toEqual(["m1", "m2"]);
+    expect(conv.postsFor("graphite").filter((p) => p.startsWith("I can't update my memory"))).toHaveLength(1);
+    expect(conv.stateOf("graphite")).toEqual({ state: "failed", reason: "Memory could not be updated. Trying again shortly." });
+    up = true;
+    timers.at(-1)!.fn();
+    await vi.waitFor(() => expect(runner.calls).toHaveLength(2));
+  });
+
+  it("finishes a /memory undo that a stop caught, replaying what it had done", async () => {
+    const asked: string[] = [];
+    extra = { memory: { list: () => "", undo: async (id) => (asked.push(id), "Undid it.") } };
+    store.enqueue({ id: "u1", clot: "graphite", text: "/memory undo", receivedAt: 0 });
+    store.setInboxStatus("u1", "command");
+    // Still to be run again until the reply is stored.
+    const post = conv.post.bind(conv);
+    let whenPosted: string | undefined;
+    conv.post = (...args: Parameters<typeof post>) => {
+      if (args[2]?.id === "memory-undo:u1") whenPosted = store.inboxStatus("u1");
+      return post(...args);
+    };
+    clot = build();
+    await clot.init();
+    expect(whenPosted).toBe("command");
+    expect(asked).toEqual(["u1"]);
+    expect(store.inboxStatus("u1")).toBe("done");
+    expect(conv.posts.find((p) => p.id === "memory-undo:u1")?.text).toBe("Undid it.");
+    expect(runner.calls).toEqual([]);
+  });
+});
+
 describe("Clot and its workers", () => {
   const LINE = '- 1a2b3c4d "Fix X": idle, Sonnet 5.5 high, branch clot/fix-x-1a2b, pull request none yet';
 

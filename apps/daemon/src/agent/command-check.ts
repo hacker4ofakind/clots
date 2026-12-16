@@ -229,14 +229,15 @@ export const REMOVED_TOOLS = [
 /** Tools removed from a locked turn on top of those, so the model does not reach for them: they write or run commands. */
 export const LOCK_REMOVED_TOOLS = ["NotebookEdit", "Monitor"];
 
-/** A Markdown file directly in a session's memory folder, where Claude Code keeps its auto memory. */
-const MEMORY_FILE = /^\/home\/clot\/\.claude\/projects\/[^/]+\/memory\/[^/]+\.md$/;
+/** Where memory is, and where it was before the daemon owned it (a resumed session may still name that). */
+const MEMORY_PATH = /^\/(var\/lib\/clots\/memory|home\/clot\/\.claude\/projects\/[^/]+\/memory)(\/|$)/;
 
-/** Whether a locked turn may write this file: one in its memory folder, named plainly. */
-export function isMemoryFile(filePath: unknown): boolean {
-  if (typeof filePath !== "string" || !filePath.startsWith("/") || filePath.split("/").includes("..")) return false;
-  return MEMORY_FILE.test(path.posix.normalize(filePath));
+/** Whether a tool call names a file in a memory folder. */
+export function isMemoryPath(filePath: unknown): boolean {
+  return typeof filePath === "string" && filePath.startsWith("/") && MEMORY_PATH.test(path.posix.normalize(filePath));
 }
+
+export const MEMORY_REFUSAL = "Refused: memory is read-only. A lasting change is a proposal the user reviews: the main session makes it with memory_propose.";
 
 /** The name under which the daemon's own tools are given to a turn. */
 export const DAEMON_TOOL_SERVER = "clots";
@@ -267,8 +268,10 @@ export function lockDecision(toolName: string, input: Record<string, unknown>, t
     return verdict.ok ? OK : no(`Refused: ${verdict.reason}. While locked, only read-only commands run; nothing can be changed or sent.`);
   }
   if (LOCKED_TOOLS.has(toolName) || toolName.startsWith(DAEMON_TOOL_PREFIX)) return OK;
-  // The session keeps its own memory, and so the global memories, while locked.
-  if (toolName === "Edit" || toolName === "Write") return isMemoryFile(input.file_path) || isClapboardFile(input.file_path) ? OK : no("Refused: while locked, only files in your memory folder and in ~/clapboards/ (a <name>.clap or a picture in assets/) can be written.");
+  if (toolName === "Edit" || toolName === "Write") {
+    if (isMemoryPath(input.file_path)) return no(MEMORY_REFUSAL);
+    return isClapboardFile(input.file_path) ? OK : no("Refused: while locked, only files in ~/clapboards/ (a <name>.clap or a picture in assets/) can be written.");
+  }
   return no(`Refused: ${toolName} is not available while locked. Nothing can be changed or sent until the lock is off.`);
 }
 

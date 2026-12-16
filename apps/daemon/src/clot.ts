@@ -51,8 +51,10 @@ export interface ClotDeps {
   onSessionClosed?: (clot: string) => Promise<void>;
   /** Called before each turn starts, when no turn of this Clot is running: brings its global memories up to date. */
   beforeTurn?: (clot: string) => Promise<void>;
-  /** Answers `/memory` and `/memory undo`. */
-  memory?: { list(): string; undo(): Promise<string> };
+  /** Answers `/memory` and `/memory undo`, which is told the command's ID so that running it again undoes nothing more. */
+  memory?: { list(clot: string): string; undo(commandId: string): Promise<string> };
+  /** Whether this Clot's memory holds what it should, tried a few times. A turn waits while it does not. Absent: no memory. */
+  memoryReady?: (clot: string) => Promise<boolean>;
   /** Answers `/calendar undo`. Absent when no calendar can be changed. */
   calendar?: { undo(clot: string): Promise<string> };
   /** Answers `/permissions` and `/permissions undo`. */
@@ -142,6 +144,12 @@ export class RewindError extends Error {
 /** How long a rewind waits for the running turn to end before it gives up, with nothing removed. */
 const REWIND_WAIT_MS = 30_000;
 
+/** How long a turn held for its memory waits before it is tried again. */
+const MEMORY_RETRY_MS = 30_000;
+
+/** The kinds of turn that are given the memory updates waiting for their Clot: what the user, an event or another Clot sends. */
+const UPDATE_KINDS: ReadonlySet<InboxRow["kind"]> = new Set(["message", "event", "digest", "handover", "reply"]);
+
 /** How long a side session is given before it is stopped. */
 const SIDE_MS = 2 * 60_000;
 /** How long after that it is waited for: a turn that will not end must not hold up the ones behind it. */
@@ -164,6 +172,8 @@ export class Clot {
   private liveContext?: TurnContext;
   /** The last of the daemon's notes that the running turn was given, or 0 when it was given none. */
   private liveNotes = 0;
+  /** Whether a turn is waiting for this Clot's memory, and the user was told. */
+  private memoryHeld = false;
   /** The roster the running turn was told of by a note, to be recorded once it has read it. */
   private liveRoster?: { session: string; told: string };
   private roster?: SessionRoster;
@@ -202,10 +212,18 @@ export class Clot {
     // A rewind the daemon went down in the middle of is finished first, before anything is requeued.
     await this.recoverRewind().catch((error) => console.error(`[${name}] finishing an interrupted rewind failed:`, error));
 
+    // A command answered without a turn that a stop caught runs again first, and replays what it had done.
+    for (const row of store.requeueCommands(name)) {
+      const command = parseCommand(row.text);
+      const instant = instantCommand(command);
+      if (instant) await this.runInstant(row.id, instant).catch((error) => console.error(`[${name}] finishing a command failed:`, error));
+    }
+
     // A session that already ran has a cache of unknown age: its keep-warm clock starts now.
     if (store.activeSession(name)!.started && this.lastTurnAt() === undefined) store.setState(`last-turn:${name}`, String(this.d.now().getTime()));
 
     if (store.requeueRunning(name) > 0) store.setInterrupted(store.activeSession(name)!.id, true);
+    store.improvements.releaseOrphans(name);
     // Nothing is running after a restart either.
     await this.turnEnded();
 
@@ -242,6 +260,9 @@ export class Clot {
       const sent = command.kind === "effort" ? command.rest : text;
       const oneOff = store.nextEffort(name);
       const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
+      // A follow-up pushed into the running turn would pass by the memory updates waiting, or run before its memory is up to
+      // date: it waits for a turn of its own instead.
+      if (store.improvements.waiting(name) || store.memoryRestores(name).length > 0) return;
       // Refused once the turn's input has closed; the message then stays pending for the next turn,
       // and a one-off effort is kept for it.
       const images = this.imagesOf(m.id);
@@ -264,13 +285,16 @@ export class Clot {
   }
 
   /** The fields every main session turn's prompt shares. Taking the notes marks them as given to this turn. */
-  private shared(session: SessionRow) {
+  private shared(session: SessionRow, row: InboxRow) {
     const gate = this.gateState();
+    // Given to the input by its ID: the same input run again is given the same ones.
+    const updates = UPDATE_KINDS.has(row.kind) ? this.d.store.improvements.bind(this.d.name, row.id) : [];
     return {
       seed: session.seed,
       seedReason: session.seedReason,
       interrupted: session.interrupted,
       notes: [...this.takeNotes(), ...this.rosterNote(session)],
+      ...(updates.length === 0 ? {} : { updates }),
       workers: this.workerLines(),
       ...(gate.holds === null ? {} : { tight: describeGate(gate, this.d.timeZone, this.d.now().getTime()) }),
     };
@@ -469,7 +493,10 @@ export class Clot {
     const { store, conv, name } = this.d;
     const userIds = store.conversation.fromSeq(name, row.seq).filter((r) => r.kind === "user").map((r) => r.id);
     conv.removeFrom(name, row.id);
+    // What the removed turns were told of memory is gone with them: it is given again.
+    if (o.cut || o.empty) store.improvements.reopenAfter(name, row.id);
     store.removeInboxAfter(name, row.id, { userIds, stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
+    store.improvements.releaseOrphans(name);
     if (o.noteBase !== undefined) store.clearNotesAfter(name, o.noteBase);
     if (o.empty && session.started) store.resetSessionStart(session.id);
     else if (o.cut) store.setInterrupted(session.id, o.keepInterrupted);
@@ -807,8 +834,17 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
   private async runInstant(id: string, command: InstantCommand): Promise<void> {
     const { store, conv, name } = this.d;
-    store.setInboxStatus(id, "done");
     const say = (text: string) => conv.post(name, text, { kind: "note" });
+    if (command.kind === "memory" && command.undo && this.d.memory !== undefined) {
+      // Marked as being carried out until the undo has recorded what it did, so that a stop leaves it to run again.
+      store.setInboxStatus(id, "command");
+      const reply = await this.d.memory.undo(id);
+      // Under the command's own ID: said once, however often it runs.
+      await conv.post(name, reply, { id: `memory-undo:${id}`, kind: "note" });
+      store.setInboxStatus(id, "done");
+      return;
+    }
+    store.setInboxStatus(id, "done");
     if (command.kind === "effort") {
       store.setNextEffort(name, command.effort);
       await say(`Effort for your next message: ${command.effort}.`);
@@ -820,7 +856,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       await say(permissions === undefined ? "Permission rules are not available." : command.undo ? await permissions.undo(name) : permissions.list(name));
     } else if (command.kind === "memory") {
       const memory = this.d.memory;
-      await say(memory === undefined ? "Global memory is not available." : command.undo ? await memory.undo() : memory.list());
+      await say(memory === undefined ? "Global memory is not available." : memory.list(name));
     } else if (command.kind === "spend") {
       const spend = this.d.spend;
       await say(spend === undefined ? "Spend is not tracked here." : await spend.report(name));
@@ -873,6 +909,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     // Between turns, so the daemon never writes in the memory folder while the Clot may be writing there too.
     this.preparing = this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
     await this.preparing;
+    if (this.d.memoryReady !== undefined && !(await this.d.memoryReady(name))) return this.holdForMemory();
+    this.memoryHeld = false;
     let result: TurnResult;
     try {
       result = row.kind === "digest" ? await this.runDigestTurn(row, session) : isEvent ? await this.runEventTurn(row, session) : row.kind === "worker" || row.kind === "choice" || row.kind === "handover" || row.kind === "reply" ? await this.runWorkerTurn(row, session) : await this.runTurn(row, session, command);
@@ -905,7 +943,12 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     // The session exists on disk once any model response has come back.
     if (result.ok || result.contextPercent > 0) store.markSessionStarted(session.id);
     store.setInterrupted(session.id, false);
-    store.finishRunning(name);
+    // What the input was told of memory is done with only when the input was: both in one.
+    store.inTransaction(() => {
+      store.finishRunning(name);
+      if (result.ok && !stopped) store.improvements.ack(row.id);
+      else store.improvements.release(row.id);
+    });
 
     if (stopped) {
       // The user ended this turn: not a failure, nothing is retried, and the next prompt says the turn was cut off.
@@ -958,6 +1001,20 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       if (outcome === "paused") return false;
     }
     return true;
+  }
+
+  /** Leaves the input waiting while this Clot's memory cannot be brought up to date, says so once, and tries again later. */
+  private async holdForMemory(): Promise<boolean> {
+    const { conv, name } = this.d;
+    this.liveRow = undefined;
+    this.stopRequested = false;
+    conv.setState(name, "failed", "Memory could not be updated. Trying again shortly.");
+    if (!this.memoryHeld) {
+      this.memoryHeld = true;
+      await conv.post(name, "I can't update my memory right now, so I'm not starting on this yet. Your message is kept, and I'll try again shortly.", { kind: "note" }).catch(() => undefined);
+    }
+    this.d.schedule(MEMORY_RETRY_MS, () => this.kick());
+    return false;
   }
 
   /**
@@ -1047,7 +1104,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({
         text: row.text,
-        ...this.shared(session),
+        ...this.shared(session, row),
         event: true,
         outsider: row.outsider,
         standing: standing.map((match) => ({ name: match.rule.name, text: match.filled })),
@@ -1078,7 +1135,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       // Told to carry on only in the session that was cut off. A session that never ran (a `/close` came in between) gets the events in full.
-      prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session), event: true, outsider: row.outsider }),
+      prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session, row), event: true, outsider: row.outsider }),
       effort: "medium",
       role: "main",
       model: OPUS,
@@ -1099,7 +1156,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.liveKind = "worker";
     this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
-      prompt: buildPrompt({ text: row.text, ...this.shared(session) }),
+      prompt: buildPrompt({ text: row.text, ...this.shared(session, row) }),
       effort: "medium",
       role: "main",
       model: OPUS,
@@ -1203,7 +1260,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     store.setInboxStatus(row.id, "running");
     // Apart from the user's words: it can quote a stranger, and only theirs may name a file to be read.
-    const before = promptContext(this.shared(session));
+    const before = promptContext(this.shared(session, row));
 
     this.liveKind = "chat";
     // The user's own words: the one text a write the Clot asks for may be judged against.

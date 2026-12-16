@@ -211,6 +211,8 @@ describe("container helpers", () => {
 
   it("keeps the container when the image cannot be read", () => {
     expect(containerStep("true sha256:old", undefined)).toBe("none");
+    expect(containerStep("true sha256:new /home/clot;/workspace;", "sha256:new")).toBe("recreate");
+    expect(containerStep("true sha256:new /home/clot;/var/lib/clots/memory;/workspace;", "sha256:new")).toBe("none");
   });
 });
 
@@ -252,7 +254,8 @@ describe("the runner's worker turns", () => {
     for (const [tool, input] of [["Read", { file_path: "/home/clot/.claude/.credentials.json" }], ["Grep", { pattern: "x", path: "/home/clot/.claude-login-a" }], ["Glob", { pattern: "/home/clot/.claude/.credentials.json" }]] as const) {
       expect(workerHookAnswer(tool, input, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
     }
-    expect(workerHookAnswer("Read", { file_path: "/home/clot/.claude/projects/-workspace/memory/MEMORY.md" }, guard)).toEqual({});
+    expect(workerHookAnswer("Read", { file_path: "/var/lib/clots/memory/MEMORY.md" }, guard)).toEqual({});
+    for (const tool of ["Write", "Edit"]) expect(workerHookAnswer(tool, { file_path: "/var/lib/clots/memory/a.md" }, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
   it("guards a command run through Monitor as one run through Bash", () => {
@@ -273,14 +276,14 @@ describe("the runner's worker turns", () => {
     );
     expect(options).toMatchObject({ permissionMode: "bypassPermissions", model: "claude-opus-5-5", effort: "xhigh", cwd: "/workspace/worktrees/w1", disallowedTools: REMOVED_TOOLS });
     expect(options.systemPrompt).toMatchObject({ append: "WORKER" });
-    expect(options.settings).toMatchObject({ autoMemoryDirectory: "/home/clot/.claude/projects/-workspace-repo/memory" });
+    expect(options.settings).toMatchObject({ autoMemoryDirectory: "/var/lib/clots/memory" });
     expect((options.settings as Record<string, unknown>).autoMemoryEnabled).toBeUndefined();
     expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
     expect(Object.keys(options.mcpServers ?? {})).toEqual(["clots_worker"]);
     expect(options.canUseTool).toBeUndefined();
     // A Clot with no repository keeps its memory where its main session starts.
     const noRepo = turnOptions({ role: "worker", prompt: "x", effort: "low", model: "m", cwd: "/workspace/workers/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined }, { clot: "graphite", env: {}, cwd: "/workspace" });
-    expect(noRepo.settings).toMatchObject({ autoMemoryDirectory: "/home/clot/.claude/projects/-workspace/memory" });
+    expect(noRepo.settings).toMatchObject({ autoMemoryDirectory: "/var/lib/clots/memory" });
   });
 
   it("runs a main session turn under the lock, with the tools no session has and those that write or run commands removed", () => {

@@ -1,6 +1,6 @@
 # Contributing
 
-[CLAUDE.md](CLAUDE.md) describes the architecture, the commands and the project's conventions. The design and the stage-by-stage plans are in `.superpowers/specs/` and `.superpowers/plans/`; start with `2026-10-10-clots-design.md`.
+[CLAUDE.md](CLAUDE.md) describes the architecture, the commands and the project's conventions. The design and the stage-by-stage plans are in `.superpowers/specs/` and `.superpowers/plans/`; start with `2026-10-10-clots-design.md`. Self-improvement's are in `.pro-skills/specs/` and `.pro-skills/plans/`.
 
 ## Layout
 
@@ -29,7 +29,7 @@ pnpm run test:e2e
 
 The first three run through Turborepo, which skips a package whose inputs have not changed since it last passed (add `--force` to run it anyway).
 
-Two sets of daemon tests are opt-in and are run without Turborepo, so that a saved result is never reported for them: `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test browser` (real containers from the Clot image, or from `CLOTS_TEST_IMAGE`) and `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer` (scores the reviewer against the real model). Setting those variables on `pnpm test` does nothing.
+Three sets of daemon tests are opt-in and are run without Turborepo, so that a saved result is never reported for them: `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test browser` and `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test memory-integration` (real containers from the Clot image, or from `CLOTS_TEST_IMAGE`), and `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer` (scores the reviewer against the real model). Setting those variables on `pnpm test` does nothing.
 
 The e2e tests run the web app against a fake daemon with a fake GitHub and a fake Docker, so they need no Docker or secrets. `pnpm --filter @clots/claritee test` tests the Claritee language on its own.
 
@@ -49,7 +49,7 @@ The web app reads only its own keys from the repository's `.env` (`CLOTS_UI_SECR
 
 To see a Claude sign-in time out without waiting, start the daemon with `CLOTS_DEV_LOGIN_TIMEOUTS_MS=<urlMs>,<finishMs>,<checkingMs>` (for example `5000,20000,10000`). After a Claude Code CLI bump, `pnpm exec tsx apps/daemon/scripts/spike-claude-login.ts` checks the sign-in prompt and the rejection lines against `apps/daemon/tests/fixtures/claude-login/`, how a refused renewal reads, and that a copy with no refresh token still works, in throwaway containers (no account needed).
 
-After a CLI or SDK bump, `pnpm exec tsx apps/daemon/scripts/spike-plugins.ts` checks what importing relies on (the managed settings stop file hooks and inline commands while the daemon's own hooks run, a plugin copy loads, and the plugin CLI fetches); it needs `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. `apps/daemon/scripts/spike-judge-fork.ts <clot>` runs real turns in that Clot's container to check that a side session (which judges events) reads the main session's cache and leaves nothing behind; run it after a CLI or SDK bump and after any change of `OPUS` in `apps/daemon/src/models.ts`. `apps/daemon/scripts/spike-mcp-container.ts` starts an `npx`, a `uvx` and a `bunx` MCP server in containers; run it after changing the image, and on arm64 at deploy.
+After a CLI or SDK bump, `pnpm exec tsx apps/daemon/scripts/spike-plugins.ts` checks what importing relies on (the managed settings stop file hooks and inline commands while the daemon's own hooks run, a plugin copy loads, and the plugin CLI fetches); it needs `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. `apps/daemon/scripts/spike-judge-fork.ts <clot>` runs real turns in that Clot's container to check that a side session (which judges events) reads the main session's cache and leaves nothing behind; run it after a CLI or SDK bump and after any change of `OPUS` in `apps/daemon/src/models.ts`. `apps/daemon/scripts/spike-memory.ts` checks that a session still reads a memory folder it cannot write; run it after a CLI or SDK bump and after any change to where memory lives. `apps/daemon/scripts/spike-mcp-container.ts` starts an `npx`, a `uvx` and a `bunx` MCP server in containers; run it after changing the image, and on arm64 at deploy.
 
 ## Checking a source against the real service
 

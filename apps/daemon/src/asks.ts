@@ -6,7 +6,7 @@ import type { UiEventType } from "./ui-api/events.js";
 export type { AskRow } from "./store.js";
 export type { AskResult } from "@clots/ui-api-schemas";
 
-export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector" | "tool" | "permission";
+export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector" | "tool" | "permission" | "improvement";
 
 /** The inbox row an ask's close hands to its Clot, stored in the same transaction as the close. */
 export interface HandOver {
@@ -16,8 +16,17 @@ export interface HandOver {
   outsider: boolean;
 }
 
-/** What the user answers an ask with. A choice's answer is the options taken in each question, by index. */
-export type AskAnswer = { action: "allow" } | { action: "block" } | { action: "edit"; body: string } | { action: "pick"; picks: number[][] };
+/**
+ * What the user answers an ask with. A choice's answer is the options taken in each question, by index. A memory proposal's names
+ * the revision it answers, and for a yes whom it reaches.
+ */
+export type AskAnswer =
+  | { action: "allow" }
+  | { action: "block" }
+  | { action: "edit"; body: string }
+  | { action: "pick"; picks: number[][] }
+  | { action: "apply"; scope: "clot" | "all"; revision: number }
+  | { action: "deny"; revision: number };
 
 export type AskTimer = "calm" | "calling" | "urgent";
 
@@ -48,6 +57,14 @@ export interface AskView {
   warning?: string;
   /** A picture above the details: a stored file's id, and what it shows in words. */
   image?: { file: string; alt: string };
+  /** A memory proposal: why, whom it is recommended for, and what each choice does before it is made. */
+  proposal?: {
+    revision: number;
+    reason: string;
+    recommended: "clot" | "all";
+    recommendedWhy: string;
+    choices: { scope: "clot" | "all"; label: string; consequence: string; file: string; listed: string; body: string; previous?: string }[];
+  };
 }
 
 /** What a kind can do with its ask. Every close goes through `close`, which closes it exactly once. */
@@ -86,6 +103,8 @@ export interface AskKind<P> {
   onFeedback?(ask: AskRow<P>, text: string, io: AskIo<P>): Promise<void>;
   /** Which asks of the kind take a typed reply; all of them when this is absent. */
   feedbackFor?(payload: P): boolean;
+  /** Asks of this kind wait for the user however long that takes: no deadline, no timer, and no sweep decides them. */
+  persistent?: boolean;
   /** When its deadline passes. */
   onDeadline(ask: AskRow<P>, io: AskIo<P>): Promise<void>;
   /** At startup, for an ask left in "busy" by a stop: close it with what is known. */
@@ -113,8 +132,8 @@ export interface AskSnapshot {
   kind: AskKindName;
   summary: string;
   view: AskView;
-  /** Unix milliseconds. */
-  deadline: number;
+  /** Unix milliseconds; null for an ask that waits for the user however long that takes. */
+  deadline: number | null;
   timer: AskTimer;
   /** "busy" while the answer is being carried out. */
   state: "open" | "busy";
@@ -199,8 +218,8 @@ export class Asks {
   snapshot(ask: AskRow): AskSnapshot | undefined {
     const kind = this.kinds.get(ask.kind);
     if (!kind) return undefined;
-    const deadline = ask.deadline ?? this.d.now() + this.d.timeoutMs();
-    return { id: ask.id, clot: ask.clot, kind: ask.kind as AskKindName, summary: ask.summary, view: kind.view(ask.clot, ask.payload, { deadline }), deadline, timer: timerState(deadline, this.d.now()), state: ask.state, openedAt: ask.openedAt, outsider: ask.outsider };
+    const deadline = ask.persistent ? null : (ask.deadline ?? this.d.now() + this.d.timeoutMs());
+    return { id: ask.id, clot: ask.clot, kind: ask.kind as AskKindName, summary: ask.summary, view: kind.view(ask.clot, ask.payload, { deadline }), deadline, timer: deadline === null ? "calm" : timerState(deadline, this.d.now()), state: ask.state, openedAt: ask.openedAt, outsider: ask.outsider };
   }
 
   /** Every ask waiting for the user, oldest first. */
@@ -224,8 +243,8 @@ export class Asks {
     const fromOutsiders = open.filter((ask) => ask.outsider).length;
     if (o.outsider && fromOutsiders >= OUTSIDER_MAX) return kind.texts.full(fromOutsiders);
 
-    const deadline = o.deadline ?? this.d.now() + this.d.timeoutMs();
-    const id = store.createAsk({ kind: kind.kind, clot, payload, summary: oneLine(o.summary), openedAt: this.d.now(), deadline, dedupe: o.dedupe, outsider: o.outsider === true });
+    const deadline = kind.persistent ? null : (o.deadline ?? this.d.now() + this.d.timeoutMs());
+    const id = store.createAsk({ kind: kind.kind, clot, payload, summary: oneLine(o.summary), openedAt: this.d.now(), deadline, dedupe: o.dedupe, outsider: o.outsider === true, persistent: kind.persistent === true });
     try {
       await this.d.conv.postAsk(clot, id);
     } catch {
@@ -237,6 +256,16 @@ export class Asks {
     if (snapshot) this.d.emit("ask.opened", snapshot);
     this.changed();
     return kind.texts.filed;
+  }
+
+  /** Posts the card of an open ask that has none: a stop fell between the two. */
+  async repost(id: number): Promise<void> {
+    const ask = this.d.store.askById(id);
+    if (!ask || this.d.store.conversation.askMessage(id)) return;
+    await this.d.conv.postAsk(ask.clot, id);
+    const snapshot = this.snapshot(ask);
+    if (snapshot) this.d.emit("ask.opened", snapshot);
+    this.changed();
   }
 
   /**
@@ -347,7 +376,7 @@ export class Asks {
   startTimers(): void {
     const { store } = this.d;
     for (const ask of store.openAsks()) {
-      if (ask.deadline === null) store.setAskDeadline(ask.id, this.d.now() + this.d.timeoutMs());
+      if (ask.deadline === null && !ask.persistent) store.setAskDeadline(ask.id, this.d.now() + this.d.timeoutMs());
     }
     for (const ask of store.openAsks()) if (ask.state === "open") this.schedule(ask);
   }

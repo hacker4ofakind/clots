@@ -79,15 +79,19 @@ export function sessionExists(container: string, sessionId: string): boolean {
   }
 }
 
+/** Where a Clot's memory is in its container: a volume of its own, root's, which only the daemon writes (see `memory-folder.ts`). */
+export const MEMORY_ROOT = "/var/lib/clots/memory";
+
 /**
- * What the container needs at startup. `info` is `docker inspect`'s "<running> <image id>", or
- * undefined when there is no container. A container made from an older build of the image is
- * recreated: the image carries Claude Code, and the home and workspace volumes keep the rest.
+ * What the container needs at startup. `info` is `docker inspect`'s "<running> <image id> <mounted paths, each ending in ;>", or
+ * undefined when there is no container. A container made from an older build of the image, or before memory had its volume,
+ * is recreated: the image carries Claude Code, and the volumes keep the rest.
  */
 export function containerStep(info: string | undefined, currentImage: string | undefined): "create" | "recreate" | "start" | "none" {
   if (info === undefined) return "create";
-  const [running, image] = info.split(" ");
+  const [running, image, mounts] = info.split(" ");
   if (currentImage !== undefined && image !== currentImage) return "recreate";
+  if (mounts !== undefined && !mounts.split(";").includes(MEMORY_ROOT)) return "recreate";
   return running === "true" ? "none" : "start";
 }
 
@@ -118,7 +122,7 @@ export function runArgs(o: { name: string; image: string; workspace: string; sec
     "--network", networkName(o.name),
     "--security-opt", `seccomp=${o.seccompProfile ?? SECCOMP_PROFILE}`,
     "-p", `127.0.0.1::${CDP_PORT}`, "-p", `127.0.0.1::${VNC_PORT}`,
-    "-v", `${o.name}-home:/home/clot`, "-v", `${o.workspace}:/workspace`, o.image,
+    "-v", `${o.name}-home:/home/clot`, "-v", `${o.workspace}:/workspace`, "-v", `${o.name}-memory:${MEMORY_ROOT}`, o.image,
   ];
 }
 
@@ -162,12 +166,12 @@ async function currentWorkspace(container: string): Promise<string> {
 export async function ensureContainer(o: { clot: string; image: string; repoUrl?: string; githubToken: string }): Promise<string | undefined> {
   const name = containerName(o.clot);
   const [info, currentImage] = await Promise.all([
-    run("docker", ["inspect", "-f", "{{.State.Running}} {{.Image}}", name]).then((r) => r.stdout.trim(), () => undefined),
+    run("docker", ["inspect", "-f", "{{.State.Running}} {{.Image}} {{range .Mounts}}{{.Destination}};{{end}}", name]).then((r) => r.stdout.trim(), () => undefined),
     run("docker", ["image", "inspect", "-f", "{{.Id}}", o.image]).then((r) => r.stdout.trim(), () => undefined),
   ]);
   const step = containerStep(info, currentImage);
   if (step === "recreate") {
-    console.log(`[${o.clot}] the image was rebuilt; recreating the container, keeping its volumes`);
+    console.log(`[${o.clot}] the image was rebuilt or the container lacks a volume; recreating it, keeping its volumes`);
     await run("docker", ["rm", "-f", name]);
   }
   if (step === "create" || step === "recreate") {
@@ -199,30 +203,17 @@ export async function ensureContainer(o: { clot: string; image: string; repoUrl?
 /** What a repository change needs from Docker: the new volume's name for a Clot, from a time stamp. */
 export const newWorkspaceName = (clot: string, at: number): string => `${containerName(clot)}-work-${at.toString(36)}`;
 
-/** What a Clot with no repository carries onto its first one (see `recloneWorkspace`): where its own memory folder was and where it goes. */
-export interface AdoptCarry {
-  memoryFrom: string;
-  memoryTo: string;
-}
-
 /**
- * Run in a throwaway container with the old workspace at /from (read-only), the new one at /workspace and the home volume at /home/clot.
- * Everything in the old workspace but its `workers` and `repo` folders goes beside the clone, then the Clot's own memory folder is copied to
- * the one its turns will use in the clone (a copy that replaces what a failed earlier try left). The home volume is the container's own and
- * the same under both, so nothing else there needs to move. The two memory paths are arguments, never part of the script.
+ * Run in a throwaway container with the old workspace at /from (read-only) and the new one at /workspace: everything in the
+ * old workspace but its `workers` and `repo` folders goes beside the clone. The home and memory volumes are the container's
+ * own and the same under both, so nothing there needs to move.
  */
 export const ADOPT_SCRIPT = `set -e
-find /from -mindepth 1 -maxdepth 1 ! -name workers ! -name repo -exec cp -a {} /workspace/ \\;
-if [ -d "$1" ]; then rm -rf "$2"; mkdir -p "$(dirname "$2")"; cp -a "$1" "$2"; fi`;
+find /from -mindepth 1 -maxdepth 1 ! -name workers ! -name repo -exec cp -a {} /workspace/ \\;`;
 
 /** The `docker run` arguments that copy a no-repository Clot's files onto its new workspace volume. */
-export function adoptCopyArgs(o: { container: string; image: string; from: string; to: string; carry: AdoptCarry }): string[] {
-  return ["run", "--rm", "-v", `${o.from}:/from:ro`, "-v", `${o.to}:/workspace`, "-v", `${o.container}-home:/home/clot`, o.image, "sh", "-c", ADOPT_SCRIPT, "sh", o.carry.memoryFrom, o.carry.memoryTo];
-}
-
-/** The `docker run` arguments that remove the memory folder a move copied, when the move did not happen. */
-export function adoptCleanupArgs(o: { container: string; image: string; carry: AdoptCarry }): string[] {
-  return ["run", "--rm", "-v", `${o.container}-home:/home/clot`, o.image, "rm", "-rf", o.carry.memoryTo];
+export function adoptCopyArgs(o: { image: string; from: string; to: string }): string[] {
+  return ["run", "--rm", "-v", `${o.from}:/from:ro`, "-v", `${o.to}:/workspace`, o.image, "sh", "-c", ADOPT_SCRIPT];
 }
 
 /**
@@ -231,9 +222,9 @@ export function adoptCleanupArgs(o: { container: string; image: string; carry: A
  * The old workspace volume stays (the user may want something out of it); the old container is removed. A clone that fails leaves the
  * Clot exactly as it was, and so does a container that will not start, or an `after` step (the Clot started on the new workspace, its
  * entry saved) that throws: the old one is put back.
- * A Clot that had no repository (`adopt`) also takes what it had with it: its old workspace's files and its memory folder are copied by
- * the same kind of throwaway container, after the clone has worked and before anything else changes. `beforeSwap` then runs while the Clot
- * is still on its old workspace (its session is rolled over there); a throw from it ends the move as a failed clone does.
+ * A Clot that had no repository (`adopt`) also takes its old workspace's files with it, copied by the same kind of throwaway
+ * container, after the clone has worked and before anything else changes. `beforeSwap` then runs while the Clot is still on its
+ * old workspace (its session is rolled over there); a throw from it ends the move as a failed clone does.
  * Everything goes to docker as an argument list; the token travels as an environment variable, never in an argument.
  */
 export async function recloneWorkspace(o: {
@@ -242,17 +233,14 @@ export async function recloneWorkspace(o: {
   repoUrl: string;
   githubToken: string;
   at?: number;
-  adopt?: AdoptCarry;
+  adopt?: boolean;
   beforeSwap?: () => Promise<void>;
   after?: () => Promise<void>;
 }): Promise<{ volume: string }> {
   const name = containerName(o.clot);
   const volume = newWorkspaceName(o.clot, o.at ?? Date.now());
   const env = { ...process.env, GH_TOKEN: o.githubToken, REPO_URL: o.repoUrl };
-  const oldVolume = o.adopt === undefined ? undefined : await currentWorkspace(name);
-  const dropCopies = async () => {
-    if (o.adopt !== undefined) await run("docker", adoptCleanupArgs({ container: name, image: o.image, carry: o.adopt })).catch(() => undefined);
-  };
+  const oldVolume = o.adopt ? await currentWorkspace(name) : undefined;
   await run("docker", ["volume", "create", volume]);
   try {
     const script = [`git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'`, `git clone "$REPO_URL" /workspace/repo`].join(" && ");
@@ -261,11 +249,10 @@ export async function recloneWorkspace(o: {
     await run("docker", ["volume", "rm", volume]).catch(() => undefined);
     throw new Error(`the repository could not be cloned: ${(error as { stderr?: string }).stderr || (error as Error).message}`);
   }
-  if (o.adopt !== undefined && oldVolume !== undefined) {
+  if (oldVolume !== undefined) {
     try {
-      await run("docker", adoptCopyArgs({ container: name, image: o.image, from: oldVolume, to: volume, carry: o.adopt }));
+      await run("docker", adoptCopyArgs({ image: o.image, from: oldVolume, to: volume }));
     } catch (error) {
-      await dropCopies();
       await run("docker", ["volume", "rm", volume]).catch(() => undefined);
       throw new Error(`its files could not be copied to the new workspace: ${(error as { stderr?: string }).stderr || (error as Error).message}`);
     }
@@ -273,7 +260,6 @@ export async function recloneWorkspace(o: {
   try {
     await o.beforeSwap?.();
   } catch (error) {
-    await dropCopies();
     await run("docker", ["volume", "rm", volume]).catch(() => undefined);
     throw error;
   }
@@ -286,7 +272,6 @@ export async function recloneWorkspace(o: {
     await run("docker", ["rename", old, name]).catch(() => undefined);
     await run("docker", ["start", name]).catch(() => undefined);
     await run("docker", ["volume", "rm", volume]).catch(() => undefined);
-    await dropCopies();
   };
   try {
     await ensureNetwork(name);

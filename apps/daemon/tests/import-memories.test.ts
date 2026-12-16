@@ -60,15 +60,13 @@ let store: Store;
 let folders: Folders;
 let busy: boolean;
 let held: HeldMemories;
-let repo: boolean;
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "clots-mem-"));
   store = new Store(":memory:", { importDir: root });
   folders = new Folders();
   busy = false;
-  repo = true;
-  held = new HeldMemories({ store, dir: path.join(root, "import", "memory"), folders, cwdOf: () => (repo ? "/workspace/repo" : "/workspace"), isBusy: () => busy, log: () => undefined });
+  held = new HeldMemories({ store, dir: path.join(root, "import", "memory"), folders, isBusy: () => busy, log: () => undefined });
 });
 afterEach(() => {
   store.close();
@@ -106,21 +104,17 @@ describe("mergeMemories", () => {
 });
 
 describe("HeldMemories", () => {
-  it("writes into the memory folder of the Clot's working directory, and removes the held copy", async () => {
+  it("writes into the Clot's memory folder, and removes the held copy", async () => {
     held.hold("Test", [file("a.md", "A")], "- [A](a.md)");
     expect(heldFiles()).toHaveLength(1);
     await held.apply("Test");
     expect(clotFiles()).toEqual(["a.md"]);
-    expect(folders.dirs).toContain("/home/clot/.claude/projects/-workspace-repo/memory");
+    expect(folders.dirs).toContain("/var/lib/clots/memory");
     expect(heldFiles()).toEqual([]);
-    repo = false;
-    held.hold("Test", [file("b.md", "B")]);
-    await held.apply("Test");
-    expect(folders.dirs).toContain("/home/clot/.claude/projects/-workspace/memory");
   });
 
   it("keeps approved global memories in every Clot when it makes a memory folder (the trap)", async () => {
-    const memory = new GlobalMemory({ store, folders, clots: ["Home", "Test"], say: async () => undefined, isBusy: () => false, asks: { open: async () => "", withdraw: async () => true } });
+    const memory = new GlobalMemory({ store, folders, clots: ["Home", "Test"], say: async () => undefined, asks: { withdraw: async () => true } });
     store.applyMemoryChange(DEPLOY, deploy, "Home");
     folders.folders.set("Home", { files: new Map([[DEPLOY, deploy]]), index: null });
     held.hold("Test", [file("a.md", "A")], "- [A](a.md)");
