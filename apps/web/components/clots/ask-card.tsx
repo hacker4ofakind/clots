@@ -35,6 +35,11 @@ const RESULT_ICONS: Record<AskResult, Icon> = {
 /** The ask answered from inside its card, whose line takes the focus the card had when it folds. */
 let focusedAnswer: number | undefined;
 
+/** Lets go of that focus, when the answer failed or its chat was left. */
+export const forgetAnswerFocus = () => {
+  focusedAnswer = undefined;
+};
+
 /** What a card that has ended shows: one quiet line, as the activity lines do. */
 export function AskOutcome({ text, result, askId }: { text: string; result?: AskResult; askId?: number }) {
   const line = useRef<HTMLParagraphElement>(null);
@@ -106,6 +111,10 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
   const noteFocus = () => {
     if (document.activeElement?.closest(`[data-ask-id="${snapshot.id}"]`)) focusedAnswer = snapshot.id;
   };
+  // An answer that failed leaves the card, so there is no focus to hand on.
+  useEffect(() => {
+    if (error && focusedAnswer === snapshot.id) forgetAnswerFocus();
+  }, [error, snapshot.id]);
   const send = (...answer: Parameters<typeof sendAnswer>) => (noteFocus(), sendAnswer(...answer));
   const retry = () => (noteFocus(), retryAnswer());
   const view = snapshot.view;
@@ -184,7 +193,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
             <InlineCode text={view.warning} />
           </p>
         ) : null}
-        <ProposalForm key={view.proposal.revision} proposal={view.proposal} details={<Details view={view} />} off={off} working={working} send={(answer) => void send(answer)} />
+        <ProposalForm key={view.proposal.revision} proposal={view.proposal} details={(listed) => <Details view={{ ...view, rows: [{ label: "Listed as", value: listed }] }} />} off={off} working={working} send={(answer) => void send(answer)} />
         {status}
       </>,
     );

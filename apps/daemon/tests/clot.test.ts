@@ -1339,8 +1339,16 @@ describe("Clot, memory updates", () => {
     extra = { memory: { list: () => "", undo: async (id) => (asked.push(id), "Undid it.") } };
     store.enqueue({ id: "u1", clot: "graphite", text: "/memory undo", receivedAt: 0 });
     store.setInboxStatus("u1", "command");
+    // Still to be run again until the reply is stored.
+    const post = conv.post.bind(conv);
+    let whenPosted: string | undefined;
+    conv.post = (...args: Parameters<typeof post>) => {
+      if (args[2]?.id === "memory-undo:u1") whenPosted = store.inboxStatus("u1");
+      return post(...args);
+    };
     clot = build();
     await clot.init();
+    expect(whenPosted).toBe("command");
     expect(asked).toEqual(["u1"]);
     expect(store.inboxStatus("u1")).toBe("done");
     expect(conv.posts.find((p) => p.id === "memory-undo:u1")?.text).toBe("Undid it.");

@@ -134,11 +134,12 @@ export class Improvements {
   }
 
   /** Why the owner's earlier no, or a reversal, still stands against a proposal about this topic. */
-  private standing(clot: string, topic: string, action: "save" | "remove", sources: Sources): string | undefined {
+  private standing(clot: string, topic: string, action: "save" | "remove", sources: Sources, revising?: number): string | undefined {
     if (this.records.suppression(clot, topic)) return "Not proposed: the user asked you to stop suggesting anything about this. Only they can lift that.";
-    const earlier = this.records.ofTopic(clot, topic).filter((p) => p.action === action);
+    // The proposal being revised is no earlier answer to itself.
+    const earlier = this.records.ofTopic(clot, topic).filter((p) => p.action === action && p.id !== revising);
     const said = new Set(earlier.flatMap((p) => p.sources.map((s) => s.hash)));
-    const no = earlier.filter((p) => p.decision === "denied" || p.reversedBy !== null).map((p) => p.decidedAt ?? p.createdAt);
+    const no = earlier.filter((p) => p.decision === "denied" || p.reversedBy !== null).map((p) => p.reversedAt ?? p.decidedAt ?? p.createdAt);
     if (no.length === 0) return undefined;
     const since = Math.max(...no);
     const fresh = sources.some((s) => !said.has(s.hash) && (this.d.store.conversation.get(s.id)?.createdAt ?? 0) > since);
@@ -152,9 +153,10 @@ export class Improvements {
       if (this.secret(s.topic, s.title, s.description, s.text, s.file, s.reason, s.evidenceSummary, s.whyScope, s.type)) return { refused: SECRET_REFUSAL };
       const sources = this.sources(clot, s.evidence);
       if ("refused" in sources) return sources;
+      const prepared = await this.d.effects.prepare(clot, s);
+      // Looked at after the preparation: the user may have said no while it ran.
       const no = this.standing(clot, s.topic, s.action, sources);
       if (no) return { refused: no };
-      const prepared = await this.d.effects.prepare(clot, s);
       if ("refused" in prepared) return { refused: `Not proposed: ${prepared.refused}` };
       if (!this.screened(prepared.variants)) return { refused: "Not proposed: the memory it would change holds what looks like a password, token or key. Tell the user, so that they can remove it." };
 
@@ -200,7 +202,9 @@ export class Improvements {
       const prepared = await this.d.effects.prepare(clot, full_);
       if ("refused" in prepared) return { refused: `Not proposed: ${prepared.refused}` };
       if (!this.screened(prepared.variants)) return { refused: SECRET_REFUSAL };
-      const ref = this.records.supersede(p, this.revision(full_, prepared.title, sources, prepared.variants), "pending");
+      const no = this.standing(clot, p.topic, s.action, sources, p.id);
+      if (no) return { refused: no };
+      const ref = this.records.supersede(p, { ...this.revision(full_, prepared.title, sources, prepared.variants), action: s.action }, "pending");
       if (!ref) return { refused: `Proposal #${id} is not waiting for an answer any more.` };
       await this.d.cards.withdraw(p, "replaced by a newer proposal");
       await this.card(ref);
@@ -231,13 +235,16 @@ export class Improvements {
     const offered = p.effect === "failed" && p.chosen ? p.variants.filter((v) => v.scope === p.chosen) : p.variants;
     const shown = offered.find((v) => v.scope === p.recommended) ?? offered[0]!;
     const words = (text: string | null) => (text === null ? "" : memoryParts(text).body);
-    const listed = memoryParts(shown.after ?? shown.before ?? "").front;
-    const description = typeof listed.description === "string" ? listed.description : undefined;
+    // What a choice's memory is listed as is its own: a Clot's copy and the shared memory can differ.
+    const listed = (v: Variant) => {
+      const { description } = memoryParts(v.after ?? v.before ?? "").front;
+      return typeof description === "string" ? `${p.text.title}: ${description}` : p.text.title;
+    };
     return {
       heading: this.heading(p),
       shortHeading: this.heading(p),
       // The file is each choice's own: a Clot's copy and the shared memory are different files.
-      rows: [{ label: "Listed as", value: description === undefined ? p.text.title : `${p.text.title}: ${description}` }],
+      rows: [{ label: "Listed as", value: listed(shown) }],
       body: words(shown.after),
       bodyProse: true,
       ...(shown.before === null ? {} : { previous: words(shown.before) }),
@@ -248,7 +255,7 @@ export class Improvements {
         // Kept when it is not among the choices: the card then recommends none, as the reason argues for that scope only.
         recommended: p.recommended,
         recommendedWhy: p.text.recommendedWhy,
-        choices: offered.map((v) => ({ scope: v.scope, label: scopeLabel(v.scope), consequence: v.consequence, file: v.file, body: words(v.after), ...(v.before === null ? {} : { previous: words(v.before) }) })),
+        choices: offered.map((v) => ({ scope: v.scope, label: scopeLabel(v.scope), consequence: v.consequence, file: v.file, listed: listed(v), body: words(v.after), ...(v.before === null ? {} : { previous: words(v.before) }) })),
       },
     };
   }
@@ -434,6 +441,7 @@ export class Improvements {
         before: made.after,
         after: made.before,
         ...(made.moves ? { restores: { file: made.moves.file, text: made.moves.before } } : {}),
+        ...(made.drops ? { returns: made.drops } : {}),
         consequence: "",
       };
       const variants = await this.d.effects.refresh(clot, [reverse]);
@@ -454,7 +462,7 @@ export class Improvements {
     for (const p of this.records.where({ decision: "approved", effect: "applying", clot })) {
       await this.carryOut(p).catch((error) => console.error(`[${clot}] finishing a memory proposal failed:`, error instanceof Error ? error.message : error));
     }
-    await this.d.effects.finishMoves(clot);
+    await this.d.effects.settle(clot);
     this.records.releaseOrphans(clot);
   }
 

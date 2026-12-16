@@ -1,7 +1,7 @@
 import { FolderLocks, type MemoryFolders } from "./agent/memory-folder.js";
 import type { MemoryPayload } from "./asks/memory.js";
 import { holdsSecret } from "./improvements/screen.js";
-import { frontMatter, indexLine, isGlobalFile, withGlobalBlock } from "./memory-index.js";
+import { frontMatter, indexLine, isGlobalFile, withEntry, withGlobalBlock } from "./memory-index.js";
 import type { MemoryChangeRow, Store } from "./store.js";
 
 export interface GlobalMemoryDeps {
@@ -24,6 +24,20 @@ export interface GlobalMemoryDeps {
 
 /** How many times a folder is tried before a turn is held back for it. */
 const TRIES = 3;
+
+/**
+ * A change still to be made to a file of a Clot's own memory, written down with whatever called for it: it is made to a file
+ * that still holds `expect` (null: no file), and `text` is what it holds then (null: it goes).
+ */
+export interface FileChange {
+  clot: string;
+  file: string;
+  expect: string | null;
+  text: string | null;
+}
+
+/** The state key of a file change not yet made. */
+const FILE = "memory-file:";
 
 /** A file's name in the user's eyes: its front matter's `name`, or the file name. */
 export const memoryTitle = (file: string, text: string | null | undefined) => (text ? frontMatter(text).name : undefined) ?? file;
@@ -88,9 +102,52 @@ export class GlobalMemory {
     return true;
   }
 
+  /** Writes down a change to a Clot's own file, in the caller's transaction. The next sync of its folder makes it. */
+  journal(id: string, change: FileChange): void {
+    this.d.store.setState(`${FILE}${id}`, JSON.stringify(change));
+  }
+
+  /** Drops a change that is no longer wanted. */
+  unjournal(id: string): void {
+    this.d.store.deleteState(`${FILE}${id}`);
+  }
+
+  private journaled(clot: string): { key: string; change: FileChange }[] {
+    return this.d.store
+      .statesWithPrefix(FILE)
+      .map(({ key, value }) => ({ key, change: JSON.parse(value) as FileChange }))
+      .filter((entry) => entry.change.clot === clot);
+  }
+
+  /**
+   * Makes the journaled changes to a Clot's own files, under its folder's lock. A file that holds neither what is expected nor
+   * what it should hold has changed since and is left. One already changed may still lack its line in `MEMORY.md`, or keep it.
+   */
+  private async finishFiles(clot: string): Promise<void> {
+    const { store, folders } = this.d;
+    for (const { key } of this.journaled(clot)) {
+      // Read again: it may have been dropped while an earlier one was written.
+      const value = store.getState(key);
+      if (value === undefined) continue;
+      const { file, expect, text } = JSON.parse(value) as FileChange;
+      const state = await folders.read(clot);
+      const now = state?.files.get(file) ?? null;
+      if (now === expect || now === text) {
+        const old = state?.index ?? "";
+        // A line the memory already has keeps the words it has.
+        const linked = now === text && text !== null && withEntry(old, file, null) !== old;
+        const index = linked ? old : withEntry(old, file, text === null ? null : indexLine(file, text));
+        if (now !== text || index !== old) {
+          await folders.write(clot, { put: now === text || text === null ? {} : { [file]: text }, remove: text === null && now !== null ? [file] : [], ...(index === old ? {} : { index }) });
+        }
+      }
+      store.deleteState(key);
+    }
+  }
+
   /** Writes every folder that is waiting, each on its own, so one that does not answer holds up no other. */
   async replicate(): Promise<void> {
-    await Promise.all(this.d.clots.filter((clot) => this.d.store.memoryRestores(clot).length > 0).map((clot) => this.beforeTurn(clot)));
+    await Promise.all(this.d.clots.filter((clot) => this.d.store.memoryRestores(clot).length > 0 || this.journaled(clot).length > 0).map((clot) => this.beforeTurn(clot)));
   }
 
   /**
@@ -124,6 +181,8 @@ export class GlobalMemory {
         await folders.write(clot, { put, remove, ...(index !== oldIndex ? { index } : {}) });
       }
       store.clearMemoryRestores(clot, marks);
+      // After the global copies, so a memory that moves to every Clot is there before the Clot's own goes.
+      await this.finishFiles(clot);
     });
   }
 
@@ -162,7 +221,6 @@ export class GlobalMemory {
       const reply = store.inTransaction(() => {
         const said = this.revert(command.changeId);
         store.improvements.finishCommand(commandId, said);
-        store.setInboxStatus(commandId, "done");
         return said;
       });
       await this.withdrawMoot();
@@ -182,17 +240,33 @@ export class GlobalMemory {
     }
     if ((store.approvedMemories().get(change.file) ?? null) !== change.newText) return `\`${change.file}\` has changed since, so nothing was undone.`;
     store.undoMemoryChange(change);
-    if (change.proposalId !== null) store.improvements.reversedByCommand(change.proposalId);
-    this.spread(change.id, undoRevision(change.id), change.file, change.newText, change.oldText);
+    if (change.proposalId !== null) this.revertLocal(change.proposalId);
+    this.spread(change.file, change.newText, change.oldText);
     return `Undid ${undoneWhat(change)}.`;
+  }
+
+  /** Store writes only: what the proposal behind a change did to its own Clot's memory is taken back with it. */
+  private revertLocal(proposalId: number): void {
+    const { store } = this.d;
+    store.improvements.reversedByCommand(proposalId, this.now());
+    const p = store.improvements.latest(proposalId);
+    const made = p?.variants.find((v) => v.scope === p.chosen);
+    if (!p || !made) return;
+    // A removal still waiting is called off by the return that replaces it here.
+    if (made.moves) this.journal(`move-${p.id}`, { clot: p.clot, file: made.moves.file, expect: null, text: made.moves.before });
+    if (made.restores) this.journal(`move-${p.id}`, { clot: p.clot, file: made.restores.file, expect: made.restores.text, text: null });
+    // A version of its own made since is newer, and stays.
+    if (made.drops && !store.improvements.overrides(p.clot).has(made.file)) store.improvements.setOverride(p.clot, made.file, made.drops.text, this.now());
   }
 
   /**
    * Store writes only, so that they join a caller's transaction: marks every folder for a changed file and leaves each Clot
    * but `from` a note about it, replacing an earlier one about the same file that it has not been given.
    */
-  spread(changeId: number, revision: number, file: string, oldText: string | null, newText: string | null, from?: string): void {
+  spread(file: string, oldText: string | null, newText: string | null, from?: string): void {
     const { store } = this.d;
+    // Numbered in the order changes and reversals happen, so that a later outcome replaces an earlier one.
+    const revision = store.nextCounter("memory-note-revision");
     for (const clot of this.d.clots) {
       store.addMemoryRestore(clot, file);
       if (clot === from) continue;
@@ -206,7 +280,8 @@ export class GlobalMemory {
     return this.holdsSecret(title) ? `(${file})` : `"${title}" (${file})`;
   }
 
-  private holdsSecret(text: string): boolean {
+  /** Whether a text looks like, or holds, a credential. */
+  holdsSecret(text: string): boolean {
     return holdsSecret(text, this.d.secrets?.() ?? []);
   }
 
@@ -236,6 +311,7 @@ export class GlobalMemory {
    * one it was asked against. Undefined while it still asks what it did.
    */
   moot(clot: string, p: MemoryPayload): string | undefined {
+    if (this.holdsSecret(p.text)) return "it holds what looks like a password, token or key";
     const current = this.d.store.approvedMemories().get(p.file);
     if (current === p.text) return "it is in force already";
     if (current !== p.approved) return "the global memory has changed since";
@@ -247,13 +323,14 @@ export class GlobalMemory {
   async resolve(clot: string, p: MemoryPayload, answer: "yes" | "no"): Promise<{ note: string; line: string }> {
     const said = await this.serial(async () => {
       const { store } = this.d;
-      const name = memoryTitle(p.file, p.text);
+      const title = memoryTitle(p.file, p.text);
+      const name = this.holdsSecret(title) ? p.file : title;
       const conflict = this.moot(clot, p);
       if (answer === "yes" && conflict === undefined) {
         store.inTransaction(() => {
           const old = store.approvedMemories().get(p.file) ?? null;
-          const id = store.applyMemoryChange(p.file, p.text, clot);
-          this.spread(id, changeRevision(id), p.file, old, p.text, clot);
+          store.applyMemoryChange(p.file, p.text, clot);
+          this.spread(p.file, old, p.text, clot);
         });
         return { note: `The user approved the global memory ${name} (${p.file}). It is now in every Clot's memory.`, line: `Approved. ${appliedLine(p.file, p.text, p.approved)}` };
       }
@@ -283,10 +360,6 @@ export class GlobalMemory {
     return this.d.store.approvedMemories().get(p.file) === p.text;
   }
 }
-
-/** The revision a note about a change carries: twice the change's ID, so an undo of it comes after it and before the next. */
-export const changeRevision = (changeId: number): number => changeId * 2;
-const undoRevision = (changeId: number): number => changeId * 2 + 1;
 
 /** The line the writing Clot's channel gets when an outsider's memory is put in force. */
 function appliedLine(file: string, text: string, old: string | undefined): string {

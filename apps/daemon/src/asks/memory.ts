@@ -23,6 +23,8 @@ export function memoryKind(d: {
   inForce(payload: MemoryPayload): boolean;
   /** Why the memory has moved on since the question was asked, when it has. */
   moot?(clot: string, payload: MemoryPayload): string | undefined;
+  /** Whether a text holds what looks like a credential, which no card shows. */
+  secret?(text: string): boolean;
 }): AskKind<MemoryPayload> {
   return {
     kind: "memory",
@@ -31,9 +33,10 @@ export function memoryKind(d: {
       heading: `Allow ${labelOf(clot)} to give every Clot a memory?`,
       shortHeading: "Allow a global memory?",
       rows: [{ label: "File", value: p.file }, { label: "Source", value: "Started by text from an outsider" }],
-      body: p.text,
+      ...([p.text, p.approved].some((text) => text !== undefined && d.secret?.(text))
+        ? { body: "Not shown: it holds what looks like a password, token or key." }
+        : { body: p.text, ...(p.approved === undefined ? {} : { previous: p.approved }) }),
       bodyProse: true,
-      ...(p.approved === undefined ? {} : { previous: p.approved }),
       labels: { allow: "Allow", block: "Decline" },
       warning: "Every Clot would trust it from then on.",
     }),

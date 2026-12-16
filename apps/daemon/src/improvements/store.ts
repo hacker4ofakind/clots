@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS improvements (
   action TEXT NOT NULL,
   reverses INTEGER,
   reversed_by INTEGER,
+  reversed_at INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS improvement_revisions (
@@ -92,6 +93,7 @@ function toProposal(r: Row): Proposal {
     failure: r.failure,
     reverses: r.reverses,
     reversedBy: r.reversed_by,
+    reversedAt: r.reversed_at,
     feedback: r.feedback,
     createdAt: r.created_at,
     decidedAt: r.decided_at,
@@ -99,9 +101,10 @@ function toProposal(r: Row): Proposal {
   };
 }
 
-const SELECT = "SELECT r.*, i.clot, i.session_id, i.topic, i.action, i.reverses, i.reversed_by FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id";
+const SELECT = "SELECT r.*, i.clot, i.session_id, i.topic, i.action, i.reverses, i.reversed_by, i.reversed_at FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id";
 
-export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt">;
+/** `action` is given when a revision turns a proposal from saving into removing, or back. */
+export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & { action?: Proposal["action"] };
 
 export class ImprovementStore {
   constructor(private db: Database.Database) {
@@ -133,6 +136,7 @@ export class ImprovementStore {
       const set = from === "pending" ? "decision = 'superseded'" : "effect = 'stale'";
       if (this.db.prepare(`UPDATE improvement_revisions SET ${set} WHERE improvement_id = ? AND revision = ? AND ${where}`).run(ref.id, ref.revision).changes !== 1) return undefined;
       this.insertRevision(ref.id, ref.revision + 1, next);
+      if (next.action !== undefined) this.db.prepare("UPDATE improvements SET action = ? WHERE id = ?").run(next.action, ref.id);
       return { id: ref.id, revision: ref.revision + 1 };
     })();
   }
@@ -191,7 +195,7 @@ export class ImprovementStore {
   applied(ref: ProposalRef, at: number): void {
     this.db.prepare("UPDATE improvement_revisions SET effect = 'applied', applied_at = ?, failure = NULL WHERE improvement_id = ? AND revision = ? AND effect = 'applying'").run(at, ref.id, ref.revision);
     const p = this.get(ref);
-    if (p?.reverses !== null && p?.reverses !== undefined) this.db.prepare("UPDATE improvements SET reversed_by = ? WHERE id = ?").run(ref.id, p.reverses);
+    if (p?.reverses !== null && p?.reverses !== undefined) this.db.prepare("UPDATE improvements SET reversed_by = ?, reversed_at = ? WHERE id = ?").run(ref.id, at, p.reverses);
   }
 
   /** An application that failed: the revision is pending again, for the same scope only, with why. */
@@ -200,8 +204,8 @@ export class ImprovementStore {
   }
 
   /** `/memory undo` reverted the change this proposal made; 0 stands for the command, which is no proposal. */
-  reversedByCommand(id: number): void {
-    this.db.prepare("UPDATE improvements SET reversed_by = 0 WHERE id = ?").run(id);
+  reversedByCommand(id: number, at: number): void {
+    this.db.prepare("UPDATE improvements SET reversed_by = 0, reversed_at = ? WHERE id = ?").run(at, id);
   }
 
   feedback(ref: ProposalRef, text: string): void {

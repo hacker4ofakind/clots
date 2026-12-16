@@ -32,10 +32,11 @@ export function harness<F extends MemoryFolders = FakeFolders>(store: Store, fol
     restore: (clot, payload) => memory.restore(clot, payload),
     inForce: (payload) => memory.inForce(payload),
     moot: (clot, payload) => memory.moot(clot, payload),
+    secret: (text) => memory.holdsSecret(text),
   });
   const asks = new Asks({ store, conv, now: () => clock.now, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind, legacy] });
   const secrets = () => ["daemon-own-secret-value"];
-  memory = new GlobalMemory({ store, folders, locks, clots, say, asks: { withdraw: (id, reason) => asks.withdraw(id, reason) }, secrets, retryMs: 1 });
+  memory = new GlobalMemory({ store, folders, locks, clots, say, asks: { withdraw: (id, reason) => asks.withdraw(id, reason) }, secrets, retryMs: 1, now: () => clock.now });
   const effects = new MemoryEffects({ store, folders, locks, memory, clots, denied: (clot, file) => (denied.has(`${clot}/${file}`) ? "Write(memory)" : undefined) });
   service = new Improvements({ store, effects, clots, now: () => clock.now, secrets, cards: improvementCards(() => asks, kind, () => store.openAsks()) });
 

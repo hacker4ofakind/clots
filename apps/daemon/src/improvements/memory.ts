@@ -1,8 +1,8 @@
 import { parse, stringify } from "yaml";
 import { isMemoryName, type FolderLocks, type MemoryFolders } from "../agent/memory-folder.js";
 import { labelOf } from "../clot-name.js";
-import { changeRevision, withBlock, type GlobalMemory } from "../global-memory.js";
-import { indexLine, isGlobalFile } from "../memory-index.js";
+import { withBlock, type GlobalMemory } from "../global-memory.js";
+import { indexLine, isGlobalFile, LINK, withEntry } from "../memory-index.js";
 import type { Store } from "../store.js";
 import type { Proposal, Variant } from "./types.js";
 
@@ -38,14 +38,10 @@ export interface MemoryEffectsDeps {
 }
 
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,59}$/;
-/** The state key of a memory still to be removed because a shared one took its place. */
-const MOVE = "memory-move:";
 
 /** What a session reads of `MEMORY.md` at its start. */
 const INDEX_LINES = 200;
 const INDEX_BYTES = 25 * 1024;
-const LINK = /\[([^\]]*)\]\((?:\.\/)?([^)]*)\)/g;
-
 /** Whether a line that links to a file falls past what is read of the index at a session's start. */
 export function pastStartLimit(index: string, file: string): boolean {
   let bytes = 0;
@@ -53,27 +49,6 @@ export function pastStartLimit(index: string, file: string): boolean {
     bytes += Buffer.byteLength(line) + 1;
     return (i >= INDEX_LINES || bytes > INDEX_BYTES) && [...line.matchAll(LINK)].some((m) => m[2] === file);
   });
-}
-
-/**
- * `MEMORY.md` with a file's entry set to `entry`, or taken out when it is null. Every other line stays as it was; a line that
- * also links elsewhere keeps its words and loses only the link to this file.
- */
-export function withEntry(index: string, file: string, entry: string | null): string {
-  let done = false;
-  const lines = index.split("\n").flatMap((line) => {
-    const links = [...line.matchAll(LINK)];
-    if (!links.some((m) => m[2] === file)) return [line];
-    if (links.every((m) => m[2] === file)) {
-      const replacement = done || entry === null ? [] : [entry];
-      done = true;
-      return replacement;
-    }
-    return [entry === null ? line.replace(LINK, (whole, title: string, target: string) => (target === file ? title : whole)) : line];
-  });
-  if (done || entry === null || lines.some((line) => [...line.matchAll(LINK)].some((m) => m[2] === file))) return lines.join("\n");
-  const own = lines.join("\n").replace(/\n+$/, "");
-  return `${own === "" ? "" : `${own}\n`}${entry}\n`;
 }
 
 /** The parts of a memory file: its front matter's fields and its body. */
@@ -108,6 +83,17 @@ export class MemoryEffects {
     return { files: state?.files ?? new Map(), index: state?.index ?? "" };
   }
 
+  /** Brings a Clot's folder to what was recorded before a stop. */
+  settle(clot: string): Promise<void> {
+    return this.d.memory.beforeTurn(clot);
+  }
+
+  /** The Clot's own version of a global memory, which choosing every Clot would take away. */
+  private drops(clot: string, file: string): Pick<Variant, "drops"> {
+    const own = this.d.store.improvements.overrides(clot);
+    return own.has(file) ? { drops: { text: own.get(file)! } } : {};
+  }
+
   /** The changes each choice would make, from the state as it is now. */
   async prepare(clot: string, i: Intent): Promise<Prepared> {
     if (!TOPIC.test(i.topic) || i.topic === "memory" || i.topic.startsWith("global-clot-")) return { refused: "the topic must be a short name in lowercase letters, digits and hyphens, such as github-cli." };
@@ -133,10 +119,10 @@ export class MemoryEffects {
         const own = compose(seen ?? shared ?? undefined, i);
         const all = compose(shared ?? seen ?? undefined, i);
         if (own !== seen) variants.push({ scope: "clot", kind: "override", file: target, before: seen, after: own });
-        if (all !== shared) variants.push({ scope: "all", kind: "global", file: target, before: shared, after: all });
+        if (all !== shared) variants.push({ scope: "all", kind: "global", file: target, before: shared, after: all, ...this.drops(clot, target) });
       } else {
         if (seen !== null) variants.push({ scope: "clot", kind: "override", file: target, before: seen, after: null });
-        if (shared !== null) variants.push({ scope: "all", kind: "global", file: target, before: shared, after: null });
+        if (shared !== null) variants.push({ scope: "all", kind: "global", file: target, before: shared, after: null, ...this.drops(clot, target) });
       }
     } else if (target !== undefined) {
       const was = files.get(target)!;
@@ -179,8 +165,12 @@ export class MemoryEffects {
             : `${who} gets its own version. Every other Clot keeps the shared one, and later changes to the shared one do not reach ${who}.`,
         );
       } else {
-        said.push(`${gone ? "Removed from" : v.before === null ? "Saved for" : "Changed for"} every Clot${v.before === null ? ", with a line in each MEMORY.md" : ""}. Each other Clot is told with its next message.`);
+        if (v.before === v.after) said.push("The shared memory stays as it is.");
+        else said.push(`${gone ? "Removed from" : v.before === null ? "Saved for" : "Changed for"} every Clot${v.before === null ? ", with a line in each MEMORY.md" : ""}. Each other Clot is told with its next message.`);
         if (v.moves) said.push(`It moves out of ${who}'s own memory.`);
+        if (v.restores) said.push(`It comes back into ${who}'s own memory.`);
+        if (v.drops) said.push(v.drops.text === null ? `${who}, which has it hidden, sees it again.` : `${who}'s own version of it is replaced by the shared one.`);
+        if (v.returns) said.push(v.returns.text === null ? `${who} stops seeing it again.` : `${who} gets its own version back.`);
         const keeping = others.filter((c) => this.d.store.improvements.overrides(c).has(v.file)).map(labelOf);
         if (keeping.length > 0) said.push(`${keeping.join(" and ")} ${keeping.length === 1 ? "keeps its" : "keep their"} own version.`);
       }
@@ -200,14 +190,18 @@ export class MemoryEffects {
     const { files } = await this.folder(clot);
     const canonical = this.d.store.approvedMemories();
     const effective = this.d.memory.effective(clot);
-    const next = variants.flatMap(({ consequence: _, moves, ...v }) => {
+    const own = this.d.store.improvements.overrides(clot);
+    const next = variants.flatMap(({ consequence: _, moves, drops: __, ...v }) => {
       const now = (v.kind === "local" ? files.get(v.file) : v.kind === "override" ? effective.get(v.file) : canonical.get(v.file)) ?? null;
-      if (now === v.after) return [];
+      const moved = moves === undefined ? undefined : files.get(moves.file);
+      const drops = v.kind === "global" ? this.drops(clot, v.file) : {};
+      // A choice that leaves its target's text as it is may still have the Clot's own memory or version to move.
+      const more = moved !== undefined || "drops" in drops || (v.restores !== undefined && !files.has(v.restores.file)) || (v.returns !== undefined && !own.has(v.file));
+      if (now === v.after && !more) return [];
       // A new copy of the Clot's own of what a global memory it sees already says is no alternative. An edit of a memory it
       // has still is: it would otherwise say something else.
       if (v.kind === "local" && v.before === null && v.after !== null && [...effective.values()].includes(v.after)) return [];
-      const moved = moves === undefined ? undefined : files.get(moves.file);
-      return [{ ...v, before: now, ...(moves === undefined || moved === undefined ? {} : { moves: { file: moves.file, before: moved } }) }];
+      return [{ ...v, before: now, ...drops, ...(moves === undefined || moved === undefined ? {} : { moves: { file: moves.file, before: moved } }) }];
     });
     return this.described(clot, next);
   }
@@ -226,10 +220,12 @@ export class MemoryEffects {
   async apply(p: Proposal, record: () => void): Promise<ApplyResult> {
     const v = p.variants.find((x) => x.scope === p.chosen);
     if (!v) return { status: "failed", reason: "that choice is not offered any more" };
-    const refused = this.d.denied?.(p.clot, v.file);
-    if (refused !== undefined) return { status: "failed", reason: `a permission rule refuses it (${refused})` };
+    for (const file of [v.file, v.moves?.file, v.restores?.file]) {
+      const refused = file === undefined ? undefined : this.d.denied?.(p.clot, file);
+      if (refused !== undefined) return { status: "failed", reason: `a permission rule refuses it (${refused})` };
+    }
     try {
-      if (v.kind === "local") return await this.applyLocal(p.clot, v, record);
+      if (v.kind === "local") return await this.applyLocal(p, v, record);
       return v.kind === "override" ? await this.applyOverride(p.clot, v, record) : await this.applyGlobal(p, v, record);
     } catch (error) {
       console.error(`[${p.clot}] applying a memory change failed:`, error instanceof Error ? error.message : error);
@@ -237,15 +233,28 @@ export class MemoryEffects {
     }
   }
 
-  private async applyLocal(clot: string, v: Variant, record: () => void): Promise<ApplyResult> {
+  private async applyLocal(p: Proposal, v: Variant, record: () => void): Promise<ApplyResult> {
+    const { clot } = p;
     return this.d.locks.run(clot, async () => {
+      // An earlier try's taking back is called off: this one makes the change.
+      this.d.memory.unjournal(`revert-${p.id}`);
       const state = (await this.d.folders.read(clot)) ?? { files: new Map<string, string>(), index: null };
       const now = state.files.get(v.file) ?? null;
       if (now !== v.before && now !== v.after) return { status: "stale" as const };
       const old = state.index ?? "";
       const index = withEntry(old, v.file, v.after === null ? null : indexLine(v.file, v.after));
       if (now !== v.after || index !== old) {
-        await this.d.folders.write(clot, { put: v.after === null || now === v.after ? {} : { [v.file]: v.after }, remove: v.after === null && now !== null ? [v.file] : [], ...(index === old ? {} : { index }) });
+        try {
+          await this.d.folders.write(clot, { put: v.after === null || now === v.after ? {} : { [v.file]: v.after }, remove: v.after === null && now !== null ? [v.file] : [], ...(index === old ? {} : { index }) });
+        } catch (error) {
+          // The write may have stopped half-way, and the card will say that nothing changed: it is taken back, now or later.
+          if (now !== v.after) {
+            await this.d.folders
+              .write(clot, { put: v.before === null ? {} : { [v.file]: v.before }, remove: v.before === null ? [v.file] : [], index: old })
+              .catch(() => this.d.memory.journal(`revert-${p.id}`, { clot, file: v.file, expect: v.after, text: v.before }));
+          }
+          throw error;
+        }
       }
       this.d.store.inTransaction(record);
       return { status: "applied" as const };
@@ -278,7 +287,7 @@ export class MemoryEffects {
   private async applyGlobal(p: Proposal, v: Variant, record: () => void): Promise<ApplyResult> {
     const { store, memory, locks, folders } = this.d;
     // Looked at before the queue: a folder that does not answer holds up no other change. A memory changed after this is
-    // not removed (see finishMoves).
+    // not removed (see GlobalMemory.finishFiles).
     if (v.moves) {
       const moved = await locks.run(p.clot, async () => (await folders.read(p.clot))?.files.get(v.moves!.file) ?? null);
       if (moved !== null && moved !== v.moves.before) return { status: "stale" };
@@ -286,6 +295,9 @@ export class MemoryEffects {
     const result = await memory.serial<ApplyResult>(async () => {
       const shared = store.approvedMemories().get(v.file) ?? null;
       if (shared !== v.after && shared !== v.before) return { status: "stale" };
+      // A version of its own saved since the card was shown is not the one the owner agreed to replace.
+      const own = store.improvements.overrides(p.clot);
+      if (own.has(v.file) && (!v.drops || v.drops.text !== own.get(v.file))) return { status: "stale" };
       store.inTransaction(() => {
         // The owner chose the shared one for this Clot too: a version of its own would hide it.
         if (store.improvements.overrides(p.clot).has(v.file)) {
@@ -294,12 +306,20 @@ export class MemoryEffects {
         }
         if (v.restores && store.improvements.overrides(p.clot).has(v.restores.file)) store.improvements.setOverride(p.clot, v.restores.file, undefined, Date.now());
         if (shared !== v.after) {
-          const change = store.applyMemoryChange(v.file, v.after, p.clot, p.id);
-          memory.spread(change, changeRevision(change), v.file, shared, v.after, p.clot);
+          store.applyMemoryChange(v.file, v.after, p.clot, p.id);
+          memory.spread(v.file, shared, v.after, p.clot);
+        }
+        if (v.returns && !store.improvements.overrides(p.clot).has(v.file)) {
+          store.improvements.setOverride(p.clot, v.file, v.returns.text, Date.now());
+          store.addMemoryRestore(p.clot, v.file);
         }
         // Written down with the change, so that a stop before the removal or the return still ends with it.
-        if (v.moves) store.setState(`${MOVE}${p.id}`, JSON.stringify({ clot: p.clot, ...v.moves }));
-        if (v.restores) store.setState(`${MOVE}${p.id}`, JSON.stringify({ clot: p.clot, ...v.restores, before: null }));
+        if (v.moves) memory.journal(`move-${p.id}`, { clot: p.clot, file: v.moves.file, expect: v.moves.before, text: null });
+        if (v.restores) {
+          // A removal the change being reversed still waits for would take the returned memory away again.
+          if (p.reverses !== null) memory.unjournal(`move-${p.reverses}`);
+          memory.journal(`move-${p.id}`, { clot: p.clot, file: v.restores.file, expect: null, text: v.restores.text });
+        }
         record();
       });
       await memory.withdrawMoot();
@@ -308,33 +328,8 @@ export class MemoryEffects {
     if (result.status !== "applied") return result;
     // This Clot's folder first, then the others on their own.
     await memory.beforeTurn(p.clot);
-    await this.finishMoves(p.clot);
     void memory.replicate();
     return result;
   }
 
-  /**
-   * Takes away the memories of a Clot's own that shared ones took the place of, unless one has changed since, and puts back
-   * those a reversal returns, unless something is there.
-   */
-  async finishMoves(clot: string): Promise<void> {
-    const { store, folders, locks } = this.d;
-    for (const { key, value } of store.statesWithPrefix(MOVE)) {
-      const moved = JSON.parse(value) as { clot: string; file: string; before: string | null; text?: string };
-      if (moved.clot !== clot) continue;
-      await locks
-        .run(clot, async () => {
-          const state = await folders.read(clot);
-          const old = state?.index ?? "";
-          if (moved.before === null && moved.text !== undefined) {
-            if (!state?.files.has(moved.file)) await folders.write(clot, { put: { [moved.file]: moved.text }, remove: [], index: withEntry(old, moved.file, indexLine(moved.file, moved.text)) });
-          } else if (state?.files.get(moved.file) === moved.before) {
-            const index = withEntry(old, moved.file, null);
-            await folders.write(clot, { put: {}, remove: [moved.file], ...(index === old ? {} : { index }) });
-          }
-          store.deleteState(key);
-        })
-        .catch((error) => console.error(`[${clot}] removing a memory that moved to every Clot failed; it is tried again later:`, error instanceof Error ? error.message : error));
-    }
-  }
 }

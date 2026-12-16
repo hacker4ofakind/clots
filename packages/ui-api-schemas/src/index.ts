@@ -201,7 +201,7 @@ export const askViewSchema = z.object({
       reason: z.string(),
       recommended: z.enum(["clot", "all"]),
       recommendedWhy: z.string(),
-      choices: z.array(z.object({ scope: z.enum(["clot", "all"]), label: z.string(), consequence: z.string(), file: z.string(), body: z.string(), previous: z.string().optional() })).min(1),
+      choices: z.array(z.object({ scope: z.enum(["clot", "all"]), label: z.string(), consequence: z.string(), file: z.string(), listed: z.string(), body: z.string(), previous: z.string().optional() })).min(1),
     })
     .optional(),
 });

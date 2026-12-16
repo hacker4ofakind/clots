@@ -63,7 +63,7 @@ export interface AskView {
     reason: string;
     recommended: "clot" | "all";
     recommendedWhy: string;
-    choices: { scope: "clot" | "all"; label: string; consequence: string; file: string; body: string; previous?: string }[];
+    choices: { scope: "clot" | "all"; label: string; consequence: string; file: string; listed: string; body: string; previous?: string }[];
   };
 }
 

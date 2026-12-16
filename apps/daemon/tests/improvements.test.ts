@@ -6,10 +6,10 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HeldMemories } from "../src/import/memories.js";
 import { MAX_PENDING } from "../src/improvements/service.js";
-import { pastStartLimit, withEntry } from "../src/improvements/memory.js";
+import { pastStartLimit } from "../src/improvements/memory.js";
 import { holdsSecret } from "../src/improvements/screen.js";
 import { memoryTools } from "../src/improvements/tools.js";
-import { BLOCK_END, BLOCK_START } from "../src/memory-index.js";
+import { BLOCK_END, BLOCK_START, withEntry } from "../src/memory-index.js";
 import { Store } from "../src/store.js";
 import { FakeFolders } from "./helpers/folders.js";
 import { harness } from "./helpers/improvements.js";
@@ -569,6 +569,144 @@ describe("taking a change back", () => {
     await h.memory.undo("cmd");
     expect(h.store.improvements.latest(1)!.reversedBy).toBe(0);
     expect(h.service.history("home")).toContain("undone since");
+  });
+});
+
+describe("what a change does to the Clot's own memory", () => {
+  const undoByCommand = async () => {
+    h.store.enqueue({ id: "cmd", clot: "home", text: "/memory undo", receivedAt: h.clock.now });
+    await h.memory.undo("cmd");
+    await h.memory.replicate();
+  };
+  const promote = async () => {
+    h.folders.put("home", "github-cli.md", file("gh", "Use gh."));
+    h.folders.folders.get("home")!.index = "- [gh](github-cli.md)\n";
+    await h.propose("home", { text: "Use gh for everything." });
+  };
+
+  it("says that a shared choice replaces the Clot's own version, shows anew one saved since the card, and gives it back on undo", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "all");
+    await h.propose("home", { text: "Use gh twice." });
+    const shared = card().id;
+    await h.propose("home", { topic: "github-reviews", file: GH, text: "Use gh, except for reviews." });
+    const own = h.cards("home").find((c) => c.id !== shared)!.id;
+    await h.choose(own, "clot");
+    await h.choose(shared, "all");
+    expect(outcome(shared)!.outcome).toContain("changed since you saw this");
+    expect(h.store.improvements.overrides("home").get(GH)).toContain("except for reviews");
+    expect(h.view(card().id).proposal!.choices.find((c) => c.scope === "all")!.consequence).toContain("own version of it is replaced");
+    await h.choose(card().id, "all");
+    expect(h.store.improvements.overrides("home").has(GH)).toBe(false);
+    await undoByCommand();
+    expect(h.folders.file("home", GH)).toContain("except for reviews");
+    expect(h.folders.file("graphite", GH)).not.toContain("twice");
+  });
+
+  it("asks the permission rules about the memory that would move away", async () => {
+    await promote();
+    h.denied.add("home/github-cli.md");
+    await h.choose(card().id, "all");
+    expect(h.view(card().id).warning).toContain("permission rule");
+    expect(h.store.approvedMemories().size).toBe(0);
+    expect(h.folders.writes).toEqual([]);
+  });
+
+  it("brings a moved memory back on /memory undo", async () => {
+    await promote();
+    await h.choose(card().id, "all");
+    expect(h.folders.file("home", "github-cli.md")).toBeUndefined();
+    await undoByCommand();
+    expect(h.folders.file("home", "github-cli.md")).toContain("Use gh.");
+    expect(h.folders.index("home")).toContain("](github-cli.md)");
+    expect(h.folders.file("home", GH)).toBeUndefined();
+  });
+
+  it("brings it back by a reviewed inverse also when the shared memory said the same all along", async () => {
+    await h.propose("graphite");
+    await h.choose(card("graphite").id, "all");
+    h.folders.put("home", "github-cli.md", file("Use gh for GitHub", "Old words.", "how to reach GitHub"));
+    await h.propose("home", { file: "github-cli.md" });
+    await h.choose(card().id, "all");
+    expect(h.folders.file("home", "github-cli.md")).toBeUndefined();
+    const ask = h.owner("home", "Undo that.");
+    expect(ref(await h.service.undo("home", { proposal: 2, evidence: ask }))).toBeDefined();
+    expect(h.view(card().id).proposal!.choices[0]!.consequence).toContain("comes back into Home's own memory");
+    await h.choose(card().id, "all");
+    expect(h.folders.file("home", "github-cli.md")).toContain("Old words.");
+    expect(h.folders.file("home", GH)).toContain("authenticated");
+  });
+
+  it("finishes a removal that failed at the next pass, without waiting for another change", async () => {
+    await promote();
+    h.folders.failWrite.add("home");
+    await h.choose(card().id, "all");
+    expect(h.folders.file("home", "github-cli.md")).toBeDefined();
+    h.folders.failWrite.delete("home");
+    await h.memory.replicate();
+    expect(h.folders.file("home", "github-cli.md")).toBeUndefined();
+    expect(h.folders.index("home")).not.toContain("](github-cli.md)");
+  });
+
+  it("takes a dead line out of the index when the file is found gone already", async () => {
+    h.folders.folders.set("home", { files: new Map(), index: "- [a](a.md)\n" });
+    h.memory.journal("x", { clot: "home", file: "a.md", expect: "text", text: null });
+    await h.memory.replicate();
+    expect(h.folders.index("home")).not.toContain("](a.md)");
+  });
+
+  for (const later of [false, true]) {
+    it(`takes back a write that stopped half-way${later ? " once the folder answers again" : ""}`, async () => {
+      await h.propose("home");
+      h.folders.afterWrite = () => {
+        h.folders.afterWrite = undefined;
+        if (later) h.folders.failWrite.add("home");
+        throw new Error("the index could not be written");
+      };
+      await h.choose(card().id, "clot");
+      expect(h.view(card().id).warning).toContain("Nothing changed.");
+      h.folders.failWrite.clear();
+      await h.memory.replicate();
+      expect(h.folders.file("home", "github-cli.md")).toBeUndefined();
+      expect(h.folders.index("home") ?? "").not.toContain("](github-cli.md)");
+    });
+  }
+
+  it("lists each choice as its own memory is described", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "all");
+    await h.propose("graphite", { text: "Use gh, except for reviews.", description: "reviews aside" });
+    expect(h.view(card("graphite").id).proposal!.choices.map((c) => c.listed)).toEqual(["Use gh for GitHub: reviews aside", "Use gh for GitHub: reviews aside"]);
+  });
+
+  it("does not revise past a no, and takes the new action with a revision", async () => {
+    h.folders.put("home", "github-cli.md", file("gh", "Use gh."));
+    await h.propose("home", { text: "Use gh for everything.", recommend: "clot" });
+    const revised = { title: "Use gh for GitHub", reason: "You said so.", evidenceSummary: "Said.", recommend: "clot" as const, whyScope: "Here only." };
+    expect(refused(await h.service.revise("home", 1, { ...revised, action: "remove" }))).toBe("");
+    expect(h.view(card().id).heading).toBe("Forget “gh”?");
+    h.service.feedback("home", { proposal: 1, message: h.owner("home", "Stop suggesting this."), feedback: "stop" });
+    expect(refused(await h.service.revise("home", 1, { ...revised, action: "save", text: "Use gh." }))).toContain("stop suggesting");
+  });
+
+  it("asks for something said after a reversal, not only after the approval it reversed", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "clot");
+    const between = h.owner("home", "Lunch is at noon today.");
+    await h.service.undo("home", { proposal: 1, evidence: h.owner("home", "Undo the GitHub memory.") });
+    await h.choose(card().id, "clot");
+    expect(refused(await h.propose("home", { evidence: [between] }))).toContain("turned this down");
+    expect(refused(await h.propose("home", { evidence: [h.owner("home", "Actually, do use gh.")] }))).toBe("");
+  });
+
+  it("never passes on a credential from a question an earlier version left open", async () => {
+    const text = file("legacy", "password: hunter22");
+    await h.asks.open(h.legacy, "graphite", { file: GH, text }, { summary: "s", dedupe: "d", max: 3 });
+    const id = h.store.openAsks("graphite")[0]!.id;
+    expect(JSON.stringify(h.view(id))).not.toContain("hunter22");
+    await h.asks.answer(id, { action: "allow" });
+    expect(h.store.approvedMemories().size).toBe(0);
+    expect(outcome(id)?.outcome ?? "").not.toContain("hunter22");
   });
 });
 

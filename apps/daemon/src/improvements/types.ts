@@ -19,6 +19,10 @@ export interface Variant {
   moves?: { file: string; before: string };
   /** A memory of the Clot's own that the reversal of such a move brings back. */
   restores?: { file: string; text: string };
+  /** The proposing Clot's own version of a global memory that a global change takes away, null text for one hidden. */
+  drops?: { text: string | null };
+  /** The version that the reversal of such a change gives back. */
+  returns?: { text: string | null };
   /** What the card says choosing this does. */
   consequence: string;
 }
@@ -59,6 +63,8 @@ export interface Proposal extends ProposalRef {
   reverses: number | null;
   /** The applied proposal that reversed this one. */
   reversedBy: number | null;
+  /** When it was reversed. */
+  reversedAt: number | null;
   /** The owner's explanation of a denial. */
   feedback: string | null;
   createdAt: number;

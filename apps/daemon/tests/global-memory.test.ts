@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Asks } from "../src/asks.js";
 import { memoryKind, type MemoryPayload } from "../src/asks/memory.js";
-import { GlobalMemory, changeRevision } from "../src/global-memory.js";
+import { GlobalMemory } from "../src/global-memory.js";
 import { BLOCK_END, BLOCK_START } from "../src/memory-index.js";
 import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
@@ -31,7 +31,7 @@ async function apply(file: string, text: string | null, clot = "home"): Promise<
   const id = store.inTransaction(() => {
     const old = store.approvedMemories().get(file) ?? null;
     const change = store.applyMemoryChange(file, text, clot);
-    memory.spread(change, changeRevision(change), file, old, text, clot);
+    memory.spread(file, old, text, clot);
     return change;
   });
   await memory.replicate();
@@ -293,7 +293,8 @@ describe("/memory undo", () => {
     expect(await memory.undo(command("u1"))).toBe("Undid the removal of global memory Deploy days (`global-clot-deploy-days.md`).");
     await memory.replicate();
     expect(folders.file("home", DEPLOY)).toBe(deployV2);
-    expect(store.inboxStatus("u1")).toBe("done");
+    // The Clot marks the command done once its reply is in the chat.
+    expect(store.inboxStatus("u1")).toBe("command");
     expect(pending("home")).toEqual([expect.stringContaining('A global memory was added: "Deploy days"')]);
 
     expect(await memory.undo(command("u2"))).toBe("Undid the change to global memory Deploy days (`global-clot-deploy-days.md`).");
@@ -302,6 +303,14 @@ describe("/memory undo", () => {
     expect(folders.file("graphite", DEPLOY)).toBeUndefined();
     expect(store.approvedMemories().size).toBe(0);
     expect(await memory.undo(command("u4"))).toBe("There is no global memory change left to undo.");
+  });
+
+  it("tells of consecutive reversals with the newest outcome only", async () => {
+    await apply(DEPLOY, deployV1);
+    await apply(DEPLOY, deployV2);
+    await memory.undo(command("u1"));
+    await memory.undo(command("u2"));
+    expect(pending("graphite")).toEqual([expect.stringContaining("was removed")]);
   });
 
   it("replays what a command did when it runs again, and undoes nothing more", async () => {

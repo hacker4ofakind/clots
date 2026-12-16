@@ -27,7 +27,7 @@ function Wording({ choice }: { choice: Choice }) {
  * A memory proposal's part of its card: why, the wording, whom it is recommended for, and Deny or one of the scopes. Choosing
  * a scope shows its wording and what it would do, and only Confirm carries it out. Nothing is chosen until the user chooses.
  */
-export function ProposalForm({ proposal, details, off, working, send }: { proposal: Proposal; details: ReactNode; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void }) {
+export function ProposalForm({ proposal, details, off, working, send }: { proposal: Proposal; details: (listed: string) => ReactNode; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void }) {
   const [picked, setPicked] = useState<Choice["scope"]>();
   const chosen = proposal.choices.find((c) => c.scope === picked);
   // Until the user picks, the wording shown is the recommended scope's.
@@ -40,7 +40,7 @@ export function ProposalForm({ proposal, details, off, working, send }: { propos
         <InlineCode text={proposal.reason} />
       </p>
       <Wording choice={shown} />
-      {details}
+      {details(shown.listed)}
       <p className="text-label font-normal leading-normal text-muted-foreground md:text-body">
         File <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-code text-foreground" data-proposal-file>{shown.file}</code>
       </p>

@@ -839,9 +839,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       // Marked as being carried out until the undo has recorded what it did, so that a stop leaves it to run again.
       store.setInboxStatus(id, "command");
       const reply = await this.d.memory.undo(id);
-      store.setInboxStatus(id, "done");
       // Under the command's own ID: said once, however often it runs.
       await conv.post(name, reply, { id: `memory-undo:${id}`, kind: "note" });
+      store.setInboxStatus(id, "done");
       return;
     }
     store.setInboxStatus(id, "done");

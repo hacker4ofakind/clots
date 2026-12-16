@@ -582,6 +582,7 @@ const memoryAsk = memoryKind({
   restore: (clot, payload) => memory.restore(clot, payload),
   inForce: (payload) => memory.inForce(payload),
   moot: (clot, payload) => memory.moot(clot, payload),
+  secret: (text) => memory.holdsSecret(text),
 });
 /** The Clots' memory folders, written only by the daemon, each under one lock. */
 const memoryFolders = new DockerMemoryFolders();

@@ -17,7 +17,7 @@ import type { Asks } from "@clots/daemon/asks.js";
 import { improvementCards, improvementKind } from "@clots/daemon/asks/improvement.js";
 import type { Clot } from "@clots/daemon/clot.js";
 import type { ConversationService } from "@clots/daemon/conversation/conversation.js";
-import { GlobalMemory, changeRevision } from "@clots/daemon/global-memory.js";
+import { GlobalMemory } from "@clots/daemon/global-memory.js";
 import { MemoryEffects } from "@clots/daemon/improvements/memory.js";
 import { Improvements } from "@clots/daemon/improvements/service.js";
 import { memoryTools } from "@clots/daemon/improvements/tools.js";
@@ -180,8 +180,8 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
       const text = data.text ?? null;
       d.store.inTransaction(() => {
         const old = d.store.approvedMemories().get(file) ?? null;
-        const change = d.store.applyMemoryChange(file, text, "widgets");
-        memory.spread(change, changeRevision(change), file, old, text, "widgets");
+        d.store.applyMemoryChange(file, text, "widgets");
+        memory.spread(file, old, text, "widgets");
       });
       await memory.replicate();
     } else if (path === "/improve/down") {

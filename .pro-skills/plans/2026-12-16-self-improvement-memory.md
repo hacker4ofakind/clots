@@ -256,3 +256,7 @@ Round one passed every check; these come from its observations and from the live
 ## Differences after review rounds
 
 - **Focus on answering (Task 3).** A card answered from inside it gives its focus to the line it folds into (`AskOutcome` takes `askId`), for every kind of ask; it used to fall to the page's body.
+- **Local file changes (Tasks 2 and 4).** What is still to be done to a Clot's own files (a move to every Clot, its return, the taking back of a half-made write) is one journal of `FileChange` entries in `GlobalMemory` (`journal`, `unjournal`), made by each folder sync and so retried every minute. `MemoryEffects.finishMoves` is gone and `withEntry` is in `memory-index.ts`.
+- **A Clot's own version (Task 2, spec 6).** A shared change records the proposing Clot's own version it would replace (`Variant.drops`), says so on the card, and is stale when that version changed. `/memory undo` and a reviewed inverse (`Variant.returns`) give it back; `/memory undo` also takes back the move or return the proposal made.
+- **Note revisions (Task 4).** Memory notes are numbered by a counter in the order changes and reversals happen; `changeRevision` is gone and `spread` takes no change ID.
+- **Other contracts.** A reversal's time is kept (`reversed_at`) and fresh evidence must be newer than it. Each card choice carries its own `listed` line. A question left by an earlier version that holds a credential is neither shown nor applied.
