@@ -6,7 +6,7 @@
  *   a correction naming `gh` ("Use gh for GitHub.")   two of them propose the GitHub preference
  *   remember <topic>: <text>                           proposes a memory, recommending this Clot
  *   forget <topic>                                     proposes removing one
- *   What did you improve recently?                     replies with memory_history
+ *   What did you improve recently?                     says what became of each suggestion
  *   undo that                                          proposes the reverse of the latest change in place
  *   stop suggesting that                               stops suggestions about the latest proposal's topic
  */
@@ -88,6 +88,27 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
     improvements = new Improvements({ store: d.store, effects: new MemoryEffects({ store: d.store, folders, locks, memory, clots: d.names }), clots: d.names, now: () => Date.now(), cards: improvementCards(() => asks, kind, () => d.store.openAsks()) });
   }
 
+  /** What a Clot says after a memory tool: the tool's result is for the session, never for the chat. */
+  const spoken = (result: string): string => {
+    if (/^(Put to the user|The reversal is with the user)/.test(result)) return "I've put it on a card for you to decide.";
+    if (result.startsWith("Already with the user")) return "That one still waits for your answer on its card.";
+    if (result.includes("turned this down")) return "You turned this down before, so I'll leave it unless you tell me something new.";
+    if (result.includes("stop suggesting")) return "You asked me to stop suggesting that, so I'll leave it.";
+    if (result.includes("already wait")) return "Several of my memory suggestions are waiting for you. Try again once one is answered.";
+    if (result.startsWith("Noted: nothing more about")) return result.replace("Noted:", "Okay,").replace("will be suggested until the user says otherwise", "from me until you say so");
+    return "I couldn't suggest that.";
+  };
+
+  /** A Clot's own account of what became of its suggestions. */
+  const account = (clot: string): string => {
+    const lines = d.store.improvements.recent(clot, 20).map((p) => {
+      const where = p.chosen === "all" ? "every Clot" : "me only";
+      const became = p.decision === "pending" ? "waiting for you" : p.decision === "denied" ? "you declined it" : p.decision === "approved" ? `${p.action === "remove" ? "removed for" : "saved for"} ${where}${p.reversedBy !== null ? ", undone since" : ""}` : "withdrawn";
+      return `- ${p.text.title}: ${became}`;
+    });
+    return lines.length === 0 ? "I haven't suggested anything yet." : `Here's what I've suggested:\n\n${lines.join("\n")}`;
+  };
+
   const ownerMessages = (clot: string) => d.store.conversation.fromSeq(clot, 0).filter((m) => m.kind === "user" && m.data?.composed !== true);
 
   /** What the scripted session does with a turn, and the words it replies with; undefined when it has nothing to do. */
@@ -104,21 +125,21 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
     const about = /^(remember|forget) ([a-z0-9-]+)(?::\s*(.+))?$/i.exec(line);
     if (about) {
       const action = about[1]!.toLowerCase() === "forget" ? ("remove" as const) : ("save" as const);
-      return tools.memoryPropose({ topic: about[2]!.toLowerCase(), action, ...(action === "save" ? { text: about[3] ?? "" } : {}), reason: "You asked me to.", evidence: [current.id], evidence_summary: "Asked in chat.", recommend: "this_clot", why_scope: "It is about this Clot's work." });
+      return spoken(await tools.memoryPropose({ topic: about[2]!.toLowerCase(), action, ...(action === "save" ? { text: about[3] ?? "" } : {}), reason: "You asked me to.", evidence: [current.id], evidence_summary: "Asked in chat.", recommend: "this_clot", why_scope: "It is about this Clot's work." }));
     }
     if (GH.test(line)) {
       const corrections = mine.filter((m) => GH.test(m.text)).map((m) => m.id);
       if (corrections.length < 2) return "Noted.";
-      return tools.memoryPropose({ ...GITHUB_PREFERENCE, evidence: corrections.slice(-10) });
+      return spoken(await tools.memoryPropose({ ...GITHUB_PREFERENCE, evidence: corrections.slice(-10) }));
     }
-    if (/what did you (improve|change)/i.test(line)) return tools.memoryHistory!();
+    if (/what did you (improve|change)/i.test(line)) return account(clot);
     if (/^undo that/i.test(line)) {
       const applied = d.store.improvements.recent(clot, 20).find((p) => p.effect === "applied" && p.reversedBy === null);
-      return applied ? tools.memoryUndo!({ proposal: applied.id, evidence: current.id }) : "I have nothing to undo.";
+      return applied ? spoken(await tools.memoryUndo!({ proposal: applied.id, evidence: current.id })) : "I have nothing to undo.";
     }
     if (/stop suggesting/i.test(line)) {
       const p = latest();
-      return p ? tools.memoryFeedback!({ proposal: p.id, message: current.id, feedback: "stop" }) : "I have suggested nothing.";
+      return p ? spoken(await tools.memoryFeedback!({ proposal: p.id, message: current.id, feedback: "stop" })) : "I have suggested nothing.";
     }
     return undefined;
   }

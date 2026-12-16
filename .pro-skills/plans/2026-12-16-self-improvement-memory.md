@@ -240,3 +240,9 @@ A live check uses a real daemon and model: two corrections give at most one card
 - **Steps** — Submit one more draft, free a slot and retry. Inspect the overflow warning if the new link falls outside startup limits. Rewind the pending card and restart. Submit again and approve while a peer is busy, then send that peer a follow-up.
 - **Expected** — Capacity refusal is visible and retryable. No ghost card returns after rewind. Resubmission is allowed. The follow-up waits for the effective memory and carries its note. A simulated prolonged restore failure is visible and leaves the input pending.
 - **Method** — Headed browser, fake-daemon state assertions and real daemon concurrency tests.
+
+## Differences after polish
+
+- **Card fields (Task 3).** "Listed as", "File" and "Recommended" are one list of labels and values in `ProposalForm`; the file has no code chip.
+- **Recommended scope (Task 3, spec 6).** It is the primary button until a scope is picked, then outline, so Confirm is the only filled button. It is still not selected.
+- **Fake daemon (Task 5).** The scripted session replies to a memory tool in a Clot's words; the tool's own result no longer reaches the chat.

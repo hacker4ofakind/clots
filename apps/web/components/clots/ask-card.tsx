@@ -193,7 +193,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
             <InlineCode text={view.warning} />
           </p>
         ) : null}
-        <ProposalForm key={view.proposal.revision} proposal={view.proposal} details={(listed) => <Details view={{ ...view, rows: [{ label: "Listed as", value: listed }] }} />} off={off} working={working} send={(answer) => void send(answer)} />
+        <ProposalForm key={view.proposal.revision} proposal={view.proposal} off={off} working={working} send={(answer) => void send(answer)} />
         {status}
       </>,
     );

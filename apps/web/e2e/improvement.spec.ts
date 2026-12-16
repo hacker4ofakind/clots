@@ -57,7 +57,11 @@ for (const size of WIDTHS) {
 
     await expect(card(page)).toHaveCount(1);
     await expect(card(page).getByRole("heading", { name: "Remember “Use gh for GitHub”?" })).toBeVisible();
-    await expect(card(page).getByText("Recommended: All Clots")).toBeVisible();
+    await expect(card(page).locator("[data-proposal-recommended]")).toContainText("All Clots");
+    // The recommended scope is filled, and the values of the labelled fields share a left edge.
+    await expect(card(page).getByRole("button", { name: "All Clots" })).toHaveAttribute("data-variant", "default");
+    await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveAttribute("data-variant", "outline");
+    expect(new Set(await card(page).locator("dl dd").evaluateAll((all) => all.map((d) => Math.round(d.getBoundingClientRect().x)))).size).toBe(1);
     // Only `gh` is set as code, in body text.
     await expect(card(page).locator("code").filter({ hasText: /^gh$/ })).toHaveCount(1);
     await expect(card(page).getByText(/Use the authenticated/)).toHaveCSS("font-family", /Rethink Sans/);
@@ -72,6 +76,8 @@ for (const size of WIDTHS) {
       await card(page).getByRole("button", { name: label }).click();
       expect(await boxes()).toEqual(before);
     }
+    // Once a scope is chosen, Confirm is the one filled button.
+    await expect(card(page).locator('[data-variant="default"]')).toHaveText("Confirm");
     await page.reload();
     // No sideways scroll at this width.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -168,7 +174,7 @@ for (const size of WIDTHS) {
     await expect(card(page)).toHaveCount(1);
     await card(page).getByRole("button", { name: "Deny" }).click();
     await say(page, "Home", "Stop suggesting that.");
-    await expect(reply(page, "nothing more about github-cli")).toBeVisible();
+    await expect(reply(page, "nothing more about github-cli from me")).toBeVisible();
     await say(page, "Home", "Please use gh for every pull request too.");
     await expect(reply(page, "stop suggesting")).toBeVisible();
     await expect(card(page)).toHaveCount(0);
@@ -225,7 +231,7 @@ test("History and reversal: what changed is listed, undone by a reviewed inverse
   await expect(outcome(page, SAVED_ALL)).toBeVisible();
 
   await say(page, "Home", "What did you improve recently?");
-  await expect(reply(page, "applied for every Clot")).toBeVisible();
+  await expect(reply(page, "saved for every Clot")).toBeVisible();
   await say(page, "Home", "undo that");
   await expect(card(page).getByRole("heading", { name: "Undo “Use gh for GitHub”?" })).toBeVisible();
   await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveCount(0);
