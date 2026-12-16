@@ -37,7 +37,7 @@ export function AskOutcome({ text, result }: { text: string; result?: AskResult 
   const ResultIcon = RESULT_ICONS[result ?? "approved"];
   return (
     <p className="flex items-center gap-2 text-label leading-normal font-normal text-muted-foreground" data-ask-outcome data-ask-result={result ?? "approved"}>
-      <ResultIcon size={16} aria-hidden />
+      <ResultIcon size={16} aria-hidden className="shrink-0" />
       {text}
     </p>
   );

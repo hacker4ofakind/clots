@@ -58,6 +58,13 @@ describe("a memory proposal's choices", () => {
     expect(out).not.toContain("Saved for every Clot.");
   });
 
+  it("recommends nothing when the recommended scope is not offered, not moving its reason onto another", () => {
+    const out = renderToStaticMarkup(<ProposalForm proposal={{ ...proposal, choices: [proposal.choices[0]!] }} details={null} off={false} working={false} send={() => undefined} />);
+    expect(out).not.toContain("Recommended:");
+    expect(out).not.toContain(proposal.recommendedWhy);
+    expect(out).toContain(">github-cli.md</code>");
+  });
+
   it("names the file of the scope whose wording it shows", () => {
     expect(html()).toContain(">global-clot-github-cli.md</code>");
   });
@@ -68,6 +75,15 @@ describe("a memory proposal's choices", () => {
     expect(out).toContain(">gh</code>");
     // The wording's one technical span, and the file's name.
     expect(out.match(/<code/g)).toHaveLength(2);
+  });
+
+  it("sets a memory file's bold parts in bold, leaving the stars of a glob in code", () => {
+    const body = "**Why:** you asked.\n**Use `gh`** under `src/**/*.ts` and `docs/**`.";
+    const out = renderToStaticMarkup(<ProposalForm proposal={{ ...proposal, choices: [{ ...proposal.choices[1]!, body }] }} details={null} off={false} working={false} send={() => undefined} />);
+    expect(out).toContain('<strong class="font-semibold">Why:</strong>');
+    expect(out).toMatch(/<strong class="font-semibold">Use <code[^>]*>gh<\/code><\/strong>/);
+    expect(out).toContain(">src/**/*.ts</code>");
+    expect(out).toContain(">docs/**</code>");
   });
 
   it("renders no markup from the text", () => {

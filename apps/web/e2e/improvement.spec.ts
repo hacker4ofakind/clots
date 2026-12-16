@@ -46,6 +46,8 @@ async function choose(page: Page, label: "Only this Clot" | "All Clots"): Promis
 }
 
 const outcome = (page: Page, text: string | RegExp) => page.locator("[data-ask-outcome]").filter({ hasText: text });
+/** The line an answered card about the GitHub preference folds into. */
+const SAVED_ALL = "Saved “Use gh for GitHub” for every Clot.";
 
 for (const size of WIDTHS) {
   test(`Local preference (${size.name}): one card, plain prose, keyboard reachable, saved for this Clot only`, async ({ page, request }) => {
@@ -63,6 +65,14 @@ for (const size of WIDTHS) {
     await expect(card(page).locator('[aria-pressed="true"]')).toHaveCount(0);
     await expect(card(page).getByRole("button", { name: "Confirm" })).toHaveCount(0);
     await expect(card(page).locator("[data-timer]")).toHaveCount(0);
+    // Choosing a scope moves none of the buttons sideways or changes their width.
+    const boxes = () => card(page).getByRole("group", { name: "Your choice" }).getByRole("button").evaluateAll((all) => all.map((b) => [Math.round(b.getBoundingClientRect().x), Math.round(b.getBoundingClientRect().width)]));
+    const before = await boxes();
+    for (const label of ["Only this Clot", "All Clots"]) {
+      await card(page).getByRole("button", { name: label }).click();
+      expect(await boxes()).toEqual(before);
+    }
+    await page.reload();
     // No sideways scroll at this width.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expectNoSeriousViolations(page);
@@ -81,7 +91,7 @@ for (const size of WIDTHS) {
     await expect(card(page).getByRole("button", { name: "Confirm" })).toBeFocused();
     await page.keyboard.press("Enter");
 
-    await expect(outcome(page, "Saved for Home only.")).toBeVisible();
+    await expect(outcome(page, "Saved “Use gh for GitHub” for Home only.")).toBeVisible();
     const state = await memoryState(request);
     expect(state.folders.home!.files["github-cli.md"]).toContain("Use the authenticated `gh` CLI");
     expect(state.folders.Truecast?.files["github-cli.md"]).toBeUndefined();
@@ -94,7 +104,7 @@ test("Global delivery: no idle turn, and one note on each Clot's next message, e
   await gotoLive(page, "/c/home");
   await correctTwice(page);
   await choose(page, "All Clots");
-  await expect(outcome(page, "Saved for every Clot.")).toBeVisible();
+  await expect(outcome(page, SAVED_ALL)).toBeVisible();
   let state = await memoryState(request);
   expect(state.inputs.Truecast ?? []).toEqual([]);
   expect(state.inputs.Encryptify ?? []).toEqual([]);
@@ -146,7 +156,7 @@ for (const size of WIDTHS) {
     await expect(card(page)).toHaveAttribute("data-ask-id", id!);
 
     await card(page).getByRole("button", { name: "Deny" }).click();
-    await expect(outcome(page, "Declined. Nothing changed.")).toBeVisible();
+    await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toBeVisible();
     // The same correction again, word for word.
     await say(page, "Home", "Use gh for GitHub.");
     await expect(reply(page, "turned this down")).toBeVisible();
@@ -172,7 +182,7 @@ test("Stale change and recovery: a changed target is shown again, and a failed w
   await gotoLive(page, "/c/home");
   await correctTwice(page);
   await choose(page, "All Clots");
-  await expect(outcome(page, "Saved for every Clot.")).toBeVisible();
+  await expect(outcome(page, SAVED_ALL)).toBeVisible();
   await say(page, "Home", "remember github-cli: Use `gh` with --json.");
   await expect(card(page)).toHaveCount(1);
   await improve(request, "shared", { file: GH, text: "---\nname: Use gh for GitHub\ndescription: how to reach GitHub\ntype: feedback\n---\n\nUse `gh`, never hub.\n" });
@@ -185,7 +195,7 @@ test("Stale change and recovery: a changed target is shown again, and a failed w
   await expect(card(page).locator('[data-diff-line="removed"]').filter({ hasText: "never hub" })).toBeVisible();
   await expectNoSeriousViolations(page);
   await card(page).getByRole("button", { name: "Confirm" }).click();
-  await expect(outcome(page, "Saved for every Clot.")).toHaveCount(2);
+  await expect(outcome(page, SAVED_ALL)).toHaveCount(2);
   expect((await memoryState(request)).shared[GH]).toContain("--json");
 
   // A write that fails: said as a failure, only the same choice again, and one write once the folder is back.
@@ -194,13 +204,13 @@ test("Stale change and recovery: a changed target is shown again, and a failed w
   await choose(page, "Only this Clot");
   await expect(card(page).getByRole("alert")).toContainText("could not be written");
   await expect(card(page).getByRole("button", { name: "All Clots" })).toHaveCount(0);
-  await expect(outcome(page, "Saved for Home only.")).toHaveCount(0);
+  await expect(outcome(page, "Saved “tabs” for Home only.")).toHaveCount(0);
   await improve(request, "down", { clot: "home", on: false });
   await choose(page, "Only this Clot");
-  await expect(outcome(page, "Saved for Home only.")).toBeVisible();
+  await expect(outcome(page, "Saved “tabs” for Home only.")).toBeVisible();
   await page.reload();
   await expect(card(page)).toHaveCount(0);
-  await expect(outcome(page, "Saved for Home only.")).toHaveCount(1);
+  await expect(outcome(page, "Saved “tabs” for Home only.")).toHaveCount(1);
   const state = await memoryState(request);
   expect(state.writes.filter((w) => w.files.includes("tabs.md"))).toHaveLength(1);
 });
@@ -210,7 +220,7 @@ test("History and reversal: what changed is listed, undone by a reviewed inverse
   await gotoLive(page, "/c/home");
   await correctTwice(page);
   await choose(page, "All Clots");
-  await expect(outcome(page, "Saved for every Clot.")).toBeVisible();
+  await expect(outcome(page, SAVED_ALL)).toBeVisible();
 
   await say(page, "Home", "What did you improve recently?");
   await expect(reply(page, "applied for every Clot")).toBeVisible();
@@ -218,7 +228,8 @@ test("History and reversal: what changed is listed, undone by a reviewed inverse
   await expect(card(page).getByRole("heading", { name: "Undo “Use gh for GitHub”?" })).toBeVisible();
   await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveCount(0);
   await choose(page, "All Clots");
-  await expect(outcome(page, "Saved for every Clot.").or(outcome(page, "Removed for every Clot."))).toHaveCount(2);
+  await expect(outcome(page, SAVED_ALL)).toHaveCount(1);
+  await expect(outcome(page, "Removed “Use gh for GitHub” for every Clot.")).toBeVisible();
   let state = await memoryState(request);
   expect(state.shared).toEqual({});
   expect(state.folders.home!.files["own.md"]).toBe("Mine.\n");
@@ -273,7 +284,7 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   // Approve for every Clot while a peer is busy, then send it a follow-up: it waits, and carries the note.
   await improve(request, "type", { clot: "Truecast", text: "write slowly" });
   await choose(page, "All Clots");
-  await expect(outcome(page, "Saved for every Clot.")).toBeVisible();
+  await expect(outcome(page, "Saved “tea” for every Clot.")).toBeVisible();
   await improve(request, "type", { clot: "Truecast", text: "and then this" });
   let state = await memoryState(request);
   expect(state.pending.Truecast).toEqual(["and then this"]);

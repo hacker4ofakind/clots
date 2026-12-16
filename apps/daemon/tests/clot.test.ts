@@ -1328,7 +1328,7 @@ describe("Clot, memory updates", () => {
     expect(runner.calls).toEqual([]);
     expect(store.pendingRows("graphite").map((r) => r.id)).toEqual(["m1", "m2"]);
     expect(conv.postsFor("graphite").filter((p) => p.startsWith("I can't update my memory"))).toHaveLength(1);
-    expect(conv.stateOf("graphite")).toEqual({ state: "failed", reason: "Its memory could not be updated." });
+    expect(conv.stateOf("graphite")).toEqual({ state: "failed", reason: "Memory could not be updated. Trying again shortly." });
     up = true;
     timers.at(-1)!.fn();
     await vi.waitFor(() => expect(runner.calls).toHaveLength(2));

@@ -1,5 +1,5 @@
 import type { AskIo, AskKind, Asks } from "../asks.js";
-import type { DecideResult, Improvements } from "../improvements/service.js";
+import { appliedOutcome, deniedOutcome, staleOutcome, type DecideResult, type Improvements } from "../improvements/service.js";
 import type { ProposalRef } from "../improvements/types.js";
 
 export interface ImprovementPayload {
@@ -49,9 +49,9 @@ export function improvementKind(service: () => Improvements): AskKind<Improvemen
       if (p?.decision === "approved" && p.effect === "applying") return settle(io, await service().carryOut(ref));
       // A stop between the choice and its change: still to be answered.
       if (p?.decision === "pending") return io.reopen();
-      if (p?.decision === "approved" && p.effect === "applied") return void (await io.close("approved", null, null, undefined, "Saved."));
-      if (p?.decision === "denied") return void (await io.close("declined", null, null, undefined, "Declined. Nothing changed."));
-      await io.close("withdrawn", null, null, undefined, p?.effect === "stale" ? "Not saved: the memory changed. A newer card shows it." : "This proposal is no longer open.");
+      if (p?.decision === "approved" && p.effect === "applied") return void (await io.close("approved", null, null, undefined, appliedOutcome(p)));
+      if (p?.decision === "denied") return void (await io.close("declined", null, null, undefined, deniedOutcome(p)));
+      await io.close("withdrawn", null, null, undefined, p?.effect === "stale" ? staleOutcome(p, ". A newer card shows it.") : "This proposal is no longer open.");
     },
 
     stale(ask) {

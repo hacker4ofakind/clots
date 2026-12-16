@@ -8,7 +8,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
-import { InlineCode } from "./inline-code";
+import { InlineCode, ProseText } from "./inline-code";
 
 type Proposal = NonNullable<AskSnapshot["view"]["proposal"]>;
 type Choice = Proposal["choices"][number];
@@ -18,7 +18,7 @@ function Wording({ choice }: { choice: Choice }) {
   if (choice.previous !== undefined) return <DiffBlock before={choice.previous} after={choice.body} prose />;
   return (
     <CodeBlock prose>
-      <InlineCode text={choice.body} />
+      <ProseText text={choice.body} />
     </CodeBlock>
   );
 }
@@ -53,13 +53,15 @@ export function ProposalForm({ proposal, details, off, working, send }: { propos
         </div>
       ) : null}
       <div role="group" aria-label="Your choice" className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="lg" disabled={off} onClick={() => send({ action: "deny", revision: proposal.revision })} className="h-11 flex-1 md:h-9 md:flex-none">
+        <Button type="button" variant="outline" size="lg" disabled={off} onClick={() => send({ action: "deny", revision: proposal.revision })} className="h-11 flex-auto md:h-9 md:flex-none">
           Deny
         </Button>
+        {/* A scope that is not chosen is padded by half the check mark's room on each side, and each button's share of the row
+            starts from its own width (flex-auto), so choosing one moves no button. */}
         {proposal.choices.map((choice) => {
           const on = choice.scope === picked;
           return (
-            <Button key={choice.scope} type="button" variant="outline" size="lg" disabled={off} aria-pressed={on} onClick={() => setPicked(choice.scope)} className={cn("h-11 flex-1 whitespace-nowrap md:h-9 md:flex-none", on && "border-foreground bg-muted dark:border-foreground")}>
+            <Button key={choice.scope} type="button" variant="outline" size="lg" disabled={off} aria-pressed={on} onClick={() => setPicked(choice.scope)} className={cn("h-11 flex-auto whitespace-nowrap md:h-9 md:flex-none", on ? "border-foreground bg-muted px-1.5 dark:border-foreground" : "px-4.25")}>
               {on ? <CheckIcon aria-hidden /> : null}
               {choice.label}
             </Button>

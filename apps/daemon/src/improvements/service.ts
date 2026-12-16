@@ -64,6 +64,12 @@ const hashOf = (text: string) => createHash("sha256").update(normalise(text)).di
 /** What a choice is called on the card. */
 export const scopeLabel = (scope: Scope) => (scope === "clot" ? "Only this Clot" : "All Clots");
 
+/** The line a card folds into once answered. It names the memory, since a chat may hold several. */
+export const appliedOutcome = (p: Proposal) => `${p.action === "remove" ? "Removed" : "Saved"} “${p.text.title}” for ${p.chosen === "all" ? "every Clot" : `${labelOf(p.clot)} only`}.`;
+export const deniedOutcome = (p: Proposal) => `Declined “${p.text.title}”. Nothing changed.`;
+/** The same for a yes that came too late, saying what became of it since. */
+export const staleOutcome = (p: Proposal, then: string) => `${p.action === "remove" ? "Not removed" : "Not saved"}: “${p.text.title}” changed since you saw this${then}`;
+
 type Refused = { refused: string };
 type Sources = Proposal["sources"];
 
@@ -170,7 +176,7 @@ export class Improvements {
   private revision(s: Submission, title: string, sources: Sources, variants: Variant[]) {
     return {
       text: { title, reason: s.reason, evidence: s.evidenceSummary, recommendedWhy: s.whyScope },
-      recommended: variants.some((v) => v.scope === s.recommend) ? s.recommend : variants[0]!.scope,
+      recommended: s.recommend,
       sources,
       variants,
       createdAt: this.d.now(),
@@ -239,7 +245,8 @@ export class Improvements {
       proposal: {
         revision: p.revision,
         reason: p.text.reason,
-        recommended: offered.some((v) => v.scope === p.recommended) ? p.recommended : offered[0]!.scope,
+        // Kept when it is not among the choices: the card then recommends none, as the reason argues for that scope only.
+        recommended: p.recommended,
         recommendedWhy: p.text.recommendedWhy,
         choices: offered.map((v) => ({ scope: v.scope, label: scopeLabel(v.scope), consequence: v.consequence, file: v.file, body: words(v.after), ...(v.before === null ? {} : { previous: words(v.before) }) })),
       },
@@ -265,7 +272,7 @@ export class Improvements {
         this.records.queue(p.clot, `proposal:${p.id}`, p.revision, `The user declined your memory proposal #${p.id} (“${p.text.title}”). Nothing changed. Do not suggest it again unless they say something new about it.`);
         return true;
       });
-      return done ? { status: "denied", outcome: "Declined. Nothing changed." } : { status: "gone", outcome: "This proposal was answered already." };
+      return done ? { status: "denied", outcome: deniedOutcome(p) } : { status: "gone", outcome: "This proposal was answered already." };
     }
     if (!this.records.approve(ref, d.scope, this.d.now())) return { status: "gone", outcome: "This proposal was answered already." };
     return this.carryOut(ref);
@@ -274,7 +281,6 @@ export class Improvements {
   /** Makes an approved revision's change, or finishes one a stop caught: what the effect finds done already is not done again. */
   async carryOut(ref: ProposalRef): Promise<DecideResult> {
     const p = this.records.get(ref)!;
-    const scope = p.chosen!;
     const result = await this.d.effects.apply(p, () => this.recordResult(p, { status: "applied" }));
     if (result.status === "failed") {
       this.recordResult(p, result);
@@ -282,12 +288,7 @@ export class Improvements {
     }
     if (result.status === "stale") return this.replace(p);
     await this.retireDuplicates(p);
-    return { status: "applied", outcome: this.outcomeOf(p, scope) };
-  }
-
-  private outcomeOf(p: Proposal, scope: Scope): string {
-    const who = scope === "all" ? "every Clot" : `${labelOf(p.clot)} only`;
-    return p.action === "remove" ? `Removed for ${who}.` : `Saved for ${who}.`;
+    return { status: "applied", outcome: appliedOutcome(p) };
   }
 
   /**
@@ -306,17 +307,18 @@ export class Improvements {
   private async replace(p: Proposal): Promise<DecideResult> {
     const variants = await this.d.effects.refresh(p.clot, p.variants).catch(() => undefined);
     if (variants === undefined) {
-      this.records.failed(p, "its memory folder could not be read");
-      return { status: "failed", reason: "its memory folder could not be read" };
+      const reason = `${labelOf(p.clot)}'s memory folder could not be read`;
+      this.records.failed(p, reason);
+      return { status: "failed", reason };
     }
     if (variants.length === 0 || !this.screened(variants)) {
       this.records.failed(p, "what it would change is different now");
       this.records.withdraw(p);
-      return { status: "stale", outcome: "Not saved: the memory changed since you saw this, and there is nothing left to change." };
+      return { status: "stale", outcome: staleOutcome(p, ", and there is nothing left to change.") };
     }
-    const next = this.records.supersede(p, { text: p.text, recommended: variants.some((v) => v.scope === p.recommended) ? p.recommended : variants[0]!.scope, sources: p.sources, variants, createdAt: this.d.now() }, "stale");
+    const next = this.records.supersede(p, { text: p.text, recommended: p.recommended, sources: p.sources, variants, createdAt: this.d.now() }, "stale");
     if (next) await this.card(next);
-    return { status: "stale", outcome: "Not saved: the memory changed since you saw this. A new card shows it as it is now." };
+    return { status: "stale", outcome: staleOutcome(p, ". A new card shows it as it is now.") };
   }
 
   /**
@@ -336,7 +338,7 @@ export class Improvements {
         if (this.records.withdraw(other)) await this.d.cards.withdraw(other, "it is in place for every Clot already");
         continue;
       }
-      const next = this.records.supersede(other, { text: other.text, recommended: left[0]!.scope, sources: other.sources, variants: left, createdAt: this.d.now() }, "pending");
+      const next = this.records.supersede(other, { text: other.text, recommended: other.recommended, sources: other.sources, variants: left, createdAt: this.d.now() }, "pending");
       if (!next) continue;
       await this.d.cards.withdraw(other, "it is in place for every Clot already, so only your own version is left to choose");
       await this.card(next);
@@ -440,7 +442,7 @@ export class Improvements {
       const session = this.d.store.activeSession(clot);
       const ref = this.records.create(
         { clot, sessionId: session?.id ?? "", topic: p.topic, action: reverse.after === null ? "remove" : "save", reverses: p.id },
-        { text: { title: p.text.title, reason: `You asked me to undo proposal #${p.id}.`, evidence: "Asked in chat.", recommendedWhy: "It takes the earlier change back where it was made." }, recommended: reverse.scope, sources: [{ id: m.id, hash: hashOf(m.text) }], variants, createdAt: this.d.now() },
+        { text: { title: p.text.title, reason: "You asked me to undo this change.", evidence: "Asked in chat.", recommendedWhy: "It takes the earlier change back where it was made." }, recommended: reverse.scope, sources: [{ id: m.id, hash: hashOf(m.text) }], variants, createdAt: this.d.now() },
       );
       await this.card(ref);
       return { ref, message: `The reversal is with the user as proposal #${ref.id}.` };

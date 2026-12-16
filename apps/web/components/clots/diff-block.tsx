@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { firstChange, lineDiff, type DiffLine } from "@/lib/line-diff";
 import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
-import { InlineCode } from "./inline-code";
+import { ProseText } from "./inline-code";
 
 const LINE = "-mx-3 flex gap-2 px-3 no-underline";
 
@@ -56,7 +56,7 @@ export function DiffBlock({ before, after, className, prose }: { before: string;
             <span data-diff-marker aria-hidden className="w-[1ch] shrink-0 select-none">
               {marker}
             </span>
-            <span className="min-w-0 flex-1 break-words">{line.text === "" ? " " : prose ? <InlineCode text={line.text} className="bg-card" /> : line.text}</span>
+            <span className="min-w-0 flex-1 break-words">{line.text === "" ? " " : prose ? <ProseText text={line.text} className="bg-card" /> : line.text}</span>
           </Tag>
         );
       })}

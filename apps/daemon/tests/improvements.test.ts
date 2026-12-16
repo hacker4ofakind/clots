@@ -52,7 +52,7 @@ describe("a proposal", () => {
     expect(h.folders.index("home")).toBe("- [Use gh for GitHub](github-cli.md) — how to reach GitHub\n");
     expect(h.folders.folders.has("graphite")).toBe(false);
     expect(h.store.approvedMemories().size).toBe(0);
-    expect(outcome(id)).toMatchObject({ result: "approved", outcome: "Saved for Home only." });
+    expect(outcome(id)).toMatchObject({ result: "approved", outcome: "Saved “Use gh for GitHub” for Home only." });
     expect(pending("graphite")).toEqual([]);
     expect(pending("home")).toEqual([expect.stringContaining("approved and is in place for you only")]);
   });
@@ -75,7 +75,7 @@ describe("a proposal", () => {
     await h.propose("home");
     const id = card().id;
     await h.choose(id, "deny");
-    expect(outcome(id)).toMatchObject({ result: "declined", outcome: "Declined. Nothing changed." });
+    expect(outcome(id)).toMatchObject({ result: "declined", outcome: "Declined “Use gh for GitHub”. Nothing changed." });
     expect(h.folders.writes).toEqual([]);
     expect(pending("home")).toEqual([expect.stringContaining("declined")]);
     expect(pending("graphite")).toEqual([]);
@@ -340,7 +340,7 @@ describe("a change to memory", () => {
     const old = card("home").id;
     await h.choose(old, "all");
     expect(h.store.approvedMemories().get(GH)).toContain("never hub");
-    expect(outcome(old)!.outcome).toContain("changed since you saw this");
+    expect(outcome(old)!.outcome).toBe("Not saved: “Use gh for GitHub” changed since you saw this. A new card shows it as it is now.");
     const next = card("home");
     expect(h.view(next.id).proposal!.revision).toBe(2);
     expect(h.view(next.id).proposal!.choices.find((c) => c.scope === "all")!.previous).toContain("never hub");
@@ -370,6 +370,7 @@ describe("a change to memory", () => {
     await h.memory.replicate();
     const left = card("graphite");
     expect(h.view(left.id).proposal!.choices.map((c) => c.scope)).toEqual(["clot"]);
+    expect(h.view(left.id).proposal!.recommended).toBe("all");
     await h.choose(left.id, "clot");
     expect(h.folders.file("graphite", "github-cli.md")).toContain("Use the authenticated");
   });
@@ -417,8 +418,10 @@ describe("a change to memory", () => {
     await h.choose(id, "clot");
     expect(h.cards()).toHaveLength(1);
     expect(outcome(id)).toBeUndefined();
-    expect(h.view(id).warning).toContain("could not be written");
+    expect(h.view(id).warning).toBe("The last try failed: Home's memory folder could not be written. Nothing changed.");
     expect(h.view(id).proposal!.choices.map((c) => c.scope)).toEqual(["clot"]);
+    // The recommendation was for every Clot, with a reason for that: it is not moved onto the choice that is left.
+    expect(h.view(id).proposal!.recommended).toBe("all");
     expect((await h.asks.answer(id, { action: "apply", scope: "all", revision: 1 })).status).toBe("invalid");
     h.folders.failWrite.delete("home");
     await h.choose(id, "clot");
@@ -463,6 +466,24 @@ describe("a change to memory", () => {
     await h.asks.sweep(true);
     expect(h.store.approvedMemories().has(GH)).toBe(true);
     expect(outcome(id)).toMatchObject({ result: "approved" });
+  });
+
+  it("names the memory on a card closed by a restart, whose choice was recorded before the stop", async () => {
+    await h.propose("home");
+    await h.propose("home", { topic: "tabs", title: "Tabs", text: "Use tabs." });
+    const [denied, applied] = h.cards("home").map((a) => a.id);
+    for (const [id, proposal] of [[denied!, 1], [applied!, 2]] as const) {
+      h.store.moveAsk(id, "open", "busy");
+      if (proposal === 1) h.store.improvements.deny({ id: 1, revision: 1 }, h.clock.now);
+      else {
+        h.store.improvements.approve({ id: 2, revision: 1 }, "clot", h.clock.now);
+        h.service.recordResult({ id: 2, revision: 1 }, { status: "applied" });
+      }
+    }
+    h = harness(h.store, h.folders, h.clock);
+    await h.asks.sweep(true);
+    expect(outcome(denied!)!.outcome).toBe("Declined “Use gh for GitHub”. Nothing changed.");
+    expect(outcome(applied!)!.outcome).toBe("Saved “Tabs” for Home only.");
   });
 
   it("is kept waiting for a Clot whose folder is offline, while the others have it", async () => {
@@ -525,7 +546,11 @@ describe("taking a change back", () => {
     expect(ref(await h.service.undo("home", { proposal: 1, evidence: ask }))).toEqual({ id: 2, revision: 1 });
     expect(h.view(card().id).heading).toBe("Undo “Use gh for GitHub”?");
     expect(h.view(card().id).proposal!.choices.map((c) => c.scope)).toEqual(["all"]);
-    await h.choose(card().id, "all");
+    // The card names what it takes back, not a number no card shows.
+    expect(h.view(card().id).proposal!.reason).toBe("You asked me to undo this change.");
+    const undoCard = card().id;
+    await h.choose(undoCard, "all");
+    expect(outcome(undoCard)!.outcome).toBe("Removed “Use gh for GitHub” for every Clot.");
     await h.memory.replicate();
     expect(h.store.approvedMemories().size).toBe(0);
     expect(h.folders.file("graphite", GH)).toBeUndefined();

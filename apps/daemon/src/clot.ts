@@ -1008,7 +1008,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const { conv, name } = this.d;
     this.liveRow = undefined;
     this.stopRequested = false;
-    conv.setState(name, "failed", "Its memory could not be updated.");
+    conv.setState(name, "failed", "Memory could not be updated. Trying again shortly.");
     if (!this.memoryHeld) {
       this.memoryHeld = true;
       await conv.post(name, "I can't update my memory right now, so I'm not starting on this yet. Your message is kept, and I'll try again shortly.", { kind: "note" }).catch(() => undefined);

@@ -241,3 +241,14 @@ Names and interfaces later work relies on are in `code`.
 - **Interfaces.** Tools: `memory_propose`, `memory_revise`, `memory_history`, `memory_feedback`, `memory_undo` (main session only). Service: `submit`, `revise`, `decide`, `carryOut`, `history`, `feedback`, `undo`, `recordResult`, `pendingDeliveries`, `reconcile`, `repair`. Answers: `{action:"apply",scope,revision}` and `{action:"deny",revision}`. `AskSnapshot.deadline` is null for a persistent ask (`user_asks.persistent`). Inbox status `command` marks a `/memory undo` being carried out.
 - **Card (Task 3).** Choosing a scope shows its wording and effect; a separate Confirm carries it out.
 - **Added.** `deploy/backup.sh` backs up the memory volumes. `scripts/spike-memory.ts` now also checks that a session reads a folder it cannot write. The fake daemon's memory is `apps/web/e2e/fake-memory.mts`, with `/improve/*` and `/event` controls; `tests/memory-integration.test.ts` is the real-container test.
+
+## Differences after verification
+
+Round one passed every check; these come from its observations and from the live check with a real model.
+
+- **Answered cards (Task 3).** The line a card folds into names the memory: `Saved “X” for every Clot.`, `Declined “X”. Nothing changed.`, `Not saved: “X” changed since you saw this. …` (`Not removed:` for a removal). `appliedOutcome`, `deniedOutcome` and `staleOutcome` in `improvements/service.ts` are the only source of these, the restart path included.
+- **Failures and undo.** A failed write names whose memory folder it was; the chat's status line is `Memory could not be updated. Trying again shortly.`; an undo card says `You asked me to undo this change.` instead of a proposal number no card shows.
+- **Recommendation (Task 3, spec 6).** `recommended` keeps the scope the Clot argued for, even when it is not among the card's choices (a retry after a failure, a sibling left with its own copy, a changed target). The card then recommends nothing; it used to put that reason under another scope.
+- **Wording (Task 3).** A real model writes memories with `**Why:**` lines. `ProseText` (`components/clots/inline-code.tsx`) sets bold and code spans in a card's memory wording and prose diffs; no other Markdown is read.
+- **Layout.** Choosing a scope no longer moves or resizes the buttons; the outcome line's icon no longer shrinks when the line wraps.
+- **Left as built.** Deny applies at once, as Decline does on every card, and changes nothing. What a choice does, and its file, are shown once it is picked: until then the card shows the recommended scope's wording and file, and there is no way to approve without seeing the effect. The status line under a held message repeats the note, as for every failed turn, and is all the Clots list shows.

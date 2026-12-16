@@ -233,7 +233,7 @@ export class MemoryEffects {
       return v.kind === "override" ? await this.applyOverride(p.clot, v, record) : await this.applyGlobal(p, v, record);
     } catch (error) {
       console.error(`[${p.clot}] applying a memory change failed:`, error instanceof Error ? error.message : error);
-      return { status: "failed", reason: "its memory folder could not be written" };
+      return { status: "failed", reason: `${labelOf(p.clot)}'s memory folder could not be written` };
     }
   }
 
