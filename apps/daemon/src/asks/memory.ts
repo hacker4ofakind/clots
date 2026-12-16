@@ -32,8 +32,8 @@ export function memoryKind(d: {
     view: (clot, p) => ({
       heading: `Allow ${labelOf(clot)} to give every Clot a memory?`,
       shortHeading: "Allow a global memory?",
-      rows: [{ label: "File", value: p.file }, { label: "Source", value: "Started by text from an outsider" }],
-      ...([p.text, p.approved].some((text) => text !== undefined && d.secret?.(text))
+      rows: [{ label: "File", value: d.secret?.(p.file) ? "Not shown" : p.file }, { label: "Source", value: "Started by text from an outsider" }],
+      ...([p.file, p.text, p.approved].some((text) => text !== undefined && d.secret?.(text))
         ? { body: "Not shown: it holds what looks like a password, token or key." }
         : { body: p.text, ...(p.approved === undefined ? {} : { previous: p.approved }) }),
       bodyProse: true,

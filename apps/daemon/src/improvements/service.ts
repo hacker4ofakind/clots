@@ -204,6 +204,8 @@ export class Improvements {
       if (!this.screened(prepared.variants)) return { refused: SECRET_REFUSAL };
       const no = this.standing(clot, p.topic, s.action, sources, p.id);
       if (no) return { refused: no };
+      const other = this.records.where({ decision: "pending", clot }).find((x) => x.id !== p.id && x.topic === p.topic && x.action === s.action);
+      if (other) return { refused: `Not proposed: proposal #${other.id} about this still waits for the user. Change that one instead.` };
       const ref = this.records.supersede(p, { ...this.revision(full_, prepared.title, sources, prepared.variants), action: s.action }, "pending");
       if (!ref) return { refused: `Proposal #${id} is not waiting for an answer any more.` };
       await this.d.cards.withdraw(p, "replaced by a newer proposal");
@@ -237,8 +239,9 @@ export class Improvements {
     const words = (text: string | null) => (text === null ? "" : memoryParts(text).body);
     // What a choice's memory is listed as is its own: a Clot's copy and the shared memory can differ.
     const listed = (v: Variant) => {
-      const { description } = memoryParts(v.after ?? v.before ?? "").front;
-      return typeof description === "string" ? `${p.text.title}: ${description}` : p.text.title;
+      const { name, description } = memoryParts(v.after ?? v.before ?? "").front;
+      const title = typeof name === "string" && name.trim() !== "" ? name : p.text.title;
+      return typeof description === "string" ? `${title}: ${description}` : title;
     };
     return {
       heading: this.heading(p),

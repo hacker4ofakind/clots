@@ -699,6 +699,91 @@ describe("what a change does to the Clot's own memory", () => {
     expect(refused(await h.propose("home", { evidence: [h.owner("home", "Actually, do use gh.")] }))).toBe("");
   });
 
+  it("holds a turn while a file change of its own cannot be made", async () => {
+    h.folders.folders.set("home", { files: new Map([["a.md", "text"]]), index: null });
+    h.memory.journal("x", { clot: "home", file: "a.md", expect: "text", text: null });
+    h.folders.failWrite.add("home");
+    expect(await h.memory.ready("home")).toBe(false);
+    h.folders.failWrite.delete("home");
+    expect(await h.memory.ready("home")).toBe(true);
+    expect(h.folders.file("home", "a.md")).toBeUndefined();
+  });
+
+  it("leaves a change journaled while its folder was being read for the next pass", async () => {
+    h.folders.folders.set("home", { files: new Map([["a.md", "text"]]), index: null });
+    h.folders.hang.add("home");
+    const pass = h.memory.beforeTurn("home");
+    await new Promise((resolve) => setImmediate(resolve));
+    h.memory.journal("x", { clot: "home", file: "a.md", expect: "text", text: null });
+    h.folders.release();
+    await pass;
+    expect(h.folders.file("home", "a.md")).toBe("text");
+    await h.memory.replicate();
+    expect(h.folders.file("home", "a.md")).toBeUndefined();
+  });
+
+  it("keeps a taking back while the next try cannot read the folder", async () => {
+    await h.propose("home");
+    h.folders.afterWrite = () => {
+      h.folders.afterWrite = undefined;
+      h.folders.failWrite.add("home");
+      throw new Error("the index could not be written");
+    };
+    await h.choose(card().id, "clot");
+    h.folders.failRead.add("home");
+    await h.choose(card().id, "clot");
+    h.folders.failRead.clear();
+    h.folders.failWrite.clear();
+    await h.memory.replicate();
+    expect(h.folders.file("home", "github-cli.md")).toBeUndefined();
+  });
+
+  it("hides a version that a reviewed reversal gave back once /memory undo takes the reversal back", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "all");
+    await h.propose("home", { topic: "github-reviews", file: GH, text: "Use gh, except for reviews." });
+    await h.choose(card().id, "clot");
+    await h.propose("home", { text: "Use gh twice." });
+    await h.choose(card().id, "all");
+    await h.service.undo("home", { proposal: 3, evidence: h.owner("home", "Undo that.") });
+    await h.choose(card().id, "all");
+    expect(h.store.improvements.overrides("home").get(GH)).toContain("except for reviews");
+    await undoByCommand();
+    expect(h.store.improvements.overrides("home").has(GH)).toBe(false);
+    expect(h.folders.file("home", GH)).toContain("twice");
+  });
+
+  it("shows anew a shared choice once the version it said it would replace is gone", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "all");
+    await h.propose("home", { topic: "github-reviews", file: GH, text: "Use gh, except for reviews." });
+    await h.choose(card().id, "clot");
+    await h.propose("home", { text: "Use gh twice." });
+    const old = card().id;
+    h.store.improvements.setOverride("home", GH, undefined, h.clock.now);
+    await h.choose(old, "all");
+    expect(outcome(old)!.outcome).toContain("changed since you saw this");
+    expect(h.view(card().id).proposal!.choices.find((c) => c.scope === "all")!.consequence).not.toContain("own version");
+  });
+
+  it("does not revise into a second waiting card for the same action", async () => {
+    h.folders.put("home", "github-cli.md", file("gh", "Use gh."));
+    await h.propose("home", { text: "Use gh for everything." });
+    await h.propose("home", { action: "remove", text: undefined });
+    const revised = { title: "Use gh for GitHub", reason: "You said so.", evidenceSummary: "Said.", recommend: "clot" as const, whyScope: "Here only." };
+    expect(refused(await h.service.revise("home", 1, { ...revised, action: "remove" }))).toContain("proposal #2");
+  });
+
+  it("does not show or apply an old question whose file name is a credential", async () => {
+    const name = "global-clot-daemon-own-secret-value.md";
+    await h.asks.open(h.legacy, "graphite", { file: name, text: file("legacy", "Plain.") }, { summary: "s", dedupe: "d", max: 3 });
+    const id = h.store.openAsks("graphite")[0]!.id;
+    expect(JSON.stringify(h.view(id))).not.toContain("daemon-own-secret-value");
+    await h.asks.answer(id, { action: "allow" });
+    expect(h.store.approvedMemories().size).toBe(0);
+    expect(outcome(id)?.outcome ?? "").not.toContain("daemon-own-secret-value");
+  });
+
   it("never passes on a credential from a question an earlier version left open", async () => {
     const text = file("legacy", "password: hunter22");
     await h.asks.open(h.legacy, "graphite", { file: GH, text }, { summary: "s", dedupe: "d", max: 3 });

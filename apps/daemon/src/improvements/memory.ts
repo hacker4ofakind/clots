@@ -130,7 +130,7 @@ export class MemoryEffects {
         const after = compose(was, i);
         if (after !== was) variants.push({ scope: "clot", kind: "local", file: target, before: was, after });
         const shared = `global-clot-${i.topic}.md`;
-        variants.push({ scope: "all", kind: "global", file: shared, before: canonical.get(shared) ?? null, after, moves: { file: target, before: was } });
+        variants.push({ scope: "all", kind: "global", file: shared, before: canonical.get(shared) ?? null, after, moves: { file: target, before: was }, ...this.drops(clot, shared) });
       } else {
         variants.push({ scope: "clot", kind: "local", file: target, before: was, after: null });
       }
@@ -138,7 +138,7 @@ export class MemoryEffects {
       if (i.action === "remove") return { refused: "there is no memory about that to remove." };
       const after = compose(undefined, i);
       variants.push({ scope: "clot", kind: "local", file: `${i.topic}.md`, before: null, after });
-      variants.push({ scope: "all", kind: "global", file: global, before: null, after });
+      variants.push({ scope: "all", kind: "global", file: global, before: null, after, ...this.drops(clot, global) });
     }
 
     if (variants.length === 0) return { refused: "your memory already says exactly that." };
@@ -236,8 +236,7 @@ export class MemoryEffects {
   private async applyLocal(p: Proposal, v: Variant, record: () => void): Promise<ApplyResult> {
     const { clot } = p;
     return this.d.locks.run(clot, async () => {
-      // An earlier try's taking back is called off: this one makes the change.
-      this.d.memory.unjournal(`revert-${p.id}`);
+      const revert = `revert-${clot}-${v.file}`;
       const state = (await this.d.folders.read(clot)) ?? { files: new Map<string, string>(), index: null };
       const now = state.files.get(v.file) ?? null;
       if (now !== v.before && now !== v.after) return { status: "stale" as const };
@@ -251,12 +250,16 @@ export class MemoryEffects {
           if (now !== v.after) {
             await this.d.folders
               .write(clot, { put: v.before === null ? {} : { [v.file]: v.before }, remove: v.before === null ? [v.file] : [], index: old })
-              .catch(() => this.d.memory.journal(`revert-${p.id}`, { clot, file: v.file, expect: v.after, text: v.before }));
+              .catch(() => this.d.memory.journal(revert, { clot, file: v.file, expect: v.after, text: v.before }));
           }
           throw error;
         }
       }
-      this.d.store.inTransaction(record);
+      // Only now is a taking back left by an earlier try called off: until the change is in place it may still be needed.
+      this.d.store.inTransaction(() => {
+        this.d.memory.unjournal(revert);
+        record();
+      });
       return { status: "applied" as const };
     });
   }
@@ -297,7 +300,7 @@ export class MemoryEffects {
       if (shared !== v.after && shared !== v.before) return { status: "stale" };
       // A version of its own saved since the card was shown is not the one the owner agreed to replace.
       const own = store.improvements.overrides(p.clot);
-      if (own.has(v.file) && (!v.drops || v.drops.text !== own.get(v.file))) return { status: "stale" };
+      if (shared !== v.after && (own.has(v.file) !== (v.drops !== undefined) || (v.drops && v.drops.text !== own.get(v.file)))) return { status: "stale" };
       store.inTransaction(() => {
         // The owner chose the shared one for this Clot too: a version of its own would hide it.
         if (store.improvements.overrides(p.clot).has(v.file)) {
