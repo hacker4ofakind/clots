@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { control, expectNoSeriousViolations } from "./helpers";
+import { clearFailures, control, expectNoSeriousViolations, failRoute } from "./helpers";
 
 test.beforeEach(async ({ request }) => {
   await control(request, "/integrations/reset");
@@ -84,8 +84,10 @@ test.describe("without a public address", () => {
 
 test("an OAuth tool: skeletons while it works, no close button, Done off for five seconds and until the sign-in is active, then it is in the list", async ({ page, request }) => {
   const dialog = await pick(page, "Granola");
-  // With events on, every toolkit offers how often to check (a fallback for triggers Composio can only poll); with no Clot the tool is shared, so there is no "every Clot" switch.
-  await expect(dialog.getByText("Check every")).toBeVisible();
+  // A toolkit with no triggers has no Events switch; with no Clot the tool is shared, so there is no "every Clot" switch.
+  await expect(dialog.getByRole("button", { name: "Finish" })).toBeEnabled();
+  await expect(dialog.getByRole("switch", { name: "Events" })).toHaveCount(0);
+  await expect(dialog.getByText("Check every")).toHaveCount(0);
   await expect(dialog.getByLabel("Share with every Clot")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Finish" }).click();
 
@@ -132,7 +134,7 @@ test("Done stays off while the sign-in is not active, even after the five second
   await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
 });
 
-test("an API key tool: the key field with an eye toggle and the configurer's instructions, and Done is off while it is empty", async ({ page }) => {
+test("an API key tool: the key field with an eye toggle and the instructions, and Done is off while it is empty", async ({ page }) => {
   const dialog = await pick(page, "ElevenLabs");
   await dialog.getByRole("button", { name: "Finish" }).click();
   await expect(dialog.getByRole("button", { name: "Close" })).toHaveCount(0);
@@ -155,6 +157,89 @@ test("an API key tool: the key field with an eye toggle and the configurer's ins
   await done.click();
   await expect(dialog).toHaveCount(0);
   await expect(row(page, "ElevenLabs")).toBeVisible();
+});
+
+test("a key toolkit's fields and triggers: a checked trigger asks its settings, Finish waits for them, and the daemon gets them typed", async ({ page, request }) => {
+  const picker = await open(page);
+  await picker.getByRole("button", { name: "Remove PostHog" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await picker.getByRole("button", { name: "PostHog", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const domain = dialog.getByLabel("Sub Domain");
+  await expect(domain).toHaveValue("us");
+  const finish = dialog.getByRole("button", { name: "Finish" });
+  await expect(finish).toBeEnabled();
+  const captured = dialog.getByRole("checkbox", { name: "Event Captured" });
+  await expect(captured).not.toBeChecked();
+  await captured.click();
+  await expect(finish).toBeDisabled();
+  // A long word in a setting's help wraps, so nothing is pushed out of the dialog's sides.
+  const scroller = dialog.locator('[data-slot="scroll-area-viewport"]');
+  expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await dialog.getByLabel("Project Id").fill("twelve");
+  await expect(dialog.getByRole("alert")).toHaveText("Enter a whole number.");
+  await dialog.getByLabel("Project Id").fill("12345");
+  await dialog.getByLabel("Event Names").fill(" signup, purchase ,");
+  await expect(finish).toBeEnabled();
+  await domain.fill("");
+  await expect(finish).toBeDisabled();
+  await domain.fill("eu");
+  // Nothing chosen is polled.
+  await expect(dialog.getByText("Check every")).toHaveCount(0);
+  await finish.click();
+  await dialog.getByLabel("API key").fill("phx_value");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await control(request, "/integrations/posted")).toMatchObject({ toolkit: "posthog", events: true, fields: { subdomain: "eu" }, triggers: [{ slug: "POSTHOG_EVENT_CAPTURED", config: { project_id: 12345, event_names: ["signup", "purchase"] } }] });
+  expect(await control(request, "/integrations/posted")).not.toHaveProperty("pollMinutes");
+});
+
+test("a long trigger list has a search box; one the dialog cannot set up cannot be checked, and a polled one asks how often", async ({ page }) => {
+  const dialog = await pick(page, "GitHub");
+  const triggers = dialog.getByRole("list", { name: "Triggers" });
+  await expect(triggers.getByRole("listitem")).toHaveCount(11);
+  await expect(triggers.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await dialog.getByLabel("Search triggers").fill("issue");
+  await expect(triggers.getByRole("listitem")).toHaveCount(3);
+  await expect(dialog.getByRole("checkbox", { name: "Issue Matching Rules" })).toBeDisabled();
+  await expect(triggers.getByText("Ask a Clot to set this one up")).toBeVisible();
+  // The list takes focus itself, so the keyboard can scroll it when no checkbox in view can be reached.
+  await expect(dialog.getByRole("group", { name: "Trigger results" })).toHaveAttribute("tabindex", "0");
+
+  await expect(dialog.getByText("Check every")).toHaveCount(0);
+  await dialog.getByRole("checkbox", { name: "Issue Updated" }).click();
+  await expect(dialog.getByText("Check every")).toBeVisible();
+  // A checked one stays in view whatever is searched for.
+  await dialog.getByLabel("Search triggers").fill("zzzz");
+  await expect(triggers.getByRole("listitem")).toHaveCount(1);
+  await dialog.getByRole("checkbox", { name: "Issue Updated" }).click();
+  await expect(dialog.getByText("No trigger matches “zzzz”.")).toBeVisible();
+  await expect(dialog.getByText("Check every")).toHaveCount(0);
+  // With events off there is nothing to choose.
+  await dialog.getByRole("switch", { name: "Events" }).click();
+  await expect(dialog.getByLabel("Search triggers")).toHaveCount(0);
+});
+
+test("editing a tool shows the fields and triggers it has now", async ({ page }) => {
+  await page.goto("/settings/integrations");
+  await page.getByRole("button", { name: "Edit PostHog" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Sub Domain")).toHaveValue("eu");
+  await expect(dialog.getByRole("checkbox", { name: "Event Captured" })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "Person Updated" })).not.toBeChecked();
+  await expect(dialog.getByLabel("Project Id")).toHaveValue("12345");
+  await expect(dialog.getByLabel("Event Names")).toHaveValue("signup, purchase");
+});
+
+test("a setup that cannot be loaded offers to try again, with Finish off", async ({ page, request }) => {
+  await failRoute(request, "/integrations/toolkits/:slug/setup", "error");
+  const dialog = await pick(page, "Slack");
+  await expect(dialog.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Finish" })).toBeDisabled();
+  await clearFailures(request);
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(dialog.getByRole("checkbox", { name: "Channel Message Received" })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Finish" })).toBeEnabled();
 });
 
 test("a toolkit with webhooks still offers how often to check, as a fallback, and hides it when events are off", async ({ page }) => {
@@ -274,6 +359,12 @@ for (const scheme of ["light", "dark"] as const) {
     await dialog.getByRole("button", { name: "ElevenLabs", exact: true }).click();
     await dialog.getByRole("button", { name: "Finish" }).click();
     await expect(dialog.getByLabel("API key")).toBeVisible();
+    await expectNoSeriousViolations(page);
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByRole("button", { name: "GitHub", exact: true }).click();
+    await dialog.getByRole("checkbox", { name: "Issue Updated" }).click();
+    await expect(dialog.getByLabel("Repository")).toBeVisible();
     await expectNoSeriousViolations(page);
   });
 }

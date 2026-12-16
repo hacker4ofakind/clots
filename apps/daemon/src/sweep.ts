@@ -191,7 +191,6 @@ export class Sweeper {
     const { store } = this.d;
     const record = store.getState("sweep-record");
     const result = await this.d.run!({
-      kind: "sweep",
       prompt: (connectors) => sweepPrompt({ record, clots: this.d.clots(), skip: this.d.skip(), connectors }),
       systemPrompt: SWEEP_SYSTEM_PROMPT,
       model: OPUS,

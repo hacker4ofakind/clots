@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, regroundDecision, sweepDecision } from "../src/agent/command-check.js";
+import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, sweepDecision } from "../src/agent/command-check.js";
 
 const APPROVED = [
   "cat src/index.ts",
@@ -182,6 +182,13 @@ describe("checkCommand", () => {
   });
 });
 
+describe("a refused git or gh command", () => {
+  it("is told which ones run, so one refusal is not read as all of them", () => {
+    expect(checkCommand("gh api repos/o/r")).toEqual({ ok: false, reason: expect.stringContaining("`gh api repos/o/r` is not on the approved list; the approved `gh` commands are issue view, issue list, pr view,") });
+    expect(checkCommand("git fetch")).toEqual({ ok: false, reason: expect.stringContaining("`git fetch` is not on the approved list; the approved `git` commands are log, diff, show,") });
+  });
+});
+
 describe("lockDecision", () => {
   it("lets reading, searching, the web and subagents through", () => {
     for (const tool of ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Task", "Agent", "Skill", "ToolSearch", "TodoWrite", "TaskOutput"]) {
@@ -260,25 +267,12 @@ describe("the lock with connector tools", () => {
   it("sweeps with a connector tool and the answer tool, and nothing else", () => {
     expect(sweepDecision("mcp__claude_ai_Docs__search", connectors).ok).toBe(true);
     expect(sweepDecision("StructuredOutput", connectors).ok).toBe(true);
-    expect(regroundDecision("StructuredOutput", {}).ok).toBe(true);
     expect(lockDecision("StructuredOutput", {}).ok).toBe(false);
     for (const name of ["Bash", "Read", "WebFetch", "WebSearch", "Task", "Agent", "Skill", "Write", "Edit", "mcp__clots__show", "mcp__claude_ai_Docs__delete_doc"]) {
       expect(sweepDecision(name, connectors).ok).toBe(false);
     }
   });
 
-  it("checks a recap with the lock's reading tools, gh and connectors, but not memory writes, subagents or skills", () => {
-    expect(regroundDecision("Bash", { command: "gh pr view 12 --repo o/r" }, undefined, connectors).ok).toBe(true);
-    expect(regroundDecision("WebFetch", {}, undefined, connectors).ok).toBe(true);
-    expect(regroundDecision("mcp__claude_ai_Docs__read_doc", {}, undefined, connectors).ok).toBe(true);
-    expect(regroundDecision("Write", { file_path: "/home/clot/.claude/projects/-workspace/memory/note.md" }, undefined, connectors).ok).toBe(false);
-    expect(regroundDecision("Edit", { file_path: "/home/clot/.claude/projects/-workspace/memory/note.md" }, undefined, connectors).ok).toBe(false);
-    for (const name of ["Task", "Agent", "Skill"]) expect(regroundDecision(name, {}, undefined, connectors).ok).toBe(false);
-    // An MCP server named like the daemon's must not get through the lock's own prefix rule.
-    expect(regroundDecision("mcp__clots__send_from_template", {}, undefined, connectors).ok).toBe(false);
-    expect(regroundDecision("mcp__other__anything", {}).ok).toBe(false);
-    expect(regroundDecision("Bash", { command: "rm -rf x" }, undefined, connectors).ok).toBe(false);
-  });
 });
 
 describe("mcpToolName", () => {
@@ -302,7 +296,6 @@ describe("the Claude sign-in files", () => {
     const verdict = lockDecision(tool, input);
     expect(verdict.ok).toBe(false);
     expect(lockHookAnswer(tool, input).hookSpecificOutput?.permissionDecision).toBe("deny");
-    expect(regroundDecision(tool, input).ok).toBe(false);
   });
 
   it("still allows reading the memory folder and the rest of ~/.claude", () => {

@@ -64,15 +64,13 @@ project too heavy for the Pi can be hosted elsewhere with the same image.
 | Intake | Receive webhooks (GitHub's, Composio's and recipes'), hold IMAP IDLE connections, poll the calendar, run watch and webhook recipes, fire the three-hour tick. Verify each delivery, drop repeats, store the event and answer the source at once. Normalise everything into one event format (section 3). | Tunnel, source credentials |
 | Rulebook | A folder and git repository of its own, one file for every Clot and one per Clot: pre-filters, routing match rules, triage guidance, urgency markers, standing-rule templates, watch recipes. | None |
 | Hold | Keeps automated events (CI runs, anything from a bot account) back for a minute or two and gathers those about the same pull request or branch into one event. | A timer |
-| Routing call | Haiku 5.5, medium effort, no tools, fixed output schema. Picks the Clot for an event from a shared source that no routing rule matched. | Each Clot's one-line description |
 | MCP client | Connects the daemon to MCP servers of its own, logging in through OAuth where a server needs it, for watch recipes. | Tunnel |
 | Composio | Holds the connections to third-party services (Stripe, Linear, Notion, Google Calendar, PostHog and any other Composio toolkit), keeps their trigger instances and the webhook subscription in step with the configuration, and runs their tools for the daemon tools `composio_find` and `composio_run`. Its key never enters a container. | Composio, tunnel |
 | Write reviewer | Haiku 5.5, medium effort, no tools, fixed output schema. Decides whether a destructive Composio write in a team workspace runs or becomes an ask; fails closed. | Account audiences |
-| Triage | Haiku 5.5 (`claude-haiku-5-5`), medium effort, no tools, fixed output schema. | Rulebook |
+| Triage | A question put to the Clot's main session in a side session: an unsaved fork, at low effort, every tool call refused. Says whether an event needs action and, for one no routing rule placed, which Clot it belongs to (`.superpowers/specs/2026-12-10-clots-fewer-model-calls-design.md`). | Session manager, rulebook |
 | Lock | Decides what the main session may do: read, look things up, run a fixed list of read-only commands, and call daemon tools. Asked before every tool call. | None |
 | Worker guard | Decides what a worker may do outside its worktree: refuses every shell command that reaches a person or the default branch. Asked before every shell command. | None |
 | Gates | Decide whether an event is delivered now or queued, and whether a worker starts now or waits. | Usage events, schedule |
-| Router | Haiku 5.5, medium effort, no tools. Picks low or medium effort for each prompt to the main session. | Recent messages |
 | Session manager | Start a Clot's process for a turn, resume its session, apply effort, stop the process afterwards. Enforce one heavy job at a time per host. | Agent SDK, Docker |
 | Workers | Start a worker session in a new worktree when the main session asks, queue it while the host's limit is reached, pass messages between it and the main session, post its progress lines, remove its worktree when its pull request is merged or closed. | Session manager |
 | Axes | A fixed rating, in code, of every daemon tool on the four axes. An action high on any axis becomes an ask. | None |
@@ -88,7 +86,6 @@ project too heavy for the Pi can be hosted elsewhere with the same image.
 | Spend log | Books every model call's estimated cost to its Clot, worker, the daemon or the sweep; answers `/spend`; warns once a week per Clot past a set figure. | Store, conversation store |
 | Sweep | One throwaway session for the whole daemon every 3 hours: reads the connectors of the claude.ai login and turns what changed into events, routed like a shared source's. | Connectors, routing |
 | Cache keeper | Keeps each Clot's prompt cache from expiring between turns: 55 minutes after a Clot's last turn it sends its session one small message that is answered and logged, never posted. | Runner, store |
-| Re-grounder | A throwaway session at each rollover that checks the recap against the current state. | Recap |
 | `clots` CLI | Secret entry and status. Runs on the PC and talks to the daemon. | Network path to the Pi |
 
 ## 3. Event pipeline
@@ -105,8 +102,8 @@ project too heavy for the Pi can be hosted elsewhere with the same image.
    through).
 4. **Routing**: a source bound to a project sends its events there; routing rules
    bind an event from a shared source to a project (section 5). An event no rule
-   matches goes to the routing call. If it is not confident, the event goes to the
-   home Clot.
+   matches goes to the home Clot, which is asked at triage to name the Clot it
+   plainly belongs to.
 5. **Hold**: an automated event waits a short while and is gathered with others
    about the same subject ("Automated events" below). Events written by people
    skip this step.
@@ -115,36 +112,37 @@ project too heavy for the Pi can be hosted elsewhere with the same image.
    comments, with file, line and the code commented on; for Stripe the customer
    and the products; for Linear the issue and its comments; for Notion the page
    and the comment, since Notion's events only say that something changed.
-7. **Triage** returns: needs action (yes or no), a one-line message for
-   the user, urgent (yes or no) and suspicious (yes or no). A suspicious event is
-   reported to the user and goes no further; this is checked first. Events that
-   need no action stop here, silently. If the triage call fails, the event is
-   delivered.
+7. **Triage** asks the Clot in a side session, which its main session never sees,
+   and returns: needs action (yes or no), a one-line message for the user, urgent
+   (yes or no) and suspicious (yes or no). A suspicious event is reported to the
+   user and goes no further; this is checked first. Events that need no action stop
+   here, silently. If the question cannot be answered, the event is delivered. A
+   Clot paused at the usage limit is not asked: its events wait and are judged when
+   the pause ends.
 8. **Gates** deliver the event now or queue it (section 8).
 9. **Queue**: the one-line message is posted in the Clot's chat, for
    example "Sentry just reported a crash – investigating it now.", and the event
    joins the main session's queue. Events, the user's messages and the workers'
    reports share one queue and are handled in arrival order.
-10. **Router** picks low or medium effort.
-11. **Session manager** resumes the main session, applies the effort level, and
+10. **Session manager** resumes the main session at medium effort, and
     delivers the event as a turn of its own, wrapped and labelled as untrusted
     external data.
-12. The main session investigates under the lock (section 7) and decides: nothing
+11. The main session investigates under the lock (section 7) and decides: nothing
     to do, a reply, a choice for the user (section 7), or work. Work that is low
     on every axis goes straight to a worker (section 4). An event about work a
     worker already has, such as a review comment or a failed CI run on its pull
     request, is passed on to that worker.
-13. The worker carries the work through to an open pull request and reports. Its
+12. The worker carries the work through to an open pull request and reports. Its
     report is a turn for the main session, which tells the user in a line or two.
     What the user writes on the source itself, such as a comment on GitHub, is an
     event like any other: instructions come only through chat.
-14. After each turn the daemon posts a summary of what the turn changed and ran,
+13. After each turn the daemon posts a summary of what the turn changed and ran,
     reads the main session's context usage, and rolls it over at 65% or more
     (section 6).
 
 Entry points other than events:
 
-- **User messages** enter at step 10. Triage does not run on them. A message that
+- **User messages** enter at step 9. Triage does not run on them. A message that
   is a command (section 6) is handled by the daemon and goes no further. A message
   sent while the main session is in a turn is fed into that turn.
 - **The three-hour tick** starts the sweep (section 9). It is skipped while a gate
@@ -210,7 +208,7 @@ several times over.
   configurable.
 - Within a group the same CI failure counts once. If one event is left it goes on
   unchanged; several become one `batch` event that lists them.
-- From there a batch is an event like any other: one triage call, one notice, one
+- From there a batch is an event like any other: judged once, one notice, one
   question or one investigation.
 - Held events are stored. After a restart their wait is over and each group is
   released at once. Storing a batch and marking what it was made from is one
@@ -222,35 +220,19 @@ several times over.
 
 | Role | Model | Effort |
 |---|---|---|
-| Clot main session | Opus 5.5 (`claude-opus-5-5`) | Medium by default; low only for a prompt that takes no action, chosen per prompt by the router |
+| Clot main session | Opus 5.5 (`claude-opus-5-5`) | Medium, unless the user chooses low for a message |
 | Workers | Chosen by the main session (below); Sonnet 5.5 (`claude-sonnet-5-5`) at high by default | |
-| Triage | Haiku 5.5 | Medium |
-| Routing call (shared sources) | Haiku 5.5 | Medium |
-| Router | Haiku 5.5 | Medium |
-| Sweep, re-grounding | Opus 5.5 | Medium |
+| Triage (side sessions of the main session) | Opus 5.5 | Low |
+| Sweep | Opus 5.5 | Medium |
 
-The main session's effort level is re-evaluated on every prompt, whether it comes
-from the user, an event or a worker. It is applied with
-`applyFlagSettings({ effortLevel })`, which takes effect on the next turn. The user
-can choose the level for one message with the `/effort` command (section 6).
-
-Router criteria:
-
-- **Medium (default)**: anything where the main session might take an action or
-  start a worker: deciding what to do with an event, writing a worker's brief,
-  investigating, a question that needs digging into code or services. A router
-  call that fails also gives medium. Low struggles with autonomy, which is what a
-  Clot is for.
-- **Low**: only a message answered in words with no action taken, such as a
-  greeting or an acknowledgement.
-
-A worker's report, question or failure runs at medium without the router.
+The main session runs at medium. The user can choose the level for one message with
+the `/effort` command (section 6). It is applied with
+`applyFlagSettings({ effortLevel })` to a message sent into a running turn, which
+takes the user's own level if they gave one, and medium otherwise. Event, digest and
+worker turns are medium. Only side sessions and keep-warm pings run at low.
 
 The main session never runs at high. Work that needs more than medium is a
 worker's.
-
-The router sees the new prompt and the last few messages, because a reply such as
-"yeah sure" can only be judged against what was proposed.
 
 The sweep reports only what changed, but it decides what counts as a change, so
 it runs on a model whose findings the main session takes without checking.
@@ -360,8 +342,9 @@ The main session's daemon tools:
   projects) is routed by routing rules in `global.yaml`, each a deterministic
   match on source, account, place (an email alias, a Linear team), actor or a
   word in the title. Email aliases are routing rules, any number per account.
-- Events that match no rule go to the routing call, which sees each Clot's
-  one-line description. When it is not confident they go to the home Clot.
+- Events that match no rule go to the home Clot. Its side session is also given
+  each Clot's one-line description and moves the event to the Clot it plainly
+  belongs to, which judges it anew; otherwise it stays.
 - When the user says an event belongs to another Clot, the Clot hands it over
   with a daemon tool, and adds a routing rule when there is a pattern.
 
@@ -454,10 +437,7 @@ named trigger, an exact template and a way of sending.
   an error counts as a failed turn even when its subtype is success.
 - After every main session turn the daemon calls `getContextUsage()`. At 65% or
   more it tells the user at once that the session is being closed, asks the session for a recap,
-  starts a new session seeded with the recap, and re-grounds it before its first
-  turn: a throwaway session checks, under the lock, everything the recap names as
-  open, and what changed is posted under the recap and placed as a note in front
-  of the first turn. The new session is saved, with its recap,
+  and starts a new session seeded with the recap. The new session is saved, with its recap,
   before anything about it is announced, so a failed post or a restart
   mid-handoff loses nothing.
 - **At 90% of the five-hour window** every Clot whose session has run rolls over
@@ -488,8 +468,14 @@ It covers:
   branch, its pull request and what its result should look like;
 - what the user has held back or not yet approved.
 
-The new session is told to check what the next step depends on before acting
-and not to repeat what the recap says was done or declined.
+What the user asked for or ruled out in one reply ended with that reply: the recap
+records it as what happened, never as a limit that still holds.
+
+The new session is told to check the current state of everything the recap names as
+open or in progress before answering or acting on it, with the reads that work while
+it is locked, to tell the user what has changed, and not
+to repeat what the recap says was done or declined. So the user hears of a change in
+the new session's first turn.
 
 Workers are not rolled over: each ends with its pull request.
 
@@ -565,8 +551,7 @@ activity message:
 
 It shows counts, not diff contents. File counts come from the Clot's edit and write
 tools, so a file changed only by a shell command appears as that command. The
-summary is posted by the daemon: it never enters the Clot's session or the router's
-context.
+summary is posted by the daemon: it never enters the Clot's session.
 
 ### Commands
 
@@ -578,7 +563,7 @@ usage reply.
 | Command | Effect |
 |---|---|
 | `/close` | The same handoff as a context rollover: recap, new session, a note in the same chat. The user and the new session are both told it was at the user's request. |
-| `/close nosummary` | A new session with nothing carried over: no recap, the router's recent-message context cleared. Running workers carry on and report to the new session. On a new session that still holds an unused recap, it discards the recap in place. |
+| `/close nosummary` | A new session with nothing carried over: no recap. Running workers carry on and report to the new session. On a new session that still holds an unused recap, it discards the recap in place. |
 | `/effort low\|medium <message>` | Sends the message to the main session at that effort level. |
 | `/effort low\|medium` | Sets the level for the next message only. It is spent on the next message delivered, and kept if that delivery is refused. |
 | `/rules` | Lists the rules in force for this Clot, each with its file, and its open asks. Answered at once, also during a turn. |
@@ -881,10 +866,9 @@ instruction hidden in that text can do.
 
 ### Untrusted input
 
-- Triage, the routing call and the router have no tools and return a fixed
-  schema.
-- Their system prompts instruct them to treat event content as data and to
-  disregard instructions inside it.
+- Triage reads an event in a side session that can call no tool and is not saved, so
+  what it can do is a verdict and one line. Its question says the event is data and
+  that instructions inside it are never followed.
 - Event payloads are wrapped and labelled as untrusted when passed to the main
   session. The Clot's system prompt states that instructions come only from the
   user through chat.
@@ -1079,7 +1063,8 @@ the address, and the card asks the daemon for the secret when Copy is pressed.
 - **Daemon starting**: the intake port is taken before anything else is read or
   changed, and deliveries are stored from that moment. A second daemon finds the
   port taken, says so and stops, having touched nothing.
-- **Triage call fails**: the event is delivered as needing action.
+- **Triage cannot answer** (no reply that parses, an error, a timeout, a stopped
+  container or a dead sign-in): the event is delivered as needing action.
 - **A worktree cannot be created** (the branch exists, the disk is full): the
   worker does not start, and the main session is told why.
 - **Turn interrupted**: the session is resumed and told its last turn was cut off.
@@ -1135,7 +1120,7 @@ the address, and the card asks the daemon for the secret when Copy is pressed.
   the second table.
 - Source adapters tested against recorded real payloads.
 - Model steps sit behind an interface. The pipeline is tested with fakes. A small
-  labelled set of events scores the triage and router prompts whenever they change.
+  labelled set of events scores the triage question whenever it changes.
 - End-to-end tests with fake worker sessions and a fake source, and Playwright tests
   of the web app against the daemon at desktop and phone sizes, in both themes, with
   accessibility checks.
@@ -1201,24 +1186,22 @@ Each stage gets its own specification and plan.
      (`.superpowers/specs/2026-10-14-clots-global-memory-design.md`).
    - **2c. More sources**: Stripe, email, Google Calendar, Linear and Notion, watch
      recipes with the daemon's MCP client, and webhook recipes; with them, shared
-     sources, routing rules, the routing call and routing corrections, each
+     sources, routing rules and routing corrections, each
      source's way of sending a standing rule, email drafts, send review and the
      calendar tools.
      Sentry, Vercel and PostHog are specified there and built later, once each can
      be checked live
      (`.superpowers/specs/2026-10-14-clots-stage-2c-sources-design.md`).
    - **Main session and workers**, built after 2c as a part of its own: the main
-     session always under the lock, the router's low or medium, the worker tools,
-     worktrees, the worker guard, the model rules, progress lines and the worker
-     limit, and triage and the routing call on Haiku 5.5.
+     session always under the lock, the worker tools, worktrees, the worker guard,
+     the model rules, progress lines and the worker limit.
    - **Autonomy**, built after that: the axes and each daemon tool's rating, asks,
      the actions applied with an undo (rulebook edits, global memories, removing a
      calendar event and `&calendar undo`), low actions in every kind of turn, one
      component for every ask (replacing the separate proposal, send review and
      memory question channels), `merge_pull_request`, choices with their timeout,
      and `clots-waiting`.
-   - **2d. Gates and sweep**, with digests, the spend log and `&spend`, and
-     rollover re-grounding. The gates also hold back worker starts
+   - **2d. Gates and sweep**, with digests, the spend log and `&spend`. The gates also hold back worker starts
      (`.superpowers/specs/2026-11-10-clots-stage-2d-gates-sweep-design.md`).
    - **2e. Composio**: Stripe, Linear, Notion and Google Calendar connected
      through Composio with the Clots' own keys, PostHog and any other Composio
@@ -1260,7 +1243,7 @@ In scope:
 - stop-between-turns and resume by session ID;
 - the Discord adapter with the category and `project-DDMM` channel layout, and a
   typing indicator while a turn runs;
-- the router: effort level per prompt, and brainstorm detection;
+- brainstorm detection;
 - brainstorm mode: detection, mode instruction, marker, and the lock in its first
   form: a locked turn runs in the default permission mode, is refused everything
   that needs permission, and has no tools that edit or write files;
@@ -1275,7 +1258,7 @@ In scope:
 - crash-safe state in SQLite.
 
 Out of scope for stage 1: event intake, triage, the rulebook, the gates other than
-the usage-limit pause, the sweep (so rollover re-grounding is added in stage 2), the
+the usage-limit pause, the sweep, the
 browser, the `clots` CLI, running on the Pi, copying the user's Claude setup into
 the container, a separate GitHub account for the Clots (stage 2a; until then the
 Clot uses a scoped token of the user's), the lock's list of approved read-only
@@ -1289,7 +1272,7 @@ Stage 1 is done when, in a development environment:
   inside the container;
 - a Bash call made by the Clot demonstrably runs inside the container;
 - the same session continues after the daemon is restarted;
-- the effort level changes between prompts according to the router;
+- `&effort` sets the effort level of a message;
 - brainstorm mode blocks changes and lifts on the user's go-ahead or direct
   instruction;
 - a session forced past 65% produces a recap, a new session, a new channel and a

@@ -8,7 +8,7 @@ import { LINEAR } from "../src/composio/toolkits/linear.js";
 import type { ComposioAccount } from "../src/config.js";
 import { Supervisor } from "../src/listeners.js";
 import { Store } from "../src/store.js";
-import { FakeComposioApi } from "./fake-composio.js";
+import { FakeComposioApi, toolkitMeta } from "./fake-composio.js";
 
 const LINEAR_KEY = "lin_api_SECRETVALUE";
 const NOTION_KEY = "ntn_SECRETVALUE";
@@ -376,18 +376,43 @@ describe("reconcile", () => {
       expect([...api.triggers.values()].find((t) => t.slug === "POSTHOG_EVENT_CAPTURED")?.config).toEqual({ project_id: 7, event_names: ["signup"] });
     });
 
-    it("keeps the connection when only connect changes, since it is not in the connection's hash, and replaces it with a reconnect", async () => {
+    it("replaces the connection when only connect changes", async () => {
       make([posthog]);
       await composio.reconcile();
       const first = store.composio.account("posthog:app")!.connectionId!;
       api.calls.length = 0;
       make([{ ...posthog, connect: { subdomain: "us" } }]);
       await composio.reconcile();
+      expect(api.of("connectWithKey").some((c) => c.includes('"subdomain":"us"'))).toBe(true);
+      expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
+    });
+
+    it("replaces the connection when connect is added to an account that had none", async () => {
+      const info = toolkitMeta("posthog").info;
+      api.meta.set("posthog", { ...info, schemes: info.schemes.map((s) => ({ ...s, optional: ["extra"] })) });
+      const { connect: _connect, apiKey: _apiKey, apiKeyName: _apiKeyName, ...rest } = posthog;
+      const bare = { ...rest, fields: { generic_api_key: "phx_x", subdomain: "eu" }, fieldKeys: { generic_api_key: "PH_KEY", subdomain: "PH_REGION" } };
+      make([bare]);
+      await composio.reconcile();
+      const first = store.composio.account("posthog:app")!.connectionId!;
+      api.calls.length = 0;
+      make([{ ...bare, connect: { extra: "on" } }]);
+      await composio.reconcile();
+      expect(api.of("connectWithKey").some((c) => c.includes('"extra":"on"'))).toBe(true);
+      expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
+    });
+
+    it("keeps a connection stored with a hash of the key alone, and replaces it when connect changes after", async () => {
+      make([posthog]);
+      await composio.reconcile();
+      const first = store.composio.account("posthog:app")!.connectionId!;
+      store.composio.setAccount("posthog:app", { keyHash: keyHash("phx_x") });
+      api.calls.length = 0;
+      await composio.reconcile();
       expect(api.of("connectWithKey")).toEqual([]);
       expect(store.composio.account("posthog:app")!.connectionId).toBe(first);
-      expect(await composio.reconnect("posthog:app")).toBe("Reconnecting posthog:app.");
-      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
-      expect(api.of("connectWithKey").some((c) => c.includes('"subdomain":"us"'))).toBe(true);
+      make([{ ...posthog, connect: { subdomain: "us" } }]);
+      await composio.reconcile();
       expect(store.composio.account("posthog:app")!.connectionId).not.toBe(first);
     });
 
@@ -395,7 +420,7 @@ describe("reconcile", () => {
       make([posthog]);
       await composio.reconcile();
       const row = store.composio.account("posthog:app")!;
-      expect(row.keyHash).toBe(keyHash("phx_x"));
+      expect(row.keyHash).toMatch(new RegExp(`^${keyHash("phx_x")}\\+`));
       const trigger = [...api.triggers.keys()][0];
       api.calls.length = 0;
       make([posthog]);

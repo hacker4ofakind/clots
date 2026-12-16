@@ -92,7 +92,9 @@ event keeps the Clot that routing gave it, and survives a restart.
 
 Each call is booked to the Clot as `triage`. A resumed session reports the cost of
 the conversation it was resumed from, so the daemon books the side session's total
-less the main session's last booked total, or the total as it is when it is smaller.
+less what the main session had spent as the fork was made, or the total as it is when
+it is smaller. A main turn that ends while the fork is starting can leave the call
+booked low, never high.
 It never changes the main session's recorded total. A side session that reads the
 cache restarts the keep-warm clock.
 
@@ -117,7 +119,8 @@ one the event clearly belongs to, or none.
 
 - Whether an event is unplaced is stored with it, so a restart, a hold or a change of
   rules in between does not alter it. A held batch is unplaced when all its events
-  are, and a pre-filter drops it when it drops them all.
+  are, and a pre-filter drops it when it drops them all. In a batch a rule placed, an
+  unplaced report still gets that Clot's pre-filters when the batch is released.
 - Per-Clot pre-filters of an unplaced event are the chosen Clot's, applied once it
   is chosen. The global ones apply first, as for any event.
 - Naming another Clot moves the event there: its pre-filters, then one side session
@@ -138,10 +141,20 @@ run at low.
 ## 6. After a new session starts
 
 There is no separate check of the recap. The block that carries the recap into the
-new session says to check, before acting on it, the current state of everything it
-names as open or in progress (pull requests, issues, emails, workers), and to tell
-the user what has changed. So the user hears of a change in the new session's first
-turn.
+new session says to check, before answering or acting on it, the current state of
+everything it names as open or in progress (pull requests, issues, emails, workers),
+and to tell the user what has changed. So the user hears of a change in the new
+session's first turn. It says that reading a state is not working on it, so what was
+put off is checked too, and to give as current only what was checked: something
+left unchecked, such as an item the user asked to be left alone, is reported as the
+recap had it. It also says that `gh issue view`, `gh pr view` and the connectors
+that read work while locked, whatever the recap says was refused. A
+refused `git` or `gh` subcommand is answered with the approved ones, so one refusal
+is not taken for all of them.
+
+The recap itself is asked to record what the user asked for or ruled out in one reply
+as what happened, never as a limit that still holds: carried on, it keeps the new
+session from checking.
 
 ## 7. Connector setup
 
@@ -163,7 +176,8 @@ from Composio's metadata:
 The options step shows the fields and, under the Events switch, the triggers as a
 checklist. A checked trigger shows its required settings. No trigger is preselected
 for a new tool. A list longer than eight has a search box. "Check every" appears
-when a checked trigger is polled. Finish is off while a required value is missing or
+when a checked trigger is polled. A sentence of Composio's help that names one of
+its tools is left out, here and in the key steps. Finish is off while a required value is missing or
 not of its type. A toolkit with no triggers has no Events switch. The step loads
 with a skeleton and shows the failed panel with a retry when Composio cannot be
 read.
@@ -201,7 +215,13 @@ The entry then passes the same checks as any entry (`composioEntryProblems`,
 
 Editing starts from the saved entry and replaces only what the dialog shows. A
 trigger the dialog cannot render stays as it is, shown checked and fixed, and so
-does a key the dialog does not know.
+does a key the dialog does not know. A changed field value replaces a key connection,
+and a tool with its own OAuth app keeps its sign-in: the daemon asks for a new one,
+on that app, when it has to. A saved trigger Composio no longer lists counts as one the
+dialog cannot render.
+
+The job answers once the entry is written. A trigger Composio then cannot create leaves
+the connection shown as active, and the failure is told in chat after three tries.
 
 A connection made with no choices (the import) takes events off and the default
 fields. When a required field has no default the job fails with its name, and the

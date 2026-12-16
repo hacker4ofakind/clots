@@ -159,7 +159,7 @@ const FileSchema = z.object({
         // Events are routed by repository, so the URL must be one a repository can be read from. A Clot with none works outside any project.
         repoUrl: z.string().refine((url) => repoSlug(url) !== undefined, "repoUrl must look like https://github.com/owner/name.git").optional(),
         testCommand: z.string().min(1).optional(),
-        // One line for the routing call: what this project is, so an event that names no repository can be placed.
+        // One line on what this project is, so an event that names no repository can be placed.
         about: z.string().min(1).max(300).optional(),
         // How the Clot looks in the web app: a Phosphor icon in one of eight colours, or an image the user uploaded.
         icon: z.union([z.strictObject({ phosphor: z.string().regex(/^[A-Z][A-Za-z0-9]{0,40}$/), color: z.string().min(1).max(30) }), z.strictObject({ upload: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/) })]).optional(),

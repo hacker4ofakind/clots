@@ -344,6 +344,80 @@ export const toolkitSummarySchema = z.object({
 export type ToolkitSummaryView = z.infer<typeof toolkitSummarySchema>;
 export const toolkitListSchema = z.object({ toolkits: z.array(toolkitSummarySchema) });
 
+export const SETTING_TYPES = ["text", "integer", "number", "switch", "choice", "text-list", "integer-list"] as const;
+/** One thing the dialog asks for: a connection field that is not a secret, or a setting a trigger requires. */
+export const settingSchema = z.object({
+  name: z.string(),
+  label: z.string(),
+  help: z.string().optional(),
+  default: z.string().optional(),
+  type: z.enum(SETTING_TYPES),
+  /** The values a `choice` takes. */
+  options: z.array(z.string()).optional(),
+});
+export type Setting = z.infer<typeof settingSchema>;
+export type SettingValue = string | number | boolean | string[] | number[];
+
+/**
+ * What a setting holds, from what was typed (or sent), in the type the service takes; or why it cannot be. Every setting is
+ * required. A list is given as text with commas, or as a list already.
+ */
+export function parseSettingValue(setting: Setting, raw: unknown): { ok: true; value: SettingValue } | { ok: false; error: string } {
+  const ok = (value: SettingValue) => ({ ok: true as const, value });
+  const no = (error: string) => ({ ok: false as const, error });
+  const text = typeof raw === "string" ? raw.trim() : undefined;
+  const whole = setting.type === "integer" || setting.type === "integer-list";
+  const numberOf = (item: unknown): number | undefined => {
+    const n = typeof item === "number" ? item : typeof item === "string" && item.trim() !== "" ? Number(item.trim()) : NaN;
+    return (whole ? Number.isSafeInteger(n) : Number.isFinite(n)) ? n : undefined;
+  };
+  switch (setting.type) {
+    case "text":
+      return text ? ok(text) : no("Enter a value.");
+    case "choice":
+      return text !== undefined && (setting.options ?? []).includes(text) ? ok(text) : no("Choose one of the options.");
+    case "switch":
+      return typeof raw === "boolean" ? ok(raw) : no("Turn it on or off.");
+    case "integer":
+    case "number": {
+      const n = numberOf(raw);
+      return n === undefined ? no(whole ? "Enter a whole number." : "Enter a number.") : ok(n);
+    }
+    default: {
+      const items = (Array.isArray(raw) ? raw : (text ?? "").split(",")).map((item) => (typeof item === "string" ? item.trim() : item)).filter((item) => item !== "");
+      if (items.length === 0) return no("Enter at least one value.");
+      if (setting.type === "text-list") return items.every((item) => typeof item === "string") ? ok(items as string[]) : no("Enter words, separated by commas.");
+      const numbers = items.map(numberOf);
+      return numbers.every((n) => n !== undefined) ? ok(numbers as number[]) : no("Enter whole numbers, separated by commas.");
+    }
+  }
+}
+
+export const setupTriggerSchema = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  /** Composio checks for it on a schedule, rather than the service telling it. */
+  polled: z.boolean(),
+  settings: z.array(settingSchema),
+  /** The dialog cannot ask for what it needs: a Clot can set it up. */
+  unsupported: z.literal(true).optional(),
+});
+export type SetupTrigger = z.infer<typeof setupTriggerSchema>;
+
+/** `GET /integrations/toolkits/:slug/setup`: what the Options step asks for a toolkit, with what a tool being edited holds now. */
+export const setupViewSchema = z.object({
+  auth: z.enum(TOOLKIT_AUTH),
+  /** One of the daemon's own toolkits, whose entry and options are fixed: it has no fields or triggers here. */
+  builtin: z.boolean(),
+  /** Why the dialog cannot set it up. */
+  problem: z.string().optional(),
+  fields: z.array(settingSchema),
+  triggers: z.array(setupTriggerSchema),
+  current: z.object({ fields: z.record(z.string(), z.string()), triggers: z.record(z.string(), z.record(z.string(), z.unknown())) }).optional(),
+});
+export type SetupView = z.infer<typeof setupViewSchema>;
+
 /** One connection attempt: what the dialog's Options step sends when Finish is pressed. `clot` absent = shared with every Clot. */
 export const configureBodySchema = z.object({
   toolkit: z.string().regex(/^[a-z][a-z0-9_]*$/).max(64),
@@ -356,6 +430,10 @@ export const configureBodySchema = z.object({
   leadTimes: z.array(z.string().regex(/^\d{1,4}[mhd]$/)).min(1).max(10).optional(),
   /** Stripe: also tell the Clot when a customer finishes paying at checkout. */
   checkoutCompleted: z.boolean().optional(),
+  /** The values of the connection fields that are not secrets, by Composio's names. An omitted one takes Composio's default. */
+  fields: z.record(z.string().max(120), z.string().max(500)).optional(),
+  /** The triggers chosen, each with the settings it requires. */
+  triggers: z.array(z.object({ slug: z.string().max(120), config: z.record(z.string().max(120), z.unknown()) })).max(200).optional(),
   /** The same job again, after Back: it is updated, never doubled. */
   jobId: z.string().min(1).max(64).optional(),
   /** `<toolkit>:<account>` of the tool whose settings are being edited. */
@@ -372,10 +450,12 @@ export const integrationStatusSchema = z.object({
   toolkit: z.string(),
   state: z.enum(INTEGRATION_STATES),
   link: z.string().optional(),
-  /** The configurer's step-by-step text for an API key: plain text, at most 1,200 characters. */
+  /** How to get the API key: plain text, at most 1,200 characters. */
   instructions: z.string().optional(),
   keyName: z.string().optional(),
   error: z.string().optional(),
+  /** It failed for a value the options step can give. */
+  needsOptions: z.boolean().optional(),
   /** Milliseconds since the epoch at which Done may be enabled (the link's time plus 5 s). */
   oauthReadyAt: z.number().optional(),
   /** The tool is saved, but only a restart of the daemon finishes wiring it (a built-in toolkit's own handlers). */

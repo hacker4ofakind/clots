@@ -20,187 +20,2415 @@
   "triggers": [
     {
       "slug": "GITHUB_ARTIFACT_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Workflow Artifact Created",
+      "description": "Triggers when a new workflow artifact is created in a GitHub repository.\n\nMonitors for newly created GitHub Actions workflow artifacts. Optionally\nfilters by artifact name to restrict monitoring to specific artifacts.",
+      "config": {
+        "description": "Configuration for the GitHub Artifact Created trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "name": {
+            "description": "Optional artifact name filter. When set, only artifacts whose name exactly matches this value will be reported. Leave blank to monitor all artifacts in the repository.",
+            "examples": [
+              "build-output",
+              "test-results"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "ArtifactCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_BRANCH_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Branch Changed",
+      "description": "Triggers when a GitHub branch changes.\n\nMonitors a specific branch for:\n- New commits pushed (head commit SHA changes)\n- Protection status toggled (branch becomes protected or unprotected)\n- Protection settings changed, including: required status checks and their\n  enforcement level, admin enforcement, required pull request reviews\n  (dismiss stale reviews, code owner reviews, approving review count,\n  last push approval), required linear history, force push allowance,\n  deletion allowance, conversation resolution, branch locking, and fork\n  syncing.",
+      "config": {
+        "description": "Configuration for the GitHub Branch Changed trigger.",
+        "properties": {
+          "branch": {
+            "description": "The exact name of the branch to monitor (e.g. 'main' or 'develop').  The name is case-sensitive and must match exactly what is shown in the repository.",
+            "examples": [
+              "main",
+              "develop",
+              "master"
+            ],
+            "title": "Branch",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-service').",
+            "examples": [
+              "Hello-World",
+              "my-service"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "branch"
+        ],
+        "title": "BranchChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_BRANCH_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Branch Created",
+      "description": "Triggers when a new branch is created in a GitHub repository.\n\nDetects newly created branches. Deleted branches do not fire events.",
+      "config": {
+        "description": "Configuration for the GitHub new branch created trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (GitHub username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "BranchCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_CHECK_RUN_STATUS_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Check Run Status / Conclusion Changed",
+      "description": "Triggers when a specific GitHub check run changes its status or conclusion.\n\nMonitors a single check run for changes to: status (queued, in_progress,\ncompleted, etc.), conclusion (success, failure, neutral, cancelled, skipped,\ntimed_out, action_required), started_at, and completed_at.",
+      "config": {
+        "description": "Configuration for the GitHub check run status/conclusion changed trigger.",
+        "properties": {
+          "check_run_id": {
+            "description": "The unique numeric identifier of the check run to monitor. You can obtain it from the check runs list API or from the CI/checks page in the GitHub UI.",
+            "examples": [
+              12345,
+              67890
+            ],
+            "title": "Check Run Id",
+            "type": "integer"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Case-insensitive. Must contain only alphanumeric characters and hyphens.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Case-insensitive.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "check_run_id"
+        ],
+        "title": "CheckRunStatusChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_CHECK_SUITE_STATUS_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Check Suite Status / Conclusion Changed",
+      "description": "Triggers when a GitHub check suite changes its status or conclusion for a given ref.\n\nMonitors all check suites associated with a git reference (branch, tag, or\ncommit SHA) for changes to status (queued, in_progress, completed, etc.) and\nconclusion (success, failure, neutral, cancelled, skipped, timed_out,\naction_required, startup_failure, stale). Optionally filters by GitHub App ID.",
+      "config": {
+        "description": "Configuration for the GitHub check suite status/conclusion changed trigger.",
+        "properties": {
+          "app_id": {
+            "description": "Optional: Filters check suites by GitHub App ID. Only monitor check suites created by this specific app. If omitted, all check suites for the ref are monitored.",
+            "examples": [
+              15368,
+              8329
+            ],
+            "title": "App Id",
+            "type": "integer"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Case-insensitive. Must contain only alphanumeric characters and hyphens.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The git reference (branch name, tag name, or commit SHA) to monitor check suites for. For example, 'main', 'v1.0.0', or a full commit SHA.",
+            "examples": [
+              "main",
+              "master",
+              "v1.0.0"
+            ],
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Case-insensitive.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "ref"
+        ],
+        "title": "CheckSuiteStatusChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_CODE_SCANNING_ALERT_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Code Scanning Alert Created",
+      "description": "Triggers when a new code scanning alert is created in a repository.\n\nFires an event for each newly created code scanning alert detected in\nthe configured repository. Alerts can be filtered by Git reference,\nscanning tool, state, and severity. The payload includes the alert\nnumber, rule details, tool information, state, severity, and the\nlocation of the most recent instance.",
+      "config": {
+        "description": "Configuration for the GitHub new code scanning alert trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (GitHub username or organization name). The name is not case sensitive.",
+            "examples": [
+              "octo-org",
+              "my-company"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "ref": {
+            "description": "Optional Git reference to filter alerts by. For a branch use 'refs/heads/<branch name>' or just the branch name. For a pull request use 'refs/pull/<number>/merge'. Leave empty to get alerts across all refs (default branch).",
+            "examples": [
+              "refs/heads/main",
+              "main"
+            ],
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. The name is not case sensitive.",
+            "examples": [
+              "security-lab",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "severity": {
+            "description": "Optional filter by alert severity. Possible values: 'critical', 'high', 'medium', 'low', 'warning', 'note', 'error'. Leave empty to include alerts of all severities.",
+            "examples": [
+              "critical",
+              "high"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "state": {
+            "description": "Optional filter by alert state. Possible values: 'open', 'closed', 'dismissed', 'fixed'. Leave empty to include alerts in all states.",
+            "examples": [
+              "open",
+              "dismissed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tool_name": {
+            "description": "Optional name of a code scanning tool to filter alerts by (e.g. 'CodeQL', 'Semgrep'). Leave empty to include alerts from all tools.",
+            "examples": [
+              "CodeQL",
+              "Semgrep"
+            ],
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "CodeScanningAlertCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_COLLABORATOR_ADDED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Repository Collaborator Added",
+      "description": "Triggers when a new collaborator is added to a GitHub repository.\n\nMonitors the full list of collaborators on a repository and fires an event\nfor each newly added collaborator. The payload includes the collaborator's\nGitHub username, account ID, profile URL, avatar URL, permission flags\n(pull, triage, push, maintain, admin), and assigned role name.",
+      "config": {
+        "description": "Configuration for the GitHub new collaborator added trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "CollaboratorAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_COMMIT_EVENT",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Commit Event",
+      "description": "Triggered when a new commit is pushed to a repository.",
+      "config": {
+        "properties": {
+          "owner": {
+            "description": "Owner of the repository",
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name",
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WebhookConfigSchema",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_DEPLOYMENT_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Deployment Created",
+      "description": "Triggers when a new deployment is created in a GitHub repository.\n\nFires an event for each newly created deployment detected in the\nconfigured repository. Deployments can optionally be filtered by target\nenvironment. The payload includes the deployment ID, commit SHA, ref,\ntask, environment, creator details, and timestamps.",
+      "config": {
+        "description": "Configuration for the GitHub Deployment Created trigger.",
+        "properties": {
+          "environment": {
+            "description": "Optional filter: only fire for deployments targeting this environment (e.g. 'production', 'staging', 'Preview'). Leave empty to receive events for all environments.",
+            "examples": [
+              "production",
+              "staging"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'vscode').",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "DeploymentCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_DEPLOYMENT_STATE_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Deployment State Changed",
+      "description": "Triggers when a specific GitHub deployment's fields change.\n\nMonitors the following aspects of a single deployment:\n- ``environment`` -- the target environment name\n- ``original_environment`` -- the original environment name before normalization\n- ``description`` -- the human-readable deployment description\n- ``task`` -- the deployment task name\n- ``sha`` -- the commit SHA being deployed\n- ``ref`` -- the branch, tag, or SHA reference being deployed\n- ``updated_at`` -- the last-updated timestamp\n- ``transient_environment`` -- whether the environment is temporary\n- ``production_environment`` -- whether this is a production deployment\n\nWhen any of these fields change, an event is emitted containing the full\ncurrent deployment details and a list of which fields changed.",
+      "config": {
+        "description": "Configuration for the GitHub Deployment State Changed trigger.",
+        "properties": {
+          "deployment_id": {
+            "description": "The unique numeric identifier of the deployment to monitor. Obtain this from the deployments listing endpoint ``GET /repos/{owner}/{repo}/deployments`` or from your CI/CD output.",
+            "examples": [
+              3999199931,
+              12345678
+            ],
+            "title": "Deployment Id",
+            "type": "integer"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'my-company').",
+            "examples": [
+              "octocat",
+              "my-company"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "deployment_id"
+        ],
+        "title": "DeploymentStateChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_DEPLOYMENT_STATUS_CREATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Deployment Status Created",
+      "description": "Triggers when a new deployment status is created for a specific deployment.\n\nFires an event for each newly created deployment status on the monitored\ndeployment. Deployment statuses represent state transitions such as\npending, in_progress, success, failure, error, inactive, and queued.\nThe payload includes the status state, creator, environment, description,\ntimestamps, and relevant URLs.",
+      "config": {
+        "description": "Configuration for the New Deployment Status Created trigger.",
+        "properties": {
+          "deployment_id": {
+            "description": "The unique numeric ID of the deployment to monitor for new statuses.",
+            "examples": [
+              42
+            ],
+            "title": "Deployment Id",
+            "type": "integer"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner (user or organization) of the repository.",
+            "examples": [
+              "octocat"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository (without .git extension).",
+            "examples": [
+              "hello-world"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "deployment_id"
+        ],
+        "title": "DeploymentStatusCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_FOLLOWER_EVENT",
-      "type": "poll"
+      "type": "poll",
+      "name": "Follower Changes",
+      "description": "Triggers when new followers are detected on your GitHub account.",
+      "config": {
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          }
+        },
+        "title": "GithubFollowerConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_GIT_REFERENCE_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Git Reference Created",
+      "description": "Triggers when a new Git reference (branch or tag) matching a specified\nprefix is created in a repository.\n\nFires an event for each newly created branch or tag whose name matches\nthe configured prefix. Use ``ref_prefix`` to control what is monitored:\n- ``heads/`` to watch all branches\n- ``heads/feature/`` to watch only feature branches\n- ``tags/`` to watch all tags\n- ``tags/v`` to watch tags starting with 'v'\n\nThe payload includes the full reference name, node ID, the SHA and type\nof the Git object the reference points to, and the reference API URL.",
+      "config": {
+        "description": "Configuration for the GitHub Git Reference Created trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "ref_prefix": {
+            "description": "Partial Git reference path prefix to match, without the 'refs/' prefix. Use 'heads/' to match branches (e.g. 'heads/feature/') or 'tags/' to match tags (e.g. 'tags/v'). Only references whose full name starts with 'refs/{ref_prefix}' will be monitored.",
+            "examples": [
+              "heads/",
+              "tags/",
+              "heads/feature/",
+              "tags/v"
+            ],
+            "title": "Ref Prefix",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "ref_prefix"
+        ],
+        "title": "GitReferenceCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_ADDED_EVENT",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Issue Added Event",
+      "description": "Triggered when a new issue is added to the repository.",
+      "config": {
+        "properties": {
+          "owner": {
+            "description": "Owner of the repository",
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name",
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WebhookConfigSchema",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_ASSIGNED_TO_ME_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Issue Assigned to Me",
+      "description": "Triggers when a new issue is assigned to the authenticated user.\n\nFires an event for each GitHub issue that is newly assigned to the\nauthenticated user. Pull requests are automatically excluded -- only\ntrue issues are emitted. Issues can optionally be filtered by labels\nand state. The payload includes the issue number, title, body, state,\nlabels, assignees, creator, repository details, and timestamps.",
+      "config": {
+        "description": "Configuration for the GitHub issue assigned to me trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "labels": {
+            "description": "A comma-separated list of label names to filter issues by. Only issues with ALL the specified labels will trigger events. Leave empty to receive all newly assigned issues regardless of labels.",
+            "examples": [
+              "bug",
+              "bug,enhancement",
+              "help wanted"
+            ],
+            "title": "Labels",
+            "type": "string"
+          },
+          "state": {
+            "default": "open",
+            "description": "Filter issues by state. Use 'open' to only receive open issues, 'closed' for closed issues, or 'all' for both.",
+            "examples": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "title": "IssueAssignedToMeConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_COMMENT_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Issue Comment Changed",
+      "description": "Triggers when a specific GitHub issue comment changes.\n\nMonitors the following fields for changes:\n\n- ``body`` -- the text content of the comment (detects edits)\n- ``updated_at`` -- the last-updated timestamp\n- ``reactions_*`` -- all individual reaction counts (thumbs up/down,\n  laugh, confused, heart, hooray, eyes, rocket) and the total count\n\nWhen a change is detected, the payload includes the full current comment\ndata plus a ``changed_fields`` list indicating exactly which fields\nwere modified.",
+      "config": {
+        "description": "Configuration for the GitHub Issue Comment Changed trigger.",
+        "properties": {
+          "comment_id": {
+            "description": "The unique numeric identifier of the issue comment to monitor. You can obtain this from the comment's URL or via the GitHub API.",
+            "examples": [
+              123456789
+            ],
+            "title": "Comment Id",
+            "type": "integer"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'vscode').",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "comment_id"
+        ],
+        "title": "IssueCommentChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_COMMENT_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New GitHub Issue Comment",
+      "description": "Triggers when a new comment is added to a specific GitHub issue.\n\nOnly genuinely new comments are emitted; edits to existing comments do\nnot produce duplicate events.  The payload includes the comment ID, text\nbody, author details, timestamps, and direct links to the comment on\nGitHub.",
+      "config": {
+        "description": "Configuration for the New Issue Comment polling trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "issue_number": {
+            "description": "The number that identifies the issue to monitor for new comments (e.g. 42). You can find it in the issue URL (github.com/owner/repo/issues/42).",
+            "examples": [
+              42,
+              101
+            ],
+            "title": "Issue Number",
+            "type": "integer"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'vscode').",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "issue_number"
+        ],
+        "title": "IssueCommentCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Issue Created",
+      "description": "Triggers when a new issue is created in a GitHub repository.\n\nPull requests are automatically excluded -- only true issues produce events.\nResults can be filtered by labels, assignee, creator, and mentioned user.\n\nThe payload includes the issue number, title, body, state, labels, assignees,\ncomment count, creator details, timestamps, and direct links to the issue on\nGitHub.",
+      "config": {
+        "description": "Configuration for the GitHub new issue created trigger.",
+        "properties": {
+          "assignee": {
+            "description": "Filter issues assigned to a specific GitHub username. Use 'none' for unassigned issues, '*' for any assigned issue. Leave empty to receive issues regardless of assignee.",
+            "examples": [
+              "octocat",
+              "none",
+              "*"
+            ],
+            "title": "Assignee",
+            "type": "string"
+          },
+          "creator": {
+            "description": "Filter issues created by a specific GitHub username. Leave empty to receive issues from any creator.",
+            "examples": [
+              "octocat"
+            ],
+            "title": "Creator",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "labels": {
+            "description": "A comma-separated list of label names to filter issues by. Only issues with ALL the specified labels will trigger events. Leave empty to receive all new issues regardless of labels.",
+            "examples": [
+              "bug",
+              "bug,enhancement",
+              "help wanted"
+            ],
+            "title": "Labels",
+            "type": "string"
+          },
+          "mentioned": {
+            "description": "Filter issues where the given GitHub username is mentioned. Leave empty to receive all new issues.",
+            "examples": [
+              "octocat"
+            ],
+            "title": "Mentioned",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "state": {
+            "default": "open",
+            "description": "Issue state to monitor: 'open', 'closed', or 'all'. Defaults to 'open'.",
+            "examples": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "IssueCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_EVENT_OCCURRED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Issue Event",
+      "description": "Triggers when a new issue event occurs in a GitHub repository.\n\nCovers all issue timeline events such as issues being closed, reopened,\nassigned, unassigned, labeled, unlabeled, milestoned, demilestoned,\nrenamed, locked, or unlocked.  Events can optionally be filtered by type.\n\nThe payload includes the event type, timestamp, the actor who triggered\nthe event, the affected issue details, and any associated commit\nreferences.",
+      "config": {
+        "description": "Configuration for the GitHub issue event trigger.",
+        "properties": {
+          "event_types": {
+            "description": "Comma-separated list of event types to filter (e.g., 'closed,labeled,assigned'). Leave empty to receive all issue events. Common values: closed, reopened, assigned, unassigned, labeled, unlabeled, milestoned, demilestoned, renamed, locked, unlocked.",
+            "examples": [
+              "closed,reopened",
+              "labeled,assigned",
+              "closed"
+            ],
+            "title": "Event Types",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "IssueEventOccurredConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_LABEL_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Issue Labels Changed",
+      "description": "Triggers when the labels on a specific GitHub issue change.\n\nFires whenever a label is added to, removed from, or has its metadata\n(color, description) modified on the monitored issue.  The payload\nincludes:\n\n- ``current_labels`` -- the full set of labels currently on the issue\n- ``added_labels`` -- labels that were newly added\n- ``removed_label_names`` -- names of labels that were removed\n- ``changed_label_names`` -- labels whose metadata changed without\n  being added or removed",
+      "config": {
+        "description": "Configuration for the GitHub issue labels changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "issue_number": {
+            "description": "The unique number of the GitHub issue to monitor for label changes. You can find this number in the issue's URL: https://github.com/{owner}/{repo}/issues/{issue_number}",
+            "examples": [
+              1,
+              42,
+              100
+            ],
+            "title": "Issue Number",
+            "type": "integer"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). This is not case-sensitive. For example: 'octocat' or 'my-organization'.",
+            "examples": [
+              "octocat",
+              "composiohq"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the `.git` extension. This is not case-sensitive.",
+            "examples": [
+              "Hello-World",
+              "composio"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "issue_number"
+        ],
+        "title": "IssueLabelChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_STATE_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Issue State / Properties Changed",
+      "description": "Triggers when a specific GitHub issue changes any of its tracked properties.\n\nMonitored properties: state (open/closed), state_reason, title, body,\nassignees, labels, milestone, lock status, active_lock_reason, comment\ncount, and closed_at timestamp.\n\nWhen a change is detected, the payload includes the full current issue\ndetails, the list of changed field names, and their previous values.",
+      "config": {
+        "description": "Configuration for the GitHub issue state changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "issue_number": {
+            "description": "The identifying number of the issue to monitor. This is the number shown next to the issue title (e.g., #42) or visible in the issue URL.",
+            "examples": [
+              1,
+              42,
+              1347
+            ],
+            "title": "Issue Number",
+            "type": "integer"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "issue_number"
+        ],
+        "title": "IssueStateChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_ISSUE_UPDATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Issue Updated",
+      "description": "Triggers when an existing issue is updated in a GitHub repository.\n\nMonitors issues for any changes such as title edits, body edits, label changes,\nassignee changes, state transitions (opening, closing, reopening), milestone\nupdates, and comment additions. Only pre-existing issues that receive updates\nare emitted; newly created issues are excluded. Pull requests are also excluded\n-- only true issues fire events.",
+      "config": {
+        "description": "Configuration for the GitHub issue updated trigger.",
+        "properties": {
+          "assignee": {
+            "description": "Filter issues assigned to a specific GitHub username. Use 'none' for unassigned issues, '*' for any assigned issue. Leave empty to receive issues regardless of assignee.",
+            "examples": [
+              "octocat",
+              "none",
+              "*"
+            ],
+            "title": "Assignee",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "labels": {
+            "description": "A comma-separated list of label names to filter issues by. Only issues with ALL the specified labels will trigger events. Leave empty to receive events for all issues regardless of labels.",
+            "examples": [
+              "bug",
+              "bug,enhancement",
+              "help wanted"
+            ],
+            "title": "Labels",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "state": {
+            "default": "all",
+            "description": "Filter by issue state. Use 'open' for open issues only, 'closed' for closed issues, or 'all' for both. Defaults to 'all' so updates to any issue (e.g., closing an issue) are captured.",
+            "examples": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "IssueUpdatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_LABEL_ADDED_EVENT",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Label Added Event",
+      "description": "Triggered when a new label is added to a pull request.",
+      "config": {
+        "properties": {
+          "owner": {
+            "description": "Owner of the repository",
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name",
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WebhookConfigSchema",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_NEW_STARGAZER_ADDED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Stargazer Added",
+      "description": "Triggers when a new user stars a GitHub repository.\n\nEmits an event for each new stargazer detected on the monitored repository.",
+      "config": {
+        "description": "Configuration for the GitHub New Stargazer Added trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'vscode').",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "NewStargazerAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PR_REVIEW_COMMENT_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Pull Request Review Comment",
+      "description": "Triggers when a new inline review comment is added to a specific GitHub\npull request.\n\nMonitors all review comments across all reviews on the specified pull request\nand emits an event for each newly created comment. Edits to existing comments\ndo not fire new events.",
+      "config": {
+        "description": "Configuration for the New Pull Request Review Comment polling trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "pull_number": {
+            "description": "The number that identifies the pull request to monitor (e.g. 42). You can find it in the PR URL (github.com/owner/repo/pull/42).",
+            "examples": [
+              42,
+              101
+            ],
+            "title": "Pull Number",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'vscode').",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ],
+        "title": "PRReviewCommentCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_COMMIT_ADDED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Commit Added to Pull Request",
+      "description": "Triggers when a new commit is pushed to a specific pull request.\n\nMonitors all commits on the specified pull request and emits an event for\neach newly added commit. This covers force-pushes and additional commits\npushed to the PR's head branch.",
+      "config": {
+        "description": "Configuration for the trigger that fires when a new commit is added to a pull request.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Case-insensitive.",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "pull_number": {
+            "description": "The number of the pull request to monitor for new commits.",
+            "examples": [
+              42,
+              123
+            ],
+            "title": "Pull Number",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Case-insensitive.",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ],
+        "title": "PullRequestCommitAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_CREATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Pull Request Created",
+      "description": "Triggers when a new pull request is created in GitHub, matching the\noptional configured filters.\n\nEmits an event for each newly created pull request. Supports filtering by\nrepository, owner/organisation, author, assignee, label, state, base branch,\nhead branch, and draft status.",
+      "config": {
+        "description": "Configuration for the New Pull Request Created trigger.",
+        "properties": {
+          "assignee": {
+            "description": "Only emit events for pull requests assigned to this GitHub username. Use '@me' to match the authenticated user.",
+            "examples": [
+              "octocat",
+              "@me"
+            ],
+            "title": "Assignee",
+            "type": "string"
+          },
+          "author": {
+            "description": "Only emit events for pull requests created by this GitHub username. Must be a valid GitHub login (alphanumeric + hyphens only, max 39 chars).",
+            "examples": [
+              "octocat",
+              "torvalds"
+            ],
+            "title": "Author",
+            "type": "string"
+          },
+          "base_branch": {
+            "description": "Only emit events for pull requests targeting this base branch (e.g., 'main' or 'develop').",
+            "examples": [
+              "main",
+              "master",
+              "develop"
+            ],
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "head_branch": {
+            "description": "Only emit events for pull requests whose source branch matches this name (e.g., 'feature/login').",
+            "examples": [
+              "feature/login",
+              "bugfix/oauth"
+            ],
+            "title": "Head Branch",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "is_draft": {
+            "description": "Filter by draft status. Set to True to receive events only for draft PRs, False for non-draft PRs, or leave blank to receive both.",
+            "examples": [
+              true,
+              false
+            ],
+            "title": "Is Draft",
+            "type": "boolean"
+          },
+          "label": {
+            "description": "Only emit events for pull requests that carry this label name (e.g., 'bug', 'enhancement').",
+            "examples": [
+              "bug",
+              "enhancement",
+              "good first issue"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Restrict the search to all repositories belonging to a GitHub user or organisation (e.g., 'facebook' or 'microsoft'). Ignored when 'repo' is also provided.",
+            "examples": [
+              "facebook",
+              "microsoft",
+              "octocat"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Restrict the search to a specific repository. Must be in 'owner/repo' format (e.g., 'facebook/react'). Leave blank to search across all repositories accessible to the account.",
+            "examples": [
+              "facebook/react",
+              "composiohq/composio"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "state": {
+            "default": "open",
+            "description": "Pull request state to monitor: 'open', 'closed', or 'all'. Defaults to 'open'.",
+            "examples": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "title": "PullRequestCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_EVENT",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Pull Request Event",
+      "description": "Triggered when a pull request is opened, closed, or synchronized.",
+      "config": {
+        "properties": {
+          "owner": {
+            "description": "Owner of the repository",
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name",
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WebhookConfigSchema",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_REVIEWERS_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Pull Request Reviewers Changed",
+      "description": "Triggers when the list of requested reviewers (users or teams) for a pull\nrequest changes — for example when a reviewer is added, removed, or\nre-requested.\n\nThe payload includes the full current reviewer list (users and teams with\ndetails), which reviewers were added, which were removed, and the previous\nreviewer list for reference.",
+      "config": {
+        "description": "Configuration for the GitHub Pull Request Reviewers Changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "pull_number": {
+            "description": "The numeric identifier of the pull request to monitor (e.g. 42). You can find this in the pull request URL.",
+            "examples": [
+              42,
+              123
+            ],
+            "title": "Pull Number",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ],
+        "title": "PullRequestReviewersChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_REVIEW_SUBMITTED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Pull Request Review Submitted",
+      "description": "Triggers when a new review is submitted for a GitHub pull request.\n\nEmits an event for each newly submitted review on the monitored pull request,\ncovering all review types: APPROVED, CHANGES_REQUESTED, COMMENTED, and\nDISMISSED.",
+      "config": {
+        "description": "Configuration for the GitHub Pull Request Review Submitted trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "pull_number": {
+            "description": "The number of the pull request to monitor for new reviews.",
+            "examples": [
+              42,
+              1347
+            ],
+            "title": "Pull Number",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'vscode').",
+            "examples": [
+              "Hello-World",
+              "vscode"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ],
+        "title": "PullRequestReviewSubmittedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_STATE_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Pull Request State / Properties Changed",
+      "description": "Triggers when a specific GitHub pull request changes any of these tracked\nproperties: state (open/closed), title, body, draft status, lock status,\nmerge status, assignees, labels, requested reviewers, or milestone.\n\nThe payload includes the full current PR details, the list of changed field\nnames, and their previous values.",
+      "config": {
+        "description": "Configuration for the GitHub pull request state changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization name). Must contain only alphanumeric characters and hyphens, max 39 characters.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "pull_number": {
+            "description": "The identifying number of the pull request to monitor. This is the number shown next to the PR title (e.g., #42) or visible in the pull request URL.",
+            "examples": [
+              1,
+              42,
+              1347
+            ],
+            "title": "Pull Number",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. Must contain only alphanumeric characters, hyphens, underscores, and periods.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ],
+        "title": "PullRequestStateChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_PULL_REQUEST_UPDATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Pull Request Updated",
+      "description": "Triggers when an existing pull request is updated in a GitHub repository.\n\nUpdates include title edits, description changes, label changes, assignee\nchanges, reviewer requests, draft status changes, base branch changes, being\nclosed, merged, or reopened. Only pre-existing PRs that receive an update\nwill fire the trigger; newly created PRs are excluded.\n\nSupports optional filters: state, base branch, head branch, author, label,\nand draft status.",
+      "config": {
+        "description": "Configuration for the Pull Request Updated trigger.",
+        "properties": {
+          "author": {
+            "description": "Only emit events for pull requests authored by this GitHub username. Leave blank to watch PRs from any author.",
+            "examples": [
+              "octocat",
+              "dependabot[bot]"
+            ],
+            "title": "Author",
+            "type": "string"
+          },
+          "base_branch": {
+            "description": "Only emit events for pull requests targeting this base branch (the branch being merged into). Leave blank to watch all base branches.",
+            "examples": [
+              "main",
+              "master",
+              "develop"
+            ],
+            "title": "Base Branch",
+            "type": "string"
+          },
+          "draft": {
+            "description": "Filter by draft status. Set to True to only watch draft PRs, False for non-draft PRs, or leave blank (None) to watch both.",
+            "examples": [
+              true,
+              false
+            ],
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "head_branch": {
+            "description": "Only emit events for pull requests coming from this head branch (the branch being merged). Supports the 'user:branch' format to filter across forks. Leave blank to watch all head branches.",
+            "examples": [
+              "feature/auth",
+              "bugfix/login",
+              "octocat:fix-typo"
+            ],
+            "title": "Head Branch",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "label": {
+            "description": "Only emit events for pull requests carrying this exact label name. Leave blank to watch PRs regardless of labels.",
+            "examples": [
+              "bug",
+              "enhancement",
+              "ready for review"
+            ],
+            "title": "Label",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The account owner of the repository (GitHub username or organization name). Do not include the repository name here.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository to watch for updated pull requests. Do not include the owner prefix.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "state": {
+            "default": "all",
+            "description": "Filter pull requests by state. Use 'open' for open PRs only, 'closed' for closed (merged or unmerged) PRs, or 'all' to catch updates to PRs in any state (e.g., a PR being merged or closed). Defaults to 'all'.",
+            "examples": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "PullRequestUpdatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_README_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Repository README Changed",
+      "description": "Triggers when the README file in a specific repository directory changes.\n\nMonitors the README in a configurable directory and branch/tag/commit. The\npayload includes the current README metadata (filename, path, SHA, size,\nURLs), the previous and current git blob SHAs, and a list of which tracked\nfields changed.",
+      "config": {
+        "description": "Configuration for the GitHub Repository README Changed trigger.",
+        "properties": {
+          "dir": {
+            "default": ".",
+            "description": "The directory path within the repository whose README to monitor. Use '.' or leave blank to monitor the root README. For a subdirectory, provide the relative path (e.g. 'docs' or 'src/api').",
+            "examples": [
+              ".",
+              "docs",
+              "src/api"
+            ],
+            "title": "Dir",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "ref": {
+            "description": "Optional Git ref (branch, tag, or commit SHA) to read the README from. Leave blank to use the repository's default branch.",
+            "examples": [
+              "main",
+              "v1.0.0",
+              "a1b2c3d"
+            ],
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "ReadmeChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_RELEASE_ASSET_ADDED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New GitHub Release Asset Added",
+      "description": "Triggers when a new asset is added to a specific GitHub release.\n\nMonitors a single release (identified by release ID) for newly uploaded\nassets such as binaries, archives, or checksum files. One event is emitted\nper new asset, containing full asset metadata.",
+      "config": {
+        "description": "Configuration for the GitHub Release Asset Added trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The GitHub username or organization name that owns the repository (e.g. 'octocat' or 'my-organization').",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "release_id": {
+            "description": "The unique numeric identifier of the release to monitor for new assets. You can obtain this by listing releases for the repository.",
+            "examples": [
+              293801796,
+              12345678
+            ],
+            "title": "Release Id",
+            "type": "integer"
+          },
+          "repo": {
+            "description": "The name of the repository that contains the release to monitor (without the .git extension, e.g. 'Hello-World').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "release_id"
+        ],
+        "title": "ReleaseAssetAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_RELEASE_STATE_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Release State Changed",
+      "description": "Triggers when a specific GitHub release (identified by tag name) changes.\n\nMonitors the release title, body/notes, draft flag, prerelease flag,\npublished timestamp, target branch/commit, and the set of attached assets.\nThe payload includes the full current release details, a list of which\nfields changed, and the previous values for comparison.",
+      "config": {
+        "description": "Configuration for the GitHub Release State Changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "tag": {
+            "description": "The exact Git tag name of the release to monitor (e.g. 'v1.0.0'). This identifies the specific release by its tag.",
+            "examples": [
+              "v1.0.0",
+              "v2.3.1-beta",
+              "2024.03.01"
+            ],
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "tag"
+        ],
+        "title": "ReleaseStateChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_REPOSITORY_CONTENT_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Repository Content Changed",
+      "description": "Triggers when the content of a file or directory in a GitHub repository\nchanges.\n\nMonitors a specified path within a repository on a given branch or tag.\nFor a single file, fires ``content_changed`` when the file is modified.\nFor a directory, fires ``content_changed``, ``content_added``, or\n``content_removed`` for modified, new, or deleted entries respectively.\n\ncontent.",
+      "config": {
+        "description": "Configuration for the GitHub Repository Content Changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "path": {
+            "default": "",
+            "description": "Path to the file or directory to monitor within the repository. Use an empty string (default) to monitor the root directory. For a specific file use its full path (e.g. 'README.md', 'src/main.py'). For a directory use its path (e.g. 'src', 'docs/api').",
+            "examples": [
+              "",
+              "README.md",
+              "src",
+              "docs/api/openapi.yaml"
+            ],
+            "title": "Path",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The git reference (branch name, tag name, or commit SHA) to monitor. If omitted the repository's default branch is used.",
+            "examples": [
+              "main",
+              "develop",
+              "v2.1.0"
+            ],
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "RepositoryContentChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_REPOSITORY_NOTIFICATION_RECEIVED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "Repository Notification Received",
+      "description": "Triggers when a new or newly updated notification thread appears for a\nspecific GitHub repository.\n\nMonitors notifications for issues, pull requests, commits, releases,\ncheck suites, security alerts, and other repository activity. Supports\nfiltering by read/unread status and by direct participation.\n\nRequires a Personal Access Token (classic) with the ``notifications``",
+      "config": {
+        "description": "Configuration for the GitHub Repository Notification Received trigger.",
+        "properties": {
+          "all": {
+            "default": false,
+            "description": "If true, also return notifications that have already been marked as read. Default (false) shows only unread notifications.",
+            "title": "All",
+            "type": "boolean"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (username or organization). Not case sensitive.",
+            "title": "Owner",
+            "type": "string"
+          },
+          "participating": {
+            "default": false,
+            "description": "If true, only return notifications where the authenticated user is directly participating or mentioned.",
+            "title": "Participating",
+            "type": "boolean"
+          },
+          "repo": {
+            "description": "The name of the repository (without the .git extension). Not case sensitive.",
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "RepositoryNotificationReceivedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_REPOSITORY_TAG_CREATED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Repository Tag Created",
+      "description": "Triggers when a new tag is created in a GitHub repository.\n\nMonitors the repository's tags and fires an event for each newly created\ntag. The payload includes the tag name, the commit SHA and URL it points\nto, and archive download URLs.",
+      "config": {
+        "description": "Configuration for the GitHub Repository Tag Created trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "RepositoryTagCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_SECRET_SCANNING_ALERT_DETECTED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Secret Scanning Alert Detected",
+      "description": "Triggers when a new secret scanning alert is detected in a GitHub repository.\n\nMonitors open secret scanning alerts and fires an event for each newly\ndetected alert. Supports filtering by secret type (e.g., personal access\ntokens, AWS keys) and by token validity status (active, inactive, unknown).\n\nThe payload includes the alert number, secret type, validity status,\nresolution state, timestamps, URLs, and flags for push protection bypass,\npublic exposure, and multi-repo detection.",
+      "config": {
+        "description": "Configuration for the GitHub secret scanning alert trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository. The name is not case sensitive.",
+            "examples": [
+              "octocat",
+              "my-org"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository without the .git extension. The name is not case sensitive.",
+            "examples": [
+              "hello-world",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "secret_type": {
+            "description": "Comma-separated list of secret types to filter by (e.g., 'github_personal_access_token,aws_access_key_id'). Leave empty to monitor all secret types.",
+            "examples": [
+              "github_personal_access_token",
+              "aws_access_key_id"
+            ],
+            "title": "Secret Type",
+            "type": "string"
+          },
+          "validity": {
+            "description": "Filter by token validity status: 'active' (token still valid), 'inactive' (token revoked/expired), or 'unknown'. Leave empty to monitor all validity states.",
+            "enum": [
+              "active",
+              "inactive",
+              "unknown"
+            ],
+            "examples": [
+              "active",
+              "inactive",
+              "unknown"
+            ],
+            "title": "Validity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "SecretScanningAlertConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_STAR_ADDED_EVENT",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Star Added Event",
+      "description": "Triggered when a new star is added to the repository.",
+      "config": {
+        "properties": {
+          "owner": {
+            "description": "Owner of the repository",
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name",
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WebhookConfigSchema",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_WORKFLOW_ADDED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New GitHub Actions Workflow Added",
+      "description": "Triggers when a new GitHub Actions workflow is added to a repository.\n\nMonitors a repository's GitHub Actions workflows and fires an event for\neach newly added workflow. The payload includes the workflow's name, file\npath, state, creation and update timestamps, and URLs for the API, web\ninterface, and status badge.",
+      "config": {
+        "description": "Configuration for the GitHub Workflow Added trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The GitHub username or organization name that owns the repository (e.g. 'octocat' or 'my-organization').",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository to monitor for new workflows (without the .git extension, e.g. 'Hello-World').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WorkflowAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_WORKFLOW_JOB_ADDED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Workflow Job Added",
+      "description": "Triggers when a new job appears in a specific GitHub Actions workflow run.\n\nThis is useful for detecting matrix-expanded jobs that are added after the\ninitial workflow run creation, or any other scenario where jobs are\ndynamically added to an existing run.",
+      "config": {
+        "description": "Configuration for the GitHub Workflow Job Added trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').  Not case-sensitive.",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').  Not case-sensitive.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "The unique identifier of the workflow run to monitor.  You can find this in the URL of the workflow run page on GitHub (e.g. https://github.com/owner/repo/actions/runs/123456789).",
+            "examples": [
+              123456789
+            ],
+            "title": "Run Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "run_id"
+        ],
+        "title": "WorkflowJobAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_WORKFLOW_JOB_STATE_CHANGED",
-      "type": "poll"
+      "type": "poll",
+      "name": "Workflow Job State Changed",
+      "description": "Triggers when the status, conclusion, timestamps, runner assignment, or step\ndetails of a specific GitHub Actions workflow job change between polls.\n\nThe payload includes the full current job state, a list of which fields\nchanged, and the previous status/conclusion values for easy comparison.",
+      "config": {
+        "description": "Configuration for the Workflow Job State Changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "job_id": {
+            "description": "The unique numerical identifier of the GitHub Actions workflow job to monitor. You can find the job ID from the GitHub Actions UI URL or via the List Jobs for a Workflow Run API.",
+            "examples": [
+              66062525545
+            ],
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "owner": {
+            "description": "The account owner of the repository (GitHub username or organization name). Do not include the repository name here.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository that contains the workflow job to watch. Do not include the owner prefix.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "job_id"
+        ],
+        "title": "WorkflowJobStateChangedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_WORKFLOW_RUN_ARTIFACT_ADDED",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Artifact Added to Workflow Run",
+      "description": "Triggers when a new artifact is uploaded to a specific GitHub Actions workflow run.\n\nMonitors a single workflow run for newly added artifacts such as build outputs,\ntest results, or coverage reports. Each new artifact detected fires a separate\nevent.",
+      "config": {
+        "description": "Configuration for the GitHub workflow run artifact added trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "Account owner of the repository (GitHub username or organization name).",
+            "examples": [
+              "octocat",
+              "actions"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension.",
+            "examples": [
+              "hello-world",
+              "upload-artifact"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "Unique identifier of the workflow run to monitor for new artifacts.",
+            "examples": [
+              22415858221,
+              987654321
+            ],
+            "title": "Run Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "run_id"
+        ],
+        "title": "WorkflowRunArtifactAddedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_WORKFLOW_RUN_CREATED",
-      "type": "poll"
+      "type": "poll",
+      "name": "New Workflow Run Created",
+      "description": "Triggers when a new workflow run is created in a GitHub repository.\n\nMonitors the repository for any new workflow runs and fires an event for\neach one. Optional filters allow narrowing to a specific branch, actor,\nor event type.",
+      "config": {
+        "description": "Configuration for the New Workflow Run Created trigger.",
+        "properties": {
+          "actor": {
+            "description": "Filter workflow runs triggered by a specific GitHub user login. Leave blank to monitor runs triggered by any user.",
+            "examples": [
+              "octocat"
+            ],
+            "title": "Actor",
+            "type": "string"
+          },
+          "branch": {
+            "description": "Filter workflow runs to a specific branch name. Leave blank to monitor runs on all branches.",
+            "examples": [
+              "main",
+              "develop"
+            ],
+            "title": "Branch",
+            "type": "string"
+          },
+          "event": {
+            "description": "Filter workflow runs triggered by a specific event type (e.g. 'push', 'pull_request', 'schedule'). Leave blank to monitor runs triggered by any event.",
+            "examples": [
+              "push",
+              "pull_request",
+              "schedule"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "The account owner of the repository (GitHub username or organization name). Do not include the repository name here.",
+            "examples": [
+              "octocat",
+              "my-organization"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The name of the repository to watch for new workflow runs. Do not include the owner prefix.",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "title": "WorkflowRunCreatedConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "GITHUB_WORKFLOW_RUN_STATE_CHANGED_TRIGGER",
-      "type": "poll"
+      "type": "poll",
+      "name": "GitHub Workflow Run State Changed",
+      "description": "Triggers when a GitHub Actions workflow run's status or conclusion changes.\n\nMonitors a single workflow run and fires an event whenever it transitions\nbetween states (e.g., queued to in_progress, or in_progress to completed)\nor when its conclusion is set (e.g., success, failure, cancelled).",
+      "config": {
+        "description": "Configuration for the GitHub Workflow Run State Changed trigger.",
+        "properties": {
+          "interval": {
+            "default": 2,
+            "deprecated": true,
+            "description": "Deprecated: use `polling_interval` on the trigger instance instead. Minutes between checks for new events.",
+            "title": "Interval",
+            "type": "number"
+          },
+          "owner": {
+            "description": "GitHub username or organisation that owns the repository (e.g. 'octocat' or 'microsoft').",
+            "examples": [
+              "octocat",
+              "microsoft"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository name without the .git extension (e.g. 'Hello-World' or 'my-project').",
+            "examples": [
+              "Hello-World",
+              "my-project"
+            ],
+            "title": "Repo",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "The unique numeric identifier of the workflow run to monitor. You can find this in the URL of a workflow run on GitHub: https://github.com/{owner}/{repo}/actions/runs/{run_id}",
+            "examples": [
+              22765442450,
+              987654321
+            ],
+            "title": "Run Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "run_id"
+        ],
+        "title": "WorkflowRunStateChangedConfig",
+        "type": "object"
+      }
     }
   ],
   "payloadSchemaField": "payload"

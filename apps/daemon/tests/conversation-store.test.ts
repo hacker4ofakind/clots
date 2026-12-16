@@ -143,10 +143,7 @@ describe("removing a message and what follows", () => {
     expect(store.conversation.imagesOf(b)).toEqual([]);
     expect(store.conversation.get("o1")).toBeDefined();
     expect(events.map((e) => [e.type, e.data])).toEqual([["message.removed", { clot: "graphite", from: "u2" }]]);
-    expect(store.conversation.lastExchange("graphite", 4)).toEqual([
-      { role: "user", text: "one" },
-      { role: "clot", text: "reply" },
-    ]);
+    expect(store.conversation.fromSeq("graphite", 0).map((r) => r.text)).toEqual(["one", "reply"]);
   });
 
   it("does nothing for a message that is not in that Clot's chat", () => {

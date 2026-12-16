@@ -74,12 +74,6 @@ describe("Store", () => {
     expect(store.activeSession("graphite")!.seed).toBeNull();
   });
 
-  it("clears the tail", () => {
-    store.appendTail("graphite", "user", "old");
-    store.clearTail("graphite");
-    expect(store.tail("graphite", 4)).toEqual([]);
-  });
-
   it("remembers what a cut-off turn was for, and forgets it when the session carries on", () => {
     store.upsertClot("kinds");
     store.createSession({ id: "k1", clot: "kinds", seed: null });
@@ -118,7 +112,7 @@ describe("Store", () => {
     it("stores an event once and gives it back unchanged", () => {
       expect(store.insertEvent(event)).toBe(true);
       expect(store.insertEvent(event)).toBe(false);
-      expect(store.getEvent("d-1")).toEqual({ ...event, clot: null, status: "received", note: null, triageMessage: null, urgent: false });
+      expect(store.getEvent("d-1")).toEqual({ ...event, clot: null, status: "received", note: null, triageMessage: null, urgent: false, judged: false, unplaced: false });
       expect(store.getEvent("missing")).toBeUndefined();
     });
 
@@ -140,7 +134,7 @@ describe("Store", () => {
     it("records the Clot, the triage answer and the status with its reason", () => {
       store.insertEvent(event);
       store.setEventClot("d-1", "graphite");
-      store.recordTriage("d-1", "Login fails. Looking into it.", true);
+      store.recordTriage("d-1", "Login fails. Looking into it.", true, true);
       store.setEventStatus("d-1", "dropped", "declined by the user");
       expect(store.getEvent("d-1")).toMatchObject({ clot: "graphite", triageMessage: "Login fails. Looking into it.", urgent: true, status: "dropped", note: "declined by the user" });
       store.setEventStatus("d-1", "queued");
@@ -203,11 +197,6 @@ describe("Store", () => {
       expect(reopened.getEvent("d-2")).toMatchObject({ status: "dropped", note: "fed into a turn" });
       reopened.close();
     });
-  });
-
-  it("returns the last n tail messages, oldest first", () => {
-    for (const n of [1, 2, 3, 4, 5]) store.appendTail("graphite", n % 2 ? "user" : "clot", `t${n}`);
-    expect(store.tail("graphite", 4).map((m) => m.text)).toEqual(["t2", "t3", "t4", "t5"]);
   });
 
   describe("state", () => {

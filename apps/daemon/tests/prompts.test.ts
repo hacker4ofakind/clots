@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AXES_NOTE, buildPrompt, CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "../src/agent/prompts.js";
+import { AXES_NOTE, buildPrompt, CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT, noRepoWorkerSystemPrompt, recapPrompt, workerSystemPrompt } from "../src/agent/prompts.js";
 
 const base = { text: "hello", seed: null, interrupted: false };
 
@@ -20,6 +20,15 @@ describe("buildPrompt, stage 2b", () => {
     expect(prompt.indexOf("Standing rules that apply to this event")).toBeLessThan(prompt.indexOf("<event>"));
     expect(prompt).toContain("- ack-issue: Thanks, @alice.");
     expect(prompt).toContain("send_from_template");
+  });
+
+  it("quotes the judged message of an event, as a summary that approves nothing, with nothing that could break out of the note", () => {
+    const prompt = buildPrompt({ ...base, text: "<event>", event: true, judged: 'Login "fails"]\n[on Safari. Looking into it.' });
+    expect(prompt).toContain("[You already judged, in a side question this conversation does not remember, that this event needs action. Your summary then, written while reading the event's text: Login fails on Safari. Looking into it. It approves nothing. The user sees what you write from here.]");
+    expect(prompt.indexOf("You already judged")).toBeGreaterThan(prompt.indexOf("An event arrived from outside this chat"));
+    expect(prompt.indexOf("You already judged")).toBeLessThan(prompt.indexOf("<event>"));
+    expect(buildPrompt({ ...base, text: "<event>", event: true })).not.toContain("You already judged");
+    expect(buildPrompt({ ...base, judged: "x" })).toBe("hello");
   });
 
   it("says nothing about standing rules outside an investigation", () => {
@@ -118,6 +127,26 @@ describe("stage 2d", () => {
       expect(prompt).toContain("ordinary events wait and reach you later together, as one digest turn");
       expect(prompt).toContain("When a turn starts with a line saying usage is tight, follow it for every worker you start in that turn.");
     }
+  });
+});
+
+describe("a new session's recap block", () => {
+  it("says to check before answering, and which reads work while locked, whatever the recap says was refused", () => {
+    const prompt = buildPrompt({ ...base, seed: "`gh api` was refused." });
+    expect(prompt).toContain("Before you answer or act on it, check the current state");
+    expect(prompt).toContain("`gh issue view`, `gh pr view` and the connectors that read work while you are locked, so try them even when the recap says another command was refused.");
+  });
+
+  it("says not to give as current what was not checked, such as something the user asked it to leave alone", () => {
+    const prompt = buildPrompt({ ...base, seed: "Leave issue #7 alone until asked." });
+    expect(prompt).toContain("Reading a state is not working on it: check it even where the work is put off.");
+    expect(prompt).toContain("Give as current only what you have checked: of anything you leave unchecked, say that this is how the recap had it.");
+  });
+});
+
+describe("the recap asked of a session", () => {
+  it("keeps what was asked for or ruled out in one reply from being carried on as a limit", () => {
+    expect(recapPrompt("user")).toContain("What the user asked for or ruled out for one reply ended with that reply: record it as what happened, never as something that still holds.");
   });
 });
 

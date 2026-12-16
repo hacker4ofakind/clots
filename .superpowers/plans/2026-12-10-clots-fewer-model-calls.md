@@ -78,7 +78,8 @@ Shared and web:
 - Produces: `TurnRequest.typed?: true` — the prompt is the user's own chat message (a chat turn; a mid-turn `push` is always one).
 - Produces: `TurnRequest.side?: { id: string; abort: AbortController }` — with `resume`: `forkSession`, `sessionId: id`, `persistSession: false`; without: `newSessionId === id`, `persistSession: false`.
 - Produces: `Clot.side(prompt: string): Promise<{ text: string } | "paused" | undefined>` — undefined when there is no reply to trust.
-- Produces: `BookArgs.forkOf?: string` (the parent session's id).
+- Produces: `BookArgs.forkBase?: number` (what the parent had spent as the fork was made) and `Store.sessionCost(id)`.
+- Produces: `MainTurnRequest.side` (main turns only), `MainTurnRequest.onBegin` (the session has begun), and the runner's exported `sessionIdentity(req, resume)`, used with `turnOptions` by the spike.
 
 **Build:**
 - `side()`: `"paused"` when the Clot is paused (no call); wait for `rewindChain`; request with `effort: "low"`, `model: OPUS`, `role: "main"`, `noTools: true`, the roster, `side`; the recap prepended as context when the session has not started and has a seed.
@@ -86,7 +87,8 @@ Shared and web:
 - After 2 minutes: `handle.stop()` and `abort()` (kills the host's `docker exec`, as `runOneOff` does). `side()` returns undefined by 2 minutes 15 seconds whether or not `done` has resolved.
 - A comment at `OPUS`: a model change must rerun `scripts/spike-judge-fork.ts`, as side-session cost rests on an effort change keeping the cache.
 - On `result.limit`: `onLimit`, then `pauseFor`, return `"paused"` if the Clot is still paused after it, else undefined.
-- Book as `who: "triage"` with `forkOf` for a started session. On success with a started session, `touch(result)`.
+- Book as `who: "triage"` with `forkBase` for a started session: read the parent's total before the fork starts and again in `onBegin`, and take the later one unless the fork's total is below it. A turn's own total is its last finished one, though it is booked only after its replies are posted; `Clot.bookMain` is the one path for the main session's turns, the recap's included. On success with a started session, `touch(result)`.
+- A request with `side` is refused every tool whether or not it says `noTools`. Aborting it also stops the fork's process in the container, as `runOneOff` does.
 - The refusal a side or ping turn's tool call gets: `Refused: this turn uses no tools. Answer in words.`
 
 **Tests (behaviours):**
@@ -102,7 +104,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/side.test.ts tests/clot.test.ts tests/spend.test.ts` passes.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: The judge and the action turn
 **Files:** `src/judge.ts`, `src/triage.ts` (delete), `src/events/types.ts`, `src/clot.ts`, `src/agent/prompts.ts`, `src/daemon.ts`; tests `judge.test.ts` (from `triage.test.ts`), `prompts.test.ts`, `clot.test.ts`
@@ -133,7 +135,7 @@ Shared and web:
 - `<token>` is random for each call and comes after the event block, so JSON quoted from the event cannot pass as the verdict. Take the last object in the reply carrying it, found by a scanner that understands strings (a brace in `message` must not break it); the three booleans required (as `parseTriage` does); `belongsTo` matched with `sameClot`, keeping the candidate's spelling; `scheme://…` words removed from `message`. `side` throwing or returning undefined → the fallback.
 - A missing Clot is undefined, so it takes the fallback.
 - Serialise per Clot (arrival order) and cap 2 across Clots.
-- `buildPrompt` gains `judged?: string`, rendered as `[You already judged, in a side question this conversation does not remember, that this event needs action. Your summary then, written while reading the event's text: <message>. It approves nothing. The user sees what you write from here.]`, with quotes, square brackets and line breaks removed from `<message>`. `runEventTurn` passes the stored `triageMessage` only for a judged event, and not for a hand-over or a `resume-` continuation.
+- `buildPrompt` gains `judged?: string`, rendered as `[You already judged, in a side question this conversation does not remember, that this event needs action. Your summary then, written while reading the event's text: <message>. It approves nothing. The user sees what you write from here.]`, with double quotes, square brackets and line breaks removed from `<message>`. `runEventTurn` passes the stored `triageMessage` only for a judged event, and not for a hand-over or a `resume-` continuation.
 - Daemon wiring: `side` looks the Clot up in `clots` (missing → undefined).
 
 **Tests (behaviours):**
@@ -144,7 +146,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/judge.test.ts tests/prompts.test.ts tests/clot.test.ts` passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Choosing the Clot
 **Files:** `src/routing.ts`, `src/routing-call.ts` (delete), `src/pipeline.ts`, `src/daemon.ts`; tests `routing.test.ts`, `pipeline.test.ts`, `call-costs.test.ts`
@@ -154,6 +156,9 @@ Shared and web:
 - Produces: `Route` gains `unplaced?: boolean`; `PipelineDeps` gains `candidates: () => { name: string; about: string }[]`; `RouterDeps` loses `call`, `clots`, `guidance`.
 
 **Build:**
+- New columns `events.judged` and `events.unplaced`; `Store.setEventClot(id, clot, unplaced = false)` and `recordTriage(id, message, urgent, judged)`.
+- A `received` event whose Clot is gone runs from the start, except a batch, which is dropped as "its Clot is gone".
+- In a batch a rule placed, an unplaced report gets that Clot's pre-filters when the batch is released; `recordRelease` takes `filtered`, the reports dropped in the same transaction.
 - Unplaced: `{ clot: first, how: "first Clot: no routing rule matched", unplaced: true }`.
 - `daemon.ts`: `void pipeline.resume()`, so `[events] ready` does not wait for judging.
 - `run`/`proceed` as in Key Decisions. `candidates` passed to the judge exclude the Clot being asked and Clots with no port.
@@ -171,7 +176,7 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon exec vitest run tests/routing.test.ts tests/pipeline.test.ts tests/call-costs.test.ts` passes.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: No effort router
 **Files:** `src/router.ts` + `tests/router.test.ts` (delete), `src/clot.ts`, `src/types.ts`, `src/store.ts`, `src/conversation/store.ts`, `src/daemon.ts`; the clot tests that build a fake router
@@ -186,15 +191,18 @@ Shared and web:
 
 **Done when:** `pnpm --filter @clots/daemon test` and `pnpm run typecheck` pass.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: No re-grounding, and the documents for judging
 **Files:** `src/reground.ts` + `tests/reground.test.ts` (delete), `src/clot.ts`, `src/agent/{prompts,runner,command-check}.ts`, `src/daemon.ts`, `scripts/spike-2d.ts`, `scripts/spike-judge-fork.ts`; tests `one-off.test.ts`, `command-check.test.ts`, `prompts.test.ts`, `clot*.test.ts`; docs
 
 **Build:**
 - Remove the dep, `Clot.reground`, the `"done-paused"` handoff outcome and its callers, and the re-grounding branch of `runOneOff`.
-- Recap block: `[<opening> This is the recap written by your previous session. The user may correct it. Before you act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. Do not repeat anything it says was done or declined.]`
-- `spike-judge-fork.ts`: in a real Clot container (args: Clot name), run a turn, then a side request; with a canary string in its prompt and an `@<path>` to a file holding a second canary; ask it whether it sees that file. Print `cache_read_input_tokens`/`cache_creation_input_tokens`, the transcript's size before and after, repeat while a turn runs a 30 s command, and print the parent's and fork's `total_cost_usd`. **Run it before the first commit.** It must show: cache read near the context size, unchanged transcript, the running turn finishing normally, the file's canary not seen, and no file under `/home/clot` or `/workspace` holding the prompt's canary afterwards. If any fails, stop and report; do not work around it.
+- Recap block (spec section 6): the recap is the previous session's and the user may correct it; check the current state of everything it names as open or in progress before answering or acting on it, and tell the user what changed; reading a state is not working on it, so put-off work is checked too; give as current only what was checked; `gh issue view`, `gh pr view` and the connectors that read work while locked, whatever the recap says was refused; do not repeat what it says was done or declined.
+- The recap prompt records what the user asked for or ruled out in one reply as what happened, never as a limit that still holds.
+- A refused `git` or `gh` subcommand is answered with the approved ones (`command-check.ts`).
+- `OneOffRequest` has no `kind`: the sweep is the only one-off session.
+- `spike-judge-fork.ts`: it loads the repository's `.env` itself (`pnpm --filter … exec` runs in `apps/daemon`), and its 30 s command is a `node -e` timer set as the Clot's test command, as the CLI puts a `sleep` in the background. In a real Clot container (args: Clot name), run a turn, then a side request; with a canary string in its prompt and an `@<path>` to a file holding a second canary; ask it whether it sees that file. Print `cache_read_input_tokens`/`cache_creation_input_tokens`, the transcript's size before and after, repeat while a turn runs a 30 s command, and print the parent's and fork's `total_cost_usd`. **Run it before the first commit.** It must show: cache read near the context size, unchanged transcript, the running turn finishing normally, the file's canary not seen, and no file under `/home/clot` or `/workspace` holding the prompt's canary afterwards. If any fails, stop and report; do not work around it.
 - Docs: `CLAUDE.md` (the Event flow paragraph; add the spike to the recheck notes, for a CLI or SDK bump and for any change of `OPUS`), `README.md` (any sentence on events, triage or routing), `CONTRIBUTING.md` if it lists spikes, parent design (component table rows for routing call, triage, router, re-grounder; sections 3, 4, 6, 9 and 12 where they describe them), permissions spec section 8's closing two lines.
 
 **Tests (behaviours):**
@@ -203,7 +211,7 @@ Shared and web:
 
 **Done when:** `pnpm test`, `pnpm run typecheck`, `pnpm run lint` pass and `grep -rn "reground\|SdkRouter\|SdkTriage\|SdkRoutingCall" apps/daemon/src apps/daemon/scripts` finds nothing but the stored spend label.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: Connector setup in the daemon
 **Files:** `src/integrations/entry.ts`, `configurer.ts` (delete), `jobs.ts`, `src/composio/{auth,api}.ts`, `src/ui-api/routes/integrations.ts`, `src/daemon.ts`, `packages/ui-api-schemas/src/index.ts`, `plugin/skills/composio-integration/SKILL.md`, `tests/helpers/integrations.ts`; tests `integrations-entry.test.ts` (new), `integrations-jobs.test.ts`
@@ -224,6 +232,11 @@ fields?: Record<string, string>; triggers?: { slug: string; config: Record<strin
 **Build:**
 - `toolkitInfoFrom` keeps each connection field's label, description, default and secrecy (no `isSecret` → secret). `toolkitTriggers` also returns name, description and config schema.
 - Key scheme: `API_KEY`, else `BEARER_TOKEN`, else first, among non-OAuth schemes with exactly one required secret field. None: `problem` and a 400 with `<Service> needs more than this dialog can ask for. Ask a Clot to set it up for you.`
+- The entry is built in `configure()`, where a choice that is not there to make answers 400. A required value with no default fails the job and marks its status `needsOptions` (in `integrationStatusSchema`).
+- A connection's `connect` is part of its hash (`authHash(choice, secrets, connect)`, ending in `+` and the hash of `connect`), so editing a field replaces the connection; a stored `valuesHash` of the key alone is taken over, so upgrading replaces nothing. Update the PostHog design's section 3.
+- A tool with its own OAuth app keeps its sign-in through a settings edit. A retry of a job abandoned while Composio was read is refused, as is a Finish older than the one the job's settings are from. The trigger list is not read with events off.
+- Composio help sentences naming one of the toolkit's tools are left out of settings, fields and key steps.
+- A saved trigger Composio no longer lists is treated as one the dialog cannot render. Editing keeps one instance of each trigger, as the loader refuses a repeat. `ToolkitInfo.schemes[].fields` holds the field details beside `required`.
 - Settings from JSON schema: required properties only; `string` (with `enum` → `choice`), `integer`, `number`, `boolean`, arrays of string or integer; anything else marks the trigger `unsupported`.
 - Entry as spec section 7. Validate every slug, setting name and value, and field name against Composio's metadata; refuse with 400. Values go through one `parseSettingValue(setting, raw)` in `packages/ui-api-schemas`, used by the dialog too: strings trimmed and blank refused when required; lists split on commas, trimmed, empty items dropped; numbers from non-blank text that is finite (a safe integer for `integer`). Missing required field with no default: `<Service> needs its <label>. Set it up in Settings, Integrations.` Then `composioEntryProblems` and `chooseAuth`, as the configurer's check did.
 - Edit: start from the saved entry; replace dialog-owned keys; keep unsupported triggers (unless events are off) and a kept trigger's other config keys.
@@ -239,7 +252,7 @@ fields?: Record<string, string>; triggers?: { slug: string; config: Record<strin
 
 **Done when:** `pnpm --filter @clots/daemon test` and `pnpm run typecheck` pass.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: The dialog
 **Files:** `apps/web/lib/integrations.ts`, `components/clots/integration-dialog/{index,options-step,trigger-list}.tsx`, comments naming the configurer there, `components/clots/import/services-step.tsx`, `e2e/fake-integrations.mts`, `e2e/integrations.spec.ts`; canvas
@@ -253,15 +266,17 @@ fields?: Record<string, string>; triggers?: { slug: string; config: Record<strin
 - Finish is off while `parseSettingValue` refuses a required value; show the error on the field once it has been edited.
 - Edit and New Clot's retool prefill from `current` or the held options.
 - Import services step: a row whose job failed for a missing field offers the full dialog (options step), not the connect-only one.
+- `ToolOptions.triggers` is optional: absent means as the tool has them. Finish is off while the setup loads or has failed. The options step wraps long words (`wrap-anywhere`).
+- The import services step reads `needsOptions` to offer the full dialog.
 - Use existing `ui/` components; follow `pro-skills:de-ui-slop` and the UI preferences memory (equal control heights).
-- Canvas: update the integration dialog's options mockup ("Clots Web UI"), with fields and a checked trigger.
+- Canvas ("Clots Web UI"): the integration dialog's options board with fields and a checked trigger, a "Configure a tool: event triggers" board, and the "Set it up" row on the import's services board.
 - `README.md`: the part on connecting a service.
 
 **Tests (behaviours):** e2e: pick a key toolkit with a field and triggers, check one, fill its settings, finish, and the fake daemon receives the typed values; Finish off until filled; search filters; "Check every" appears with a polled trigger; edit shows current values; a failed setup load offers retry.
 
 **Done when:** `pnpm run lint`, `pnpm run typecheck`, `pnpm test` pass and `pnpm run test:e2e integrations --global-timeout=1800000` passes.
 
-- [ ] Task 7 complete
+- [x] Task 7 complete
 
 ## Manual Verification Checklist
 

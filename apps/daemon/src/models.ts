@@ -1,5 +1,6 @@
 import type { Effort, WorkerModel } from "./types.js";
 
+/** A change of this model must rerun `scripts/spike-judge-fork.ts`: what a side session costs rests on an effort change keeping the prompt cache. */
 export const OPUS = "claude-opus-5-5";
 export const SONNET = "claude-sonnet-5-5";
 export const HAIKU = "claude-haiku-5-5";

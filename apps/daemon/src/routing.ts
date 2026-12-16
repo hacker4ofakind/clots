@@ -1,6 +1,5 @@
 import type { AccountBase } from "./config.js";
 import type { ClotEvent } from "./events/types.js";
-import type { RoutingCall } from "./routing-call.js";
 import { matchesPrefilter, type RoutingRule } from "./rulebook.js";
 
 /** Where an account sends its events: to one Clot, or to be routed. */
@@ -10,6 +9,8 @@ export type Binding = { clot: string } | "shared";
 export interface Route {
   clot?: string;
   how: string;
+  /** No rule placed an event from a shared source: the first Clot is asked which Clot it belongs to. */
+  unplaced?: boolean;
 }
 
 export interface RouterDeps {
@@ -17,24 +18,19 @@ export interface RouterDeps {
   bindingOf: (event: ClotEvent) => Binding | undefined;
   /** The routing rules in force. */
   rules: () => RoutingRule[];
-  call: RoutingCall;
-  /** The Clots the call may pick, with a line on each. Where an unsure call ends is the first Clot, `first`. */
-  clots: () => { name: string; about: string }[];
-  /** The global triage guidance. */
-  guidance: () => string;
   /** The first Clot's name: where an event no one else can be named for goes. A function, as Clots come and go. */
   first: () => string | undefined;
 }
 
 /**
  * Picks the Clot for an event: the account's own Clot, else the first routing rule that
- * matches, else a confident routing call, else the first Clot. A GitHub repository no Clot is
- * bound to goes to the first Clot at once, as in 2b.
+ * matches, else the first Clot, unplaced. A GitHub repository no Clot is bound to goes to the
+ * first Clot, and is not unplaced.
  */
 export class EventRouter {
   constructor(private d: RouterDeps) {}
 
-  async route(event: ClotEvent): Promise<Route> {
+  route(event: ClotEvent): Route {
     const binding = this.d.bindingOf(event);
     if (binding === undefined) return this.toFirst("no Clot is bound to this repository", "no Clot is bound to this repository");
     if (binding !== "shared") return { clot: binding.clot, how: "bound" };
@@ -42,12 +38,8 @@ export class EventRouter {
     const rule = this.d.rules().find((candidate) => matchesPrefilter(candidate, event));
     if (rule) return { clot: rule.clot, how: "routing rule" };
 
-    const candidates = this.d.clots();
-    if (candidates.length > 0) {
-      const answer = await this.d.call.decide({ event, guidance: this.d.guidance(), clots: candidates }).catch(() => undefined);
-      if (answer?.confident && answer.clot !== null && candidates.some((clot) => clot.name === answer.clot)) return { clot: answer.clot, how: "routing call" };
-    }
-    return this.toFirst("first Clot: no routing rule matched and the routing call was not sure", "no routing rule matched and the routing call was not sure, and there is no Clot");
+    const first = this.toFirst("first Clot: no routing rule matched", "no routing rule matched, and there is no Clot");
+    return first.clot === undefined ? first : { ...first, unplaced: true };
   }
 
   private toFirst(how: string, nowhere: string): Route {

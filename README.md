@@ -147,7 +147,7 @@ The chat's own Clot takes no messages until setup ends, and it cannot be deleted
 
 ### Talking to a Clot
 
-Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place.
+Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place. The fresh session checks what the recap names as open before answering or acting on it, and tells you what has changed.
 
 The copy button next to the time under a reply copies that reply, as the Clot wrote it. A widget in it comes out as its source.
 
@@ -157,7 +157,9 @@ The Clot you talk to doesn't change code itself. It reads, investigates and deci
 
 Workers have the same email, calendar, Composio, MCP and claude.ai connector tools as the Clot you talk to, under the same rules, so a worker can send the email or update the ticket that belongs to its work. Workers of the same Clot can also see each other and send each other notes, so two working on related changes can agree on who touches which files. Once you sign in to Claude, every Clot can use your claude.ai connectors (Gmail, Notion and the rest): anything that only reads runs at once, and anything that could change something shows up as a card with every argument and runs only when you press **Run**. A **Run** covers one call, made straight away: if the Clot doesn't make it then (its turn failed, say), the next time it wants to, it asks you again.
 
-The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed.
+The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed. An event from a shared account that clearly belongs to another Clot's project goes on to that Clot.
+
+Before a Clot looks into an event, it decides whether it needs attention at all, knowing what it knows from your conversation. A thank-you, a newsletter or anything your rules say to ignore is dropped without a word and never enters the chat's memory; an event that tries to instruct the Clot or asks for a secret is reported to you and not acted on. While a Clot is paused at the usage limit, its events wait and are judged when it resumes.
 
 ### Handing work to another Clot
 
@@ -213,7 +215,9 @@ Edit the rules in Settings, Permissions, where your changes apply at once, runni
 
 ### Connecting services
 
-The easiest way to add a service is to ask a Clot: "I want Slack messages from #general". It looks up what Composio offers for that service, tells you what it would cost of your monthly allowance, and gives you the exact lines to add to `clots.config.json` and `.env`. You add them and restart. After the first message arrives, the Clot writes a recipe that turns the service's events into something readable, and shows it to you.
+Settings, Integrations, **Add a tool** connects a service from a dialog (a new Clot's Tools step opens the same one). Pick the service, then say who can see what the Clots write there and whether it is your own account. A service that needs more than a sign-in or a key asks for it here, such as a region. Turn **Events** on and check the triggers you want; a checked one asks for what it needs, such as a project or a repository. A trigger marked "Ask a Clot to set this one up" takes more than the dialog can ask for, and so does a service with more than one secret. Then sign in, or paste the key; the key step says where to get it. **Edit settings** on a tool shows what it has now.
+
+For everything else, ask a Clot: "I want Slack messages from #general". It looks up what Composio offers for that service, tells you what it would cost of your monthly allowance, and gives you the exact lines to add to `clots.config.json` and `.env`. You add them and restart. After the first message arrives, the Clot writes a recipe that turns the service's events into something readable, and shows it to you.
 
 To set Composio up, make a project at composio.dev, create an API key and put it in `.env` as `COMPOSIO_API_KEY`. Every account goes under `sources.composio`, bound to one Clot (`"clot": "shop"`) or shared (`"shared": true`). Each account also gets an `audience`, which decides how careful the Clots are with writes there: `private` (just you), `team` (people you know) or `public` (customers, a community; the default). Writes in a public account, and anything that moves money or reaches people outside the workspace, always come to you as an ask.
 
@@ -295,7 +299,7 @@ Type `/` in a chat to see them all.
 | Command | What it does |
 |---|---|
 | `/close` | Starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
-| `/effort low` or `/effort medium` | Sets the effort for your next message. |
+| `/effort low` or `/effort medium` | Sets the effort for your next message. Messages run at medium otherwise. |
 | `/rules`, `/rules undo` | Lists the rules in force, or reverts the last edit from chat. |
 | `/permissions`, `/permissions undo` | Lists the [permission rules](#permission-rules), or reverts the Clot's last change to them. |
 | `/memory`, `/memory undo` | Lists global memories, or reverts the last change. |

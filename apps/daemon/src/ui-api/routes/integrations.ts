@@ -99,6 +99,8 @@ export function registerIntegrationRoutes(api: UiApi, d: IntegrationRouteDeps): 
 
   api.route("GET", "/integrations/toolkits", (req) => answer(async () => ({ toolkits: await jobs().toolkits(req.query.get("q") ?? undefined) })));
 
+  api.route("GET", "/integrations/toolkits/:slug/setup", (req) => answer(async () => jobs().setup(req.params.slug!, req.query.get("tool") ?? undefined)));
+
   api.route("POST", "/integrations/configure", (req) =>
     answer(async () => {
       const body = parseBody(configureBodySchema, req.body);

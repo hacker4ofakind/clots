@@ -41,4 +41,8 @@ export interface TriageResult {
   message: string;
   urgent: boolean;
   suspicious: boolean;
+  /** False when the Clot could not be asked and the event is delivered as needing action. */
+  judged: boolean;
+  /** The other Clot the event plainly belongs to, when one was asked for and named. */
+  belongsTo?: string;
 }

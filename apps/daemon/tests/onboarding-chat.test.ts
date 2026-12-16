@@ -284,7 +284,7 @@ describe("what waits while it runs", () => {
       return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: "s", contextPercent: 1, ok: true, responded: true }) };
     },
   };
-  const clotOf = () => new Clot({ name: "home", store: h.store, conv: h.conv, router: { decide: async () => ({ effort: "low" as const }) }, runner: noTurns, timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: () => undefined, held: () => h.chat().running("home") });
+  const clotOf = () => new Clot({ name: "home", store: h.store, conv: h.conv, runner: noTurns, timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: () => undefined, held: () => h.chat().running("home") });
 
   it("starts no turn for the Clot until onboarding ends, also after a restart", async () => {
     noTurns.turns = 0;

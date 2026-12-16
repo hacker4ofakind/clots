@@ -21,170 +21,498 @@
           "generic_api_key"
         ],
         "optional": [],
-        "creationRequired": []
+        "creationRequired": [],
+        "fields": [
+          {
+            "name": "generic_api_key",
+            "label": "API Key",
+            "help": "Your Stripe secret key — starts with sk_live_ (or sk_test_ for test mode), not the publishable pk_ key. Find it at https://dashboard.stripe.com/apikeys.",
+            "secret": true
+          }
+        ]
       }
     ]
   },
   "triggers": [
     {
       "slug": "STRIPE_CHARGE_CAPTURED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Captured",
+      "description": "Occurs whenever a previously uncaptured charge is captured.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_DISPUTE_CLOSED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Dispute Closed",
+      "description": "Occurs when a dispute is closed and the dispute status changes to `lost`, `warning_closed`, or `won`.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_DISPUTE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Dispute Created",
+      "description": "Occurs whenever a customer disputes a charge with their bank.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_DISPUTE_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Dispute Updated",
+      "description": "Occurs when the dispute is updated (usually with evidence).",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_FAILED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Failed",
+      "description": "Occurs whenever a failed charge attempt occurs.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_REFUNDED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Refunded",
+      "description": "Occurs whenever a charge is refunded, including partial refunds. Listen to `refund.created` for information about the refund.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_REFUND_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Refund Updated",
+      "description": "Occurs whenever a refund is updated on selected payment methods. For updates on all refunds, listen to `refund.updated` instead.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHARGE_SUCCEEDED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Charge Succeeded",
+      "description": "Occurs whenever a charge is successful.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHECKOUT_SESSION_ASYNC_PAYMENT_FAILED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Checkout Session Async Payment Failed",
+      "description": "Occurs when a payment intent using a delayed payment method fails.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHECKOUT_SESSION_ASYNC_PAYMENT_SUCCEEDED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Checkout Session Async Payment Succeeded",
+      "description": "Occurs when a payment intent using a delayed payment method finally succeeds.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHECKOUT_SESSION_COMPLETED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Checkout Session Completed",
+      "description": "Occurs when a Checkout Session has been successfully completed.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CHECKOUT_SESSION_EXPIRED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Checkout Session Expired",
+      "description": "Occurs when a Checkout Session is expired.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Created",
+      "description": "Occurs whenever a new customer is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_DELETED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Deleted",
+      "description": "Occurs whenever a customer is deleted.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_SUBSCRIPTION_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Subscription Created",
+      "description": "Occurs whenever a customer is signed up for a new plan.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_SUBSCRIPTION_DELETED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Subscription Deleted",
+      "description": "Occurs whenever a customer's subscription ends.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_SUBSCRIPTION_TRIAL_WILL_END",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Subscription Trial Will End",
+      "description": "Occurs three days before a subscription's trial period is scheduled to end, or immediately when a trial is ended early (for example, with `trial_end=now` or when a Customer Portal plan change ends a trial). If a trial is shortened so that fewer than three days remain, this event can fire immediately, including during the same transaction that collects payment. Before sending payment-reminder communications from this webhook, check the subscription status and latest invoice to determine whether payment has already been collected.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_SUBSCRIPTION_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Subscription Updated",
+      "description": "Occurs whenever a subscription changes (e.g., switching from one plan to another, or changing the status from trial to active).",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_CUSTOMER_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Customer Updated",
+      "description": "Occurs whenever any property of a customer changes.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Created",
+      "description": "Occurs whenever a new invoice is created. To learn how webhooks can be used with this event, and how they can affect it, see Using Webhooks with Subscriptions.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_FINALIZED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Finalized",
+      "description": "Occurs whenever a draft invoice is finalized and updated to be an open invoice.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICEITEM_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoiceitem Created",
+      "description": "Occurs whenever an invoice item is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_PAID",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Paid",
+      "description": "Occurs whenever an invoice payment attempt succeeds or an invoice is marked as paid out-of-band.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_PAYMENT_FAILED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Payment Failed",
+      "description": "Occurs whenever an invoice payment attempt fails, due to either a declined payment, including soft decline, or to the lack of a stored payment method.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_PAYMENT_SUCCEEDED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Payment Succeeded",
+      "description": "Occurs whenever an invoice payment attempt succeeds.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_UPCOMING",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Upcoming",
+      "description": "Occurs X number of days before a subscription is scheduled to create an invoice that is automatically charged-where X is determined by your subscriptions settings. Note: The received `Invoice` object will not have an invoice ID.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_INVOICE_VOIDED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Invoice Voided",
+      "description": "Occurs whenever an invoice is voided.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYMENT_INTENT_CANCELED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payment Intent Canceled",
+      "description": "Occurs when a PaymentIntent is canceled.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYMENT_INTENT_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payment Intent Created",
+      "description": "Occurs when a new PaymentIntent is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYMENT_INTENT_PAYMENT_FAILED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payment Intent Payment Failed",
+      "description": "Occurs when a PaymentIntent has failed the attempt to create a payment method or a payment.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYMENT_INTENT_REQUIRES_ACTION",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payment Intent Requires Action",
+      "description": "Occurs when a PaymentIntent transitions to requires_action state.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYMENT_INTENT_SUCCEEDED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payment Intent Succeeded",
+      "description": "Occurs when a PaymentIntent has successfully completed payment.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYMENT_LINK_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payment Link Created",
+      "description": "Occurs when a payment link is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYOUT_FAILED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payout Failed",
+      "description": "Occurs whenever a payout attempt fails.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PAYOUT_PAID",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Payout Paid",
+      "description": "Occurs whenever a payout is *expected* to be available in the destination account. If the payout fails, a `payout.failed` notification is also sent, at a later time.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PRICE_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Price Created",
+      "description": "Occurs whenever a price is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PRICE_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Price Updated",
+      "description": "Occurs whenever a price is updated.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PRODUCT_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Product Created",
+      "description": "Occurs whenever a product is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_PRODUCT_UPDATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Product Updated",
+      "description": "Occurs whenever a product is updated.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     },
     {
       "slug": "STRIPE_REFUND_CREATED",
-      "type": "webhook"
+      "type": "webhook",
+      "name": "Refund Created",
+      "description": "Occurs whenever a refund is created.",
+      "config": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StripeEmptyConfig",
+        "type": "object"
+      }
     }
   ],
   "payloadSchemaField": "payload"

@@ -48,7 +48,9 @@ const lines = (name: string) =>
     .split("\n")
     .map((l) => JSON.parse(l) as Record<string, unknown>);
 const request = (over: Partial<TurnRequest> = {}) => ({ role: "main", prompt: "hi", newSessionId: "sess-1", onText: () => undefined, ...over }) as TurnRequest;
-const oneOff = { kind: "reground", prompt: "p", systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 5000 } as never;
+const oneOff = { prompt: "p", systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 5000 } as never;
+/** A connector that reads: a one-off run sends its prompt only when there is one. */
+const CONNECTOR = { name: "claude.ai Docs", status: "connected", scope: "claudeai", tools: [{ name: "search", annotations: { readOnly: true } }] };
 const okResult = { type: "result", subtype: "success", is_error: false, session_id: "s", result: "fine" };
 
 beforeEach(() => {
@@ -115,7 +117,7 @@ describe("SdkRunner onAuthError", () => {
     const onAuthError = vi.fn();
     const runner = new SdkRunner({ clot: "t", env: {}, onAuthError });
     // A run on a login waits for its connectors.
-    fake.servers = [{ name: "x", status: "connected" }];
+    fake.servers = [CONNECTOR];
     fake.script = lines("auth-error-not-logged-in.jsonl");
     const result = await runner.runOneOff(oneOff);
     expect(result.ok).toBe(false);
@@ -125,6 +127,7 @@ describe("SdkRunner onAuthError", () => {
   it("does not fire for a session on the token: there is no login of its own to fall back from", async () => {
     const onAuthError = vi.fn();
     const runner = new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" }, onAuthError });
+    fake.servers = [CONNECTOR];
     fake.script = lines("auth-error-expired.jsonl");
     await runner.startTurn(request()).done;
     await runner.runOneOff(oneOff);
@@ -136,7 +139,7 @@ describe("a session that outlives a new sign-in", () => {
   it.each(["turn", "one-off"])("does not count its failure against the new login (%s)", async (kind) => {
     const onAuthError = vi.fn();
     const runner = new SdkRunner({ clot: "t", env: {}, onAuthError });
-    fake.servers = [{ name: "x", status: "connected" }];
+    fake.servers = [CONNECTOR];
     fake.script = lines("auth-error-expired.jsonl");
     const running = kind === "turn" ? runner.startTurn(request()).done : runner.runOneOff(oneOff);
     runner.setEnv({});
@@ -190,6 +193,7 @@ describe("the CLI's auth error text", () => {
 
   it("is not the error of a one-off run on the server's token either", async () => {
     const runner = new SdkRunner({ clot: "t", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" } });
+    fake.servers = [CONNECTOR];
     fake.script = lines("auth-error-expired.jsonl");
     fake.throws = "Claude Code returned an error result: Failed to authenticate";
     const result = await runner.runOneOff(oneOff);
@@ -198,7 +202,7 @@ describe("the CLI's auth error text", () => {
 
   it("is not the error of a one-off run on the Claude sign-in, which can be posted after repeated failures", async () => {
     const runner = new SdkRunner({ clot: "t", env: {} });
-    fake.servers = [{ name: "x", status: "connected" }];
+    fake.servers = [CONNECTOR];
     fake.script = lines("auth-error-not-logged-in.jsonl");
     fake.throws = "Claude Code returned an error result: Not logged in · Please run /login";
     const result = await runner.runOneOff(oneOff);

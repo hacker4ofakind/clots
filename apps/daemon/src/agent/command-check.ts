@@ -107,10 +107,13 @@ const GIT_SUBCOMMANDS = new Set(["log", "diff", "show", "status", "blame", "ls-f
 const GIT_BRANCH_LISTING = new Set(["-a", "-r", "-v", "-vv", "--list", "--all", "--remotes", "--show-current"]);
 const GH_SUBCOMMANDS = new Set(["issue view", "issue list", "pr view", "pr list", "pr diff", "pr checks", "run view", "run list", "repo view", "repo list"]);
 
+/** A refused subcommand names those that run: told only of the refusal, a session takes it that the whole command is refused. */
+const notApproved = (command: string, sub: string, approved: ReadonlySet<string>): Verdict => no(`\`${command} ${sub}\` is not on the approved list; the approved \`${command}\` commands are ${[...approved].join(", ")}`);
+
 function checkGit(args: string[]): Verdict {
   const sub = args[0];
   if (sub === undefined || sub.startsWith("-")) return no("git options before the subcommand are not allowed");
-  if (!GIT_SUBCOMMANDS.has(sub)) return no(`\`git ${sub}\` is not on the approved list`);
+  if (!GIT_SUBCOMMANDS.has(sub)) return notApproved("git", sub, GIT_SUBCOMMANDS);
   const rest = args.slice(1);
   // `git grep` accepts a long option cut short, so `--op` is `--open-files-in-pager`, which runs a program.
   const writing = rest.find((a) => a.startsWith("--output") || a === "--ext-diff" || (sub === "grep" && (a.startsWith("--op") || /^-[^-]*O/.test(a))));
@@ -121,7 +124,7 @@ function checkGit(args: string[]): Verdict {
 
 function checkGh(args: string[]): Verdict {
   const sub = `${args[0] ?? ""} ${args[1] ?? ""}`.trim();
-  if (!GH_SUBCOMMANDS.has(sub)) return no(`\`gh ${sub}\` is not on the approved list`);
+  if (!GH_SUBCOMMANDS.has(sub)) return notApproved("gh", sub, GH_SUBCOMMANDS);
   // `gh` takes a value after `=` (`--web=true`, `-w=true`) and short options run together (`-cw`).
   if (args.some((a) => a === "--web" || a.startsWith("--web=") || /^-[a-zA-Z]*w/.test(a))) return no("`gh --web` opens a browser");
   return OK;
@@ -275,18 +278,6 @@ const ANSWER_TOOL = "StructuredOutput";
 /** The sweep may call a connector tool that reads, and nothing else: no shell, no files, no web, no subagents, no skills, no memory. */
 export function sweepDecision(toolName: string, connectorTools: ConnectorTools): Verdict {
   return toolName === ANSWER_TOOL || connectorTools.has(toolName) ? OK : no(`Refused: ${toolName} is not available. Only read-only connector tools may be called.`);
-}
-
-/** Tools the re-grounding session may not use on top of the lock: it has no subagents or skills, and writes nothing, not even its memory. */
-const REGROUND_REFUSED = new Set(["Task", "Agent", "Skill", "Edit", "Write"]);
-
-/** Re-grounding is the lock without memory writes, subagents and skills, plus the read-only connector tools. It only reads and looks things up. */
-export function regroundDecision(toolName: string, input: Record<string, unknown>, testCommand?: string, connectorTools?: ConnectorTools): Verdict {
-  if (toolName === ANSWER_TOOL || connectorTools?.has(toolName)) return OK;
-  // No MCP tool but the validated connector ones: a server a project or the user configured may be named like the daemon's (mcp__clots__).
-  if (toolName.startsWith("mcp__")) return no(`Refused: ${toolName} is not available while checking a recap.`);
-  if (REGROUND_REFUSED.has(toolName)) return no(`Refused: ${toolName} is not available while checking a recap. This session only reads and looks things up.`);
-  return lockDecision(toolName, input, testCommand, connectorTools);
 }
 
 /**

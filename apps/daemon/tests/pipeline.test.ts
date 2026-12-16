@@ -7,7 +7,7 @@ import { isSelfCaused } from "../src/events/github.js";
 
 import { Pipeline, type ClotPort } from "../src/pipeline.js";
 import { Store } from "../src/store.js";
-import type { Triage, TriageInput } from "../src/triage.js";
+import type { Triage, TriageInput } from "../src/judge.js";
 
 class FakePort implements ClotPort {
   busy = false;
@@ -17,6 +17,8 @@ class FakePort implements ClotPort {
   }
   async queueEvent(event: ClotEvent, notice: string): Promise<void> {
     this.queued.push({ id: event.id, notice });
+    // As a Clot does: an event it has queued is no longer the pipeline's.
+    store.setEventStatus(event.id, "queued");
   }
 }
 
@@ -27,7 +29,7 @@ class FakeTriage implements Triage {
   async judge(input: TriageInput): Promise<TriageResult> {
     this.inputs.push(input);
     if (this.fail) throw new Error("model unavailable");
-    return { needsAction: true, message: "Login fails. Looking into it.", urgent: false, suspicious: false, ...this.next };
+    return { needsAction: true, message: "Login fails. Looking into it.", urgent: false, suspicious: false, judged: true, ...this.next };
   }
 }
 
@@ -87,14 +89,14 @@ beforeEach(async () => {
   inline = async (e) => e;
   store.upsertClot("graphite");
   store.createSession({ id: "s1", clot: "graphite", seed: null });
-  store.appendTail("graphite", "user", "fix the login page");
   pipeline = new Pipeline({
     store,
     conv,
     rulebook: { dropsIn: (name, e) => (name === "global" ? dropRule(e) : ownDropRule(e)), guidance: () => "Ignore typo reports." },
     triage,
     clots: new Map([["graphite", port]]),
-    route: async (e) => (e.place === "octo/widgets" ? { clot: "graphite", how: "bound" } : { how: "no Clot is bound to this repository" }),
+    route: (e) => (e.place === "octo/widgets" ? { clot: "graphite", how: "bound" } : { how: "no Clot is bound to this repository" }),
+    candidates: () => [{ name: "graphite", about: "A drawing app." }],
     selfCaused: (e) => e.source === "github" && isSelfCaused(e, "widgets-clot"),
     enrich: (e) => inline(e),
     hold: { quietMs: 60_000, capMs: 120_000 },
@@ -143,7 +145,7 @@ describe("Pipeline", () => {
 
   it("checks the global pre-filters before routing, and the Clot's own after", async () => {
     let routed = 0;
-    pipeline = new Pipeline({ ...(pipeline as any).d, route: async () => ((routed += 1), { clot: "graphite", how: "bound" }) });
+    pipeline = new Pipeline({ ...(pipeline as any).d, route: () => ((routed += 1), { clot: "graphite", how: "bound" }) });
     dropRule = (e) => e.id === "d-1";
     ownDropRule = (e) => e.id === "d-2";
     await pipeline.handle(event("d-1"));
@@ -154,9 +156,9 @@ describe("Pipeline", () => {
   });
 
   it("drops an event that no Clot takes, with the router's reason", async () => {
-    pipeline = new Pipeline({ ...(pipeline as any).d, route: async () => ({ how: "no routing rule matched and the routing call was not sure, and there is no Clot" }) });
+    pipeline = new Pipeline({ ...(pipeline as any).d, route: () => ({ how: "no routing rule matched, and there is no Clot" }) });
     await pipeline.handle(event("d-1", { source: "email", account: "gmail", kind: "email" }));
-    expect(store.getEvent("d-1")).toMatchObject({ status: "dropped", note: "no routing rule matched and the routing call was not sure, and there is no Clot" });
+    expect(store.getEvent("d-1")).toMatchObject({ status: "dropped", note: "no routing rule matched, and there is no Clot" });
   });
 
   it("keeps a title and an actor that enrichment gave the event", async () => {
@@ -168,7 +170,7 @@ describe("Pipeline", () => {
 
   it("enriches before the pre-filters and routing, which see what was read", async () => {
     const seen: string[] = [];
-    pipeline = new Pipeline({ ...(pipeline as any).d, route: async (e: ClotEvent) => (seen.push(`route ${e.title}`), { clot: "graphite", how: "rule" }) });
+    pipeline = new Pipeline({ ...(pipeline as any).d, route: (e: ClotEvent) => (seen.push(`route ${e.title}`), { clot: "graphite", how: "rule" }) });
     dropRule = (e) => (seen.push(`global ${e.title}`), false);
     inline = async (e) => ({ ...e, title: 'Page created in Notion: "Decrypt fails"' });
     await pipeline.handle(event("d-1", { source: "notion", account: "tady", kind: "page_created", title: "A page was created in Notion" }));
@@ -390,6 +392,233 @@ describe("Pipeline", () => {
     }
     await pipeline.resume();
     expect(port.queued.map((q) => q.id).sort()).toEqual(["d-1", "d-2"]);
+  });
+});
+
+describe("unplaced events", () => {
+  /** What each Clot's side session says of an event: a verdict, or "paused". */
+  let says: Record<string, Partial<TriageResult> | "paused">;
+  let asked: { clot: string; candidates?: string[] }[];
+  let other: FakePort;
+  let ports: Map<string, ClotPort>;
+  /** What the pre-filters of a Clot drop. */
+  let drops: Record<string, (e: ClotEvent) => boolean>;
+  let rules: (e: ClotEvent) => string | undefined;
+
+  const make = (clots: string[] = ["graphite", "shop"]) => {
+    ports = new Map(clots.map((name) => [name, name === "graphite" ? port : other]));
+    return new Pipeline({
+      store,
+      conv,
+      rulebook: { dropsIn: (name, e) => drops[name]?.(e) ?? false, guidance: (clot) => `guidance of ${clot}` },
+      triage: {
+        judge: async (input) => {
+          asked.push({ clot: input.clot, ...(input.candidates ? { candidates: input.candidates.map((c) => c.name) } : {}) });
+          const said = says[input.clot] ?? {};
+          return said === "paused" ? "paused" : { needsAction: true, message: `seen by ${input.clot}`, urgent: false, suspicious: false, judged: true, ...said };
+        },
+      },
+      clots: ports,
+      route: (e) => {
+        const ruled = rules(e);
+        return ruled === undefined ? { clot: "graphite", how: "first Clot: no routing rule matched", unplaced: true } : { clot: ruled, how: "routing rule" };
+      },
+      candidates: () => [{ name: "graphite", about: "A drawing app." }, { name: "shop", about: "An online shop." }, { name: "gone", about: "Has no port." }],
+      selfCaused: () => false,
+      enrich: async (e) => e,
+      hold: { quietMs: 60_000, capMs: 120_000 },
+      now: () => clock,
+      schedule: (ms, fn) => {
+        const timer = { ms, fn, cancelled: false };
+        timers.push(timer);
+        return () => void (timer.cancelled = true);
+      },
+    });
+  };
+  const mail = (id: string, overrides: Partial<ClotEvent> = {}) => event(id, { source: "email", account: "gmail", kind: "email", place: "me@x.ch", subject: `thread:${id}`, ...overrides });
+
+  beforeEach(() => {
+    says = {};
+    asked = [];
+    drops = {};
+    rules = () => undefined;
+    other = new FakePort();
+    pipeline = make();
+  });
+
+  it("asks only about a Clot no rule chose, and offers the other Clots with a port", async () => {
+    rules = (e) => (e.id === "m-1" ? "shop" : undefined);
+    await pipeline.handle(mail("m-1"));
+    await pipeline.handle(mail("m-2"));
+    expect(asked).toEqual([{ clot: "shop" }, { clot: "graphite", candidates: ["shop"] }]);
+  });
+
+  it("keeps an event the Clot names no other for, in the first Clot, with what it wrote", async () => {
+    await pipeline.handle(mail("m-1"));
+    expect(port.queued).toEqual([{ id: "m-1", notice: "seen by graphite" }]);
+    expect(store.getEvent("m-1")).toMatchObject({ clot: "graphite", status: "queued", judged: true });
+  });
+
+  it("moves an event to the Clot it names, which judges it once, with its own guidance and no Clot to pass it to", async () => {
+    says = { graphite: { belongsTo: "shop" }, shop: { message: "A customer asks for a refund." } };
+    await pipeline.handle(mail("m-1"));
+    expect(asked).toEqual([{ clot: "graphite", candidates: ["shop"] }, { clot: "shop" }]);
+    expect(other.queued).toEqual([{ id: "m-1", notice: "A customer asks for a refund." }]);
+    expect(port.queued).toEqual([]);
+    expect(store.getEvent("m-1")).toMatchObject({ clot: "shop", unplaced: false, triageMessage: "A customer asks for a refund." });
+  });
+
+  it("moves it even when the first Clot needs no action, and drops it where the second says so", async () => {
+    says = { graphite: { belongsTo: "shop", needsAction: false }, shop: { needsAction: false } };
+    await pipeline.handle(mail("m-1"));
+    expect(store.getEvent("m-1")).toMatchObject({ clot: "shop", status: "dropped", note: "triage: no action needed" });
+    expect(other.queued).toEqual([]);
+  });
+
+  it("drops a moved event the target's pre-filter matches, without asking the target", async () => {
+    says = { graphite: { belongsTo: "shop" } };
+    drops = { shop: () => true };
+    await pipeline.handle(mail("m-1"));
+    expect(asked).toHaveLength(1);
+    expect(store.getEvent("m-1")).toMatchObject({ clot: "shop", status: "dropped", note: "matched a pre-filter" });
+  });
+
+  it("does not let the first Clot's pre-filter drop one that moves, but drops one that stays", async () => {
+    drops = { graphite: () => true };
+    says = { graphite: { belongsTo: "shop" } };
+    await pipeline.handle(mail("m-1"));
+    expect(other.queued.map((q) => q.id)).toEqual(["m-1"]);
+    says = {};
+    await pipeline.handle(mail("m-2"));
+    expect(store.getEvent("m-2")).toMatchObject({ status: "dropped", note: "matched a pre-filter" });
+    expect(port.queued).toEqual([]);
+  });
+
+  it("ends a suspicious event in the first Clot, without moving it", async () => {
+    says = { graphite: { suspicious: true, belongsTo: "shop", message: "It asks for a key." } };
+    await pipeline.handle(mail("m-1"));
+    expect(asked).toHaveLength(1);
+    expect(conv.postsFor("graphite")).toHaveLength(1);
+    expect(conv.postsFor("shop")).toEqual([]);
+    expect(store.getEvent("m-1")).toMatchObject({ clot: "graphite", status: "dropped", note: "triage: suspicious" });
+  });
+
+  it("warns in the Clot it moved to when that one finds it suspicious", async () => {
+    says = { graphite: { belongsTo: "shop" }, shop: { suspicious: true, message: "It asks for a key." } };
+    await pipeline.handle(mail("m-1"));
+    expect(conv.postsFor("shop")).toHaveLength(1);
+    expect(conv.postsFor("graphite")).toEqual([]);
+    expect(other.queued).toEqual([]);
+  });
+
+  it("is not unplaced with one Clot: its pre-filter drops the event before it is asked", async () => {
+    pipeline = make(["graphite"]);
+    drops = { graphite: () => true };
+    await pipeline.handle(mail("m-1"));
+    expect(asked).toEqual([]);
+    expect(store.getEvent("m-1")).toMatchObject({ status: "dropped", note: "matched a pre-filter", unplaced: false });
+  });
+
+  it("judges a held batch of unplaced events with the other Clots, also after the rules changed in between", async () => {
+    await pipeline.handle(mail("m-1", { automated: true, subject: "s" }));
+    await pipeline.handle(mail("m-2", { automated: true, subject: "s", title: "Another" }));
+    rules = () => "shop";
+    fire();
+    await vi.waitFor(() => expect(port.queued).toHaveLength(1));
+    expect(asked).toEqual([{ clot: "graphite", candidates: ["shop"] }]);
+    expect(store.getEvent(port.queued[0]!.id)).toMatchObject({ kind: "batch", unplaced: true });
+  });
+
+  it("does the same for one a restart takes up, held or stored", async () => {
+    await pipeline.handle(mail("m-1", { automated: true, subject: "s" }));
+    says = { graphite: "paused" };
+    await pipeline.handle(mail("m-2"));
+    rules = () => "shop";
+    says = {};
+    asked = [];
+    pipeline = make();
+    await pipeline.resume();
+    expect(asked).toEqual([{ clot: "graphite", candidates: ["shop"] }, { clot: "graphite", candidates: ["shop"] }]);
+  });
+
+  it("judges a released batch in the Clot a rule sends its members to, with no Clot to pass it to", async () => {
+    rules = (e) => (e.title.includes("deploy") ? "shop" : undefined);
+    await pipeline.handle(mail("m-1", { automated: true, subject: "s", title: "deploy one" }));
+    await pipeline.handle(mail("m-2", { automated: true, subject: "s", title: "deploy two" }));
+    fire();
+    await vi.waitFor(() => expect(other.queued).toHaveLength(1));
+    expect(asked).toEqual([{ clot: "shop" }]);
+  });
+
+  it("applies the pre-filters to an unplaced report that joins the batch of a report a rule placed", async () => {
+    rules = (e) => (e.id === "m-1" ? "graphite" : undefined);
+    drops = { graphite: (e) => e.title.startsWith("noise") };
+    await pipeline.handle(mail("m-1", { automated: true, subject: "a" }));
+    await pipeline.handle(mail("m-2", { automated: true, subject: "a", title: "noise" }));
+    await pipeline.handle(mail("m-3", { automated: true, subject: "a", title: "a failure" }));
+    fire();
+    await vi.waitFor(() => expect(port.queued).toHaveLength(1));
+    expect(store.getEvent("m-2")).toMatchObject({ status: "dropped", note: "matched a pre-filter" });
+    expect(store.getEvent("m-3")).toMatchObject({ status: "merged", note: "into batch:m-1" });
+    expect(asked).toEqual([{ clot: "graphite" }]);
+  });
+
+  it("drops an unplaced batch only when the pre-filter matches every member", async () => {
+    drops = { graphite: (e) => e.title.startsWith("noise") };
+    await pipeline.handle(mail("m-1", { automated: true, subject: "a", title: "noise one" }));
+    await pipeline.handle(mail("m-2", { automated: true, subject: "a", title: "noise two" }));
+    await pipeline.handle(mail("m-3", { automated: true, subject: "b", title: "noise three" }));
+    await pipeline.handle(mail("m-4", { automated: true, subject: "b", title: "a failure" }));
+    fire();
+    await vi.waitFor(() => expect(port.queued).toHaveLength(1));
+    expect(store.getEvent("batch:m-1")).toMatchObject({ status: "dropped", note: "matched a pre-filter" });
+    expect(port.queued[0]!.id).toBe("batch:m-3");
+  });
+
+  it("leaves an event of a paused Clot as received, with no notice, and judges the waiting ones oldest first when the pause ends", async () => {
+    says = { graphite: "paused" };
+    await pipeline.handle(mail("m-1"));
+    await pipeline.handle(mail("m-2"));
+    expect([store.getEvent("m-1")!.status, store.getEvent("m-2")!.status]).toEqual(["received", "received"]);
+    expect(store.getEvent("m-1")).toMatchObject({ triageMessage: null });
+    expect(conv.postsFor("graphite")).toEqual([]);
+    expect(port.queued).toEqual([]);
+
+    says = {};
+    await pipeline.judgeWaiting("graphite");
+    expect(port.queued.map((q) => q.id)).toEqual(["m-1", "m-2"]);
+    await pipeline.judgeWaiting("graphite");
+    expect(port.queued).toHaveLength(2);
+  });
+
+  it("neither routes a waiting batch again nor holds a waiting automated event again", async () => {
+    says = { graphite: "paused" };
+    await pipeline.handle(mail("m-1", { automated: true, subject: "s" }));
+    await pipeline.handle(mail("m-2", { automated: true, subject: "s", title: "Another" }));
+    fire();
+    await vi.waitFor(() => expect(store.getEvent("batch:m-1")?.status).toBe("received"));
+    rules = () => "shop";
+    drops = { graphite: () => false };
+    says = {};
+    asked = [];
+    timers = [];
+    await pipeline.judgeWaiting("graphite");
+    expect(asked).toEqual([{ clot: "graphite", candidates: ["shop"] }]);
+    expect(timers).toEqual([]);
+    expect(port.queued.map((q) => q.id)).toEqual(["batch:m-1"]);
+  });
+
+  it("judges an event moved to a paused Clot there, without the other Clots, when its pause ends", async () => {
+    says = { graphite: { belongsTo: "shop" }, shop: "paused" };
+    await pipeline.handle(mail("m-1"));
+    expect(store.getEvent("m-1")).toMatchObject({ clot: "shop", status: "received", unplaced: false });
+    expect(conv.postsFor("shop")).toEqual([]);
+
+    says = {};
+    asked = [];
+    await pipeline.judgeWaiting("shop");
+    expect(asked).toEqual([{ clot: "shop" }]);
+    expect(other.queued.map((q) => q.id)).toEqual(["m-1"]);
   });
 });
 

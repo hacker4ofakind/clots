@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventBus } from "../../src/ui-api/events.js";
 import { registerIntegrationRoutes } from "../../src/ui-api/routes/integrations.js";
 import { UiApi } from "../../src/ui-api/server.js";
-import { makeJobs, posthogScript, settle, slackScript } from "../helpers/integrations.js";
+import { makeJobs, POSTHOG, settle, SLACK } from "../helpers/integrations.js";
 
 let api: UiApi;
 let h: ReturnType<typeof makeJobs>;
@@ -65,8 +65,7 @@ describe("connecting a toolkit over the API", () => {
   });
 
   it("configure answers 201 with a job id; the job reaches the link, and abandon removes it", async () => {
-    h.state.script = slackScript;
-    const created = await call("POST", "/integrations/configure", { toolkit: "slack", ...OPTIONS });
+    const created = await call("POST", "/integrations/configure", { toolkit: "slack", ...SLACK, ...OPTIONS });
     expect(created.status).toBe(201);
     await settle();
     const job = await call("GET", `/integrations/jobs/${created.body.jobId}`);
@@ -82,7 +81,7 @@ describe("connecting a toolkit over the API", () => {
     expect((await call("POST", "/integrations/configure", { toolkit: "slack", audience: "everyone", selfIsUser: false, events: true })).status).toBe(400);
     h.api.failNext.set("toolkitInfo", new Error("no such toolkit"));
     expect((await call("POST", "/integrations/configure", { toolkit: "nothing", ...OPTIONS })).status).toBe(404);
-    expect((await call("POST", "/integrations/configure", { toolkit: "slack", ...OPTIONS, jobId: "gone" })).status).toBe(404);
+    expect((await call("POST", "/integrations/configure", { toolkit: "slack", ...SLACK, ...OPTIONS, jobId: "gone" })).status).toBe(404);
     expect((await call("PUT", "/integrations/jobs/gone/key", { value: "x" })).status).toBe(404);
   });
 
@@ -91,7 +90,7 @@ describe("connecting a toolkit over the API", () => {
     registerIntegrationRoutes(strict, { config: h.config, jobs: h.jobs, hasAddress: async () => false });
     const server = await strict.listen(0);
     try {
-      const res = await fetch(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}/api/v1/integrations/configure`, { method: "POST", headers: { "x-clots-ui-secret": "s", "content-type": "application/json" }, body: JSON.stringify({ toolkit: "slack", ...OPTIONS }) });
+      const res = await fetch(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}/api/v1/integrations/configure`, { method: "POST", headers: { "x-clots-ui-secret": "s", "content-type": "application/json" }, body: JSON.stringify({ toolkit: "slack", ...SLACK, ...OPTIONS }) });
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({ error: "This needs the server's public address first. Set it under Settings, General.", details: { needsAddress: true } });
     } finally {
@@ -100,8 +99,7 @@ describe("connecting a toolkit over the API", () => {
   });
 
   it("takes the key at PUT /integrations/jobs/:jobId/key and the value is in no answer", async () => {
-    h.state.script = posthogScript;
-    const created = await call("POST", "/integrations/configure", { toolkit: "posthog", ...OPTIONS });
+    const created = await call("POST", "/integrations/configure", { toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     expect((await call("GET", `/integrations/jobs/${created.body.jobId}`)).body).toMatchObject({ state: "key", keyName: "POSTHOG_SHARED_KEY" });
     expect((await call("PUT", `/integrations/jobs/${created.body.jobId}/key`, { value: "" })).status).toBe(400);
@@ -116,8 +114,7 @@ describe("connecting a toolkit over the API", () => {
   });
 
   it("reconnect answers a job id", async () => {
-    h.state.script = slackScript;
-    await call("POST", "/integrations/configure", { toolkit: "slack", ...OPTIONS });
+    await call("POST", "/integrations/configure", { toolkit: "slack", ...SLACK, ...OPTIONS });
     await settle();
     [...h.api.connections.values()][0]!.status = "active";
     await h.jobs.tick();
@@ -136,7 +133,6 @@ describe("the options only some toolkits have", () => {
   };
 
   it("writes a calendar's lead times into its entry and lists them for Edit settings", async () => {
-    h.state.script = async (tools) => void (await tools.save_integration({ entry: { toolkit: "googlecalendar", leadTimes: ["7d"] } }));
     const created = await call("POST", "/integrations/configure", { toolkit: "googlecalendar", ...OPTIONS, pollMinutes: 10, leadTimes: ["24h", "90m"] });
     expect(created.status).toBe(201);
     await settle();
@@ -153,7 +149,6 @@ describe("the options only some toolkits have", () => {
   });
 
   it("writes Stripe's completed checkouts, and lists them", async () => {
-    h.state.script = async (tools) => void (await tools.save_integration({ entry: { toolkit: "stripe" } }));
     await call("POST", "/integrations/configure", { toolkit: "stripe", ...OPTIONS, checkoutCompleted: true });
     await settle();
     await activate();
@@ -164,8 +159,7 @@ describe("the options only some toolkits have", () => {
 
 describe("GET /integrations", () => {
   it("lists each tool with the status the daemon last read of its connection, and whether it needs a restart", async () => {
-    h.state.script = slackScript;
-    await call("POST", "/integrations/configure", { toolkit: "slack", ...OPTIONS, clot: "graphite" });
+    await call("POST", "/integrations/configure", { toolkit: "slack", ...SLACK, ...OPTIONS, clot: "graphite" });
     await settle();
     [...h.api.connections.values()][0]!.status = "active";
     await h.jobs.tick();
@@ -182,8 +176,7 @@ describe("GET /integrations", () => {
   });
 
   it("removes a tool and its key, and says whether a restart is needed", async () => {
-    h.state.script = posthogScript;
-    const created = await call("POST", "/integrations/configure", { toolkit: "posthog", ...OPTIONS });
+    const created = await call("POST", "/integrations/configure", { toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     await call("PUT", `/integrations/jobs/${created.body.jobId}/key`, { value: "phx_value" });
     expect((await call("GET", "/integrations")).body.tools).toHaveLength(1);
@@ -275,8 +268,7 @@ describe("inboxes", () => {
   it("lists an inbox with its folders, and a tool with how it was set up", async () => {
     await call("POST", "/inboxes", { address: "me@gmail.com", password: "pw", mailboxes: ["INBOX", "Receipts"] });
     expect((await call("GET", "/integrations")).body.inboxes[0]).toMatchObject({ account: "me", mailboxes: ["INBOX", "Receipts"] });
-    h.state.script = posthogScript;
-    const created = await call("POST", "/integrations/configure", { toolkit: "posthog", audience: "team", selfIsUser: true, events: true, pollMinutes: 45 });
+    const created = await call("POST", "/integrations/configure", { toolkit: "posthog", ...POSTHOG, audience: "team", selfIsUser: true, events: true, pollMinutes: 45 });
     await settle();
     await call("PUT", `/integrations/jobs/${created.body.jobId}/key`, { value: "phx_value" });
     const tool = (await call("GET", "/integrations")).body.tools[0];

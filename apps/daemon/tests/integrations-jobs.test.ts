@@ -2,15 +2,14 @@ import fs from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { ABANDON_AFTER_MS, authFor, authOfEntry, JobError, OAUTH_READY_AFTER_MS, TOOLKIT_CACHE_MS } from "../src/integrations/jobs.js";
 import { toolkitMeta } from "./fake-composio.js";
-import { keyNameIn, makeJobs, OPTIONS, posthogScript, settle, slackScript, type Script } from "./helpers/integrations.js";
+import { makeJobs, OPTIONS, POSTHOG, settle, SLACK } from "./helpers/integrations.js";
 
 const composioEntries = (h: ReturnType<typeof makeJobs>) => ((h.config.json().sources as { composio?: Record<string, unknown>[] } | undefined)?.composio ?? []) as Record<string, unknown>[];
 const states = (h: ReturnType<typeof makeJobs>, jobId: string) => h.events.filter((e) => e.jobId === jobId).map((e) => e.state);
 
 /** Starts a Slack connection for the shared scope and waits until its sign-in link is shown. */
 async function slackToOAuth(h: ReturnType<typeof makeJobs>, extra: Record<string, unknown> = {}) {
-  h.state.script = slackScript;
-  const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, ...extra } as never);
+  const jobId = await h.jobs.configure({ toolkit: "slack", ...SLACK, ...OPTIONS, ...extra } as never);
   await settle();
   return jobId;
 }
@@ -50,10 +49,6 @@ describe("the toolkit list", () => {
   });
 });
 
-const linearScript: Script = async (tools) => {
-  await tools.save_integration({ entry: { toolkit: "linear" } });
-};
-
 describe("how a toolkit connects", () => {
   const info = (slug: string) => toolkitMeta(slug).info;
 
@@ -78,13 +73,10 @@ describe("how a toolkit connects", () => {
 
   it("takes Linear, added from the dialog, to the sign-in step, with a link from Composio and no key", async () => {
     const h = makeJobs();
-    h.state.script = linearScript;
     const jobId = await h.jobs.configure({ toolkit: "linear", ...OPTIONS } as never);
     await settle();
     expect(states(h, jobId)).toEqual(["working", "oauth"]);
     expect(h.jobs.get(jobId)).toMatchObject({ state: "oauth", link: expect.stringContaining("https://connect.example/link/") });
-    expect(h.inputs[0]!.prompt).toContain("Composio's own sign-in (no key)");
-    expect(h.inputs[0]!.prompt).not.toMatch(/.env key is named/);
     expect(h.api.of("linkManaged")).toEqual(["linkManaged:linear:shared"]);
     expect(composioEntries(h)).toHaveLength(0);
 
@@ -96,8 +88,7 @@ describe("how a toolkit connects", () => {
 
   it("keeps PostHog on the key step", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS } as never);
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     expect(h.jobs.get(jobId).state).toBe("key");
     expect(h.api.of("linkManaged")).toEqual([]);
@@ -105,12 +96,11 @@ describe("how a toolkit connects", () => {
 
   it("does not change how a Linear tool that uses a key connects when its settings are edited", async () => {
     const h = makeJobs({ env: "LINEAR_PROTON_KEY=lin_secret\n", extra: { sources: { composio: [{ toolkit: "linear", account: "proton", shared: true, audience: "team", apiKey: "LINEAR_PROTON_KEY" }] } } });
-    h.state.script = async (tools) => void (await tools.save_integration({ entry: { toolkit: "linear", apiKey: "LINEAR_PROTON_KEY" }, instructions: "1. Open Linear.\n2. Settings, API, Create key." }));
     const jobId = await h.jobs.configure({ toolkit: "linear", ...OPTIONS, replaces: "linear:proton" } as never);
     await settle();
-    expect(h.inputs[0]!.prompt).toContain("LINEAR_PROTON_KEY");
     expect(h.api.of("linkManaged")).toEqual([]);
     expect(h.jobs.get(jobId).state).toBe("active");
+    expect(composioEntries(h)).toEqual([{ toolkit: "linear", account: "proton", audience: "private", shared: true, apiKey: "LINEAR_PROTON_KEY" }]);
   });
 });
 
@@ -134,7 +124,7 @@ describe("a sign-in connection", () => {
     await h.jobs.tick();
     expect(h.jobs.get(jobId).state).toBe("active");
     expect(states(h, jobId)).toEqual(["working", "oauth", "active"]);
-    expect(composioEntries(h)).toEqual([{ toolkit: "slack", account: "shared", audience: "private", shared: true, selfIsUser: false, triggers: [{ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: { channel_id: "C1" } }] }]);
+    expect(composioEntries(h)).toEqual([{ toolkit: "slack", account: "shared", audience: "private", shared: true, selfIsUser: false, triggers: [{ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: {} }] }]);
   });
 
   it("makes no sign-in link for a connection that is already active when the entry is edited", async () => {
@@ -148,8 +138,6 @@ describe("a sign-in connection", () => {
     await settle();
     expect(h.jobs.get(jobId).state).toBe("active");
     expect(h.api.of("linkManaged")).toHaveLength(1);
-    // The brief carried the entry being edited, so the configurer keeps what is still right.
-    expect(h.inputs.at(-1)!.prompt).toContain("current_entry");
     // Replaced in place, under the same account, never added.
     const entries = composioEntries(h);
     expect(entries).toHaveLength(1);
@@ -199,10 +187,7 @@ describe("a sign-in connection", () => {
     const h = makeJobs();
     const jobId = await slackToOAuth(h);
     const link = h.jobs.get(jobId).link;
-    h.state.script = async (tools) => {
-      await tools.save_integration({ entry: { toolkit: "slack", triggers: [] } });
-    };
-    const again = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, audience: "team", jobId });
+    const again = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, audience: "team", jobId, triggers: [] });
     expect(again).toBe(jobId);
     await settle();
     expect(h.jobs.get(jobId)).toMatchObject({ state: "oauth", link });
@@ -255,9 +240,8 @@ describe("a sign-in connection", () => {
 });
 
 describe("a toolkit that needs no connection", () => {
-  it("writes its entry as soon as the configurer is done", async () => {
+  it("writes its entry at once", async () => {
     const h = makeJobs();
-    h.state.script = async (tools) => void (await tools.save_integration({ entry: { toolkit: "hackernews" } }));
     const jobId = await h.jobs.configure({ toolkit: "hackernews", ...OPTIONS });
     await settle();
     expect(states(h, jobId)).toEqual(["working", "active"]);
@@ -266,10 +250,9 @@ describe("a toolkit that needs no connection", () => {
 });
 
 describe("a key connection", () => {
-  it("asks for the key with the configurer's steps, writes the key to .env first, then the entry; the value never reaches the configurer", async () => {
+  it("asks for the key with the steps for getting it, writes the key to .env first, then the entry", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS, clot: "graphite" });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS, clot: "graphite" });
     await settle();
     const view = h.jobs.get(jobId);
     expect(view).toMatchObject({ state: "key", keyName: "POSTHOG_GRAPHITE_KEY", instructions: expect.stringContaining("hog_function:write") });
@@ -290,15 +273,12 @@ describe("a key connection", () => {
     expect(composioEntries(h)[0]).toMatchObject({ toolkit: "posthog", account: "graphite", clot: "graphite", apiKey: "POSTHOG_GRAPHITE_KEY", connect: { subdomain: "us" } });
     expect(JSON.stringify(composioEntries(h))).not.toContain(SECRET);
 
-    // Everything the session was given or answered is free of the value (it was not even known yet).
-    expect(JSON.stringify(h.inputs.map((i) => [i.systemPrompt, i.prompt]))).not.toContain(SECRET);
     expect(JSON.stringify(h.events)).not.toContain(SECRET);
   });
 
   it("refuses a value it cannot write, and keeps waiting", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     await expect(h.jobs.putKey(jobId, "two\nlines")).rejects.toMatchObject({ status: 400 });
     expect(h.jobs.get(jobId).state).toBe("key");
@@ -307,8 +287,7 @@ describe("a key connection", () => {
 
   it("takes the key out of .env again when the entry is refused", async () => {
     const h = makeJobs({ publicUrl: false });
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     await h.jobs.putKey(jobId, "phx_value");
     expect(h.jobs.get(jobId)).toMatchObject({ state: "failed", error: expect.stringContaining("public address") });
@@ -318,11 +297,10 @@ describe("a key connection", () => {
 
   it("does not ask again for the key of a tool being edited", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const first = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
+    const first = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     await h.jobs.putKey(first, "phx_value");
-    const edit = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS, audience: "team", replaces: "posthog:shared" });
+    const edit = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS, audience: "team", replaces: "posthog:shared" });
     await settle();
     expect(h.jobs.get(edit).state).toBe("active");
     expect(composioEntries(h)).toHaveLength(1);
@@ -331,8 +309,7 @@ describe("a key connection", () => {
 
   it("removes the key an abandoned or expired job wrote, when nothing names it", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS, clot: "newclot" });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS, clot: "newclot" });
     await settle();
     // The Clot does not exist yet: the key is written, the entry is held.
     await h.jobs.putKey(jobId, "phx_value");
@@ -346,8 +323,7 @@ describe("a key connection", () => {
 
   it("gives up a key nobody entered in an hour", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     h.clock.now += ABANDON_AFTER_MS;
     await h.jobs.tick();
@@ -356,119 +332,115 @@ describe("a key connection", () => {
   });
 });
 
-describe("the configurer's proposal", () => {
-  it("is refused when it is not a valid entry, and nothing is written", async () => {
+describe("what was chosen", () => {
+  it("is refused at once, with no job, when it names what is not there to choose", async () => {
     const h = makeJobs();
-    const answers: string[] = [];
-    h.state.script = async (tools) => {
-      answers.push(await tools.save_integration({ entry: { toolkit: "slack", bogus: 1 } }));
-      answers.push(await tools.save_integration({ entry: "not an object" }));
-    };
-    const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS });
-    await settle();
-    expect(answers[0]).toMatch(/^Refused: .*bogus/);
-    expect(answers[1]).toMatch(/^Refused: an entry is an object/);
-    expect(h.jobs.get(jobId)).toMatchObject({ state: "failed", error: "The connection could not be set up for this service. Try again, or ask a Clot to connect it." });
+    for (const extra of [
+      { triggers: [{ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: {} }] },
+      { triggers: [{ slug: "POSTHOG_EVENT_CAPTURED", config: { project_id: "twelve", event_names: ["a"] } }] },
+      { fields: { generic_api_key: "phx_value" } },
+    ]) {
+      await expect(h.jobs.configure({ toolkit: "posthog", ...OPTIONS, ...extra })).rejects.toMatchObject({ status: 400 });
+    }
+    expect(h.events).toEqual([]);
     expect(composioEntries(h)).toHaveLength(0);
-    expect(h.api.of("linkManaged")).toHaveLength(0);
   });
 
-  it("is refused when it names an .env key the daemon did not generate, or none when a key is needed", async () => {
+  it("is the whole of the entry: audience, scope, selfIsUser, the account's name, and the poll interval of polled triggers", async () => {
     const h = makeJobs();
-    const answers: string[] = [];
-    h.state.script = async (tools, input) => {
-      const triggers = [{ slug: "POSTHOG_EVENT_CAPTURED", config: { project_id: 1 } }];
-      answers.push(await tools.save_integration({ entry: { toolkit: "posthog", apiKey: "SOME_OTHER_KEY", connect: { subdomain: "us" }, triggers }, instructions: "1. x" }));
-      answers.push(await tools.save_integration({ entry: { toolkit: "posthog", apiKey: "COMPOSIO_API_KEY", connect: { subdomain: "us" }, triggers }, instructions: "1. x" }));
-      answers.push(await tools.save_integration({ entry: { toolkit: "posthog", connect: { subdomain: "us" }, triggers }, instructions: "1. x" }));
-      answers.push(await tools.save_integration({ entry: { toolkit: "posthog", apiKey: keyNameIn(input), connect: { subdomain: "us" }, triggers } }));
-      answers.push(await tools.save_integration({ entry: { toolkit: "posthog", apiKey: keyNameIn(input), connect: { subdomain: "us" }, triggers }, instructions: "1. Open https://eu.posthog.com/settings\n2. Copy." }));
-    };
-    const jobId = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
-    await settle();
-    expect(answers[0]).toMatch(/did not make; the only key is POSTHOG_SHARED_KEY/);
-    expect(answers[1]).toMatch(/did not make/);
-    expect(answers[2]).toMatch(/name POSTHOG_SHARED_KEY/);
-    expect(answers[3]).toMatch(/needs instructions/);
-    expect(answers[4]).toBe("Saved.");
-    expect(h.jobs.get(jobId).state).toBe("key");
-  });
-
-  it("is refused when its instructions have a link that is not https, HTML, or are too long", async () => {
-    const h = makeJobs();
-    const answers: string[] = [];
-    h.state.script = async (tools, input) => {
-      const entry = { toolkit: "posthog", apiKey: keyNameIn(input), connect: { subdomain: "us" } };
-      answers.push(await tools.save_integration({ entry, instructions: "1. Go to http://evil.example/x" }));
-      answers.push(await tools.save_integration({ entry, instructions: "1. Click javascript:alert(1)" }));
-      answers.push(await tools.save_integration({ entry, instructions: "1. <b>Bold</b>" }));
-      answers.push(await tools.save_integration({ entry, instructions: "x".repeat(1201) }));
-    };
-    await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
-    await settle();
-    expect(answers.every((a) => a.startsWith("Refused"))).toBe(true);
-  });
-
-  it("is overwritten with what the person chose: audience, scope, selfIsUser and the account name", async () => {
-    const h = makeJobs();
-    h.state.script = async (tools) => {
-      await tools.save_integration({ entry: { toolkit: "slack", account: "mine", audience: "public", shared: true, clot: "zzz", selfIsUser: true, triggers: [{ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: { channel_id: "C1" } }] } });
-    };
-    await h.jobs.configure({ toolkit: "slack", audience: "private", selfIsUser: false, events: true, clot: "graphite" });
-    await settle();
-    [...h.api.connections.values()][0]!.status = "active";
-    await h.jobs.tick();
-    expect(composioEntries(h)).toEqual([{ toolkit: "slack", account: "graphite", audience: "private", clot: "graphite", selfIsUser: false, triggers: [{ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: { channel_id: "C1" } }] }]);
-  });
-
-  it("has no triggers when events are off, and the person's poll interval on the triggers Composio polls for", async () => {
-    const h = makeJobs();
-    h.state.script = async (tools) => {
-      await tools.save_integration({ entry: { toolkit: "slack", triggers: [{ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: { channel_id: "C1" }, pollMinutes: 1 }] } });
-    };
-    await h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false });
-    await settle();
-    expect(h.jobs.get("job-1").state).toBe("oauth");
     h.api.triggerTypes.set("slack", [{ slug: "SLACK_POLLED", type: "poll" }, { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", type: "webhook" }]);
-    h.state.script = async (tools) => {
-      await tools.save_integration({ entry: { toolkit: "slack", triggers: [{ slug: "SLACK_POLLED", config: {} }, { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: { channel_id: "C1" }, pollMinutes: 3 }] } });
-    };
-    await h.jobs.configure({ toolkit: "slack", ...OPTIONS, pollMinutes: 30, jobId: "job-1" });
+    await h.jobs.configure({ toolkit: "slack", ...OPTIONS, clot: "graphite", pollMinutes: 30, triggers: [{ slug: "SLACK_POLLED", config: {} }, { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: {} }] });
     await settle();
     [...h.api.connections.values()][0]!.status = "active";
     await h.jobs.tick();
-    expect(composioEntries(h)[0]!.triggers).toEqual([{ slug: "SLACK_POLLED", config: {}, pollMinutes: 30 }, { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: { channel_id: "C1" } }]);
+    expect(composioEntries(h)).toEqual([{ toolkit: "slack", account: "graphite", audience: "private", clot: "graphite", selfIsUser: false, triggers: [{ slug: "SLACK_POLLED", config: {}, pollMinutes: 30 }, { slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", config: {} }] }]);
   });
 
-  it("fails the job, with nothing written, when the session ends without proposing anything or throws", async () => {
+  it("can be nothing, as from the import: events off and the default fields", async () => {
     const h = makeJobs();
-    const a = await h.jobs.configure({ toolkit: "slack", ...OPTIONS });
+    const jobId = await h.jobs.configure({ toolkit: "posthog", audience: "team", selfIsUser: true, events: false, clot: "graphite" });
     await settle();
-    expect(h.jobs.get(a)).toMatchObject({ state: "failed", error: "The connection could not be set up for this service. Try again, or ask a Clot to connect it." });
-    h.state.script = async () => {
-      throw new Error("the model is down");
-    };
-    const b = await h.jobs.configure({ toolkit: "slack", ...OPTIONS });
+    expect(h.jobs.get(jobId).state).toBe("key");
+    await h.jobs.putKey(jobId, "phx_value");
+    expect(composioEntries(h)).toEqual([{ toolkit: "posthog", account: "graphite", audience: "team", clot: "graphite", selfIsUser: true, triggers: [], apiKey: "POSTHOG_GRAPHITE_KEY", connect: { subdomain: "us" } }]);
+  });
+
+  it("fails the job, naming the field, when a required one has no default", async () => {
+    const h = makeJobs();
+    h.api.meta.set("acme", { slug: "acme", name: "Acme", managed: [], schemes: [{ scheme: "API_KEY", required: ["token", "region"], fields: [{ name: "token", label: "Token", secret: true }, { name: "region", label: "Region", secret: false }], optional: [], creationRequired: [] }] });
+    h.api.triggerTypes.set("acme", []);
+    const jobId = await h.jobs.configure({ toolkit: "acme", audience: "team", selfIsUser: true, events: false });
     await settle();
-    expect(h.jobs.get(b)).toMatchObject({ state: "failed", error: "The connection could not be set up. Try again in a moment." });
+    expect(h.jobs.get(jobId)).toMatchObject({ state: "failed", error: "Acme needs its Region. Set it up in Settings, Integrations.", needsOptions: true });
     expect(composioEntries(h)).toHaveLength(0);
   });
 
-  it("is told only facts: a built-in toolkit is flagged, and the Clot to be is allowed in the check", async () => {
+  it("is refused when the toolkit takes more than one secret", async () => {
     const h = makeJobs();
-    h.state.script = slackScript;
-    await h.jobs.configure({ toolkit: "slack", ...OPTIONS, clot: "NotMadeYet" });
-    await settle();
-    expect(h.inputs[0]!.prompt).toContain("Scope: only the Clot NotMadeYet.");
-    expect(h.inputs[0]!.prompt).toContain("Built in: no");
-    expect(h.inputs[0]!.systemPrompt).toContain("THE SKILL");
-    expect(h.jobs.get("job-1").state).toBe("oauth");
+    h.api.meta.set("acme", { slug: "acme", name: "Acme", managed: [], schemes: [{ scheme: "BASIC", required: ["user", "password"], optional: [], creationRequired: [] }] });
+    h.api.triggerTypes.set("acme", []);
+    await expect(h.jobs.configure({ toolkit: "acme", ...OPTIONS })).rejects.toMatchObject({ status: 400, message: "Acme needs more than this dialog can ask for. Ask a Clot to set it up for you." });
   });
 
   it("for a toolkit that needs an OAuth app of its own, says so at once", async () => {
     const h = makeJobs();
     h.api.meta.set("custom", { slug: "custom", name: "Custom", managed: [], schemes: [{ scheme: "OAUTH2", required: [], optional: [], creationRequired: ["client_id", "client_secret"] }] });
+    h.api.triggerTypes.set("custom", []);
     await expect(h.jobs.configure({ toolkit: "custom", ...OPTIONS })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("app of your own") });
+  });
+});
+
+describe("changes while Composio is read, and tools the dialog must not disturb", () => {
+  it("does not bring back a job abandoned while its retry was reading Composio", async () => {
+    const h = makeJobs();
+    const jobId = await slackToOAuth(h);
+    const retry = h.jobs.configure({ toolkit: "slack", ...SLACK, ...OPTIONS, jobId } as never);
+    await h.jobs.abandon(jobId);
+    await expect(retry).rejects.toThrow("cancelled");
+    await settle();
+    expect(() => h.jobs.get(jobId)).toThrow(JobError);
+    expect(composioEntries(h)).toEqual([]);
+  });
+
+  it("does not let an older retry, still reading Composio, replace a newer one's settings", async () => {
+    const h = makeJobs();
+    const jobId = await slackToOAuth(h);
+    const older = h.jobs.configure({ toolkit: "slack", ...SLACK, ...OPTIONS, audience: "team", jobId } as never);
+    // Events off reads no trigger list, so this one is accepted first.
+    const newer = h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false, jobId } as never);
+    await expect(older).rejects.toThrow("Newer settings");
+    await expect(newer).resolves.toBe(jobId);
+  });
+
+  it("does not read the trigger list when events are off", async () => {
+    const h = makeJobs();
+    h.api.failNext.set("toolkitTriggers", new Error("down"));
+    const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false } as never);
+    await settle();
+    expect(h.jobs.get(jobId).state).toBe("oauth");
+    expect(h.api.of("toolkitTriggers")).toEqual([]);
+  });
+
+  it("edits a tool with its own OAuth app without touching its sign-in", async () => {
+    const h = makeJobs({ env: "APP_ID=a\nAPP_SECRET=b\n", extra: { sources: { composio: [{ toolkit: "slack", account: "shared", shared: true, audience: "team", oauthApp: { clientId: "APP_ID", clientSecret: "APP_SECRET" } }] } } });
+    const jobId = await h.jobs.configure({ toolkit: "slack", ...OPTIONS, events: false, replaces: "slack:shared" } as never);
+    await settle();
+    expect(h.jobs.get(jobId).state).toBe("active");
+    expect(h.api.of("linkManaged")).toEqual([]);
+    expect(h.api.of("deleteConnection")).toEqual([]);
+    expect(composioEntries(h)[0]).toMatchObject({ audience: "private", oauthApp: { clientId: "APP_ID", clientSecret: "APP_SECRET" } });
+  });
+});
+
+describe("the setup of a toolkit", () => {
+  it("is what the options step asks, with what the tool being edited has", async () => {
+    const h = makeJobs({ env: "POSTHOG_SHARED_KEY=phx\n", extra: { sources: { composio: [{ toolkit: "posthog", account: "shared", shared: true, audience: "team", apiKey: "POSTHOG_SHARED_KEY", connect: { subdomain: "eu" }, triggers: [] }] } } });
+    expect(await h.jobs.setup("posthog")).toMatchObject({ auth: "key", fields: [{ name: "subdomain", default: "us" }] });
+    expect(await h.jobs.setup("posthog", "posthog:shared")).toMatchObject({ current: { fields: { subdomain: "eu" }, triggers: {} } });
+    await expect(h.jobs.setup("posthog", "posthog:none")).rejects.toMatchObject({ status: 404 });
+    await expect(h.jobs.setup("slack", "posthog:shared")).rejects.toMatchObject({ status: 409 });
+    h.api.failNext.set("toolkitTriggers", new Error("down"));
+    await expect(h.jobs.setup("slack")).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -528,8 +500,7 @@ describe("reconnecting a tool", () => {
 
   it("goes straight to the key field for a key tool, and the new key goes to .env", async () => {
     const h = makeJobs();
-    h.state.script = posthogScript;
-    const first = await h.jobs.configure({ toolkit: "posthog", ...OPTIONS });
+    const first = await h.jobs.configure({ toolkit: "posthog", ...POSTHOG, ...OPTIONS });
     await settle();
     await h.jobs.putKey(first, "old_value");
     const jobId = await h.jobs.reconnect("posthog:shared");

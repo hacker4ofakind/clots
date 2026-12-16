@@ -5,7 +5,7 @@ import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
 import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
-import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, mentionsCredentials, regroundDecision, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
+import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, mentionsCredentials, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, stillConnecting, waitForConnectors, type Connectors } from "./connectors.js";
 import { memoryDir } from "./memory-folder.js";
 import { askRuleFor, ruleAsked, ruleRefusal, type TurnRules } from "../permissions/gate.js";
@@ -110,10 +110,18 @@ export interface MainTurnRequest extends TurnBase {
   /** What the session's system prompt says of the Clots, appended after the Clot's own prompt. Only the turn that creates a session sets its prompt: on a resume Claude Code keeps the one the session began with. */
   roster?: string;
   /**
-   * A keep-warm turn: every tool call is refused. The tools stay in the request so that its prefix is the one
-   * the Clot's other turns send, which is what the ping keeps cached.
+   * A keep-warm or side turn: every tool call is refused. The tools stay in the request so that its prefix is the one
+   * the Clot's other turns send, which is what is cached.
    */
   noTools?: boolean;
+  /**
+   * A side session: a fork of the `resume` session that is never saved, so that session sees neither the question nor the answer.
+   * With no session to resume, a new unsaved one, and `newSessionId` is `id`. `id` is the side session's own: it is what its
+   * process is found by when it is stopped, never the session it forked. Aborting `abort` ends the process.
+   */
+  side?: { id: string; abort: AbortController };
+  /** Called once the session has begun: by then a resumed session's transcript has been read. */
+  onBegin?: () => void;
   /**
    * Asked when the session is about to end its turn. An answer sends the turn on, with the text as the reason (the Claritee checker's
    * errors, so that a widget is written again); undefined lets it end. `lastMessage` is the text of the session's last reply.
@@ -187,10 +195,9 @@ export interface SessionIo {
 
 /**
  * A session that is not a turn of a Clot: it answers once, with JSON that fits a schema, and leaves nothing
- * behind. The sweep reads the claude.ai connectors; re-grounding checks a recap. Both read what strangers wrote.
+ * behind. The sweep runs one to read the claude.ai connectors, which hold what strangers wrote.
  */
 export interface OneOffRequest {
-  kind: "sweep" | "reground";
   /** Built once the connectors are known: their names, as the MCP status gives them. */
   prompt: string | ((connectors: string[]) => string);
   systemPrompt: string;
@@ -214,7 +221,7 @@ export interface OneOffResult {
 
 export const ONE_OFF_MAX_TURNS = 30;
 
-const KEEP_WARM_REFUSAL = "Refused: this turn only keeps the cache warm. Reply with the word ok.";
+const NO_TOOLS_REFUSAL = "Refused: this turn uses no tools. Answer in words.";
 const CWD = "/workspace/repo";
 const MAX_STEP = 120;
 
@@ -455,9 +462,11 @@ ${rules}`) },
       spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
     };
   }
+  // A side session's question quotes a stranger: it may call nothing, whatever else its request says.
+  const noTools = req.noTools === true || req.side !== undefined;
   // The lock's verdict on a call: an MCP tool's from mcpDecision, any other's from the lock's rules.
   const decide = async (toolName: string, input: unknown, callId: string | undefined): Promise<Verdict> => {
-    if (req.noTools) return { ok: false, reason: KEEP_WARM_REFUSAL };
+    if (noTools) return { ok: false, reason: NO_TOOLS_REFUSAL };
     return (await mcp(toolName, input, callId)) ?? lockDecision(toolName, asRecord(input), o.testCommand);
   };
   return {
@@ -481,7 +490,7 @@ ${rules}`) },
               if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
               // The lock is a floor: it is looked at before the rules, so that nothing it refuses is ever put to the user. An MCP tool
               // has no lock but what mcpDecision says, which comes after them.
-              if (!req.noTools && (hook.tool_name.startsWith("mcp__") || lockDecision(hook.tool_name, asRecord(hook.tool_input), o.testCommand).ok)) {
+              if (!noTools && (hook.tool_name.startsWith("mcp__") || lockDecision(hook.tool_name, asRecord(hook.tool_input), o.testCommand).ok)) {
                 const refused = await ruled(hook.tool_name, hook.tool_input, hook.cwd ?? cwd, callId);
                 if (refused) return hookAnswer(refused);
               }
@@ -530,6 +539,13 @@ ${rules}`) },
     },
     spawnClaudeCodeProcess: makeSpawn({ container, cwd, env: o.env }),
   };
+}
+
+/** Which session a turn's process is: a new one, a resumed one, or a side session, which saves nothing. */
+export function sessionIdentity(req: TurnRequest, resume: string | undefined): Pick<Options, "resume" | "sessionId" | "forkSession" | "persistSession" | "abortController"> {
+  const side = req.role === "main" ? req.side : undefined;
+  if (!side) return resume ? { resume } : { sessionId: req.newSessionId };
+  return { sessionId: side.id, persistSession: false, abortController: side.abort, ...(resume ? { resume, forkSession: true } : {}) };
 }
 
 /**
@@ -627,7 +643,11 @@ export class SdkRunner implements AgentRunner {
     // Workers checks that itself, without blocking, before it starts a worker's turn.
     const container = containerName(this.o.clot);
     const cwd = req.cwd ?? this.o.cwd ?? CWD;
-    const resume = req.resume ?? (req.role === "main" && req.newSessionId && sessionExists(container, req.newSessionId) ? req.newSessionId : undefined);
+    const side = req.role === "main" ? req.side : undefined;
+    // A side session's id is made for it, so no transcript of it can be there to look for.
+    const resume = req.resume ?? (req.role === "main" && !side && req.newSessionId && sessionExists(container, req.newSessionId) ? req.newSessionId : undefined);
+    // Aborting kills the host's `docker exec` only: the process it started goes on in the container.
+    side?.abort.signal.addEventListener("abort", () => void killSession(container, side.id), { once: true });
 
     const ownLogin = waitForLogin;
     const login = this.logins;
@@ -636,7 +656,7 @@ export class SdkRunner implements AgentRunner {
     const live: TurnLive = { status: new McpStatusCache(async () => (running ? running.mcpServerStatus() : [])), granted: new Set() };
     const session = query({
       prompt: input,
-      options: { ...turnOptions(req, this.o, live), ...(resume ? { resume } : { sessionId: req.newSessionId }) },
+      options: { ...turnOptions(req, this.o, live), ...sessionIdentity(req, resume) },
     });
     running = session;
     const unregister = this.giveRules(session, rules, input, { connectors: waitForLogin ? () => this.connectorsReady(session) : undefined });
@@ -665,6 +685,7 @@ export class SdkRunner implements AgentRunner {
           if (!begun && message.type === "system" && message.subtype === "init") {
             begun = true;
             if (stopping) interrupt();
+            if (req.role === "main") req.onBegin?.();
           }
           if (grace && isTurnActivity(message.type)) {
             clearTimeout(grace);
@@ -738,7 +759,8 @@ export class SdkRunner implements AgentRunner {
         stopping = true;
         if (begun) interrupt();
         // A tool that is running (a long command) can hold the interrupt back: the process is killed when the turn has not ended in time.
-        const sessionId = req.resume ?? req.newSessionId;
+        // Its own id for a side session: killing by the one it forked would end the user's running turn with it.
+        const sessionId = side?.id ?? req.resume ?? req.newSessionId;
         if (sessionId === undefined || stopTimer !== undefined) return;
         stopTimer = setTimeout(() => void killSession(container, sessionId), this.stopKillMs);
         void done.finally(() => clearTimeout(stopTimer));
@@ -812,8 +834,8 @@ export class SdkRunner implements AgentRunner {
   }
 
   /**
-   * Runs a one-off session in this Clot's container: a fresh session, no daemon tools, only the tools its lock
-   * approves (the sweep: read-only connector tools and nothing else), at most 30 turns and `timeoutMs`. A run
+   * Runs a one-off session in this Clot's container: a fresh session, no daemon tools, read-only connector
+   * tools and nothing else, at most 30 turns and `timeoutMs`. A run
    * that times out has its process stopped inside the container. Its transcript is deleted when it ends.
    */
   async runOneOff(req: OneOffRequest): Promise<OneOffResult> {
@@ -824,19 +846,18 @@ export class SdkRunner implements AgentRunner {
     const input = new InputQueue<SDKUserMessage>([]);
     // The sweep has no use for GitHub, and reads text strangers wrote: it does not get the token.
     const env: Record<string, string> = { ...this.o.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
-    if (req.kind === "sweep") delete env.GH_TOKEN;
+    delete env.GH_TOKEN;
     const ownLogin = this.onOwnLogin();
     const login = this.logins;
     let authFailed = false;
     let allowed: ReadonlySet<string> = new Set();
     let ready: Promise<Connectors> = Promise.resolve({ tools: new Set<string>(), servers: [] });
-    const decide = (name: string, args: Record<string, unknown>): Verdict => (req.kind === "sweep" ? sweepDecision(name, allowed) : regroundDecision(name, args, this.o.testCommand, allowed));
     const record = (args: unknown) => (typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {});
 
     // A one-off session cannot put anything to the user: it gets the deny rules, and no more.
     const rules = this.o.permissions;
     const denied = async (name: string, args: Record<string, unknown>): Promise<Verdict> => {
-      const verdict = decide(name, args);
+      const verdict = sweepDecision(name, allowed);
       if (!verdict.ok || !rules) return verdict;
       const turn: TurnRules = { rules: { deny: rules.rules().deny, ask: [] }, granted: new Set() };
       return (await ruleRefusal(turn, name, args, { cwd })) ?? verdict;
@@ -857,8 +878,8 @@ export class SdkRunner implements AgentRunner {
         outputFormat: { type: "json_schema", schema: req.schema },
         permissionMode: "default",
         settings: { autoMemoryEnabled: false } as Options["settings"],
-        // The sweep has no built-in tool at all; re-grounding has the lock's.
-        ...(req.kind === "sweep" ? { tools: [] } : {}),
+        // No built-in tool at all.
+        tools: [],
         disallowedTools: [...REMOVED_TOOLS, ...LOCK_REMOVED_TOOLS],
         hooks: {
           PreToolUse: [
@@ -907,7 +928,7 @@ export class SdkRunner implements AgentRunner {
       const connectors = await ready;
       allowed = connectors.tools;
       result.connectors = connectors.servers;
-      if (req.kind === "sweep" && connectors.tools.size === 0) {
+      if (connectors.tools.size === 0) {
         // Nothing was sent, so closing its input ends the session without a model call.
         result.error = "no connector available";
         return result;

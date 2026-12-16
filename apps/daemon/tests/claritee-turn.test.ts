@@ -74,7 +74,6 @@ beforeEach(async () => {
     name: "graphite",
     store,
     conv,
-    router: { decide: async () => ({ effort: "low" as const }) },
     runner,
     timeZone: "UTC",
     rolloverPercent: 65,

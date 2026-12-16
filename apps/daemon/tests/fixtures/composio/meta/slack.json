@@ -23,6 +23,8 @@
     {
       "slug": "SLACK_CHANNEL_CREATED",
       "type": "webhook",
+      "name": "New Channel Created Trigger",
+      "description": "Triggered when a new channel is created in Slack.",
       "config": {
         "properties": {},
         "title": "SlackWebhookConfig",
@@ -32,6 +34,8 @@
     {
       "slug": "SLACK_CHANNEL_MESSAGE_RECEIVED",
       "type": "webhook",
+      "name": "Channel Message Received",
+      "description": "Triggered when a message is posted in a Slack channel\n(public, private, or multi-party IM). Does NOT match direct messages.",
       "config": {
         "properties": {
           "channel_id": {
@@ -67,6 +71,8 @@
     {
       "slug": "SLACK_DIRECT_MESSAGE_RECEIVED",
       "type": "webhook",
+      "name": "Direct Message Received",
+      "description": "Triggered when a new direct message (DM) is sent to a user in Slack.\nCatches all DMs across all DM channels, including thread replies.",
       "config": {
         "properties": {
           "is_thread_reply": {
@@ -82,6 +88,8 @@
     {
       "slug": "SLACK_MESSAGE_REACTION_ADDED",
       "type": "webhook",
+      "name": "Message Reaction Added",
+      "description": "Triggered when a reaction is added to a message in Slack.\nSupports optional filtering by channel and emoji name.",
       "config": {
         "properties": {
           "channel_id": {
@@ -102,6 +110,8 @@
     {
       "slug": "SLACK_MESSAGE_REACTION_REMOVED",
       "type": "webhook",
+      "name": "Message Reaction Removed",
+      "description": "Triggered when a reaction is removed from a message in Slack.\nSupports optional filtering by channel and emoji name.",
       "config": {
         "properties": {
           "channel_id": {
@@ -122,6 +132,8 @@
     {
       "slug": "SLACK_REACTION_ADDED",
       "type": "webhook",
+      "name": "Reaction Added Trigger",
+      "description": "DEPRECATED: use `SLACK_MESSAGE_REACTION_ADDED` instead.\n\nTriggered when a reaction is added to a message in Slack.",
       "config": {
         "properties": {},
         "title": "SlackWebhookConfig",
@@ -131,6 +143,8 @@
     {
       "slug": "SLACK_REACTION_REMOVED",
       "type": "webhook",
+      "name": "Reaction Removed Trigger",
+      "description": "DEPRECATED: use `SLACK_MESSAGE_REACTION_REMOVED` instead.\n\nTriggered when a reaction is removed from a message.",
       "config": {
         "properties": {},
         "title": "SlackWebhookConfig",
@@ -140,6 +154,8 @@
     {
       "slug": "SLACK_RECEIVE_BOT_MESSAGE",
       "type": "webhook",
+      "name": "New Bot Message Received Trigger",
+      "description": "DEPRECATED: use `SLACK_CHANNEL_MESSAGE_RECEIVED` with\n`is_bot_message=true` instead.\n\nTriggered when a new bot message is posted to a Slack channel.",
       "config": {
         "properties": {},
         "title": "SlackWebhookConfig",
@@ -149,6 +165,8 @@
     {
       "slug": "SLACK_RECEIVE_MESSAGE",
       "type": "webhook",
+      "name": "New Message Received Trigger",
+      "description": "DEPRECATED: use `SLACK_CHANNEL_MESSAGE_RECEIVED` instead.\n\nTriggered when a new message is posted to a Slack channel.",
       "config": {
         "properties": {},
         "title": "SlackWebhookConfig",

@@ -3,7 +3,7 @@ import type { ComposioApi, Connection, ExecResult, ToolInfo, ToolkitSummary, Tri
 import type { AuthChoice, ToolkitInfo } from "../src/composio/auth.js";
 
 /** Composio's recorded metadata for a toolkit (tests/fixtures/composio/meta). */
-export const toolkitMeta = (slug: string): { info: ToolkitInfo; triggers: { slug: string; type: string; config?: unknown }[] } => JSON.parse(fs.readFileSync(new URL(`./fixtures/composio/meta/${slug}.json`, import.meta.url), "utf8"));
+export const toolkitMeta = (slug: string): { info: ToolkitInfo; triggers: { slug: string; type: string; name?: string; description?: string; config?: unknown }[] } => JSON.parse(fs.readFileSync(new URL(`./fixtures/composio/meta/${slug}.json`, import.meta.url), "utf8"));
 
 /** A fake of the Composio API that records what it is asked and keeps what it is given, for every test above the seam. */
 export class FakeComposioApi implements ComposioApi {
@@ -165,7 +165,7 @@ export class FakeComposioApi implements ComposioApi {
   }
 
   /** Trigger types by toolkit, when a test wants others than the recorded ones. */
-  triggerTypes = new Map<string, { slug: string; type: "webhook" | "poll" }[]>();
+  triggerTypes = new Map<string, { slug: string; type: "webhook" | "poll"; name?: string; description?: string; config?: unknown }[]>();
   /** Trigger type details by slug. */
   triggerDetails = new Map<string, { slug: string; name: string; type: string; config: unknown; payload: unknown }>();
 
@@ -174,9 +174,9 @@ export class FakeComposioApi implements ComposioApi {
     return [...this.tools.values()].filter((t) => t.toolkit === toolkit).slice(0, limit);
   }
 
-  async toolkitTriggers(toolkit: string): Promise<{ slug: string; type: "webhook" | "poll" }[]> {
+  async toolkitTriggers(toolkit: string): Promise<{ slug: string; name: string; description: string; type: "webhook" | "poll"; config: unknown }[]> {
     this.enter("toolkitTriggers", toolkit);
-    return this.triggerTypes.get(toolkit) ?? toolkitMeta(toolkit).triggers.map((t) => ({ slug: t.slug, type: t.type === "poll" ? ("poll" as const) : ("webhook" as const) }));
+    return (this.triggerTypes.get(toolkit) ?? toolkitMeta(toolkit).triggers).map((t) => ({ slug: t.slug, name: t.name ?? t.slug, description: t.description ?? "", type: t.type === "poll" ? ("poll" as const) : ("webhook" as const), config: t.config }));
   }
 
   async triggerType(slug: string): Promise<{ slug: string; name: string; type: string; config: unknown; payload: unknown } | undefined> {

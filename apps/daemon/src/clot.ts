@@ -16,14 +16,12 @@ import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
 import { OPUS } from "./models.js";
 import type { Handoff } from "./pipeline.js";
-import { REGROUND_FAILED_NOTE, regroundNote, type RegroundOutcome } from "./reground.js";
 import { SessionRoster, type RosterEntry } from "./roster.js";
 import type { BookArgs } from "./spend.js";
-import type { Router } from "./router.js";
 import type { InboxRow, SessionRow, Store, WorkerRow } from "./store.js";
 import type { StandingMatch } from "./standing.js";
 import type { DaemonTools, TurnContext, TurnKind } from "./tools.js";
-import type { RouterDecision, SeedReason } from "./types.js";
+import type { SeedReason } from "./types.js";
 import type { Irreversible } from "@clots/ui-api-schemas";
 import type { MessageRow } from "./conversation/store.js";
 
@@ -31,7 +29,6 @@ export interface ClotDeps {
   name: string;
   store: Store;
   conv: Conversation;
-  router: Router;
   runner: AgentRunner;
   timeZone: string;
   rolloverPercent: number;
@@ -64,7 +61,7 @@ export interface ClotDeps {
   composio?: { undo(clot: string): Promise<string>; /** Answers `/composio reconnect <toolkit>:<account>`. */ reconnect(account: string): Promise<string> };
   /** One line per listed worker, for every prompt and the recap. */
   workerLines?: (clot: string) => string[];
-  /** Where a keep-warm turn's reply goes. It is never posted in chat or kept in the Clot's tail. */
+  /** Where a keep-warm turn's reply goes. It is never posted in chat. */
   keepWarmLog?: (clot: string, text: string) => void;
   /** Called when a turn of this Clot hits the usage limit. resetsAt is in Unix seconds. */
   onLimit?: (resetsAt: number) => void;
@@ -78,8 +75,6 @@ export interface ClotDeps {
   held?: () => boolean;
   /** The spend log: books each turn's cost, and answers `/spend`. */
   spend?: { book(a: BookArgs): Promise<void>; report(clot: string): Promise<string> };
-  /** Checks a recap against the current state before the new session's first turn. Absent: the recap is taken as written. */
-  reground?: (clot: string, recap: string) => Promise<RegroundOutcome>;
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
   roster?: () => RosterEntry[];
   /** Stops a worker: a rewind stops the workers of the turns it removes. Absent: none is stopped. */
@@ -147,6 +142,11 @@ export class RewindError extends Error {
 /** How long a rewind waits for the running turn to end before it gives up, with nothing removed. */
 const REWIND_WAIT_MS = 30_000;
 
+/** How long a side session is given before it is stopped. */
+const SIDE_MS = 2 * 60_000;
+/** How long after that it is waited for: a turn that will not end must not hold up the ones behind it. */
+const SIDE_STOP_MS = 15_000;
+
 export class Clot {
   private live?: TurnHandle;
   /** The row the running turn is for. */
@@ -167,11 +167,15 @@ export class Clot {
   /** The roster the running turn was told of by a note, to be recorded once it has read it. */
   private liveRoster?: { session: string; told: string };
   private roster?: SessionRoster;
+  /** The latest `beforeTurn`, which rewrites what a session reads (plugins, memory, the checkout). Never rejects. */
+  private preparing: Promise<unknown> | undefined;
+  /** How many side sessions are running. */
+  private sides = 0;
+  /** The running total the last finished turn reported. It is booked only after the turn's replies are posted. */
+  private ranTotal?: { id: string; total: number };
   private draining = false;
   /** Set by `stopTurn` when the user stopped the running turn: the turn's end is then a stop, not a failure. */
   private stopRequested = false;
-  /** Set while the router decides a turn: it wakes that wait when `stopTurn` asks for a stop, so a stop does not wait for the decision. */
-  private wakeOnStop: (() => void) | undefined;
   /** Set when a turn was stopped before its session started: nothing reached the session, so the stop leaves no "cut off" mark. */
   private turnNotStarted = false;
   private posts: Promise<void> = Promise.resolve();
@@ -235,23 +239,15 @@ export class Clot {
       // A turn's authority is fixed when it starts. A message that arrives during an event's or a
       // worker's turn stays pending and gets a chat turn of its own, so it keeps the user's.
       if (this.liveKind !== "chat") return;
-      const live = this.live;
       const sent = command.kind === "effort" ? command.rest : text;
-      const decision = await this.d.router.decide({ clot: name, text: sent, tail: store.tail(name, 4) });
-      if (this.live !== live) {
-        // The turn ended while routing. The message is still pending; handle it as a normal turn.
-        await this.drain();
-        return;
-      }
       const oneOff = store.nextEffort(name);
-      const effort = (command.kind === "effort" ? command.effort : oneOff) ?? decision.effort;
+      const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
       // Refused once the turn's input has closed; the message then stays pending for the next turn,
       // and a one-off effort is kept for it.
       const images = this.imagesOf(m.id);
-      if (!live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
+      if (!this.live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
       if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${sent}`.trim();
       if (oneOff !== null) store.setNextEffort(name, null);
-      store.appendTail(name, "user", sent);
       store.setInboxStatus(m.id, "running");
       return;
     }
@@ -294,15 +290,22 @@ export class Clot {
   async stopTurn(): Promise<void> {
     const live = this.live;
     if (!live) {
-      if (this.liveRow !== undefined) {
-        this.stopRequested = true;
-        this.wakeOnStop?.();
-      }
+      if (this.liveRow !== undefined) this.stopRequested = true;
       return;
     }
     if (this.liveKind === "keep-warm") return;
     this.stopRequested = true;
     live.stop();
+  }
+
+  private ran(sessionId: string, total: number | undefined): void {
+    if (total !== undefined) this.ranTotal = { id: sessionId, total };
+  }
+
+  /** Books what a turn of the main session added to its session's cost, and keeps the total it reported for a side session's baseline. */
+  private async bookMain(sessionId: string, total: number | undefined, what: string): Promise<void> {
+    this.ran(sessionId, total);
+    await this.d.spend?.book({ clot: this.d.name, who: "main", sessionId, total }).catch((error) => console.error(`[${this.d.name}] booking ${what} cost failed:`, error));
   }
 
   /** Starts a turn of the main session. A stop asked for while the turn was being prepared ends it at once. */
@@ -315,21 +318,6 @@ export class Clot {
     // The turn's calls that need the user's say are put to them, carrying the turn's outsider mark.
     const gate = this.liveRow === undefined ? undefined : this.d.calls?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
     return this.d.runner.startTurn(gate === undefined ? req : { ...req, calls: gate });
-  }
-
-  /** The router's decision for a turn that is being prepared. A stop asked for meanwhile does not wait for it: the turn is not going to start, so any effort will do. */
-  private async decide(input: Parameters<Router["decide"]>[0]): Promise<RouterDecision> {
-    if (this.stopRequested) return { effort: "medium" };
-    const call = this.d.router.decide(input);
-    void call.catch(() => undefined);
-    const stopped = new Promise<RouterDecision>((resolve) => {
-      this.wakeOnStop = () => resolve({ effort: "medium" });
-    });
-    try {
-      return await Promise.race([call, stopped]);
-    } finally {
-      this.wakeOnStop = undefined;
-    }
   }
 
   /** The user's message `messageId` as a rewind needs it. Throws RewindError for a message that is not there, is not the user's, or belongs to a closed session. */
@@ -476,14 +464,13 @@ export class Clot {
     return stopped;
   }
 
-  /** What a rewind does once the session is cut: the chat rows, the queue, the routing tail and the session's flags. All of it at once, with no wait in between. */
+  /** What a rewind does once the session is cut: the chat rows, the queue and the session's flags. All of it at once, with no wait in between. */
   private finishRewind(row: MessageRow, o: { cut: boolean; empty: boolean; keepInterrupted: boolean; stoppedWorkers: string[]; noteBase: number | undefined }, session: SessionRow): void {
     const { store, conv, name } = this.d;
     const userIds = store.conversation.fromSeq(name, row.seq).filter((r) => r.kind === "user").map((r) => r.id);
     conv.removeFrom(name, row.id);
     store.removeInboxAfter(name, row.id, { userIds, stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
     if (o.noteBase !== undefined) store.clearNotesAfter(name, o.noteBase);
-    store.replaceTail(name, store.conversation.lastExchange(name, 4));
     if (o.empty && session.started) store.resetSessionStart(session.id);
     else if (o.cut) store.setInterrupted(session.id, o.keepInterrupted);
     store.deleteState(`rewinding:${name}`);
@@ -546,8 +533,6 @@ export class Clot {
         const outcome = await this.handoff("move", true);
         if (outcome === "failed") return { ok: false, error: `${name} could not write the recap for its new session, so nothing was moved. Try again.` };
         if (outcome === "paused" || outcome === "resumed") return { ok: false, error: `${name} reached the usage limit while writing the recap, so nothing was moved. Try again after it resumes.` };
-        // The new session exists: a retry finds nothing to recap, and the move can go on once the limit has reset.
-        if (outcome === "done-paused") return { ok: false, error: `${name} reached the usage limit after writing the recap for its new session, so nothing was moved. Try again after it resumes.` };
       }
       held = true;
       return { ok: true };
@@ -576,7 +561,7 @@ export class Clot {
   /**
    * Sends the session one small message so that its prompt cache does not expire, when nothing else is using the Clot.
    * It holds the drain, so it never runs beside another turn and a message that arrives meanwhile waits, then runs. The
-   * message and the reply go to the daemon's log only: not to chat, not to the tail, and the tools it may not use are refused.
+   * message and the reply go to the daemon's log only, not to chat, and the tools it may not use are refused.
    */
   async keepWarm(): Promise<void> {
     const { store, name } = this.d;
@@ -611,7 +596,7 @@ export class Clot {
       }
       // Only a ping that worked starts the clock again; a failed one is tried again after the retry delay.
       if (result.ok) this.touch(result);
-      await this.d.spend?.book({ clot: name, who: "main", sessionId: session.id, total: result.totalCostUsd }).catch((error) => console.error(`[${name}] booking the keep-warm turn's cost failed:`, error));
+      await this.bookMain(session.id, result.totalCostUsd, "the keep-warm turn's");
       this.d.keepWarmLog?.(name, result.ok ? `reply: ${reply.join(" ").trim() || "(none)"}` : "the turn did not finish");
       if (result.limit) {
         this.d.onLimit?.(result.limit.resetsAt);
@@ -627,6 +612,83 @@ export class Clot {
     }
     // A message that came in during the ping was left pending.
     this.kick();
+  }
+
+  /** Whether a side session is running. It reads the plugin folders it started with. */
+  sideRunning(): boolean {
+    return this.sides > 0;
+  }
+
+  /**
+   * Asks the Clot a side question: an unsaved fork of its session answers in words, so the session itself sees neither the question
+   * nor the answer. It runs beside the Clot's turns and leaves the chat, the queue, the notes and the session as they are. A Clot
+   * whose session has not started is asked in a new unsaved one, with its recap as context. Undefined when there is no reply to
+   * trust; "paused" at the usage limit, when the question was not answered. The caller runs one at a time for each Clot.
+   */
+  async side(prompt: string): Promise<{ text: string } | "paused" | undefined> {
+    const { store, name } = this.d;
+    // A rewind cuts the session and beforeTurn rewrites what it reads: neither may be under way as the fork starts.
+    let waited: unknown[];
+    do {
+      waited = [this.rewindChain, this.preparing];
+      await Promise.all(waited);
+    } while (waited[0] !== this.rewindChain || waited[1] !== this.preparing);
+    if (store.getClot(name)!.pausedUntil !== null) return "paused";
+
+    const session = store.activeSession(name)!;
+    const id = randomUUID();
+    const abort = new AbortController();
+    const reply: string[] = [];
+    let result: TurnResult | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    // What the session has spent, as the fork reads it: a turn may be ahead of its booking now, or end while the fork runs.
+    const spent = () => (this.ranTotal?.id === session.id ? this.ranTotal.total : (store.sessionCost(session.id) ?? 0));
+    const before = session.started ? spent() : undefined;
+    let atBegin = before;
+    this.sides++;
+    try {
+      const turn = this.d.runner.startTurn({
+        ...(session.started ? { resume: session.id } : { newSessionId: id }),
+        prompt,
+        ...(!session.started && session.seed !== null ? { context: `[Recap of your previous session, for context:]\n\n${session.seed}` } : {}),
+        effort: "low",
+        role: "main",
+        model: OPUS,
+        // The same tools and prompt as a main turn's, or the fork reads none of the session's cache.
+        tools: this.d.makeTools?.({ clot: name, kind: "chat", outsider: true }),
+        roster: this.rosterPrompt(session),
+        noTools: true,
+        side: { id, abort },
+        onBegin: () => void (atBegin = before === undefined ? undefined : spent()),
+        onText: (text) => void reply.push(text),
+      });
+      // Not left to the turn: a stop is held until its session has begun, and a `docker exec` that hangs never does.
+      result = await new Promise<TurnResult | undefined>((resolve) => {
+        timer = setTimeout(() => {
+          turn.stop();
+          abort.abort();
+          timer = setTimeout(() => resolve(undefined), SIDE_STOP_MS);
+        }, SIDE_MS);
+        void turn.done.then(resolve, () => resolve(undefined));
+      });
+    } finally {
+      clearTimeout(timer);
+      this.sides--;
+    }
+    if (result === undefined) return undefined;
+    // A turn may have ended between the fork reading the transcript and its beginning: a total below the later figure cannot hold it.
+    // Where it could hold either, the later one is taken: then the call is booked short by at most that turn, never over.
+    const forkBase = atBegin !== undefined && result.totalCostUsd !== undefined && atBegin > result.totalCostUsd ? before : atBegin;
+    await this.d.spend?.book({ clot: name, who: "triage", total: result.totalCostUsd, ...(forkBase === undefined ? {} : { forkBase }) }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
+    if (result.limit) {
+      this.d.onLimit?.(result.limit.resetsAt);
+      await this.pauseFor(result.limit.resetsAt);
+      return store.getClot(name)!.pausedUntil === null ? undefined : "paused";
+    }
+    if (!result.ok) return undefined;
+    // It read the session's cache, which started the cache's lifetime over.
+    if (session.started) this.touch(result);
+    return reply.length === 0 ? undefined : { text: reply.join("\n\n") };
   }
 
   /**
@@ -740,7 +802,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       // Marked afterwards, so a restart in the middle tries again; marked even on a failure, so it is not tried over and over.
       store.setState(`usage-rollover:${name}`, String(resetsAt));
     }
-    return outcome !== "paused" && outcome !== "done-paused";
+    return outcome !== "paused";
   }
 
   private async runInstant(id: string, command: InstantCommand): Promise<void> {
@@ -792,15 +854,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         // On a usage limit the command stays pending and is retried after the reset.
         if (outcome === "paused") return false;
         if (outcome === "resumed") return true;
-        // The handoff is done, but re-grounding hit the usage limit: the command is finished, and nothing is retried.
-        if (outcome === "done-paused") {
-          store.setInboxStatus(row.id, "done");
-          return false;
-        }
       } else if (!command.summary && session.seed !== null) {
         // A new session that still carries an unused recap: drop the recap in place.
         store.clearSeed(session.id);
-        store.clearTail(name);
         store.clearNotes(name);
         await conv.post(name, "Recap discarded. This session now starts from scratch.", { kind: "note" });
       } else {
@@ -815,7 +871,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.liveRow = row;
     conv.setState(name, "working");
     // Between turns, so the daemon never writes in the memory folder while the Clot may be writing there too.
-    await this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
+    this.preparing = this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
+    await this.preparing;
     let result: TurnResult;
     try {
       result = row.kind === "digest" ? await this.runDigestTurn(row, session) : isEvent ? await this.runEventTurn(row, session) : row.kind === "worker" || row.kind === "choice" || row.kind === "handover" || row.kind === "reply" ? await this.runWorkerTurn(row, session) : await this.runTurn(row, session, command);
@@ -824,6 +881,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       this.liveRow = undefined;
       this.liveContext = undefined;
     }
+    this.ran(session.id, result.totalCostUsd);
     const stopped = this.stopRequested;
     const notStarted = this.turnNotStarted;
     this.stopRequested = false;
@@ -833,7 +891,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
     this.widgets = undefined;
     this.touch(result);
-    await this.d.spend?.book({ clot: name, who: "main", sessionId: session.id, total: result.totalCostUsd }).catch((error) => console.error(`[${name}] booking the turn's cost failed:`, error));
+    await this.bookMain(session.id, result.totalCostUsd, "the turn's");
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
       await conv.postActivity(name, result.activity).catch(() => undefined);
     }
@@ -897,7 +955,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     if (result.contextPercent >= this.d.rolloverPercent) {
       const outcome = await this.handoff("context", true);
-      if (outcome === "paused" || outcome === "done-paused") return false;
+      if (outcome === "paused") return false;
     }
     return true;
   }
@@ -975,12 +1033,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   }
 
   /**
-   * Runs an event as a turn of its own. The router still picks the effort. An event does
-   * not use up a one-off effort: that belongs to the user's own messages.
+   * Runs an event as a turn of its own. An event does not use up a one-off effort: that
+   * belongs to the user's own messages.
    */
   private async runEventTurn(row: InboxRow, session: SessionRow): Promise<TurnResult> {
     const { store, name } = this.d;
-    const decision = await this.decide({ clot: name, text: row.text, tail: store.tail(name, 4) });
     // The event this turn is for. A turn that picks up a cut-off investigation is for the same one.
     const event = row.eventId === null ? undefined : store.getEvent(row.eventId);
     const standing = event === undefined ? [] : (this.d.standingFor?.(name, event) ?? []);
@@ -994,8 +1051,10 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         event: true,
         outsider: row.outsider,
         standing: standing.map((match) => ({ name: match.rule.name, text: match.filled })),
+        // Not for a task handed over, which another Clot judged, nor for a turn that picks up one already told of it.
+        ...(event?.judged && event.triageMessage !== null && row.handoffId === null && !row.id.startsWith("resume-") ? { judged: event.triageMessage } : {}),
       }),
-      effort: decision.effort,
+      effort: "medium",
       role: "main",
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), event, outsider: row.outsider, ...this.handoffContext(row) }),
@@ -1014,14 +1073,13 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const { store, name } = this.d;
     const events = store.digestEvents(row.eventId ?? "");
     const entries: DigestEntry[] = events.map((event) => ({ event, message: event.triageMessage, standing: (this.d.standingFor?.(name, event) ?? []).map((match) => ({ name: match.rule.name, text: match.filled })) }));
-    const decision = await this.decide({ clot: name, text: events.map((event) => event.title).join("\n").slice(0, 2000), tail: store.tail(name, 4) });
     store.setInboxStatus(row.id, "running");
     this.liveKind = "event";
     this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       // Told to carry on only in the session that was cut off. A session that never ran (a `/close` came in between) gets the events in full.
       prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session), event: true, outsider: row.outsider }),
-      effort: decision.effort,
+      effort: "medium",
       role: "main",
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), digest: events, outsider: row.outsider }),
@@ -1032,8 +1090,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   }
 
   /**
-   * Runs a worker's report, question or failure as a turn of its own, at medium effort, without the
-   * router. It carries none of the user's authority: a report can quote outside text. A choice the
+   * Runs a worker's report, question or failure as a turn of its own, at medium effort. It carries none of the user's authority: a report can quote outside text. A choice the
    * user did not answer in time runs the same way.
    */
   private runWorkerTurn(row: InboxRow, session: SessionRow): Promise<TurnResult> {
@@ -1114,7 +1171,6 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         this.posts = this.posts.then(() => widgets.onRewriteText(text)).catch((error) => console.error(`[${this.d.name}] putting a widget back failed:`, error));
         return;
       }
-      this.d.store.appendTail(this.d.name, "clot", text);
       this.posts = this.posts
         .then(() => this.d.conv.post(this.d.name, text, { id, widgets: widgets !== undefined }))
         .then((messageId) => widgets?.remember(messageId))
@@ -1137,17 +1193,14 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     return widgets.onStop();
   }
 
-  /** Routes the message and runs the turn to its end. */
+  /** Runs a turn for the user's message to its end. */
   private async runTurn(row: InboxRow, session: SessionRow, command: Command): Promise<TurnResult> {
     const { store, name } = this.d;
     const text = command.kind === "effort" ? command.rest : row.text;
-    const decision = await this.decide({ clot: name, text, tail: store.tail(name, 4) });
-    // The user's own choice of effort wins over the router's: given with this message, or set for it beforehand.
-    // A one-off effort is spent on this message either way.
+    // Medium unless the user chose: with this message, or for it beforehand. A one-off effort is spent on this message either way.
     const oneOff = store.takeNextEffort(name);
-    const effort = (command.kind === "effort" ? command.effort : oneOff) ?? decision.effort;
+    const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
 
-    store.appendTail(name, "user", text);
     store.setInboxStatus(row.id, "running");
     // Apart from the user's words: it can quote a stranger, and only theirs may name a file to be read.
     const before = promptContext(this.shared(session));
@@ -1198,7 +1251,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
    * Returns "paused" or "resumed" when the recap turn hit the usage limit: the
    * old session stays active and the handoff has not happened.
    */
-  private async handoff(reason: SeedReason, summary: boolean): Promise<"done" | "failed" | "paused" | "resumed" | "done-paused"> {
+  private async handoff(reason: SeedReason, summary: boolean): Promise<"done" | "failed" | "paused" | "resumed"> {
     const { store, conv, name } = this.d;
     const old = store.activeSession(name)!;
     const words = HANDOFF_TEXT[reason];
@@ -1223,7 +1276,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       conv.setState(name, "working");
       const recapResult = await recapTurn.done.finally(() => conv.setState(name, "idle"));
       this.touch(recapResult);
-      await this.d.spend?.book({ clot: name, who: "main", sessionId: old.id, total: recapResult.totalCostUsd }).catch((error) => console.error(`[${name}] booking the recap's cost failed:`, error));
+      await this.bookMain(old.id, recapResult.totalCostUsd, "the recap's");
       if (recapResult.limit) {
         this.d.onLimit?.(recapResult.limit.resetsAt);
         return this.pause(recapResult.limit.resetsAt);
@@ -1242,45 +1295,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     // Saved before anything is announced: from here the new session is the live one,
     // and the recap is kept, even if a call below fails or the daemon stops.
     store.createSession({ id: this.d.newId(), clot: name, seed: recap, seedReason: reason });
-    if (!summary) store.clearTail(name);
     await this.d.onSessionClosed?.(name).catch((error) => console.error(`[${name}] the after-rollover hook failed:`, error));
     if (!summary) store.clearNotes(name);
 
     const intro = recap === null ? "New session, started from scratch at your request. Nothing was carried over." : `${words.intro}\n\n${recap}`;
     await conv.post(name, intro, { kind: "note", recap: recap !== null }).catch((error) => console.error(`[${name}] handoff: posting the new session's first note failed:`, error));
-    if (recap !== null) return this.reground(recap);
     return "done";
-  }
-
-  /**
-   * Checks the recap against the current state before the new session's first turn. What differs is posted in the chat and
-   * left as a note in front of that turn; nothing changed posts nothing. A check that failed says so and
-   * leaves a note. One that hit the usage limit also pauses the Clot: there is no turn to continue, so the handoff
-   * is done, and "done-paused" says so. Messages that arrive meanwhile wait: this runs inside the drain.
-   */
-  private async reground(recap: string): Promise<"done" | "done-paused"> {
-    const { store, conv, name } = this.d;
-    if (this.d.reground === undefined) return "done";
-    conv.setState(name, "working");
-    let outcome: RegroundOutcome;
-    try {
-      outcome = await this.d.reground(name, recap);
-    } catch {
-      outcome = { failed: true };
-    } finally {
-      conv.setState(name, "idle");
-    }
-    if ("changes" in outcome) {
-      if (outcome.changes.length > 0) {
-        await conv.post(name, `Since the recap was written:\n${outcome.changes.map((line) => `- ${line}`).join("\n")}`, { kind: "note" }).catch(() => undefined);
-        store.addNote(name, regroundNote(outcome.changes));
-      }
-      return "done";
-    }
-    await conv.post(name, "I couldn't check the recap against the current state. Treat it with care.", { kind: "note" }).catch(() => undefined);
-    store.addNote(name, REGROUND_FAILED_NOTE);
-    if (outcome.limit === undefined) return "done";
-    this.d.onLimit?.(outcome.limit);
-    return (await this.pause(outcome.limit)) === "paused" ? "done-paused" : "done";
   }
 }
