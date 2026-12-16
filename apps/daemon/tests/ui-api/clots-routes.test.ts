@@ -19,6 +19,7 @@ let asks: Asks;
 let api: UiApi;
 let call: (path: string, init?: RequestInit) => Promise<Response>;
 let received: UserMessage[];
+let clots: Map<string, Clot>;
 let now: number;
 const answers: string[] = [];
 
@@ -56,7 +57,7 @@ beforeEach(async () => {
   let n = 0;
   conv = new ConversationService({ store, bus, now: () => now, newId: () => `id${(n += 1)}` });
   asks = new Asks({ store, conv, now: () => now, kick: () => undefined, after: () => () => undefined, kinds: [kind], emit: (type, data) => void bus.emit(type, data), timeoutMs: () => 600_000 });
-  const clots = new Map<string, Clot>([["graphite", { onMessage: async (m: UserMessage) => void received.push(m) } as unknown as Clot]]);
+  clots = new Map<string, Clot>([["graphite", { onMessage: async (m: UserMessage) => void received.push(m) } as unknown as Clot]]);
   api = new UiApi({ secret: () => SECRET, bus });
   registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => ["home", "graphite"], now: () => now });
   const server = await api.listen(0);
@@ -122,6 +123,20 @@ describe("messages", () => {
     expect(((await again.json()) as any).duplicate).toBe(true);
     expect(received).toHaveLength(1);
     expect(store.conversation.list("graphite")).toHaveLength(1);
+  });
+
+  it("stores nothing while the Clot is not running, so the retry reaches it once", async () => {
+    const body = { id: "client-uuid-early", text: "are you there?" };
+    expect((await send("home", body)).status).toBe(503);
+    expect(store.conversation.list("home")).toEqual([]);
+
+    clots.set("home", clots.get("graphite")!);
+    expect((await send("home", body)).status).toBe(201);
+    const again = await send("home", body);
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as any).duplicate).toBe(true);
+    expect(received).toMatchObject([{ id: "client-uuid-early", text: "are you there?" }]);
+    expect(store.conversation.list("home")).toHaveLength(1);
   });
 
   it("refuses an empty message, a bad body, an unknown Clot and an image that is not one", async () => {

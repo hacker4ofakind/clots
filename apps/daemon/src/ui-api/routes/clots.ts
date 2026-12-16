@@ -172,9 +172,13 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
         if (block.status !== "ok") throw new ApiError(409, "That widget is not ready to be submitted.");
         if (store.conversation.hasSubmission(target!.id, block.index)) throw new ApiError(409, "That widget was already submitted.");
       }
-      // A widget is frozen only for a Clot that can take its answer, so a retry after a refusal still delivers it.
+      // Nothing is stored or frozen for a Clot that cannot take it: a stored ID counts as handled, so the retry would never reach it.
       const clot = d.clots().get(name);
-      if (body.widget && !clot && !store.conversation.get(body.id)) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
+      if (!clot) {
+        const stored = store.conversation.get(body.id);
+        if (stored) return { message: toView(stored), duplicate: true };
+        throw new ApiError(503, "This Clot is not running. Try again in a moment.");
+      }
       const at = d.now();
       // A submit's text is put together from what a Clot wrote (the labels), not typed by the user (see `TurnRequest.typed`).
       const composed = body.widget !== undefined || body.clapboard !== undefined;
@@ -182,7 +186,6 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       // A repeated ID is the same send retried: it is stored once and handled once.
       if (!created) return { message, duplicate: true };
       if (body.widget && store.conversation.addSubmission(body.widget.messageId, body.widget.block, body.widget.values ?? submittedValues(text), at)) conv.widgetSubmitted(name, body.widget.messageId, body.widget.block);
-      if (!clot) throw new ApiError(503, "This Clot is not running. Try again in a moment.");
       // Commands, empty text, images alone and a widget's or Clapboard's submit are never feedback to an open ask.
       const feedback = text.trim() !== "" && !text.trim().startsWith("/") && images.length === 0 && body.widget === undefined && body.clapboard === undefined;
       if (feedback && (await asks.onUserMessage(name, text))) return { message };
