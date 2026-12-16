@@ -30,6 +30,7 @@ Clots is inspired by Grok Bot and OpenAI dots, and runs on your own Claude subsc
 - Let it handle GitHub: it investigates new issues, failing CI and review comments, and sends code work to worker sessions that open pull requests.
 - Connect your mail, calendar and the services you use, and set standing rules ("reply to invoice questions with this template", "send Linear bugs about billing to the shop Clot").
 - Watch the Clot's browser live, take over to log in somewhere, or teach it a task by doing it once.
+- Let it learn how you work: it offers to remember your preferences, and keeps nothing until you say so.
 - Bring your Claude Code setup with you: plugins, skills, agents, commands, rules, project memories and MCP services.
 - Get answers as interactive widgets, and have a Clot publish and keep editing a small web page (a Clapboard) for you.
 - Keep your own Claude usage first: during the hours you choose, Clots hold ordinary events and catch up afterwards.
@@ -244,7 +245,9 @@ Composio's free plan allows 100,000 tool calls and 50,000 trigger events a month
 
 Standing rules live in `rulebook/`, a separate git repository the daemon creates: `global.yaml` applies to every Clot and `<clot>.yaml` to one. Edit the files by hand or ask a Clot to; changes apply as soon as a file is saved. `/rules` lists what's in force and `/rules undo` reverts the last edit made from chat.
 
-Clots also keep memories. Global memories apply to every Clot; `/memory` lists them and `/memory undo` reverts the last change.
+Clots also keep memories. A Clot can read its memory but not write it: when you correct it twice about the same thing, give it a clear piece of feedback or ask it to remember something, it offers a change on a card in its chat. The card shows why, the exact wording and whom the Clot recommends it for. Pick **Only this Clot** or **All Clots** to read what that does, then press **Confirm**, or press **Deny**. Nothing is written until you confirm, the card waits as long as you like, and typing in the chat only discusses it.
+
+A no holds until you say something new about the subject, and "stop suggesting that" holds until you take it back. Ask "what did you improve recently?" for the history, or ask the Clot to undo a change: the reversal comes on a card of its own. Global memories apply to every Clot, and each other Clot is told of a change with its next message. `/memory` lists them and `/memory undo` reverts the last change.
 
 ### The browser
 
@@ -330,7 +333,7 @@ The daemon's own keys (the Claude token, the webhook secret, the UI secret and t
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
-- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home volume, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. They're on the same disk as the data, so copy them somewhere else.
+- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. They're on the same disk as the data, so copy them somewhere else.
 - Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your public address and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 

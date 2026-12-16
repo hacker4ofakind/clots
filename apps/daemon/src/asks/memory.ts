@@ -11,19 +11,18 @@ export interface MemoryPayload {
 }
 
 /**
- * A global memory a Clot wrote in a turn an outsider's text started. Every Clot would
- * trust it from then on, so it is put to the user first: allowing it applies it as any other change,
- * a no puts the writing Clot's copy back. Anything else repeats the question.
+ * A global memory a Clot wrote in a turn an outsider's text started, asked about before memory changes became proposals.
+ * No new ones are made: this kind answers those an earlier version left open. Allowing one applies it when the memory is
+ * still the one it was asked against; anything else puts the current contents back.
  */
-/** The reason given when the Clot changed the file again: a new question about the new text follows, so the copy stays. */
-export const CHANGED_AGAIN = "the Clot changed it again";
-
 export function memoryKind(d: {
   resolve(clot: string, payload: MemoryPayload, answer: "yes" | "no"): Promise<{ note: string | null; line: string }>;
   /** Marks the writing Clot's copy to be put back to the text in force; the folder is written soon after. Store writes only, so it can join a transaction. */
   restore(clot: string, payload: MemoryPayload): void;
   /** Whether this very text is in force: a yes was carried out. */
   inForce(payload: MemoryPayload): boolean;
+  /** Why the memory has moved on since the question was asked, when it has. */
+  moot?(clot: string, payload: MemoryPayload): string | undefined;
 }): AskKind<MemoryPayload> {
   return {
     kind: "memory",
@@ -74,8 +73,10 @@ export function memoryKind(d: {
       );
     },
 
-    withdrawn(ask, reason) {
-      if (reason !== CHANGED_AGAIN) d.restore(ask.clot, ask.payload);
+    stale: (ask) => d.moot?.(ask.clot, ask.payload),
+
+    withdrawn(ask) {
+      d.restore(ask.clot, ask.payload);
     },
   };
 }

@@ -50,9 +50,9 @@ export async function gotoLive(page: Page, path: string): Promise<void> {
 export async function clearAsks(page: Page): Promise<void> {
   await page.goto("/waiting");
   await page.evaluate(async () => {
-    const asks: { id: number; view: { questions?: { picks: number[] }[] } }[] = await (await fetch("/api/d/asks")).json();
+    const asks: { id: number; view: { questions?: { picks: number[] }[]; proposal?: { revision: number } } }[] = await (await fetch("/api/d/asks")).json();
     for (const ask of asks) {
-      const answer = ask.view.questions ? { action: "pick", picks: ask.view.questions.map((q) => q.picks) } : { action: "block" };
+      const answer = ask.view.proposal ? { action: "deny", revision: ask.view.proposal.revision } : ask.view.questions ? { action: "pick", picks: ask.view.questions.map((q) => q.picks) } : { action: "block" };
       await fetch(`/api/d/asks/${ask.id}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer }) });
     }
   });
@@ -103,4 +103,26 @@ export async function expectSameLayout(page: Page, request: APIRequestContext, o
     expect(Math.abs(y! - after[i]![1]!), `${text}: ${y} while loading, ${after[i]![1]} loaded`).toBeLessThanOrEqual(1);
   });
   for (const route of routes) await failRoute(request, route, null);
+}
+
+/** The fake daemon's memory state: proposals, cards, folders, waiting updates and what each Clot's sessions were given. */
+export interface MemoryState {
+  proposals: { id: number; revision: number; clot: string; topic: string; decision: string; effect: string; chosen: string | null }[];
+  cards: { id: number; clot: string; state: string }[];
+  shared: Record<string, string>;
+  folders: Record<string, { files: Record<string, string>; index: string | null }>;
+  writes: { clot: string; files: string[] }[];
+  updates: Record<string, string[]>;
+  inputs: Record<string, string[]>;
+  pending: Record<string, string[]>;
+  suppressions: Record<string, string[]>;
+}
+
+/** One of the memory controls of the fake daemon (see e2e/fake-memory.mts). */
+export async function improve(request: APIRequestContext, path: string, body: Record<string, unknown> = {}): Promise<void> {
+  await control(request, `/improve/${path}`, body);
+}
+
+export async function memoryState(request: APIRequestContext): Promise<MemoryState> {
+  return control(request, "/improve/state");
 }

@@ -135,6 +135,10 @@ describe("deploy and the example configuration", () => {
     expect(script).not.toContain("cat .env");
   });
 
+  it("the backup covers each Clot's home and memory volumes", () => {
+    expect(fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8")).toContain("grep -E '^clot-.*-(home|memory)$'");
+  });
+
   it("the backup covers the taught skills", () => {
     expect(fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8")).toContain("data/skills");
   });

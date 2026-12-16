@@ -79,10 +79,10 @@ describe("the system prompts", () => {
     expect(CLOT_SYSTEM_PROMPT).toContain("use the id from the daemon's post");
   });
 
-  it("carry the four axes, and no proposal wording", () => {
+  it("carry the four axes, and speak of proposals only for memory", () => {
     for (const prompt of [CLOT_SYSTEM_PROMPT, NO_REPO_SYSTEM_PROMPT]) {
       expect(prompt).toContain(AXES_NOTE);
-      expect(prompt).not.toMatch(/propos/i);
+      expect(prompt.replace(/\nMemory and learning[\s\S]*?(?=\n\nClaritee)/, "")).not.toMatch(/propos/i);
     }
   });
 
@@ -104,12 +104,14 @@ describe("the system prompts", () => {
     expect(NO_REPO_SYSTEM_PROMPT).not.toContain("for this project");
   });
 
-  it("tell every Clot how to keep the global memories, whether or not it has a repository", () => {
+  it("tell every Clot that memory is read-only and changed only by a proposal the user reviews, with no invitation to write it", () => {
     for (const prompt of [CLOT_SYSTEM_PROMPT, NO_REPO_SYSTEM_PROMPT]) {
-      expect(prompt).toContain("Any Clot may write one.");
-      expect(prompt).toContain("Do not add it to MEMORY.md");
-      expect(prompt).toContain("deleting one removes it from every Clot at once");
-      expect(prompt).not.toContain("Never edit, rename or remove a global-clot- file");
+      expect(prompt).toContain("Your memory folder is read-only.");
+      expect(prompt).toContain("memory_propose");
+      expect(prompt).toContain("Two corrections about the same thing warrant a proposal");
+      expect(prompt).toContain("memory_history");
+      expect(prompt).not.toContain("Any Clot may write one.");
+      expect(prompt).not.toContain("write one, in the usual memory format");
     }
   });
 });

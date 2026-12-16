@@ -28,7 +28,8 @@ export function AskActions({ ask, busy, disabled, onAllow, onBlock, onOpen, onEd
   const labels = ask.view.labels ?? { allow: "Approve", block: "Decline" };
   const off = disabled || busy;
 
-  if (ask.view.questions) {
+  // A choice, and a memory proposal's scope, are picked in the card, where what each does is shown.
+  if (ask.view.questions || ask.view.proposal) {
     if (compact) return <CaretRightIcon size={20} className="text-muted-foreground" aria-hidden />;
     return (
       <Button variant="outline" size="sm" onClick={onOpen}>

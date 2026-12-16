@@ -1,3 +1,5 @@
+import type { Improvements } from "./improvements/service.js";
+import { memoryTools, type MemoryTools } from "./improvements/tools.js";
 import type { PermissionAction } from "@clots/ui-api-schemas";
 import type { ClotPermissions } from "./permissions/clot-tools.js";
 import { rulesOf } from "./clot-name.js";
@@ -148,7 +150,7 @@ export interface WorkerTools extends SharedTools {
 }
 
 /** The main session's tools for one turn: the shared ones, and those that start and steer work, set rules and change the daemon. */
-export interface DaemonTools extends SharedTools {
+export interface DaemonTools extends SharedTools, Partial<MemoryTools> {
   send(a: { rule: string; text?: string; event?: string }): Promise<string>;
   show(): Promise<string>;
   prefilter(a: { action: "add" | "remove"; file: RuleScope; rule: Prefilter }): Promise<string>;
@@ -191,6 +193,8 @@ export interface ToolDeps {
     choice?(clot: string, a: ChoiceRequest, outsider: boolean, signal?: AbortSignal): Promise<string>;
   };
   store: Store;
+  /** Memory proposals. Absent: no memory tools. Main session only. */
+  improvements?: Improvements;
   /** Clapboards: published from a file in the container, edited live. Absent: no Clapboard tools. */
   clapboards?: ClapboardService;
   /** The browser's tools for a caller; absent: no browser tools. */
@@ -481,6 +485,8 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
           daemonRestart: (a: { reason: string }) => gate(ctx, "daemonRestart", () => d.daemonConfig!.restart(ctx.clot, a.reason)),
         }),
     ...(d.asks.merge === undefined ? {} : { mergePullRequest: (a: { number: number; repo?: string }) => gate(ctx, "mergePullRequest", undefined, () => d.asks.merge!(ctx.clot, a, ctx.outsider)) }),
+    // A proposal changes nothing until the user chooses on its card, so it needs no rating.
+    ...(d.improvements === undefined ? {} : memoryTools(d.improvements, ctx)),
     // Choosing between two ways commits no one to anything: the axes hold at each later step instead.
     askChoice: (a, signal) =>
       gate(ctx, "askChoice", async () => {

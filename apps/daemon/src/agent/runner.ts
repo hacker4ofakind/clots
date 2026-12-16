@@ -5,7 +5,7 @@ import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
 import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
-import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, LOCK_REMOVED_TOOLS, lockDecision, mentionsCredentials, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
+import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, isMemoryPath, LOCK_REMOVED_TOOLS, lockDecision, MEMORY_REFUSAL, mentionsCredentials, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, stillConnecting, waitForConnectors, type Connectors } from "./connectors.js";
 import { memoryDir } from "./memory-folder.js";
 import { askRuleFor, ruleAsked, ruleRefusal, type TurnRules } from "../permissions/gate.js";
@@ -274,6 +274,7 @@ type HookAnswer = { hookSpecificOutput?: { hookEventName: "PreToolUse"; permissi
 
 /** The tools that run a shell command line given as `command`: each goes to the worker guard. */
 const SHELL_TOOLS = new Set(["Bash", "Monitor"]);
+const FILE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
 
 /**
  * The answer of the hook that runs before every tool call of a worker, apart from MCP tools (`mcpDecision`): shell command lines,
@@ -281,6 +282,9 @@ const SHELL_TOOLS = new Set(["Bash", "Monitor"]);
  */
 export function workerHookAnswer(toolName: string, input: unknown, guard: GuardContext): HookAnswer {
   if (mentionsCredentials(input)) return hookAnswer({ ok: false, reason: CREDENTIALS_REFUSAL });
+  // The folder is root's: a write would fail anyway, and this says what to do instead.
+  const target = input as { file_path?: unknown; notebook_path?: unknown } | null;
+  if (FILE_TOOLS.has(toolName) && (isMemoryPath(target?.file_path) || isMemoryPath(target?.notebook_path))) return hookAnswer({ ok: false, reason: MEMORY_REFUSAL });
   if (SHELL_TOOLS.has(toolName)) {
     const command = (input as { command?: unknown } | null)?.command;
     if (typeof command !== "string") return hookAnswer({ ok: false, reason: "Refused: the command could not be read." });
@@ -427,8 +431,8 @@ ${rules}`) },
       ...common,
       mcpServers: { [WORKER_TOOL_SERVER]: workerToolServer(req.workerTools) },
       permissionMode: "bypassPermissions",
-      // A worker keeps its memory in the main session's folder: one memory per Clot, which the daemon looks at after every turn.
-      settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryDirectory: memoryDir(o.cwd ?? CWD) } as Options["settings"],
+      // A worker reads the main session's memory: one per Clot, which only the daemon writes.
+      settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryDirectory: memoryDir() } as Options["settings"],
       // A worker asks the main session with ask_main.
       disallowedTools: REMOVED_TOOLS,
       // In bypassPermissions only a call one of Claude Code's ask rules covers gets here.
@@ -478,7 +482,7 @@ ${rules}`) },
     // default mode everything that is not plainly read-only is put to the callback, which gives
     // the same answer. Plan mode is not used, because it never consults the callback.
     permissionMode: "default",
-    settings: { attribution: { pr: PR_ATTRIBUTION } },
+    settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryDirectory: memoryDir() } as Options["settings"],
     // AskUserQuestion: its prompts cannot be shown in chat; the Clot asks in plain text instead.
     disallowedTools: [...REMOVED_TOOLS, ...LOCK_REMOVED_TOOLS],
     hooks: {

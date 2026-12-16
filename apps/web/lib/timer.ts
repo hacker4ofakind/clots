@@ -19,6 +19,6 @@ export function timerView(deadline: number, now: number): { state: TimerState; t
 }
 
 /** How many asks of a list are urgent (under a minute left), for the summary line. */
-export function countUrgent(asks: { deadline: number }[], now: number): number {
-  return asks.filter((a) => a.deadline - now < MINUTE).length;
+export function countUrgent(asks: { deadline: number | null }[], now: number): number {
+  return asks.filter((a) => a.deadline !== null && a.deadline - now < MINUTE).length;
 }

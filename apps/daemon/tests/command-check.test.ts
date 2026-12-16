@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, sweepDecision } from "../src/agent/command-check.js";
+import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, sweepDecision, MEMORY_REFUSAL } from "../src/agent/command-check.js";
 
 const APPROVED = [
   "cat src/index.ts",
@@ -214,21 +214,15 @@ describe("lockDecision", () => {
     }
   });
 
-  it("lets Edit and Write reach only Markdown files directly in the memory folder", () => {
-    expect(lockDecision("Write", { file_path: "/home/clot/.claude/projects/-workspace-repo/memory/user-prefs.md" })).toEqual({ ok: true });
-    expect(lockDecision("Edit", { file_path: "/home/clot/.claude/projects/-workspace/memory/MEMORY.md" })).toEqual({ ok: true });
-    for (const file_path of [
-      "/home/clot/.claude/projects/x/memory/../settings.json",
-      "/home/clot/.claude/projects/x/memory/../../x/memory/a.md",
-      "/workspace/repo/a.md",
-      "/home/clot/.claude/projects/x/memory/notes.json",
-      "/home/clot/.claude/projects/x/memory/sub/a.md",
-      "home/clot/.claude/projects/x/memory/a.md",
-      "memory/a.md",
-    ]) {
-      expect(lockDecision("Write", { file_path })).toEqual({ ok: false, reason: "Refused: while locked, only files in your memory folder and in ~/clapboards/ (a <name>.clap or a picture in assets/) can be written." });
+  it("lets Edit and Write reach no memory file, saying how memory is changed", () => {
+    for (const file_path of ["/var/lib/clots/memory/user-prefs.md", "/var/lib/clots/memory/MEMORY.md", "/var/lib/clots/memory/x/../a.md", "/home/clot/.claude/projects/-workspace-repo/memory/a.md"]) {
+      for (const tool of ["Write", "Edit"]) expect(lockDecision(tool, { file_path })).toEqual({ ok: false, reason: MEMORY_REFUSAL });
     }
-    expect(lockDecision("NotebookEdit", { notebook_path: "/home/clot/.claude/projects/x/memory/a.md" }).ok).toBe(false);
+    expect(MEMORY_REFUSAL).toContain("memory_propose");
+    for (const file_path of ["/workspace/repo/a.md", "/home/clot/.claude/projects/x/memory/../settings.json", "memory/a.md"]) {
+      expect(lockDecision("Write", { file_path })).toEqual({ ok: false, reason: "Refused: while locked, only files in ~/clapboards/ (a <name>.clap or a picture in assets/) can be written." });
+    }
+    expect(lockDecision("NotebookEdit", { notebook_path: "/var/lib/clots/memory/a.md" }).ok).toBe(false);
   });
 });
 

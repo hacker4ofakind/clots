@@ -19,6 +19,7 @@ import { CHOICE_CARD_RADIUS, ChoiceForm } from "./choice-form";
 import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
 import { InlineCode } from "./inline-code";
+import { ProposalForm } from "./proposal-form";
 import { useAnswer } from "./use-answer";
 
 /** The icon for how an ask ended. A row closed before results were kept has none, and reads as approved. */
@@ -66,7 +67,7 @@ function Details({ view }: { view: AskSnapshot["view"] }) {
                 {row.value}
               </a>
             ) : (
-              row.value
+              <InlineCode text={row.value} />
             )}
           </dd>
         </div>
@@ -93,8 +94,10 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
   const { busy, error, outcome, send, retry } = useAnswer(snapshot.id);
   const view = snapshot.view;
   const [body, setBody] = useState(view.body ?? "");
-  const now = useNow(snapshot.deadline);
-  const closing = timerView(snapshot.deadline, now).state === "closing";
+  // An ask with no deadline waits for the user however long that takes: it shows no countdown and never closes itself.
+  const deadline = snapshot.deadline;
+  const now = useNow(deadline ?? undefined);
+  const closing = deadline !== null && timerView(deadline, now).state === "closing";
   const working = busy || snapshot.state === "busy";
   const off = connection === "down" || working || closing || outcome !== undefined;
   const edited = view.bodyEditable === true && body !== (view.body ?? "");
@@ -155,6 +158,22 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
     );
   }
 
+  // A memory proposal chooses whom it reaches, so it has its own choices and no countdown.
+  if (view.proposal) {
+    return card(
+      <>
+        <h2 className="text-dialog-title text-pretty break-words md:text-section md:leading-normal">{view.heading}</h2>
+        {view.warning ? (
+          <p role="alert" className="text-body text-primary-ink">
+            <InlineCode text={view.warning} />
+          </p>
+        ) : null}
+        <ProposalForm key={view.proposal.revision} proposal={view.proposal} details={<Details view={view} />} off={off} working={working} send={(answer) => void send(answer)} />
+        {status}
+      </>,
+    );
+  }
+
   return card(
     <>
       <div className="flex items-start justify-between gap-3">
@@ -162,7 +181,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
           <span className="max-md:hidden">{view.heading}</span>
           <span className="md:hidden">{view.shortHeading}</span>
         </h2>
-        <Timer deadline={snapshot.deadline} prefix="Blocks in" className="hidden shrink-0 md:inline-flex" />
+        {deadline !== null ? <Timer deadline={deadline} prefix="Blocks in" className="hidden shrink-0 md:inline-flex" /> : null}
       </div>
       {view.warning ? <p className="text-caption text-muted-foreground">{view.warning}</p> : null}
       <div className="flex flex-col gap-3">
@@ -197,7 +216,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
         <div className="flex gap-2.5 md:justify-between">
           <Button variant="outline" size="lg" disabled={off} onClick={() => void send({ action: "block" })} className="h-11 flex-1 md:h-9 md:flex-none">
             {labels.block}
-            <span suppressHydrationWarning className="tabular-nums text-muted-foreground md:hidden">{timerView(snapshot.deadline, now).text}</span>
+            {deadline !== null ? <span suppressHydrationWarning className="tabular-nums text-muted-foreground md:hidden">{timerView(deadline, now).text}</span> : null}
           </Button>
           <Button size="lg" disabled={off} onClick={allow} className="h-11 flex-1 md:h-9 md:flex-none">
             {working ? <Spinner /> : null}

@@ -113,7 +113,7 @@ export function ChoiceForm({ snapshot, off, working, send, notes }: { snapshot: 
     >
       <div className="flex flex-col gap-2 md:flex-row-reverse md:items-start md:justify-between md:gap-3">
         <div className="flex shrink-0 items-center justify-between gap-2 md:justify-end">
-          <Timer deadline={snapshot.deadline} prefix="Auto-picks in" />
+          {snapshot.deadline !== null ? <Timer deadline={snapshot.deadline} prefix="Auto-picks in" /> : null}
           {several ? (
             <div className="flex items-center gap-0.5" data-choice-nav>
               <Button type="button" variant="ghost" size="icon-sm" aria-label="Previous question" disabled={index === 0} onClick={() => go(index - 1)}>

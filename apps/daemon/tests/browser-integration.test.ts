@@ -81,7 +81,7 @@ describe.runIf(enabled)("the browser tools against a real container", () => {
 
   afterAll(async () => {
     await manager?.stop(CLOT).catch(() => undefined);
-    try { docker("rm", "-f", NAME); docker("network", "rm", `${NAME}-net`); docker("volume", "rm", `${NAME}-home`, `${NAME}-work`); } catch {}
+    try { docker("rm", "-f", NAME); docker("network", "rm", `${NAME}-net`); docker("volume", "rm", `${NAME}-home`, `${NAME}-work`, `${NAME}-memory`); } catch {}
   }, 60_000);
 
   it("opens a page, snapshots it with refs, and acts by ref: type, select, upload, click", async () => {

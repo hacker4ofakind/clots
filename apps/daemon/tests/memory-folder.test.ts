@@ -1,44 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { encodeChange, memoryDir, parseRead } from "../src/agent/memory-folder.js";
+import { FolderLocks, legacyMemoryDir, memoryDir, parseRead, writeRequest } from "../src/agent/memory-folder.js";
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 
 describe("memoryDir", () => {
-  it("names the folder the way Claude Code does, from the directory a turn starts in", () => {
-    expect(memoryDir("/workspace/repo")).toBe("/home/clot/.claude/projects/-workspace-repo/memory");
-    expect(memoryDir("/workspace")).toBe("/home/clot/.claude/projects/-workspace/memory");
+  it("is one root-owned folder for a Clot, outside its home", () => {
+    expect(memoryDir()).toBe("/var/lib/clots/memory");
+  });
+
+  it("knows where memory was before, the way Claude Code named it from the directory a turn starts in", () => {
+    expect(legacyMemoryDir("/workspace/repo")).toBe("/home/clot/.claude/projects/-workspace-repo/memory");
+    expect(legacyMemoryDir("/workspace")).toBe("/home/clot/.claude/projects/-workspace/memory");
   });
 });
 
 describe("parseRead", () => {
-  it("reads the global memories and the index", () => {
-    const out = `F global-clot-a.md ${b64("Teal — the user's colour.\n")}\nF global-clot-b.md \nI - ${b64("- [A](global-clot-a.md)\n")}\n`;
-    const state = parseRead(out)!;
+  it("reads every memory and the index", () => {
+    const state = parseRead(JSON.stringify({ files: { "global-clot-a.md": b64("Teal — the user's colour.\n"), "notes.md": "" }, index: b64("- [A](global-clot-a.md)\n") }));
     expect([...state.files]).toEqual([
       ["global-clot-a.md", "Teal — the user's colour.\n"],
-      ["global-clot-b.md", ""],
+      ["notes.md", ""],
     ]);
     expect(state.index).toBe("- [A](global-clot-a.md)\n");
   });
 
-  it("gives no index when there is none, and nothing for a folder that does not exist", () => {
-    expect(parseRead("")).toEqual({ files: new Map(), index: null });
-    expect(parseRead("MISSING\n")).toBeUndefined();
-  });
-
-  it("leaves out a file whose name is not a global memory's", () => {
-    expect(parseRead(`F global-clot-Odd.md ${b64("x")}\n`)!.files.size).toBe(0);
+  it("gives no index when there is none, and leaves out what is not a memory", () => {
+    expect(parseRead(JSON.stringify({ files: { "MEMORY.md": b64("x"), "../x.md": b64("x") }, index: null }))).toEqual({ files: new Map(), index: null });
   });
 });
 
-describe("encodeChange", () => {
-  it("writes, removes and re-indexes, one line each", () => {
-    expect(encodeChange({ put: { "global-clot-a.md": "é\n" }, remove: ["global-clot-b.md"], index: "" })).toBe(`P global-clot-a.md ${b64("é\n")}\nR global-clot-b.md -\nI - \n`);
-    expect(encodeChange({ put: {}, remove: [] })).toBe("");
+describe("writeRequest", () => {
+  it("carries the texts, the removals, the index and the epoch", () => {
+    expect(JSON.parse(writeRequest({ put: { "a.md": "é\n" }, remove: ["b.md"], index: "" }, 7))).toEqual({ op: "write", epoch: 7, put: { "a.md": b64("é\n") }, remove: ["b.md"], index: "" });
+    expect(JSON.parse(writeRequest({ put: {}, remove: [] }, 8)).index).toBeNull();
   });
 
-  it("refuses to touch a file that is not a global memory", () => {
-    expect(() => encodeChange({ put: { "MEMORY.md": "x" }, remove: [] })).toThrow("not a global memory");
-    expect(() => encodeChange({ put: {}, remove: ["../x.md"] })).toThrow("not a global memory");
+  it("refuses to touch anything but a memory file", () => {
+    for (const name of ["MEMORY.md", "../x.md", "a/b.md", ".hidden.md", "a.txt", "-x.sh"]) {
+      expect(() => writeRequest({ put: { [name]: "x" }, remove: [] }, 1)).toThrow("not a memory name");
+      expect(() => writeRequest({ put: {}, remove: [name] }, 1)).toThrow("not a memory name");
+    }
+  });
+});
+
+describe("FolderLocks", () => {
+  it("runs one Clot's steps one at a time and others alongside, and survives a failed step", async () => {
+    const locks = new FolderLocks();
+    const order: string[] = [];
+    let release!: () => void;
+    const held = locks.run("home", () => new Promise<void>((resolve) => (release = resolve)).then(() => void order.push("first")));
+    const next = locks.run("home", async () => void order.push("second"));
+    await locks.run("graphite", async () => void order.push("other"));
+    expect(order).toEqual(["other"]);
+    release();
+    await Promise.all([held, next]);
+    expect(order).toEqual(["other", "first", "second"]);
+    await expect(locks.run("home", async () => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    await expect(locks.run("home", async () => 1)).resolves.toBe(1);
   });
 });

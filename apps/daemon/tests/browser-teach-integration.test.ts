@@ -39,7 +39,7 @@ describe.runIf(enabled)("the Teach recorder in a real browser", () => {
 
   afterAll(async () => {
     await manager?.stop(CLOT).catch(() => undefined);
-    try { docker("rm", "-f", NAME); docker("network", "rm", `${NAME}-net`); docker("volume", "rm", `${NAME}-home`, `${NAME}-work`); } catch {}
+    try { docker("rm", "-f", NAME); docker("network", "rm", `${NAME}-net`); docker("volume", "rm", `${NAME}-home`, `${NAME}-work`, `${NAME}-memory`); } catch {}
   }, 60_000);
 
   it("records what the user does in their tab, redacts a password in the page, hides itself from page scripts and ignores a worker's tab", async () => {

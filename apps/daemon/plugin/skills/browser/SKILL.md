@@ -17,7 +17,7 @@ When the app has a Composio toolkit:
 - **Not set up yet:** ask, and recommend setting the toolkit up.
 - **No toolkit exists:** just browse.
 
-Save the answer for each app in your memory, and follow it from then on without asking again.
+Keep the answer for each app: as the main session, propose it with `memory_propose`; as a worker, say it in your report. Follow it from then on without asking again.
 
 ## Working a page
 

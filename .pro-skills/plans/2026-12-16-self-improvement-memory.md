@@ -101,7 +101,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 **Done when** — pnpm --filter @clots/daemon test improvements passes and replays create no second effect.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### 2. Prepare, enforce and reconcile memory effects
 
@@ -122,7 +122,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 **Done when** — pnpm --filter @clots/daemon test global-memory improvements passes. Run the new container test with CLOTS_DOCKER_TESTS=1 against the built Clot image and verify direct writes fail while approved writes succeed.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### 3. Persistent decision cards
 
@@ -142,7 +142,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 **Done when** — pnpm run typecheck and pnpm test pass including existing ask and web outcome suites.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### 4. Ordinary conversation and peer delivery
 
@@ -164,7 +164,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 **Done when** — pnpm --filter @clots/daemon test clot improvements passes with no extra model turns.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### 5. End-to-end proof and documentation
 
@@ -180,7 +180,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 **Done when** — The cases below pass, current memory commands remain covered and the report distinguishes fake UI evidence from real filesystem enforcement.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ## Manual verification checklist
 
@@ -227,3 +227,17 @@ Implement and regression-test each case in the named task. Exercise restart boun
 - **Steps** — Submit one more draft, free a slot and retry. Inspect the overflow warning if the new link falls outside startup limits. Rewind the pending card and restart. Submit again and approve while a peer is busy, then send that peer a follow-up.
 - **Expected** — Capacity refusal is visible and retryable. No ghost card returns after rewind. Resubmission is allowed. The follow-up waits for the effective memory and carries its notice. A simulated prolonged restore failure is visible and leaves the input pending.
 - **Method** — Headed browser, fake-daemon state assertions and real daemon concurrency tests.
+
+## Differences in execution
+
+Names and interfaces later work relies on are in `code`.
+
+- **Where memory lives (Task 2).** Each Clot has a volume of its own, `clot-<slug>-memory`, mounted at `MEMORY_ROOT` = `/var/lib/clots/memory`, root-owned, given to main and worker sessions as `autoMemoryDirectory`. Under the home volume a session owns the folders above memory and can replace them; a mount under root's folders has no such parent. A container without the mount is recreated at start. Earlier memory is copied in once from `~/.claude/projects/<cwd>/memory` (`DockerMemoryFolders.migrate`); the old files stay. A file whose name has other characters than letters, digits, `.`, `_` and `-` is left behind and named in the chat. `memoryDir()` takes no argument; `legacyMemoryDir(cwd)` is the old path.
+- **Repository adoption (Task 2).** There is one root per Clot whatever its working directory, so nothing is copied or fenced on `/workspace` to `/workspace/repo`: `recloneWorkspace`'s `adopt` is a boolean and only the workspace files move.
+- **Global effect claim (Task 1).** No claim table: a shared change applies once because changes run in one queue and compare exact text. After one, other Clots' waiting proposals of it are retired, or superseded by a card with only their own still-useful choice.
+- **Global memory (Task 2).** `GlobalMemory` promotes nothing from a folder. Text there that was never in force is quarantined (`store.improvements.quarantined`) and said in that chat. The writer's copy of a pending pre-upgrade outsider memory is put back at once (the question holds the text). `afterTurn(clot)` takes no outsider flag.
+- **Who may propose (Tasks 1 and 4).** A turn from an outsider's text cannot propose, revise or undo at all; feedback (explain, stop, resume) only in a chat turn.
+- **Delivery (Task 4).** Notes go with `message`, `event`, `digest`, `handover` and `reply` inbox rows; a worker's report and a timed-out choice carry none. A rewind gives again what the removed turns were told.
+- **Interfaces.** Tools: `memory_propose`, `memory_revise`, `memory_history`, `memory_feedback`, `memory_undo` (main session only). Service: `submit`, `revise`, `decide`, `carryOut`, `history`, `feedback`, `undo`, `recordResult`, `pendingDeliveries`, `reconcile`, `repair`. Answers: `{action:"apply",scope,revision}` and `{action:"deny",revision}`. `AskSnapshot.deadline` is null for a persistent ask (`user_asks.persistent`). Inbox status `command` marks a `/memory undo` being carried out.
+- **Card (Task 3).** Choosing a scope shows its wording and effect; a separate Confirm carries it out.
+- **Added.** `deploy/backup.sh` backs up the memory volumes. `scripts/spike-memory.ts` now also checks that a session reads a folder it cannot write. The fake daemon's memory is `apps/web/e2e/fake-memory.mts`, with `/improve/*` and `/event` controls; `tests/memory-integration.test.ts` is the real-container test.

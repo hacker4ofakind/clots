@@ -70,4 +70,10 @@ export const TOOL_AXES: Record<RatedTool, Axes> = {
   configSet: LOW,
   daemonRestart: LOW,
   askChoice: LOW,
+  // A memory proposal changes nothing until the user chooses on its card; the others only read or record what the user said.
+  memoryPropose: LOW,
+  memoryRevise: LOW,
+  memoryHistory: LOW,
+  memoryFeedback: LOW,
+  memoryUndo: LOW,
 };

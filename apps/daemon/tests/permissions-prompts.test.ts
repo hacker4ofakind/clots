@@ -33,8 +33,8 @@ describe("the main session's prompt", () => {
       expect(prompt).toContain("Your browser looks and does not act");
       expect(prompt).toContain("Haiku is never run at high");
       expect(prompt).toContain("give the reason in one line");
-      expect(prompt).toContain("deleting one removes it from every Clot at once, and `/memory undo` restores it");
-      expect(prompt).toContain("A global memory holds what applies to all of the user's work");
+      expect(prompt).toContain("Your memory folder is read-only.");
+      expect(prompt).toContain("Choose the narrowest useful audience");
       // Kept as it was: it is about not repeating asks.
       expect(prompt).toContain("Call it only for a pull request whose worker is idle with its report in, and not again for every push while it works.");
       expect(prompt).toContain(PERMISSION_LINE);

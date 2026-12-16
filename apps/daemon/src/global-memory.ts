@@ -1,254 +1,306 @@
-import type { MemoryFolders } from "./agent/memory-folder.js";
-import { CHANGED_AGAIN, type MemoryPayload } from "./asks/memory.js";
-import { compareFolder, type MemoryAction } from "./memory-compare.js";
-import { frontMatter, indexLine, withGlobalBlock } from "./memory-index.js";
-import type { AskRow, MemoryChangeRow, Store } from "./store.js";
+import { FolderLocks, type MemoryFolders } from "./agent/memory-folder.js";
+import type { MemoryPayload } from "./asks/memory.js";
+import { holdsSecret } from "./improvements/screen.js";
+import { frontMatter, indexLine, isGlobalFile, withGlobalBlock } from "./memory-index.js";
+import type { MemoryChangeRow, Store } from "./store.js";
 
 export interface GlobalMemoryDeps {
   store: Store;
   folders: MemoryFolders;
-  /** Every Clot the daemon runs: each one's folder is where its own changes come from, and each gets the others'. */
+  /** One lock per Clot's folder, shared with everything else that writes there. */
+  locks?: FolderLocks;
+  /** Every Clot the daemon runs: each gets the global memories. */
   clots: string[];
   /** Posts in a Clot's live channel. Never throws. */
   say: (clot: string, text: string) => Promise<void>;
-  /** Whether a turn of this Clot is running. */
-  isBusy: (clot: string) => boolean;
-  /** Puts a memory from an outsider's turn to the user, in the writing Clot's chat, and withdraws such a question. */
-  asks: {
-    open(clot: string, payload: MemoryPayload): Promise<string>;
-    withdraw(id: number, reason: string): Promise<boolean>;
-  };
+  /** Withdraws a question about an outsider's memory that no longer asks anything. */
+  asks: { withdraw(id: number, reason: string): Promise<boolean> };
+  now?: () => number;
+  /** Values of the daemon's own that must not be passed on. */
+  secrets?: () => string[];
+  /** How long to wait between tries at a folder before a turn. */
+  retryMs?: number;
 }
 
+/** How many times a folder is tried before a turn is held back for it. */
+const TRIES = 3;
+
 /** A file's name in the user's eyes: its front matter's `name`, or the file name. */
-const title = (file: string, text: string | null | undefined) => (text ? frontMatter(text).name : undefined) ?? file;
+export const memoryTitle = (file: string, text: string | null | undefined) => (text ? frontMatter(text).name : undefined) ?? file;
 
 /**
- * The global memories: what any Clot writes in its `global-clot-` files, copied into every other
- * Clot's memory folder. A change is applied at once and posted with its undo, since only the
- * user's Clots see it. One written in a turn an outsider's text started is asked first.
- * Everything it does runs one step at a time, so a check, an answer and an undo never overlap.
+ * The global memories: copied into every Clot's memory folder, where only the daemon can write. What is in force is kept by
+ * the daemon, with each Clot's own versions of some of them; the folders are copies of that, brought up to date before each
+ * turn and after it. A change is made only through an approved proposal, `/memory undo` or the answer to a question asked
+ * before proposals. What is found in a folder that was never approved is set aside, never taken up.
  *
- * Each Clot's folder is where its own changes come from. The daemon never rewrites a folder under
- * its Clot: a copy is put back only when the user declined or undid it, or when another Clot's
- * change has to reach this one. Those files are marked for the Clot, and written at its next
- * sync, before its next turn or at the check that ends its running one.
+ * Changes to what is in force run one at a time (`serial`); each folder is written under its own lock, taken after that queue.
  */
 export class GlobalMemory {
   private queue: Promise<unknown> = Promise.resolve();
+  private locks: FolderLocks;
 
-  constructor(private d: GlobalMemoryDeps) {}
+  constructor(private d: GlobalMemoryDeps) {
+    this.locks = d.locks ?? new FolderLocks();
+  }
 
-  private serial<T>(step: () => Promise<T>): Promise<T> {
+  serial<T>(step: () => Promise<T>): Promise<T> {
     const result = this.queue.then(step);
     this.queue = result.catch(() => undefined);
     return result;
   }
 
+  private now(): number {
+    return this.d.now?.() ?? Date.now();
+  }
+
+  /** The global memories a Clot sees: those in force, with its own versions, and without those hidden from it. */
+  effective(clot: string): Map<string, string> {
+    const seen = this.d.store.approvedMemories();
+    for (const [file, text] of this.d.store.improvements.overrides(clot)) {
+      if (text === null) seen.delete(file);
+      else seen.set(file, text);
+    }
+    return new Map([...seen].sort(([a], [b]) => (a < b ? -1 : 1)));
+  }
+
   /** Brings a Clot's folder up to date before its turn. Never throws: a failed sync is tried again before the next turn. */
   beforeTurn(clot: string): Promise<void> {
-    return this.serial(async () => {
-      await this.sync(clot).catch((error) => console.error(`[${clot}] syncing global memories failed:`, error));
+    return this.sync(clot).catch((error) => console.error(`[${clot}] syncing global memories failed:`, error));
+  }
+
+  /** Looks at a Clot's folder after its turn, and once at startup. Never throws. */
+  afterTurn(clot: string): Promise<void> {
+    return this.sync(clot).catch((error) => console.error(`[${clot}] checking global memories failed:`, error));
+  }
+
+  /** Whether a Clot's folder holds what it should: what waits for it is tried a few times. A turn is held back while it cannot. */
+  async ready(clot: string): Promise<boolean> {
+    for (let attempt = 1; this.d.store.memoryRestores(clot).length > 0; attempt += 1) {
+      try {
+        await this.sync(clot);
+      } catch (error) {
+        console.error(`[${clot}] bringing its memory up to date failed:`, error);
+        if (attempt >= TRIES) return false;
+        await new Promise((resolve) => setTimeout(resolve, (this.d.retryMs ?? 500) * attempt));
+      }
+    }
+    return true;
+  }
+
+  /** Writes every folder that is waiting, each on its own, so one that does not answer holds up no other. */
+  async replicate(): Promise<void> {
+    await Promise.all(this.d.clots.filter((clot) => this.d.store.memoryRestores(clot).length > 0).map((clot) => this.beforeTurn(clot)));
+  }
+
+  /**
+   * Makes a Clot's folder hold what it should, and the daemon's block in `MEMORY.md` list it. A global memory there that is
+   * none the daemon ever put in force is kept aside before it is replaced. The Clot's own files are left as they are.
+   */
+  sync(clot: string): Promise<void> {
+    return this.locks.run(clot, async () => {
+      const { store, folders } = this.d;
+      // Read together with the marks: what is written is at least what they were made for.
+      const marks = store.memoryRestoreMarks(clot);
+      const effective = this.effective(clot);
+      const state = (await folders.read(clot)) ?? { files: new Map<string, string>(), index: null };
+      const put: Record<string, string> = {};
+      const remove: string[] = [];
+      const drifted: string[] = [];
+      for (const file of new Set([...effective.keys(), ...[...state.files.keys()].filter(isGlobalFile)])) {
+        const want = effective.get(file);
+        const have = state.files.get(file);
+        if (want === have) continue;
+        if (have !== undefined && !this.known(clot, file, have) && store.improvements.quarantine(clot, file, have, this.now())) drifted.push(file);
+        if (want === undefined) remove.push(file);
+        else put[file] = want;
+      }
+      const oldIndex = state.index ?? "";
+      const index = withBlock(oldIndex, effective);
+      for (const file of drifted) {
+        await this.d.say(clot, `A global memory file, \`${file}\`, held text you had not approved. I set it aside and put the approved version back. Ask me to propose it if you want it.`);
+      }
+      if (Object.keys(put).length > 0 || remove.length > 0 || index !== oldIndex) {
+        await folders.write(clot, { put, remove, ...(index !== oldIndex ? { index } : {}) });
+      }
+      store.clearMemoryRestores(clot, marks);
     });
   }
 
-  /** Looks at a Clot's folder after its turn, and once at startup. outsider: the turn came from an outsider's text. Never throws. */
-  afterTurn(clot: string, o: { outsider: boolean } = { outsider: false }): Promise<void> {
-    return this.serial(async () => {
-      try {
-        await this.check(clot, o.outsider);
-      } catch (error) {
-        console.error(`[${clot}] checking global memories failed:`, error);
-      }
-    });
+  /** Whether a text is one the daemon put there once, or one it is asking about: then a folder holding it is only behind. */
+  private known(clot: string, file: string, text: string): boolean {
+    const { store } = this.d;
+    if (store.approvedMemories().get(file) === text || store.memoryTexts(file).includes(text) || store.improvements.overrideTexts(file).includes(text)) return true;
+    return store.openAsks(clot).some((ask) => ask.kind === "memory" && (ask.payload as MemoryPayload).file === file && (ask.payload as MemoryPayload).text === text);
   }
 
   /** Answers `/memory`. */
-  list(): string {
+  list(clot?: string): string {
     const approved = [...this.d.store.approvedMemories()];
-    return [
-      approved.length === 0 ? "No global memories are in force." : "Global memories in force:",
-      ...approved.map(([file, text]) => {
-        const { description } = frontMatter(text);
-        return `- ${title(file, text)} (\`${file}\`)${description === undefined ? "" : `: ${description}`}`;
-      }),
-    ].join("\n");
+    const own = clot === undefined ? new Map<string, string | null>() : this.d.store.improvements.overrides(clot);
+    const lines = approved.map(([file, text]) => {
+      const { description } = frontMatter(text);
+      const version = own.get(file);
+      const note = version === undefined ? "" : version === null ? " (hidden from this Clot)" : " (this Clot keeps its own version)";
+      return `- ${memoryTitle(file, text)} (\`${file}\`)${description === undefined ? "" : `: ${description}`}${note}`;
+    });
+    for (const [file, text] of own) if (text !== null && !this.d.store.approvedMemories().has(file)) lines.push(`- ${memoryTitle(file, text)} (\`${file}\`): this Clot's own version of a removed global memory`);
+    return lines.length === 0 ? "No global memories are in force." : ["Global memories in force:", ...lines].join("\n");
   }
 
-  /** Answers `/memory undo`: reverts the latest change that spread. */
-  undo(): Promise<string> {
+  /**
+   * Answers `/memory undo`, once for each command: it reverts the change that was the latest when the command was given. A
+   * command run again after a stop gets the reply it got, and undoes nothing more.
+   */
+  undo(commandId: string): Promise<string> {
+    const { store } = this.d;
+    // Chosen and written down before anything waits: a change made while this one is queued is not the one undone.
+    if (!store.improvements.command(commandId)) store.improvements.journalCommand(commandId, store.lastMemoryChange()?.id ?? null);
     return this.serial(async () => {
-      const { store } = this.d;
-      const change = store.lastMemoryChange();
-      if (!change) return "There is no global memory change left to undo.";
-      if (this.d.clots.some((clot) => this.openAsks(clot).some((ask) => ask.payload.file === change.file))) {
-        return `\`${change.file}\` has a question waiting for your answer. Answer it first, then undo.`;
-      }
-      store.undoMemoryChange(change);
-      const what = undoneWhat(change);
-      // Every folder is put back to match, the writer's too: its copy is the change that was just undone.
-      for (const clot of this.d.clots) store.addMemoryRestore(clot, change.file);
-      this.noteOthers(change.clot, spreadNote(change.file, change.newText, change.oldText));
-      if (change.clot !== null && this.d.clots.includes(change.clot)) {
-        store.addNote(change.clot, `The user undid ${what}. Your copy was put back to match. Do not write it again unless the user asks.`);
-        await this.restoreNow(change.clot);
-      }
-      return `Undid ${what}.`;
+      const command = store.improvements.command(commandId)!;
+      if (command.reply !== null) return command.reply;
+      const reply = store.inTransaction(() => {
+        const said = this.revert(command.changeId);
+        store.improvements.finishCommand(commandId, said);
+        store.setInboxStatus(commandId, "done");
+        return said;
+      });
+      await this.withdrawMoot();
+      void this.replicate();
+      return reply;
     });
+  }
+
+  /** Store writes only: the reversal of one change, with what follows from it. Returns what the user is told. */
+  private revert(changeId: number | null): string {
+    const { store } = this.d;
+    if (changeId === null) return "There is no global memory change left to undo.";
+    const change = store.memoryChange(changeId);
+    if (!change) return "That global memory change was already undone.";
+    if (this.d.clots.some((clot) => store.openAsks(clot).some((ask) => ask.kind === "memory" && (ask.payload as MemoryPayload).file === change.file))) {
+      return `\`${change.file}\` has a question waiting for your answer. Answer it first, then undo.`;
+    }
+    if ((store.approvedMemories().get(change.file) ?? null) !== change.newText) return `\`${change.file}\` has changed since, so nothing was undone.`;
+    store.undoMemoryChange(change);
+    if (change.proposalId !== null) store.improvements.reversedByCommand(change.proposalId);
+    this.spread(change.id, undoRevision(change.id), change.file, change.newText, change.oldText);
+    return `Undid ${undoneWhat(change)}.`;
+  }
+
+  /**
+   * Store writes only, so that they join a caller's transaction: marks every folder for a changed file and leaves each Clot
+   * but `from` a note about it, replacing an earlier one about the same file that it has not been given.
+   */
+  spread(changeId: number, revision: number, file: string, oldText: string | null, newText: string | null, from?: string): void {
+    const { store } = this.d;
+    for (const clot of this.d.clots) {
+      store.addMemoryRestore(clot, file);
+      if (clot === from) continue;
+      const own = store.improvements.overrides(clot).has(file);
+      store.improvements.queue(clot, `memory:${file}`, revision, own ? `The global memory ${this.named(file, newText ?? oldText)} changed, but you keep your own version of it, which stays in place.` : this.spreadNote(file, oldText, newText));
+    }
+  }
+
+  private named(file: string, text: string | null): string {
+    const title = memoryTitle(file, text);
+    return this.holdsSecret(title) ? `(${file})` : `"${title}" (${file})`;
+  }
+
+  private holdsSecret(text: string): boolean {
+    return holdsSecret(text, this.d.secrets?.() ?? []);
+  }
+
+  /** The note a Clot gets when a global memory changes: what changed, why it matters and where it is, and nothing private. */
+  private spreadNote(file: string, oldText: string | null, newText: string | null): string {
+    const name = this.named(file, newText ?? oldText);
+    if (newText === null) return `The global memory ${name} was removed. Stop acting on it.`;
+    const about = frontMatter(newText).description;
+    const why = about === undefined || this.holdsSecret(about) ? "" : ` It is about: ${about}.`;
+    if (oldText === null) return `A global memory was added: ${name}.${why} It is listed in your MEMORY.md.`;
+    return `The global memory ${name} was changed.${why} Read it again before relying on it.`;
+  }
+
+  /** Withdraws the questions about outsiders' memories that the current state has overtaken. */
+  async withdrawMoot(): Promise<void> {
+    for (const clot of this.d.clots) {
+      for (const ask of this.d.store.openAsks(clot)) {
+        if (ask.kind !== "memory" || ask.state !== "open") continue;
+        const reason = this.moot(clot, ask.payload as MemoryPayload);
+        if (reason !== undefined) await this.d.asks.withdraw(ask.id, reason);
+      }
+    }
+  }
+
+  /**
+   * Why an outsider's memory asked about before proposals can no longer be answered: the memory it would change is not the
+   * one it was asked against. Undefined while it still asks what it did.
+   */
+  moot(clot: string, p: MemoryPayload): string | undefined {
+    const current = this.d.store.approvedMemories().get(p.file);
+    if (current === p.text) return "it is in force already";
+    if (current !== p.approved) return "the global memory has changed since";
+    if (this.d.store.improvements.overrides(clot).has(p.file)) return `${clot} has its own version of it since`;
+    return undefined;
   }
 
   /** Carries out the user's answer to a memory from an outsider's turn. Returns the note for the writing Clot and the line for its channel. */
-  resolve(clot: string, p: MemoryPayload, answer: "yes" | "no"): Promise<{ note: string; line: string }> {
-    return this.serial(async () => {
+  async resolve(clot: string, p: MemoryPayload, answer: "yes" | "no"): Promise<{ note: string; line: string }> {
+    const said = await this.serial(async () => {
       const { store } = this.d;
-      const name = title(p.file, p.text);
-      const old = store.approvedMemories().get(p.file);
-      if (answer === "yes") {
-        this.apply(clot, p.file, p.text, old);
-        return { note: `The user approved the global memory ${name} (${p.file}). It is now in every Clot's memory.`, line: `Approved. ${appliedLine(p.file, p.text, old)}` };
+      const name = memoryTitle(p.file, p.text);
+      const conflict = this.moot(clot, p);
+      if (answer === "yes" && conflict === undefined) {
+        store.inTransaction(() => {
+          const old = store.approvedMemories().get(p.file) ?? null;
+          const id = store.applyMemoryChange(p.file, p.text, clot);
+          this.spread(id, changeRevision(id), p.file, old, p.text, clot);
+        });
+        return { note: `The user approved the global memory ${name} (${p.file}). It is now in every Clot's memory.`, line: `Approved. ${appliedLine(p.file, p.text, p.approved)}` };
       }
       store.addMemoryRestore(clot, p.file);
-      await this.restoreNow(clot);
+      if (answer === "yes") return { note: `The global memory you wrote, ${name} (${p.file}), was not applied: ${conflict}. Propose it again if it is still worth having.`, line: `Not applied: global memory ${name} (\`${p.file}\`), because ${conflict}.` };
       return {
-        note: `The user declined the global memory you wrote, ${name} (${p.file}). Your copy was ${old === undefined ? "removed" : "put back to the text in force"}. Do not write it again unless the user asks.`,
+        note: `The user declined the global memory you wrote, ${name} (${p.file}). Do not propose it again unless the user asks.`,
         line: `Declined: global memory ${name} (\`${p.file}\`).`,
       };
     });
+    // The folders are written outside the queue: the writer's first, then the others on their own.
+    await this.beforeTurn(clot);
+    void this.replicate();
+    return said;
   }
 
-  /** Puts the writing Clot's copy of a file asked about back to the text in force, now or after its running turn. */
+  /** Marks the writing Clot's copy of a file asked about to be put back to what is in force; the folder is written soon after. */
   restore(clot: string, p: MemoryPayload): void {
-    // Recorded at once, in the caller's transaction; the folder is written after the step running now, which may be the check that withdrew it.
+    // Recorded at once, in the caller's transaction.
     this.d.store.addMemoryRestore(clot, p.file);
-    void this.serial(() => this.restoreNow(clot));
+    // Once the caller's transaction is done.
+    void Promise.resolve().then(() => this.beforeTurn(clot));
   }
 
   /** Whether this text of the file is the one in force. */
   inForce(p: MemoryPayload): boolean {
     return this.d.store.approvedMemories().get(p.file) === p.text;
   }
-
-  private openAsks(clot: string): AskRow<MemoryPayload>[] {
-    return this.d.store.openAsks(clot).filter((ask) => ask.kind === "memory") as AskRow<MemoryPayload>[];
-  }
-
-  /**
-   * Makes a Clot's folder carry what was marked for it: each file marked is written as in force, or removed when none is, and
-   * the daemon's block in `MEMORY.md` is brought up to date. The Clot's own files are where its changes come from, so nothing else
-   * is touched, unless its folder is missing: then the whole set in force is written. Returns the global memories the folder holds afterwards.
-   */
-  private async sync(clot: string): Promise<Map<string, string>> {
-    const { store, folders } = this.d;
-    const approved = store.approvedMemories();
-    const state = await folders.read(clot);
-    const files = new Map(state?.files ?? []);
-    const put: Record<string, string> = {};
-    const remove: string[] = [];
-    const restores = store.memoryRestores(clot);
-
-    const wanted = state === undefined ? new Set([...approved.keys(), ...files.keys()]) : new Set(restores);
-    for (const file of wanted) {
-      const text = approved.get(file);
-      if (text === undefined) {
-        if (files.has(file)) remove.push(file);
-      } else if (files.get(file) !== text) {
-        put[file] = text;
-      }
-    }
-
-    const oldIndex = state?.index ?? "";
-    const index = withBlock(oldIndex, approved);
-    if (Object.keys(put).length > 0 || remove.length > 0 || index !== oldIndex) {
-      await folders.write(clot, { put, remove, ...(index !== oldIndex ? { index } : {}) });
-    }
-    store.clearMemoryRestores(clot, state === undefined ? store.memoryRestores(clot) : restores);
-    for (const [file, text] of Object.entries(put)) files.set(file, text);
-    for (const file of remove) files.delete(file);
-    return files;
-  }
-
-  /** Puts back a Clot's marked copies now, unless a turn of it is running: then after that turn. */
-  private async restoreNow(clot: string): Promise<void> {
-    if (this.d.isBusy(clot)) return;
-    await this.sync(clot).catch((error) => console.error(`[${clot}] putting back global memories failed:`, error));
-  }
-
-  private async check(clot: string, outsider: boolean): Promise<void> {
-    const { store } = this.d;
-    // What was marked for this Clot is written first (a declined copy, another Clot's change), so none is taken for a change of its own.
-    const folder = await this.sync(clot);
-    const asked = this.openAsks(clot);
-    // A question whose file is gone, or back to the text in force, no longer asks anything.
-    for (const ask of asked) {
-      const now = folder.get(ask.payload.file);
-      if (now === undefined || now === store.approvedMemories().get(ask.payload.file)) await this.d.asks.withdraw(ask.id, `${clot} has since removed it or put it back`);
-    }
-    for (const action of compareFolder(folder, store.approvedMemories())) await this.carryOut(clot, action, outsider, asked);
-  }
-
-  private async carryOut(clot: string, action: MemoryAction, outsider: boolean, asked: AskRow<MemoryPayload>[]): Promise<void> {
-    const { store } = this.d;
-    if (action.kind === "delete") {
-      // A deletion only takes away: it applies at once in every turn.
-      const text = store.approvedMemories().get(action.file);
-      store.applyMemoryChange(action.file, null, clot);
-      this.spread(clot, action.file, spreadNote(action.file, text ?? null, null));
-      await this.d.say(clot, `Global memory removed from every Clot: ${title(action.file, text)} (\`${action.file}\`). \`/memory undo\` brings it back.`);
-      return;
-    }
-    const open = asked.find((ask) => ask.payload.file === action.file);
-    // Still waiting for the answer about this very text: a later, untainted turn does not apply it.
-    if (open?.payload.text === action.text) return;
-    if (open) await this.d.asks.withdraw(open.id, CHANGED_AGAIN);
-    if (outsider || open) {
-      // Written in an outsider's turn, or changed again while one was asked: the user is asked about the new text.
-      await this.d.asks.open(clot, { file: action.file, text: action.text, ...(action.approved === undefined ? {} : { approved: action.approved }) });
-      // Not asked (the limit reached, say): the copy is put back, so no later check applies it unasked.
-      if (!this.openAsks(clot).some((ask) => ask.payload.file === action.file && ask.payload.text === action.text)) this.restore(clot, { file: action.file, text: action.text });
-      return;
-    }
-    this.apply(clot, action.file, action.text, action.approved);
-    await this.d.say(clot, `${appliedLine(action.file, action.text, action.approved)} \`/memory undo\` takes it back.`);
-  }
-
-  private apply(clot: string, file: string, text: string, old: string | undefined): void {
-    this.d.store.applyMemoryChange(file, text, clot);
-    this.spread(clot, file, spreadNote(file, old ?? null, text));
-  }
-
-  /** Marks a file for every Clot but the one it came from, and leaves each a note. */
-  private spread(from: string, file: string, note: string): void {
-    for (const clot of this.d.clots) if (clot !== from) this.d.store.addMemoryRestore(clot, file);
-    this.noteOthers(from, note);
-  }
-
-  /** Leaves a note for every Clot but the one the change came from, which is told in its own words. */
-  private noteOthers(from: string | null, text: string): void {
-    for (const clot of this.d.clots) if (clot !== from) this.d.store.addNote(clot, text);
-  }
 }
 
-/** The line the writing Clot's channel gets when a memory is put in force. */
+/** The revision a note about a change carries: twice the change's ID, so an undo of it comes after it and before the next. */
+export const changeRevision = (changeId: number): number => changeId * 2;
+const undoRevision = (changeId: number): number => changeId * 2 + 1;
+
+/** The line the writing Clot's channel gets when an outsider's memory is put in force. */
 function appliedLine(file: string, text: string, old: string | undefined): string {
-  return `Global memory ${old === undefined ? "added" : "changed"} for every Clot: ${title(file, text)} (\`${file}\`).`;
+  return `Global memory ${old === undefined ? "added" : "changed"} for every Clot: ${memoryTitle(file, text)} (\`${file}\`).`;
 }
 
-/** `MEMORY.md` with the daemon's block listing the files in force. */
-function withBlock(index: string, approved: Map<string, string>): string {
-  return withGlobalBlock(index, [...approved].map(([file, text]) => indexLine(file, text)));
-}
-
-/** The note every other Clot gets when a global memory changes. */
-function spreadNote(file: string, oldText: string | null, newText: string | null): string {
-  const name = title(file, newText ?? oldText);
-  if (newText === null) return `The global memory ${name} (${file}) was removed. Stop acting on it.`;
-  if (oldText === null) return `A global memory was added: ${name} (${file}). It is listed in your MEMORY.md.`;
-  return `The global memory ${name} (${file}) was changed. Read it again before relying on it.`;
+/** `MEMORY.md` with the daemon's block listing the global memories the Clot sees. */
+export function withBlock(index: string, memories: Map<string, string>): string {
+  return withGlobalBlock(index, [...memories].map(([file, text]) => indexLine(file, text)));
 }
 
 /** What `/memory undo` reverted, in words. */
 function undoneWhat(change: MemoryChangeRow): string {
-  const name = title(change.file, change.newText ?? change.oldText);
+  const name = memoryTitle(change.file, change.newText ?? change.oldText);
   if (change.oldText === null) return `the addition of global memory ${name} (\`${change.file}\`)`;
   if (change.newText === null) return `the removal of global memory ${name} (\`${change.file}\`)`;
   return `the change to global memory ${name} (\`${change.file}\`)`;

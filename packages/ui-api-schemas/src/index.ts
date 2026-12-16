@@ -194,6 +194,16 @@ export const askViewSchema = z.object({
   warning: z.string().optional(),
   image: z.object({ file: z.string(), alt: z.string() }).optional(),
   openBrowser: z.boolean().optional(),
+  /** A memory proposal: why, whom it is recommended for, and what each choice would write and do, shown before it is made. */
+  proposal: z
+    .object({
+      revision: z.number().int(),
+      reason: z.string(),
+      recommended: z.enum(["clot", "all"]),
+      recommendedWhy: z.string(),
+      choices: z.array(z.object({ scope: z.enum(["clot", "all"]), label: z.string(), consequence: z.string(), file: z.string(), body: z.string(), previous: z.string().optional() })).min(1),
+    })
+    .optional(),
 });
 export type AskView = z.infer<typeof askViewSchema>;
 
@@ -203,8 +213,8 @@ export const askSnapshotSchema = z.object({
   kind: z.string(),
   summary: z.string(),
   view: askViewSchema,
-  /** Unix milliseconds. */
-  deadline: z.number(),
+  /** Unix milliseconds; null for an ask that waits for the user however long that takes. */
+  deadline: z.number().nullable(),
   timer: z.enum(ASK_TIMERS),
   state: z.enum(["open", "busy"]),
   openedAt: z.number(),
@@ -220,6 +230,9 @@ export const askAnswerSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("block") }),
   z.object({ action: z.literal("edit"), body: z.string().max(200_000) }),
   z.object({ action: z.literal("pick"), picks: z.array(z.array(z.number().int().min(0).max(9)).max(10)).min(1).max(10) }),
+  // A memory proposal's answers name the revision they were given to.
+  z.object({ action: z.literal("apply"), scope: z.enum(["clot", "all"]), revision: z.number().int().min(1) }),
+  z.object({ action: z.literal("deny"), revision: z.number().int().min(1) }),
 ]);
 export type AskAnswerBody = z.infer<typeof askAnswerSchema>;
 

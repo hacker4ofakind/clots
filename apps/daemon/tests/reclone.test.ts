@@ -86,32 +86,25 @@ describe("the old container waits for what follows the swap", () => {
 });
 
 describe("giving a Clot with no repository its first one", () => {
-  const carry = { memoryFrom: "/home/clot/.claude/projects/-workspace/memory", memoryTo: "/home/clot/.claude/projects/-workspace-repo/memory" };
-  const o = { clot: "Life", image: "clots-clot:dev", repoUrl: "https://github.com/o/new.git", githubToken: "ghp_secret123", at: 1_800_000_000_000, adopt: carry };
+  const o = { clot: "Life", image: "clots-clot:dev", repoUrl: "https://github.com/o/new.git", githubToken: "ghp_secret123", at: 1_800_000_000_000, adopt: true };
   const volume = `clot-life-work-${o.at.toString(36)}`;
   const copyCall = () => calls.find((c) => c.args[0] === "run" && c.args.some((a) => a.endsWith(":/from:ro")));
 
-  it("copies the old workspace and the memory folder after the clone and before anything about the container changes", async () => {
-    volumes = ["clot-life-home", "clot-life-work"];
+  it("copies the old workspace after the clone and before anything about the container changes, and keeps the same memory volume", async () => {
+    volumes = ["clot-life-home", "clot-life-work", "clot-life-memory"];
     let seen: string[] = [];
     await recloneWorkspace({ ...o, beforeSwap: async () => void (seen = verbs()) });
     // The old volume is looked up first; the throwaway containers come before the swap; the swap is the same as for any move.
     expect(verbs()).toEqual(["volume ls", "volume create", "run --rm", "run --rm", "stop clot-life", "rename clot-life", "network create", "run -d", "rm -f"]);
     expect(seen).toEqual(["volume ls", "volume create", "run --rm", "run --rm"]);
     const copy = copyCall()!.args;
-    expect(copy).toEqual([
-      "run", "--rm", "-v", "clot-life-work:/from:ro", "-v", `${volume}:/workspace`, "-v", "clot-life-home:/home/clot", "clots-clot:dev",
-      "sh", "-c", expect.stringContaining("-name workers ! -name repo"), "sh", carry.memoryFrom, carry.memoryTo,
-    ]);
-    // The old workspace is read-only, the home volume is the container's own (shared, so nothing there is copied onto itself), and no path is in the script.
-    const script = copy[11]!;
-    expect(script).not.toContain("/home/clot/.claude");
-    expect(script).not.toContain("clot-life");
-    expect(script).toContain("cp -a");
-    // The new container is made as for any move, on the new volume with the same home volume.
+    expect(copy).toEqual(["run", "--rm", "-v", "clot-life-work:/from:ro", "-v", `${volume}:/workspace`, "clots-clot:dev", "sh", "-c", expect.stringContaining("-name workers ! -name repo")]);
+    // Memory lives in its own volume, the same before and after: nothing of it is copied or removed.
     const made = calls.find((c) => c.args[0] === "run" && c.args[1] === "-d")!.args;
     expect(made).toContain(`${volume}:/workspace`);
     expect(made).toContain("clot-life-home:/home/clot");
+    expect(made).toContain("clot-life-memory:/var/lib/clots/memory");
+    expect(calls.some((c) => c.args[0] !== "run" && c.args.join(" ").includes("memory"))).toBe(false);
   });
 
   it("copies from the newest workspace the Clot has, never from the new volume", async () => {
@@ -127,29 +120,27 @@ describe("giving a Clot with no repository its first one", () => {
     expect(copyCall()!.args).not.toContain("GH_TOKEN");
   });
 
-  it("drops the new volume and the copied memory, and never touches the container, when the copy fails", async () => {
+  it("drops the new volume, and never touches the container, when the copy fails", async () => {
     fail = (args) => (args.some((a) => a.endsWith(":/from:ro")) ? "cp: no space left on device" : undefined);
     await expect(recloneWorkspace(o)).rejects.toThrow(/files could not be copied to the new workspace: cp: no space left/);
-    expect(verbs()).toEqual(["volume ls", "volume create", "run --rm", "run --rm", "run --rm", "volume rm"]);
-    expect(calls[4]!.args).toEqual(["run", "--rm", "-v", "clot-life-home:/home/clot", "clots-clot:dev", "rm", "-rf", carry.memoryTo]);
+    expect(verbs()).toEqual(["volume ls", "volume create", "run --rm", "run --rm", "volume rm"]);
     expect(calls.some((c) => c.args[0] === "stop" || c.args[0] === "rename")).toBe(false);
   });
 
   it("ends the move the same way when the step before the swap (the recap) fails: the container is never stopped", async () => {
     await expect(recloneWorkspace({ ...o, beforeSwap: async () => Promise.reject(new Error("life could not write the recap")) })).rejects.toThrow(/could not write the recap/);
-    expect(verbs()).toEqual(["volume ls", "volume create", "run --rm", "run --rm", "run --rm", "volume rm"]);
-    expect(calls[4]!.args.slice(-3)).toEqual(["rm", "-rf", carry.memoryTo]);
+    expect(verbs()).toEqual(["volume ls", "volume create", "run --rm", "run --rm", "volume rm"]);
     expect(calls.some((c) => c.args[0] === "stop")).toBe(false);
   });
 
-  it("puts the old container back and removes the copied memory when what follows the swap fails", async () => {
+  it("puts the old container back, on the same memory volume, when what follows the swap fails", async () => {
     await expect(recloneWorkspace({ ...o, after: async () => Promise.reject(new Error("its entry could not be saved")) })).rejects.toThrow(/entry could not be saved/);
-    expect(calls.slice(8).map((c) => c.args.slice(0, 2).join(" "))).toEqual(["rm -f", "rename clot-life-before-" + volume.slice(-8), "start clot-life", "volume rm", "run --rm"]);
-    expect(calls.at(-1)!.args.slice(-3)).toEqual(["rm", "-rf", carry.memoryTo]);
+    expect(calls.slice(8).map((c) => c.args.slice(0, 2).join(" "))).toEqual(["rm -f", "rename clot-life-before-" + volume.slice(-8), "start clot-life", "volume rm"]);
+    expect(calls.at(-1)!.args).toEqual(["volume", "rm", volume]);
   });
 
   it("does none of this for a Clot that has a repository", async () => {
-    await recloneWorkspace({ ...o, adopt: undefined });
+    await recloneWorkspace({ ...o, adopt: false });
     expect(calls.some((c) => c.args.some((a) => a.endsWith(":/from:ro")))).toBe(false);
     expect(verbs()[0]).toBe("volume create");
   });
