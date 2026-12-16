@@ -50,6 +50,37 @@ Paths below are relative to the repository root. Group new business logic in app
 - Clot handoff can consume notes in a recap or clear them on a fresh close. Keep peer delivery independent of those notes.
 - An approved global memory and replication to a temporarily unavailable container are distinct states. Preserve outstanding restore work and make the memory available before that peer's next input.
 
+### Review requirements
+
+Implement and regression-test each case in the named task. Exercise restart boundaries against the real store.
+
+**Task 1 · Admission and privacy**
+
+- Resolve evidence IDs against the originating Clot's records. Count independent authenticated owner corrections only once across quotes, recaps and retries. Neither outside content nor a model summary can lift suppression or issue an owner instruction.
+- Screen every field including before-images, feedback and metadata before logging, persistence or rendering. Reject sensitive drafts without echoing them. Generate peer text only from approved public-to-instance fields. Test secrets in rejected and stale variants.
+- Keep one private reference per origin. Authorise every lookup, revision and suppression, including valid foreign IDs. Share only an internal claim on identical global effects. Local decisions and denials leave siblings alone. Global success retires duplicate global options while preserving still-valid local alternatives for fresh review.
+- Bound payload size, creation rate and outstanding proposals per trusted origin. Keep outsider and ordinary ask budgets intact. Return a retryable refusal at capacity. Recover failed card posts idempotently. Test saturation, restart and refill without invisible pending records.
+
+**Task 2 · Writer and recovery**
+
+- Commit canonical global state, history, outcome, restore obligations and notices atomically. Before any startup scan or inbox drain, reconcile interrupted writes and returning replicas against canonical state plus overrides. Quarantine unexplained drift and restore missing copies. Disable automatic promotion of managed disk changes in GlobalMemory.check, including on upgrade.
+- Acquire the global queue before any root lock when both are needed. Use one lock per logical root across imports, recovery, undo, sync and local edits from read through index replacement and recording. Test overlapping imports and two distinct approvals.
+- Fence repository adoption from final copy through commit or rollback. Resolve the Clot's active root under lock and revalidate pending and interrupted edits there. Test both outcomes of switching from /workspace to /workspace/repo.
+- Confine all reads and writes including imports, restoration and adoption. Use daemon-owned ancestors and temporary files. Reject linked or aliased legacy entries before privileged access. Exercise pre-existing unsafe ancestors as well as final paths.
+- Bound Docker operations. Isolate an unavailable replica from the global queue, fence late writes and reconcile uncertain outcomes before retry. Test a hung replica alongside a healthy one.
+- Revalidate pre-upgrade outsider memory asks in the writer queue against current canonical text and overrides. Withdraw conflicts and restore current effective contents. Test both approval orders.
+- Check effective index reachability using the importer's 200-line and 25 KiB limits. Preserve discoverability or disclose overflow before claiming availability. Test multibyte text and retain the originating result across an immediate no-summary close.
+- Journal /memory undo by command message ID and selected change ID before acknowledging. Atomically commit reversal, command completion and outcome. Replay the recorded result. Test interruption while queued and just after commit.
+
+**Task 3 · Rewind**
+
+- Retire a withdrawn pending revision in the rewind transaction. Exclude it from repair and deduplication without recording denial. Keep applied and in-flight effects in preview warnings and history. Test rewind, restart, stale clicks and resubmission.
+
+**Task 4 · Delivery**
+
+- Recheck effective revision and pending delivery after asynchronous preparation and before live.push. If a live follow-up would bypass restoration or notices, queue it in order for normal dispatch. Surface persistent restore failures after bounded retries without consuming input. Test approval during an active turn.
+- Give each recipient and revision a stable delivery ID independent of input attempts. Finish the inbox row and acknowledge or release its batch atomically. Rebind unconsumed notices after stop, failure, rewind or continuation to the next eligible input even under a new ID. Preserve superseding revisions.
+
 ## Tasks
 
 ### 1. Durable proposal lifecycle
@@ -62,7 +93,7 @@ Paths below are relative to the repository root. Group new business logic in app
 
 - [ ] Store the originating session, Clot, normalized topic, evidence summary and source references, reason, recommendation, immutable variants and creation time. Each variant includes operation, exact before and after content, target identity and expected revision or absence.
 - [ ] Record pending, superseded, denied, approved, applying, applied, stale and failed transitions. Keep decision, effect and replication status separate. Use conditional transitions to claim work once.
-- [ ] Deduplicate identical pending variants across sessions and equivalent global requests across Clots. Keep private variants isolated. Return an existing reference on replay without leaking another Clot's evidence.
+- [ ] Deduplicate within each origin and share the internal global effect claim across Clots. Return only the origin's own reference on replay.
 - [ ] Record denial feedback, permanent suppression and reversal links. Require independent new evidence after denial. Keep a permanent suppression until the owner rescinds it. Group by topic and intended effect so rewording alone does not reset a decision.
 - [ ] Commit an applied global outcome and one delivery per other recipient transactionally. Use a stable operation ID for reconciliation across database and filesystem boundaries.
 
@@ -187,3 +218,10 @@ Paths below are relative to the repository root. Group new business logic in app
 - **Steps** — Ask “What did you improve recently?”, request undo, review the inverse and approve. Inspect /memory and exercise /memory undo on a separate global fixture.
 - **Expected** — History identifies scope and outcome. The inverse preserves unrelated content, links back to the original and informs affected peers. Existing commands still work.
 - **Method** — Headed browser and daemon history checks.
+
+#### MV-6 · Recovery and admission
+
+- **Setup** — Run the Recovery and admission case with a full proposal queue and a near-full multibyte index.
+- **Steps** — Submit one more draft, free a slot and retry. Inspect the overflow warning if the new link falls outside startup limits. Rewind the pending card and restart. Submit again and approve while a peer is busy, then send that peer a follow-up.
+- **Expected** — Capacity refusal is visible and retryable. No ghost card returns after rewind. Resubmission is allowed. The follow-up waits for the effective memory and carries its notice. A simulated prolonged restore failure is visible and leaves the input pending.
+- **Method** — Headed browser, fake-daemon state assertions and real daemon concurrency tests.
