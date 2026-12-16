@@ -123,6 +123,8 @@ After a successful instance-wide change, durably queue a concise note for each o
 
 Bundle notes with the next message, handover or event, without creating a turn. Coalesce repeated updates to the same target and preserve distinct changes. Preserve delivery through retries, restarts and session replacement, including no-summary closes. A recap alone must not consume these notes. Let already-running sessions learn about startup guidance changes without requiring a restart. Distinguish guidance from permissions enforced live by the daemon.
 
+Delivery is at least once for each outstanding notice after coalescing. Include a stable ID per recipient and revision. If the daemon crashes after the session receives a notice but before acknowledgement is durable, replay it with the same ID. Treat a repeated ID as the same update. A replay must never reapply the change or request another approval.
+
 ## 8. Project publication
 
 Approval includes the displayed publication route, subject to existing repository policies and permission gates. Show the fallback route and timing before approval. Reconfirm materially different changes or routes.
@@ -147,7 +149,7 @@ For each stage, reuse existing components and shared contracts. Synchronise affe
 Verify the following with controlled clocks, restart tests, daemon integration tests and desktop and mobile chat flows.
 
 - Two corrections produce one justified card. Denial, feedback, permanent suppression, undo and new evidence yield distinct outcomes. Prose uses body typography. A local decision leaves peers unchanged.
-- Global application reaches each peer on its next eligible input exactly once, including concurrent updates, a failed turn and a no-summary close. No idle peer wakes.
+- Each peer receives outstanding updates on its next eligible input. Verify concurrent updates, a failed turn, a no-summary close and a crash between receipt and acknowledgement. Only unacknowledged notices can replay. No idle peer wakes.
 - Exercise every handoff cause, simultaneous usage and context thresholds, zero proposals, early completion, the five-minute boundary, late decisions, interrupted audits, recap failure and low remaining context.
 - Verify seven-day scheduling, interrupted inventory scans and concurrent shared reviews. A usage skip consumes no review progress.
 - Demonstrate ordinary inspection and denied unauthorised effects through each execution path. Test stale drafts, duplicate clicks, conflicting revisions, partial failures and recovery without duplicate writes.

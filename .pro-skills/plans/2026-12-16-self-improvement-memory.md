@@ -158,7 +158,9 @@ Implement and regression-test each case in the named task. Exercise restart boun
 - [ ] Attach deliveries at main message, handover and event prompt assembly. Exclude recaps, event judging, workers and idle wake-ups. Persist the delivery batch against the input ID, acknowledge on successful consumption and reuse its identity on retry. Preserve newer revisions queued mid-turn.
 - [ ] Confirm restart, pause and no-summary handling retain unconsumed notices. Never mark delivery complete merely because a prompt was constructed.
 
-**Tests** — Two corrections lead to one proposal in a scripted turn. A local decision changes no peer. A global decision wakes none. Exercise each eligible next input, failed input retry, concurrent revision, no-summary close and restart.
+- [ ] Use at-least-once delivery. Include the stable recipient and revision ID in the prompt and tell the Clot to treat repeated IDs as already applied updates. A crash after SDK success but before durable acknowledgement can replay the same notice. Replay must never invoke the writer or open another approval.
+
+**Tests** — Two corrections lead to one proposal in a scripted turn. A local decision changes no peer. A global decision wakes none. Exercise each eligible next input, failed input retry, concurrent revision, no-summary close and restart. Interrupt after SDK success before the acknowledgement transaction commits. Reopen the store and verify replay with the original ID, one applied effect and no new ask. Restart again after acknowledgement and verify no further delivery.
 
 **Done when** — pnpm --filter @clots/daemon test clot improvements passes with no extra model turns.
 
