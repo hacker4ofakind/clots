@@ -252,3 +252,7 @@ Round one passed every check; these come from its observations and from the live
 - **Wording (Task 3).** A real model writes memories with `**Why:**` lines. `ProseText` (`components/clots/inline-code.tsx`) sets bold and code spans in a card's memory wording and prose diffs; no other Markdown is read.
 - **Layout.** Choosing a scope no longer moves or resizes the buttons; the outcome line's icon no longer shrinks when the line wraps.
 - **Left as built.** Deny applies at once, as Decline does on every card, and changes nothing. What a choice does, and its file, are shown once it is picked: until then the card shows the recommended scope's wording and file, and there is no way to approve without seeing the effect. The status line under a held message repeats the note, as for every failed turn, and is all the Clots list shows.
+
+## Differences after review rounds
+
+- **Focus on answering (Task 3).** A card answered from inside it gives its focus to the line it folds into (`AskOutcome` takes `askId`), for every kind of ask; it used to fall to the page's body.

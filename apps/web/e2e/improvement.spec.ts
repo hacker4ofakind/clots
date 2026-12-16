@@ -92,6 +92,8 @@ for (const size of WIDTHS) {
     await page.keyboard.press("Enter");
 
     await expect(outcome(page, "Saved “Use gh for GitHub” for Home only.")).toBeVisible();
+    // The line the card folded into has the focus the card had, not the page's body.
+    await expect(outcome(page, "Saved “Use gh for GitHub” for Home only.")).toBeFocused();
     const state = await memoryState(request);
     expect(state.folders.home!.files["github-cli.md"]).toContain("Use the authenticated `gh` CLI");
     expect(state.folders.Truecast?.files["github-cli.md"]).toBeUndefined();

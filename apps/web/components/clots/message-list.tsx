@@ -85,7 +85,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
             const open = openAsks.find((a) => a.id === id);
             if (open) return <AskCard key={message.id} card={{ id, state: open.state, snapshot: open }} focus={focusAsk === id} />;
             const done = ended.get(id);
-            return done !== undefined ? <AskOutcome key={message.id} text={done.text} result={done.result} /> : null;
+            return done !== undefined ? <AskOutcome key={message.id} askId={id} text={done.text} result={done.result} /> : null;
           }
         }
       })}

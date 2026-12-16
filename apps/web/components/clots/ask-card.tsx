@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowBendUpLeftIcon, ChatCircleIcon, CheckCircleIcon, ClockCountdownIcon, SpinnerIcon, WarningCircleIcon, XCircleIcon, type Icon } from "@phosphor-icons/react";
 import type { AskCard as AskCardData, AskResult, AskSnapshot } from "@clots/ui-api-schemas";
 import { OpenBrowserButton } from "@/components/browser/open-browser-button";
@@ -32,11 +32,21 @@ const RESULT_ICONS: Record<AskResult, Icon> = {
   withdrawn: ArrowBendUpLeftIcon,
 };
 
+/** The ask answered from inside its card, whose line takes the focus the card had when it folds. */
+let focusedAnswer: number | undefined;
+
 /** What a card that has ended shows: one quiet line, as the activity lines do. */
-export function AskOutcome({ text, result }: { text: string; result?: AskResult }) {
+export function AskOutcome({ text, result, askId }: { text: string; result?: AskResult; askId?: number }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (askId === undefined || askId !== focusedAnswer) return;
+    focusedAnswer = undefined;
+    // The card's buttons are gone, which leaves the focus on the page's body. It is not taken from anywhere else.
+    if (document.activeElement === document.body) line.current?.focus({ preventScroll: true });
+  }, [askId]);
   const ResultIcon = RESULT_ICONS[result ?? "approved"];
   return (
-    <p className="flex items-center gap-2 text-label leading-normal font-normal text-muted-foreground" data-ask-outcome data-ask-result={result ?? "approved"}>
+    <p ref={line} tabIndex={-1} className="flex items-center gap-2 rounded-sm text-label leading-normal font-normal text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" data-ask-outcome data-ask-result={result ?? "approved"}>
       <ResultIcon size={16} aria-hidden className="shrink-0" />
       {text}
     </p>
@@ -84,14 +94,20 @@ function Details({ view }: { view: AskSnapshot["view"] }) {
  * card, with Retry; an edited email that finds the ask closed keeps its text and shows how it ended.
  */
 export function AskCard({ card, focus }: { card: AskCardData; focus?: boolean }) {
-  if (card.state === "closed") return <AskOutcome text={card.outcome ?? "Closed"} result={card.result} />;
+  if (card.state === "closed") return <AskOutcome askId={card.id} text={card.outcome ?? "Closed"} result={card.result} />;
   if (!card.snapshot) return null;
   return <OpenAsk snapshot={card.snapshot} focus={focus} />;
 }
 
 function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }) {
   const { connection } = useAppState();
-  const { busy, error, outcome, send, retry } = useAnswer(snapshot.id);
+  const { busy, error, outcome, send: sendAnswer, retry: retryAnswer } = useAnswer(snapshot.id);
+  // Noted as the button is pressed: it is disabled while the answer is on its way, and so loses the focus.
+  const noteFocus = () => {
+    if (document.activeElement?.closest(`[data-ask-id="${snapshot.id}"]`)) focusedAnswer = snapshot.id;
+  };
+  const send = (...answer: Parameters<typeof sendAnswer>) => (noteFocus(), sendAnswer(...answer));
+  const retry = () => (noteFocus(), retryAnswer());
   const view = snapshot.view;
   const [body, setBody] = useState(view.body ?? "");
   // An ask with no deadline waits for the user however long that takes: it shows no countdown and never closes itself.
