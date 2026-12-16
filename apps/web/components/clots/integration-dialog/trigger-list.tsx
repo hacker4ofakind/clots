@@ -75,7 +75,8 @@ export function TriggerList({ triggers, chosen, onChange }: { triggers: SetupTri
           <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search triggers" aria-label="Search triggers" autoComplete="off" />
         </InputGroup>
       ) : null}
-      <ScrollArea className="-mx-5.5 min-h-0 flex-1">
+      {/* Focusable: Safari does not make a scroller so, and with every shown checkbox off the keyboard could not reach it. */}
+      <ScrollArea className="-mx-5.5 min-h-0 flex-1" viewportProps={{ tabIndex: 0, role: "group", "aria-label": "Trigger results" }}>
         <div className="px-5.5">
           {shown.length === 0 ? <p className="py-2 text-body text-muted-foreground">No trigger matches “{query.trim()}”.</p> : null}
           <ul aria-label="Triggers" className="flex flex-col">

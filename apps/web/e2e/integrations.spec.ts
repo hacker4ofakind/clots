@@ -203,6 +203,8 @@ test("a long trigger list has a search box; one the dialog cannot set up cannot 
   await expect(triggers.getByRole("listitem")).toHaveCount(3);
   await expect(dialog.getByRole("checkbox", { name: "Issue Matching Rules" })).toBeDisabled();
   await expect(triggers.getByText("Ask a Clot to set this one up")).toBeVisible();
+  // The list takes focus itself, so the keyboard can scroll it when no checkbox in view can be reached.
+  await expect(dialog.getByRole("group", { name: "Trigger results" })).toHaveAttribute("tabindex", "0");
 
   await expect(dialog.getByText("Check every")).toHaveCount(0);
   await dialog.getByRole("checkbox", { name: "Issue Updated" }).click();
