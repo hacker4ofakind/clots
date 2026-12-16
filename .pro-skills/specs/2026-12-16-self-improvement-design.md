@@ -107,7 +107,7 @@ Render natural-language content as ordinary body text, including proposed memori
 
 Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recommends and the owner decides. For shared content, a local action must be a genuine local override or exclusion. Never silently mutate the shared original. A shared change that would replace the proposing Clot's own version says so on the card, is stale when that version changed, and gives it back on undo. Show only supported scopes for integrations. Project cards offer Deny and Apply to this project. Show the actual effect of each choice before approval.
 
-Choosing a scope shows its wording, file and effect, and a separate Confirm carries it out. Deny applies at once. A card has no deadline. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
+Choosing a scope shows its wording, file and effect, and a separate Confirm carries it out. Deny applies at once. A card has no deadline. The recommended scope is the primary button until a scope is picked, and is never selected for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
 
 ### Enforcement and recovery
 

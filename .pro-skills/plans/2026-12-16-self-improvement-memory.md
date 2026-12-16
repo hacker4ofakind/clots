@@ -144,7 +144,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 - [x] Reuse the authenticated ask answer path. Resolve only offered actions. Reject stale, duplicate or cross-Clot replies. Treat typed clarification as discussion. Require an explicit choice to approve.
 - [x] Keep pending cards open through timeouts, restarts and handoffs. Reconcile missing cards and interrupted busy states from durable proposals. Preserve normal countdowns and default-deny behaviour for existing asks.
-- [x] Present reason, destination, recommended scope and exact changes. Label actions Deny, Only this Clot and All Clots. Choosing a scope shows its wording, file and effect without moving or resizing the buttons, and a separate Confirm carries it out. Deny applies at once. Do not preapprove the recommendation.
+- [x] Present reason, destination, recommended scope and exact changes. Label actions Deny, Only this Clot and All Clots. Choosing a scope shows its wording, file and effect without moving or resizing the buttons, and a separate Confirm carries it out. Deny applies at once. "Listed as", "File" and "Recommended" are one list of labels and values in `ProposalForm`, the file without a code chip. The recommended scope is the primary button until a scope is picked, then outline, so Confirm is the only filled button. Do not preselect or preapprove the recommendation.
 - [x] Keep the recommendation as the scope the Clot argued for. When that scope is not among the card's choices, recommend nothing. Each choice carries its own `listed` line.
 - [x] Render prose as body text in both current and previous versions. `ProseText` sets bold and code spans only, with no other Markdown and no active content. Verify long text, keyboard focus, screen-reader names and narrow layouts.
 - [x] An answered card folds into a line that names the memory (`appliedOutcome`, `deniedOutcome` and `staleOutcome` in service.ts are the only source, the restart path included). Give that line the focus of a card answered from inside it, for every kind of ask.
@@ -181,7 +181,7 @@ Implement and regression-test each case in the named task. Exercise restart boun
 
 **Files** — apps/web/e2e/improvement.spec.ts, e2e/helpers.ts, e2e/fake-daemon.mts, e2e/fake-memory.mts (`/improve/*` and `/event` controls), README.md, CLAUDE.md, CONTRIBUTING.md and the Claude Design "Clots Web UI" MemoryProposal boards.
 
-**Consumes** — real shared ask schema and production chat components. Use deterministic fake tool outputs and an isolated roster.
+**Consumes** — real shared ask schema and production chat components. Use deterministic fake tool outputs and an isolated roster. The scripted session replies to a memory tool in a Clot's words, never with the tool's own result.
 
 **Produces** — runnable scenarios named below and owner documentation.
 
@@ -240,9 +240,3 @@ A live check uses a real daemon and model: two corrections give at most one card
 - **Steps** — Submit one more draft, free a slot and retry. Inspect the overflow warning if the new link falls outside startup limits. Rewind the pending card and restart. Submit again and approve while a peer is busy, then send that peer a follow-up.
 - **Expected** — Capacity refusal is visible and retryable. No ghost card returns after rewind. Resubmission is allowed. The follow-up waits for the effective memory and carries its note. A simulated prolonged restore failure is visible and leaves the input pending.
 - **Method** — Headed browser, fake-daemon state assertions and real daemon concurrency tests.
-
-## Differences after polish
-
-- **Card fields (Task 3).** "Listed as", "File" and "Recommended" are one list of labels and values in `ProposalForm`; the file has no code chip.
-- **Recommended scope (Task 3, spec 6).** It is the primary button until a scope is picked, then outline, so Confirm is the only filled button. It is still not selected.
-- **Fake daemon (Task 5).** The scripted session replies to a memory tool in a Clot's words; the tool's own result no longer reaches the chat.
