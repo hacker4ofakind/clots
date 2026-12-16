@@ -198,7 +198,7 @@ function ClOptions({ r, ctx, name, items, mode }: { r: Resolved; ctx: Ctx; name:
   }
   const common = { variant: "outline" as const, disabled, style: r.style, className: cn("flex-wrap", r.className), "aria-label": label(name, "Options"), "data-cl": "Options" };
   const toggles = items.map((i) => (
-    <ToggleGroupItem key={i.key} value={valueOf(i) || i.key} disabled={i.r.flags.has("disabled")}>
+    <ToggleGroupItem key={i.key} value={valueOf(i) || i.key} disabled={i.r.flags.has("disabled")} className="data-[state=on]:border-primary data-[state=on]:bg-primary-soft data-[state=on]:text-primary-ink">
       {i.content}
     </ToggleGroupItem>
   ));
