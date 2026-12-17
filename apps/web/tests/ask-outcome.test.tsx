@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AskResult } from "@clots/ui-api-schemas";
 import { AskOutcome } from "@/components/clots/ask-card";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { DENY_CONSEQUENCE, ProposalForm } from "@/components/clots/proposal-form";
 import { endedOutcomes, type Item } from "@/components/clots/chat-items";
 
@@ -49,27 +48,41 @@ describe("a memory proposal's choices", () => {
       { scope: "all" as const, label: "All Clots", consequence: "Saved for every Clot.", file: "global-clot-github-cli.md", listed: "Shared", body: "Use `gh` for GitHub." },
     ],
   };
-  const html = () => renderToStaticMarkup(<TooltipProvider><ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} /></TooltipProvider>);
+  const html = () => renderToStaticMarkup(<ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} />);
 
-  it("offers Deny and each scope with a Confirm that is there from the start, off, and picks none for the user", () => {
+  it("offers Deny and each scope as rows, picks none for the user, and keeps Confirm apart and off until a pick", () => {
     const out = html();
-    const buttons = [...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ""));
-    expect(buttons).toEqual(["Deny", "Only this Clot", "All Clots", "Confirm"]);
-    expect(out).not.toContain('aria-pressed="true"');
+    expect([...out.matchAll(/<input[^>]*type="radio"[^>]*>/g)]).toHaveLength(3);
+    expect(out).not.toMatch(/\schecked=/);
     expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Confirm<\/button>/);
-    expect(out).toContain(">All Clots</span>");
+    expect([...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ""))).toEqual(["Confirm"]);
+    // Confirm is at the far right, below the rows and with no rule between.
+    expect(out).toMatch(/<div class="flex justify-end pt-2">\s*<button/);
+    expect(out).not.toMatch(/\sborder-t[\s"]/);
   });
 
-  it("says what each option does from the start, in text a screen reader reads, Deny's included", () => {
+  it("stresses the recommended row, whether or not it is picked, and no other", () => {
+    const out = html();
+    expect(out).toContain("(Recommended)");
+    expect(out.match(/\sbg-primary-soft\s/g)).toHaveLength(1);
+    expect(out).toMatch(/class="[^"]*\sbg-primary-soft\s[^"]*" data-option="all"/);
+  });
+
+  it("says what each row does from the start, Deny's included", () => {
     const out = html();
     expect(out).toContain("Saved for every Clot.");
     expect(out).toContain("Saved to Home&#x27;s own memory.");
-    expect(out).toContain(DENY_CONSEQUENCE.replace(/&/g, "&amp;"));
-    expect(out).toContain('aria-describedby="proposal-deny-effect"');
+    expect(out).toContain(DENY_CONSEQUENCE);
+  });
+
+  it("ends a file's line with the file, never a full stop that could wrap onto a line of its own", () => {
+    const out = html();
+    expect(out).toMatch(/data-proposal-file="all">global-clot-github-cli\.md<\/code><\/span>/);
+    expect(out).not.toMatch(/<\/code>\./);
   });
 
   it("recommends nothing when the recommended scope is not offered, not moving its reason onto another", () => {
-    const out = renderToStaticMarkup(<TooltipProvider><ProposalForm proposal={{ ...proposal, choices: [proposal.choices[0]!] }} off={false} working={false} send={() => undefined} /></TooltipProvider>);
+    const out = renderToStaticMarkup(<ProposalForm proposal={{ ...proposal, choices: [proposal.choices[0]!] }} off={false} working={false} send={() => undefined} />);
     expect(out).not.toContain(">Recommended<");
     expect(out).not.toContain(proposal.recommendedWhy);
     expect(out).toContain(">github-cli.md</code>");
@@ -83,7 +96,7 @@ describe("a memory proposal's choices", () => {
   });
 
   it("lists the memory as the scope whose wording it shows does", () => {
-    const out = renderToStaticMarkup(<TooltipProvider><ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} /></TooltipProvider>);
+    const out = renderToStaticMarkup(<ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} />);
     expect(out).toContain(">Shared</dd>");
   });
 
@@ -97,7 +110,7 @@ describe("a memory proposal's choices", () => {
 
   it("sets a memory file's bold parts in bold, leaving the stars of a glob in code", () => {
     const body = "**Why:** you asked.\n**Use `gh`** under `src/**/*.ts` and `docs/**`.";
-    const out = renderToStaticMarkup(<TooltipProvider><ProposalForm proposal={{ ...proposal, choices: [{ ...proposal.choices[1]!, body }] }} off={false} working={false} send={() => undefined} /></TooltipProvider>);
+    const out = renderToStaticMarkup(<ProposalForm proposal={{ ...proposal, choices: [{ ...proposal.choices[1]!, body }] }} off={false} working={false} send={() => undefined} />);
     expect(out).toContain('<strong class="font-semibold">Why:</strong>');
     expect(out).toMatch(/<strong class="font-semibold">Use <code[^>]*>gh<\/code><\/strong>/);
     expect(out).toContain(">src/**/*.ts</code>");
@@ -105,7 +118,7 @@ describe("a memory proposal's choices", () => {
   });
 
   it("renders no markup from the text", () => {
-    const out = renderToStaticMarkup(<TooltipProvider><ProposalForm proposal={{ ...proposal, reason: '<img src=x onerror="alert(1)">' }} off={false} working={false} send={() => undefined} /></TooltipProvider>);
+    const out = renderToStaticMarkup(<ProposalForm proposal={{ ...proposal, reason: '<img src=x onerror="alert(1)">' }} off={false} working={false} send={() => undefined} />);
     expect(out).not.toContain("<img");
   });
 });

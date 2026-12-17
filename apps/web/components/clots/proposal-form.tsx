@@ -5,11 +5,10 @@ import type { AskAnswerBody, AskSnapshot } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Questionnaire, QuestionnaireChoice, QuestionnaireChoiceDescription, QuestionnaireChoices, QuestionnaireItem, QuestionnaireTitle } from "@/components/ui/questionnaire";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
 import { InlineCode, ProseText } from "./inline-code";
-import { useCardDirection } from "./proposal-direction";
 
 type Proposal = NonNullable<AskSnapshot["view"]["proposal"]>;
 type Choice = Proposal["choices"][number];
@@ -29,7 +28,7 @@ function Wording({ choice }: { choice: Choice }) {
   );
 }
 
-/** One thing to pick, with what it does: the same text for a button's tooltip and for a questionnaire row. */
+/** One thing to pick, with what it does: a questionnaire row. */
 interface Option {
   pick: Pick;
   label: string;
@@ -44,11 +43,9 @@ interface Option {
  * A pick is carried out only by Confirm, Deny as well as a scope, and nothing is picked until the user picks. Picking changes
  * nothing in the card's size: what each option does is in the option, never in a line that appears.
  *
- * Two designs of the choice are on trial (`useCardDirection`): A, a questionnaire whose rows say what they do, and B, buttons
- * with a Confirm that is there from the start, the picked one filled, and what each does in its tooltip.
+ * The choice is a questionnaire whose rows say what they do. The recommended row is the emphasised one; Confirm is apart at the far right.
  */
 export function ProposalForm({ proposal, off, working, send }: { proposal: Proposal; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void }) {
-  const direction = useCardDirection();
   const [picked, setPicked] = useState<Pick>();
   const recommended = proposal.choices.find((c) => c.scope === proposal.recommended);
   // The card shows one wording, the recommended scope's, whatever is picked.
@@ -86,130 +83,72 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
           </>
         ) : null}
       </dl>
-      {direction === "a" ? (
-        <QuestionChoice options={options} recommended={proposal.recommended} picked={picked} setPicked={setPicked} off={off} working={working} confirm={confirm} />
-      ) : (
-        <ButtonChoice options={options} recommended={proposal.recommended} picked={picked} setPicked={setPicked} off={off} working={working} confirm={confirm} />
-      )}
+      <Questionnaire
+        item="choice"
+        onItemChange={() => undefined}
+        items={[{ name: "choice" }]}
+        onSubmit={(e) => {
+          e.preventDefault();
+          confirm();
+        }}
+        aria-label="Your choice"
+        data-proposal-choice
+      >
+        <QuestionnaireItem name="choice" className="gap-1.5 [&[hidden]]:flex">
+          <QuestionnaireTitle className="sr-only">Your choice</QuestionnaireTitle>
+          <QuestionnaireChoices className="-mx-3">
+            {options.map((option) => {
+              const suggested = option.pick === proposal.recommended;
+              return (
+                <QuestionnaireChoice
+                  key={option.pick}
+                  value={option.pick}
+                  checked={picked === option.pick}
+                  disabled={off}
+                  onChange={() => setPicked(option.pick)}
+                  data-option={option.pick}
+                  // The recommended row is the emphasised one, picked or not: a tint and the primary ink, never a check the user did not make.
+                  className={cn(suggested && "bg-primary-soft hover:bg-primary-soft/70 [&_[data-slot=questionnaire-choice-indicator]]:border-primary")}
+                >
+                  <span className="font-medium">
+                    {option.label}
+                    {suggested ? <span className="font-medium text-primary-ink"> (Recommended)</span> : null}
+                  </span>
+                  <QuestionnaireChoiceDescription>
+                    <Effect option={option} />
+                  </QuestionnaireChoiceDescription>
+                </QuestionnaireChoice>
+              );
+            })}
+          </QuestionnaireChoices>
+        </QuestionnaireItem>
+        {/* Confirm is not an option: it sits apart, below the rows, at the far right. */}
+        <div className="flex justify-end pt-2">
+          <Button type="submit" size="lg" disabled={off || picked === undefined} className="h-11 md:h-9">
+            {working ? <Spinner /> : null}
+            Confirm
+          </Button>
+        </div>
+      </Questionnaire>
     </>
   );
 }
 
-interface ChoiceProps {
-  options: Option[];
-  recommended: Choice["scope"];
-  picked: Pick | undefined;
-  setPicked: (pick: Pick) => void;
-  off: boolean;
-  working: boolean;
-  confirm: () => void;
-}
-
-/** What an option does, in words: its effect, where it is saved, and its own wording when that differs. */
-function Effect({ option, mark = false }: { option: Option; mark?: boolean }) {
+/** What an option does, in words: its effect, where it is saved (no full stop after the file, which could wrap onto a line of its own), and its own wording when that differs. */
+function Effect({ option }: { option: Option }) {
   return (
     <>
-      <span data-proposal-consequence={mark ? option.pick : undefined}>{option.consequence}</span>
+      <span data-proposal-consequence={option.pick}>{option.consequence}</span>
       {option.file !== undefined ? (
         <>
           {" "}
           Saved as{" "}
-          <code className="font-mono text-code break-all" data-proposal-file={mark ? option.pick : undefined}>
+          <code className="font-mono text-code break-all" data-proposal-file={option.pick}>
             {option.file}
           </code>
-          .
         </>
       ) : null}
       {option.wording !== undefined ? <span className="block">Wording: {option.wording}</span> : null}
     </>
-  );
-}
-
-/** Direction A: the choice card's own questionnaire, every row saying what it does, and its button at the bottom. */
-function QuestionChoice({ options, recommended, picked, setPicked, off, working, confirm }: ChoiceProps) {
-  return (
-    <Questionnaire
-      item="choice"
-      onItemChange={() => undefined}
-      items={[{ name: "choice" }]}
-      onSubmit={(e) => {
-        e.preventDefault();
-        confirm();
-      }}
-      aria-label="Your choice"
-      data-proposal-choice="questionnaire"
-    >
-      <QuestionnaireItem name="choice" className="gap-1.5 [&[hidden]]:flex">
-        <QuestionnaireTitle className="sr-only">Your choice</QuestionnaireTitle>
-        <QuestionnaireChoices className="-mx-3">
-          {options.map((option) => (
-            <QuestionnaireChoice key={option.pick} value={option.pick} checked={picked === option.pick} disabled={off} onChange={() => setPicked(option.pick)} data-option={option.pick}>
-              <span className="font-medium">
-                {option.label}
-                {option.pick === recommended ? <span className="font-normal text-muted-foreground"> (Recommended)</span> : null}
-              </span>
-              <QuestionnaireChoiceDescription>
-                <Effect option={option} mark />
-              </QuestionnaireChoiceDescription>
-            </QuestionnaireChoice>
-          ))}
-        </QuestionnaireChoices>
-      </QuestionnaireItem>
-      <div className="flex md:justify-end">
-        <Button type="submit" size="lg" disabled={off || picked === undefined} className="h-11 flex-1 md:h-9 md:flex-none">
-          {working ? <Spinner /> : null}
-          Confirm
-        </Button>
-      </div>
-    </Questionnaire>
-  );
-}
-
-/**
- * Direction B: the options as buttons, the picked one filled, and Confirm beside them from the start, off until a pick. What an option does is
- * its button's tooltip: a mouse shows it on hover, the keyboard on focus, and a touch screen on the tap that picks it (a tooltip ignores touch by
- * itself, so the tap opens it); the same words are always in the page for a screen reader, as the button's description.
- */
-function ButtonChoice({ options, picked, setPicked, off, working, confirm }: ChoiceProps) {
-  const [tip, setTip] = useState<Pick>();
-  return (
-    <div role="group" aria-label="Your choice" className="flex flex-wrap gap-2" data-proposal-choice="buttons">
-      {options.map((option) => {
-        const on = picked === option.pick;
-        const id = `proposal-${option.pick}-effect`;
-        return (
-          <Tooltip key={option.pick} open={tip === option.pick} onOpenChange={(open) => setTip(open ? option.pick : undefined)}>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant={on ? "default" : "outline"}
-                size="lg"
-                disabled={off}
-                aria-pressed={on}
-                aria-describedby={id}
-                onClick={(e) => {
-                  setPicked(option.pick);
-                  // The tooltip closes on a click; a touch is the one way in that has no hover or focus, so it is opened again after.
-                  if (e.detail > 0 && window.matchMedia("(pointer: coarse)").matches) setTimeout(() => setTip(option.pick), 0);
-                }}
-                className="h-11 flex-auto whitespace-nowrap md:h-9 md:flex-none"
-              >
-                {option.label}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-xs flex-col items-start text-wrap">
-              <Effect option={option} />
-            </TooltipContent>
-            <span id={id} className="sr-only">
-              <Effect option={option} mark />
-            </span>
-          </Tooltip>
-        );
-      })}
-      <Button type="button" variant={picked === undefined ? "outline" : "default"} size="lg" disabled={off || picked === undefined} onClick={confirm} className="h-11 flex-auto md:h-9 md:flex-none">
-        {working ? <Spinner /> : null}
-        Confirm
-      </Button>
-    </div>
   );
 }

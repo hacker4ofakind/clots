@@ -63,7 +63,7 @@ for (const size of WIDTHS) {
       await fits(page);
       await expectNoSeriousViolations(page);
 
-      await card(page).getByRole("button", { name: "Only this Clot" }).click();
+      await card(page).getByRole("radio", { name: "Only this Clot" }).check({ force: true });
       await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("Saved to Home's own memory");
       expect((await memoryState(request)).folders.home?.files["github-cli.md"]).toBeUndefined();
       await pause(page);
@@ -103,7 +103,7 @@ for (const size of WIDTHS) {
       await pause(page);
       const old = await page.evaluate(async (id) => (await fetch(`/api/d/asks/${id}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: { action: "apply", scope: "clot", revision: 1 } }) })).status, oldId);
       expect(old).toBe(409);
-      await cardAbout(page, "tabs").getByRole("button", { name: "Deny" }).click();
+      await cardAbout(page, "tabs").getByRole("radio", { name: "Deny" }).check({ force: true });
       await cardAbout(page, "tabs").getByRole("button", { name: "Confirm" }).click();
       await expect(outcome(page, "Declined “tabs”. Nothing changed.")).toHaveCount(1);
       expect(await sessionOf(request)).toBe(before);
@@ -111,7 +111,7 @@ for (const size of WIDTHS) {
       await advance(request, 30_000);
       await expect(recapButton(page)).toBeVisible();
       await expect(card(page)).toHaveCount(1);
-      await expect(card(page).getByRole("button", { name: "Deny" })).toBeEnabled();
+      await expect(card(page).getByRole("radio", { name: "Deny" })).toBeEnabled();
       await expect(page.getByRole("button", { name: /^Discuss/ })).toHaveCount(0);
       const state = await memoryState(request);
       expect(state.proposals.filter((p) => p.decision === "denied")).toHaveLength(1);
@@ -133,7 +133,7 @@ for (const size of WIDTHS) {
         await expect(recapButton(page)).toHaveCount(0);
 
         const peerTurns = ((await memoryState(request)).inputs.Truecast ?? []).length;
-        await card(page).getByRole("button", { name: "All Clots" }).click();
+        await card(page).getByRole("radio", { name: "All Clots" }).check({ force: true });
         await card(page).getByRole("button", { name: "Confirm" }).dblclick();
         await expect(outcome(page, "Saved “Use gh for GitHub” for every Clot.")).toBeVisible();
         const saved = await memoryState(request);
@@ -167,7 +167,7 @@ for (const size of WIDTHS) {
       await expect(page.getByText("This session is already fresh; there is nothing to close.")).toBeVisible();
       await send(page, "/close nosummary");
       await expect(page.getByText("Recap discarded. This session now starts from scratch.")).toBeVisible();
-      await expect(card(page).getByRole("button", { name: "Deny" })).toBeEnabled();
+      await expect(card(page).getByRole("radio", { name: "Deny" })).toBeEnabled();
     });
 
     test(`MV-5 Interrupted audit (${size.name}): one audit, the card kept, the recap retried and the work in order`, async ({ page, request }) => {
@@ -184,7 +184,7 @@ for (const size of WIDTHS) {
       await page.getByRole("button", { name: "Stop" }).click();
       await expect(page.getByText("Stopped.")).toBeVisible();
       await expect(closingNote(page)).toBeVisible();
-      await card(page).getByRole("button", { name: "Deny" }).click();
+      await card(page).getByRole("radio", { name: "Deny" }).check({ force: true });
       await card(page).getByRole("button", { name: "Confirm" }).click();
       await expect(page.getByText(/The recap could not be written, so this session stays open/)).toBeVisible();
       // The work that waited runs now, the message first, on the session that stayed.
