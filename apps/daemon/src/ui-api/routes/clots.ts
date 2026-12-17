@@ -1,4 +1,4 @@
-import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type MessagePage, type RewindPlan, type RewindResponse, type TeachCard } from "@clots/ui-api-schemas";
+import { answerRequestSchema, MAX_IMAGE_BYTES, sendMessageSchema, widgetErrorSchema, type AskCard, type ClotInfo, type ClotSummary, type Closing, type MessagePage, type RewindPlan, type RewindResponse, type TeachCard } from "@clots/ui-api-schemas";
 import type { Asks } from "../../asks.js";
 import { RewindError, type Clot } from "../../clot.js";
 import type { Config } from "../../config.js";
@@ -63,6 +63,12 @@ export function decodeImage(dataUrl: string): ImageRow {
   return { mediaType: found.type, data };
 }
 
+/** How far the closing of a Clot's session has got, or null when none is under way. */
+export function closingOf(store: Pick<Store, "audit">, clot: string): Closing | null {
+  const h = store.audit.current(clot);
+  return !h || h.parked || h.phase === "complete" ? null : { phase: h.phase, deadline: h.phase === "waiting" ? h.deadline : null };
+}
+
 export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
   const { store, conv, asks } = d;
   const known = (name: string): void => {
@@ -90,7 +96,8 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const icon = definition?.icon;
       const last = store.conversation.latest(name, "clot");
       const preview = last === undefined ? null : last.text.replace(/\s+/g, " ").trim().slice(0, 120) || null;
-      return { name, ...(icon === undefined ? {} : { icon }), state, ...(reason === undefined ? {} : { reason }), unread: store.conversation.unread(name), waiting: waitingFor(name), repository: definition === undefined ? null : repositoryOf(definition.repoUrl), preview, resumesAt: state === "paused" ? (store.getClot(name)?.pausedUntil ?? null) : null };
+      const closing = closingOf(store, name);
+      return { name, ...(closing === null ? {} : { closing }), ...(icon === undefined ? {} : { icon }), state, ...(reason === undefined ? {} : { reason }), unread: store.conversation.unread(name), waiting: waitingFor(name), repository: definition === undefined ? null : repositoryOf(definition.repoUrl), preview, resumesAt: state === "paused" ? (store.getClot(name)?.pausedUntil ?? null) : null };
     }),
   );
 
@@ -164,6 +171,12 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
         if (!result.ok) throw new ApiError(result.status, "error" in result ? result.error : STALE);
         return result.duplicate ? { message: result.message, duplicate: true } : new ApiResult(201, { message: result.message });
       }
+      // A message about a card names one of this Clot's proposals; the card may have moved on since, which is the Clot's to see.
+      const about = body.discuss === undefined ? undefined : store.improvements.latest(body.discuss.proposal);
+      if (body.discuss !== undefined) {
+        if (!about || about.clot !== name) throw new ApiError(404, "That card could not be found.");
+        if (images.length > 0 || body.widget !== undefined || body.clapboard !== undefined) throw new ApiError(400, "A message about a card is text only.");
+      }
       // A widget is submitted once: another submit with a new message ID is refused. The same ID again is the same send retried.
       if (body.widget && !store.conversation.get(body.id)) {
         const target = store.conversation.get(body.widget.messageId);
@@ -182,12 +195,13 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const at = d.now();
       // A submit's text is put together from what a Clot wrote (the labels), not typed by the user (see `TurnRequest.typed`).
       const composed = body.widget !== undefined || body.clapboard !== undefined;
-      const { message, created } = conv.addUser(name, { id: body.id, text, images, at, ...(composed ? { data: { composed } } : {}) });
+      const discuss = body.discuss === undefined ? undefined : { ...body.discuss, title: about!.text.title, status: "sent" as const };
+      const { message, created } = conv.addUser(name, { id: body.id, text, images, at, ...(composed ? { data: { composed } } : discuss ? { data: { discuss } } : {}) });
       // A repeated ID is the same send retried: it is stored once and handled once.
       if (!created) return { message, duplicate: true };
       if (body.widget && store.conversation.addSubmission(body.widget.messageId, body.widget.block, body.widget.values ?? submittedValues(text), at)) conv.widgetSubmitted(name, body.widget.messageId, body.widget.block);
       // Commands, empty text, images alone and a widget's or Clapboard's submit are never feedback to an open ask.
-      const feedback = text.trim() !== "" && !text.trim().startsWith("/") && images.length === 0 && body.widget === undefined && body.clapboard === undefined;
+      const feedback = text.trim() !== "" && !text.trim().startsWith("/") && images.length === 0 && body.widget === undefined && body.clapboard === undefined && body.discuss === undefined;
       if (feedback && (await asks.onUserMessage(name, text))) return { message };
       void clot.onMessage({ id: body.id, text, at: new Date(at), images: images.length }).catch((error) => console.error(`[${name}] handling a message failed:`, error));
       return new ApiResult(201, { message });

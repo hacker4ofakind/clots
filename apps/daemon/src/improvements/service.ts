@@ -71,10 +71,19 @@ export const deniedOutcome = (p: Proposal) => `Declined “${p.text.title}”. N
 export const staleOutcome = (p: Proposal, then: string) => `${p.action === "remove" ? "Not removed" : "Not saved"}: “${p.text.title}” changed since you saw this${then}`;
 
 type Refused = { refused: string };
+/** What bounds a proposal made from a confined turn. */
+export interface Guarded {
+  /** Whether a memory file may be read for it. */
+  readable(file: string): boolean;
+  /** Asked where the proposal is stored, with the changes prepared: why it must not be, or undefined. */
+  check(variants: Variant[]): string | undefined;
+}
 type Sources = Proposal["sources"];
 
 export class Improvements {
   private chain: Promise<unknown> = Promise.resolve();
+  /** The approved changes being made now, by proposal. */
+  private writes = new Map<number, Promise<unknown>>();
 
   constructor(private d: ImprovementsDeps) {}
 
@@ -146,14 +155,14 @@ export class Improvements {
     return fresh ? undefined : "Not proposed: the user turned this down. Propose it again only when they say something new about it after that.";
   }
 
-  submit(clot: string, s: Submission): Promise<{ ref: ProposalRef; message: string } | Refused> {
+  submit(clot: string, s: Submission, guard?: Guarded): Promise<{ ref: ProposalRef; message: string } | Refused> {
     return this.serial(async () => {
       const long = this.tooLong(s);
       if (long) return { refused: long };
       if (this.secret(s.topic, s.title, s.description, s.text, s.file, s.reason, s.evidenceSummary, s.whyScope, s.type)) return { refused: SECRET_REFUSAL };
       const sources = this.sources(clot, s.evidence);
       if ("refused" in sources) return sources;
-      const prepared = await this.d.effects.prepare(clot, s);
+      const prepared = await this.d.effects.prepare(clot, s, guard?.readable);
       // Looked at after the preparation: the user may have said no while it ran.
       const no = this.standing(clot, s.topic, s.action, sources);
       if (no) return { refused: no };
@@ -168,8 +177,15 @@ export class Improvements {
       const full = this.capacity(clot, false);
       if (full) return { refused: full };
 
-      const session = this.d.store.activeSession(clot);
-      const ref = this.records.create({ clot, sessionId: session?.id ?? "", topic: s.topic, action: s.action }, this.revision(s, prepared.title, sources, prepared.variants));
+      // One transaction with the check, so that an attempt that ended during the preparation stores nothing.
+      const stored = this.d.store.inTransaction(() => {
+        const why = guard?.check(prepared.variants);
+        if (why !== undefined) return why;
+        const session = this.d.store.activeSession(clot);
+        return this.records.create({ clot, sessionId: session?.id ?? "", topic: s.topic, action: s.action }, this.revision(s, prepared.title, sources, prepared.variants));
+      });
+      if (typeof stored === "string") return { refused: stored };
+      const ref = stored;
       await this.card(ref);
       return { ref, message: `Put to the user as proposal #${ref.id}. Carry on; the answer reaches you with a later message.` };
     });
@@ -186,7 +202,7 @@ export class Improvements {
   }
 
   /** A waiting proposal said again differently. The old card closes; the new one needs its own answer. */
-  revise(clot: string, id: number, s: Omit<Submission, "evidence" | "topic"> & { evidence?: string[] }): Promise<{ ref: ProposalRef; message: string } | Refused> {
+  revise(clot: string, id: number, s: Omit<Submission, "evidence" | "topic"> & { evidence?: string[] }, guard?: Guarded): Promise<{ ref: ProposalRef; message: string } | Refused> {
     return this.serial(async () => {
       const p = this.records.latest(id);
       if (!p || p.clot !== clot) return { refused: `There is no memory proposal #${id} of yours.` };
@@ -199,14 +215,20 @@ export class Improvements {
       const full = this.capacity(clot, true);
       if (full) return { refused: full };
       const full_ = { ...s, topic: p.topic, evidence: sources.map((x) => x.id) };
-      const prepared = await this.d.effects.prepare(clot, full_);
+      const prepared = await this.d.effects.prepare(clot, full_, guard?.readable);
       if ("refused" in prepared) return { refused: `Not proposed: ${prepared.refused}` };
       if (!this.screened(prepared.variants)) return { refused: SECRET_REFUSAL };
       const no = this.standing(clot, p.topic, s.action, sources, p.id);
       if (no) return { refused: no };
       const other = this.records.where({ decision: "pending", clot }).find((x) => x.id !== p.id && x.topic === p.topic && x.action === s.action);
       if (other) return { refused: `Not proposed: proposal #${other.id} about this still waits for the user. Change that one instead.` };
-      const ref = this.records.supersede(p, { ...this.revision(full_, prepared.title, sources, prepared.variants), action: s.action }, "pending");
+      const stored = this.d.store.inTransaction(() => {
+        const why = guard?.check(prepared.variants);
+        if (why !== undefined) return why;
+        return this.records.supersede(p, { ...this.revision(full_, prepared.title, sources, prepared.variants), action: s.action }, "pending");
+      });
+      if (typeof stored === "string") return { refused: stored };
+      const ref = stored;
       if (!ref) return { refused: `Proposal #${id} is not waiting for an answer any more.` };
       await this.d.cards.withdraw(p, "replaced by a newer proposal");
       await this.card(ref);
@@ -253,6 +275,8 @@ export class Improvements {
       ...(shown.before === null ? {} : { previous: words(shown.before) }),
       ...(p.effect === "failed" ? { warning: `The last try failed: ${p.failure ?? "it could not be saved"}. Nothing changed.` } : {}),
       proposal: {
+        id: p.id,
+        title: p.text.title,
         revision: p.revision,
         reason: p.text.reason,
         // Kept when it is not among the choices: the card then recommends none, as the reason argues for that scope only.
@@ -279,7 +303,7 @@ export class Improvements {
     if (d.action === "deny") {
       const done = this.d.store.inTransaction(() => {
         if (!this.records.deny(ref, this.d.now())) return false;
-        this.records.queue(p.clot, `proposal:${p.id}`, p.revision, `The user declined your memory proposal #${p.id} (“${p.text.title}”). Nothing changed. Do not suggest it again unless they say something new about it.`);
+        this.tellOrigin(p, `The user declined your memory proposal #${p.id} (“${p.text.title}”). Nothing changed. Do not suggest it again unless they say something new about it.`);
         return true;
       });
       return done ? { status: "denied", outcome: deniedOutcome(p) } : { status: "gone", outcome: "This proposal was answered already." };
@@ -288,8 +312,21 @@ export class Improvements {
     return this.carryOut(ref);
   }
 
+  /** Resolves once none of these proposals' changes is being made; undefined when none is now. */
+  writing(ids: number[]): Promise<unknown> | undefined {
+    const now = ids.map((id) => this.writes.get(id)).filter((write) => write !== undefined);
+    return now.length === 0 ? undefined : Promise.allSettled(now);
+  }
+
   /** Makes an approved revision's change, or finishes one a stop caught: what the effect finds done already is not done again. */
-  async carryOut(ref: ProposalRef): Promise<DecideResult> {
+  carryOut(ref: ProposalRef): Promise<DecideResult> {
+    const write = this.apply(ref);
+    this.writes.set(ref.id, write);
+    void write.catch(() => undefined).finally(() => this.writes.get(ref.id) === write && this.writes.delete(ref.id));
+    return write;
+  }
+
+  private async apply(ref: ProposalRef): Promise<DecideResult> {
     const p = this.records.get(ref)!;
     const result = await this.d.effects.apply(p, () => this.recordResult(p, { status: "applied" }));
     if (result.status === "failed") {
@@ -306,11 +343,22 @@ export class Improvements {
    * the note that tells the Clot that proposed it. A failed one waits for the owner again, for the same choice.
    */
   recordResult(ref: ProposalRef, result: { status: "applied" } | { status: "failed"; reason: string }): void {
-    if (result.status === "failed") return this.records.failed(ref, result.reason);
     const p = this.records.get(ref)!;
-    this.records.applied(p, this.d.now());
-    const where = p.chosen === "all" ? "for every Clot" : "for you only";
-    this.records.queue(p.clot, `proposal:${p.id}`, p.revision, `Your memory proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where}.`);
+    this.d.store.inTransaction(() => {
+      if (result.status === "failed") {
+        this.records.failed(ref, result.reason);
+        this.tellOrigin(p, `Your memory proposal #${p.id} (“${p.text.title}”) was approved but could not be saved: ${result.reason}. It waits for the user again.`);
+        return;
+      }
+      this.records.applied(p, this.d.now());
+      const where = p.chosen === "all" ? "for every Clot" : "for you only";
+      this.tellOrigin(p, `Your memory proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where}.`);
+    });
+  }
+
+  /** What the Clot that made a proposal is told with its next input, recorded in the transaction of the change. */
+  private tellOrigin(p: Proposal, text: string): void {
+    this.records.queueOrigin(p.clot, p.id, p.revision, this.d.store.nextCounter("proposal-transition"), text);
   }
 
   /** The target changed under the owner's yes: the change is shown again against what is there now. */
@@ -318,12 +366,15 @@ export class Improvements {
     const variants = await this.d.effects.refresh(p.clot, p.variants).catch(() => undefined);
     if (variants === undefined) {
       const reason = `${labelOf(p.clot)}'s memory folder could not be read`;
-      this.records.failed(p, reason);
+      this.recordResult(p, { status: "failed", reason });
       return { status: "failed", reason };
     }
     if (variants.length === 0 || !this.screened(variants)) {
-      this.records.failed(p, "what it would change is different now");
-      this.records.withdraw(p);
+      this.d.store.inTransaction(() => {
+        this.records.failed(p, "what it would change is different now");
+        this.records.withdraw(p);
+        this.tellOrigin(p, `Your memory proposal #${p.id} (“${p.text.title}”) was approved, but what it would change is different now, and nothing was left to change.`);
+      });
       return { status: "stale", outcome: staleOutcome(p, ", and there is nothing left to change.") };
     }
     const next = this.records.supersede(p, { text: p.text, recommended: p.recommended, sources: p.sources, variants, createdAt: this.d.now() }, "stale");
@@ -365,10 +416,24 @@ export class Improvements {
     return this.records.pending(clot);
   }
 
-  /** What the Clot is told of its earlier proposals and the owner's recent words. */
-  history(clot: string): string {
+  /** Records why the owner is unsure or wants it otherwise, from a discussion of a card that still waits. */
+  explain(clot: string, id: number, messageId: string, active: () => boolean): string {
+    const p = this.records.latest(id);
+    const m = this.ownerMessage(clot, messageId);
+    if (!p || p.clot !== clot || !m || m.createdAt < p.createdAt) return "Not recorded: only what the user just said about this proposal.";
+    if (this.secret(m.text)) return SECRET_REFUSAL;
+    return this.d.store.inTransaction(() => {
+      if (!active()) return "Refused: this review has ended.";
+      this.records.feedback(p, m.text.slice(0, 500));
+      return "Noted with the proposal.";
+    });
+  }
+
+  /** What the Clot is told of its earlier proposals and the owner's recent words. `readable` leaves out what may not be read. */
+  history(clot: string, readable: (file: string) => boolean = () => true): string {
     const day = (at: number) => new Date(at).toISOString().slice(0, 10);
-    const proposals = this.records.recent(clot, 20).map((p) => {
+    const visible = (p: Proposal) => p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || readable(file)));
+    const proposals = this.records.recent(clot, 20).filter(visible).map((p) => {
       const where = p.chosen === "all" ? "for every Clot" : "for this Clot only";
       const made = p.variants.find((v) => v.scope === p.chosen);
       // Saved and copied are apart: a Clot whose folder cannot be written yet has it before its next turn.

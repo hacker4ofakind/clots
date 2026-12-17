@@ -31,7 +31,7 @@ const OUTSIDER = "Refused: this turn came from an outsider's text, so nothing ab
 
 const scopeOf = (recommend: ProposalArgs["recommend"]): Scope => (recommend === "all_clots" ? "all" : "clot");
 
-const submission = (a: ProposalArgs): Omit<Submission, "topic" | "evidence"> => ({
+export const submissionOf = (a: ProposalArgs): Omit<Submission, "topic" | "evidence"> => ({
   action: a.action,
   title: a.title,
   description: a.description,
@@ -49,8 +49,8 @@ const said = (result: { message: string } | { refused: string }) => ("refused" i
 export function memoryTools(improvements: Improvements, ctx: TurnContext): MemoryTools {
   const unless = async (refused: boolean, why: string, run: () => Promise<string>) => (refused ? why : run());
   return {
-    memoryPropose: (a) => unless(ctx.outsider, OUTSIDER, async () => said(await improvements.submit(ctx.clot, { ...submission(a), topic: a.topic, evidence: a.evidence }))),
-    memoryRevise: (a) => unless(ctx.outsider, OUTSIDER, async () => said(await improvements.revise(ctx.clot, a.proposal, { ...submission(a), evidence: a.evidence }))),
+    memoryPropose: (a) => unless(ctx.outsider, OUTSIDER, async () => said(await improvements.submit(ctx.clot, { ...submissionOf(a), topic: a.topic, evidence: a.evidence }))),
+    memoryRevise: (a) => unless(ctx.outsider, OUTSIDER, async () => said(await improvements.revise(ctx.clot, a.proposal, { ...submissionOf(a), evidence: a.evidence }))),
     memoryHistory: async () => improvements.history(ctx.clot),
     // Only the user's own turn carries what they said about a proposal: a report or an event cannot stop or restart suggestions.
     memoryFeedback: (a) => unless(ctx.outsider || ctx.kind !== "chat", "Refused: only in a turn the user's own message started.", async () => improvements.feedback(ctx.clot, a)),

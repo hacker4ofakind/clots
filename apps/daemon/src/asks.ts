@@ -63,6 +63,9 @@ export interface AskView {
     reason: string;
     recommended: "clot" | "all";
     recommendedWhy: string;
+    /** Which proposal the card is of, and the memory's name, for a message about it. */
+    id: number;
+    title: string;
     choices: { scope: "clot" | "all"; label: string; consequence: string; file: string; listed: string; body: string; previous?: string }[];
   };
 }

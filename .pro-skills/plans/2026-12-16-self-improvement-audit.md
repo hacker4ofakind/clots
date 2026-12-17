@@ -121,7 +121,7 @@ Return the persisted Handoff on begin/current (undefined if absent on current), 
 
 **Done when** — pnpm --filter @clots/daemon test audit-handoff clot keep-warm usage-meter passes.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### 2. Select private and shared memory for weekly review
 
@@ -151,7 +151,7 @@ complete(claimId, revision) returning whether the live claim matched. release(ol
 
 **Done when** — pnpm --filter @clots/daemon test audit-inventory global-memory memory-folder passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### 3. Run one confined audit turn
 
@@ -190,7 +190,7 @@ Expose auditPrompt(cause, budget, items) and a confined TurnRequest mode bound t
 
 **Done when** — pnpm --filter @clots/daemon test audit-tools runner prompts improvements passes plus task 5 container proof.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### 4. Coordinate decisions, discussion and the recap cut
 
@@ -226,7 +226,7 @@ Both store operations return the current Handoff after a transactional phase che
 
 **Done when** — pnpm --filter @clots/daemon test audit-results clot improvements asks passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### 5. Prove the integrated flow and document it
 
@@ -248,7 +248,7 @@ apps/daemon/tests/audit-integration.test.ts, README.md, CLAUDE.md and retained d
 
 **Done when** — all suites and isolated container checks pass and the following scenarios are reproducible.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ## Manual verification checklist
 
@@ -325,3 +325,35 @@ Resume in Inspector to advance each scripted clock or fault. For CLI items run
 ## Out of scope
 
 Stage 3 setup writers, extensions and integrations, stage 4 project publication, Secret Storage, new settings pages and worker audits.
+
+## Differences in execution
+
+Tasks 1–4 were built by an earlier executor session; this section covers Task 5 and what its checks turned up.
+
+- **Task 5 files.** The discussion control is `apps/web/components/clots/discussion.tsx` (a context, `useDiscuss`, and the draft key) wired into `ask-card.tsx`, `chat-parts.tsx`, `chat-view.tsx`, `composer.tsx` and `use-chat-send.ts`; `ask-actions.tsx` needed no change. The waiting note is in the composer (`data-closing-note`), a card's "Discuss" button and the composer's "Discussing “…” / Exit discussion" row (`data-discussing`) carry the rest, and a message about a card is labelled by `discussionLabel` (`Discussing`, `Revised`, `Queued for next session — card unchanged`, `Discussed`; `data-discussion`).
+- **Opt-in Docker check.** `audit-integration` runs as `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon exec vitest run tests/audit-integration.test.ts` after `pnpm run image`. It uses a local model transport (`tests/helpers/model-server.ts`), so it costs nothing and needs no sign-in. The seven cases passed; MV-13 "sends nothing past its budget" shows each audit request adding less than its budget (for example 3 requests adding at most 406, 776 and 983 of 6500 tokens, and 4 requests at most 861 for a call cut off at its limit). A first run passed all seven cases but exited 1 on an unhandled `ECONNRESET`: the CLI hangs up on a request the budget has stopped, and the model server's handler threw on the aborted read. The handler now catches it and destroys the response. No container or volume of its own is left behind.
+- **MV-2 timing (e2e).** The fake clock is real time plus the skew a test adds, so advancing 299 s left a real second for the click and the send and failed on a slower machine (the message queued instead of revising the card). The case now advances 285 s and crosses the deadline with 30 s. MV-2 is about the window not moving, not about the last second; that edge (revision at 299999 ms) is covered in `audit-results.test.ts`.
+- **The first e2e run's exit 1 with no output.** A full run is 318 specs on one worker and takes longer than the 50 minute limit on this machine: it stopped at the limit with 199 passed, 10 failed and 109 not run, and Playwright's summary only prints at the end, so a log read earlier showed nothing. The ten failures were timing under load (the Claritee screenshots timed out, the choice-ask frame count, accessibility scans and a skeleton height) and passed when their files were rerun alone; the 109 unrun specs passed in a second run (135 passed, one accessibility case that passed on its rerun). As CLAUDE.md says, rerun only what did not finish, and do not run the unit tests or a Docker build alongside.
+- **Docs.** README (close and rollover, the review and Discuss paragraph under Rules and memory, `/close`), CLAUDE.md (a "Session audits" paragraph in Architecture) and CONTRIBUTING.md (the fourth opt-in test set). No new config key, so `clots.config.example.json` is unchanged. Claude Design: a new board "Home Clot: a session closing, a memory card discussed" (`MemoryProposalClosing.dc.html`, desktop page, listed in `canvas.json`) in "Clots Web UI"; the design system "Clots" is unchanged (Discuss is the existing ghost button). The mobile page has no board for it; the layout is the same card and composer rows at a narrow width, checked by the phone project of `audit.spec.ts`.
+
+### Holding the fake stack up
+
+The e2e stack uses fixed ports: web 3100, the fake daemon's UI API 8791 and its control port 8792 (`apps/web/playwright.config.ts`). To keep it up for manual checks, run each in its own terminal from `apps/web` and stop both when done:
+
+```bash
+FAKE_DAEMON_PORT=8791 CLOTS_E2E_HARNESS=1 CLOTS_UI_SECRET=e2e-secret node --import tsx e2e/fake-daemon.mts
+CLOTS_DAEMON_URL=http://127.0.0.1:8791 CLOTS_UI_SECRET=e2e-secret CLOTS_UI_DEV_OWNER=owner@example.com CLOTS_UI_DEV_HOST=localhost FAKE_DAEMON_PORT=8791 CLOTS_E2E_HARNESS=1 NEXT_DIST_DIR=.next-e2e node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts --dev -H 127.0.0.1 -p 3100
+```
+
+Playwright reuses servers already listening on those ports (`reuseExistingServer` outside CI), and a case can be paused with `playwright test audit.spec.ts --debug --workers=1 -g "MV-1 "`. Open `http://localhost:3100/c/home` with the header `tailscale-user-login: owner@example.com`.
+
+Control commands (POST JSON to `http://127.0.0.1:8792`; the header of `apps/web/e2e/fake-audit.mts` is the reference):
+
+- `/audit/scenario {"name":"MV-1"}` empties everything and sets one checklist case up (MV-1 to MV-5, MV-11).
+- `/audit/advance {"ms":285000}` moves the daemon's clock and runs what has come due. The clock also runs in real time, so leave seconds before a deadline for the steps that follow.
+- `/audit/restart {"clot":"home"}` replaces a Clot with a new one over the same store, as a daemon restart does.
+- `/audit/fail-send {"count":1}` makes the next sends from the chat fail.
+- `/audit/state {}` returns each Clot's session and handoff, its queue and what its sessions were given.
+- `/improve/reset {}` clears the fake memory between cases.
+
+A full local e2e run does not fit the 50 minute limit on a slow machine (318 specs on one worker); rerun only the specs that did not finish.

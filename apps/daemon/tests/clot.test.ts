@@ -573,9 +573,9 @@ describe("Clot", () => {
     expect(store.getClot("graphite")!.pausedUntil).toBeNull();
   });
 
-  it("pauses when a rollover's recap hits the usage limit, and does not invent a continuation", async () => {
+  it("pauses when a rollover's recap hits the usage limit, resumes the recap after the reset, and does not invent a continuation", async () => {
     const resetsAt = Math.floor(now.getTime() / 1000) + 3600;
-    runner.script = [{ contextPercent: 70 }, { ok: false, say: [], limit: { resetsAt } }, { contextPercent: 70 }, { say: ["RECAP"] }];
+    runner.script = [{ contextPercent: 70 }, { ok: false, say: [], limit: { resetsAt } }, { say: ["RECAP"] }, {}];
 
     await clot.onMessage(msg("do the thing"));
     expect(store.getClot("graphite")!.pausedUntil).toBe(resetsAt);
@@ -585,12 +585,14 @@ describe("Clot", () => {
 
     now = new Date(resetsAt * 1000);
     timers[0].fn();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(runner.calls).toHaveLength(2);
+    await vi.waitFor(() => expect(store.activeSession("graphite")!.id).toBe("sess-2"));
+    expect(runner.calls).toHaveLength(3);
+    expect(runner.calls[2].prompt).toContain("Write a recap");
 
     await clot.onMessage(msg("carry on"));
-    expect(runner.calls[2].prompt).toBe("carry on");
-    expect(store.activeSession("graphite")!.id).toBe("sess-2");
+    expect(runner.calls[3]).toMatchObject({ newSessionId: "sess-2" });
+    expect(runner.calls[3].prompt).toContain("RECAP");
+    expect(runner.calls[3].prompt).not.toContain("The usage limit has reset");
   });
 
   it("asks the session to continue after a pause when nothing is queued", async () => {

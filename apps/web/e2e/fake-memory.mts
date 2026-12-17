@@ -71,7 +71,7 @@ const GITHUB_PREFERENCE = {
   why_scope: "This preference appears independent of the project.",
 };
 
-export function createFakeMemory(d: { store: Store; conv: ConversationService; names: string[] }) {
+export function createFakeMemory(d: { store: Store; conv: ConversationService; names: string[]; /** Ordinary turns propose nothing for the `gh` corrections: an audit is to find them. */ quiet?: () => boolean }) {
   const folders = new Folders();
   const locks = new FolderLocks();
   /** What each Clot's sessions were given, newest last: the context and the prompt of every turn. */
@@ -128,6 +128,7 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
       return spoken(await tools.memoryPropose({ topic: about[2]!.toLowerCase(), action, ...(action === "save" ? { text: about[3] ?? "" } : {}), reason: "You asked me to.", evidence: [current.id], evidence_summary: "Asked in chat.", recommend: "this_clot", why_scope: "It is about this Clot's work." }));
     }
     if (GH.test(line)) {
+      if (d.quiet?.()) return "Noted.";
       const corrections = mine.filter((m) => GH.test(m.text)).map((m) => m.id);
       if (corrections.length < 2) return "Noted.";
       return spoken(await tools.memoryPropose({ ...GITHUB_PREFERENCE, evidence: corrections.slice(-10) }));
@@ -222,5 +223,5 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
     return { ok: true };
   }
 
-  return { kind, attach, act, clotDeps, control, state, folders, memory, service: () => improvements };
+  return { kind, attach, act, clotDeps, control, reset, state, folders, locks, memory, service: () => improvements };
 }

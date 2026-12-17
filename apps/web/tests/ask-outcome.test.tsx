@@ -41,6 +41,8 @@ describe("a memory proposal's choices", () => {
     reason: "You corrected me twice.",
     recommended: "all" as const,
     recommendedWhy: "It is about you, not this project.",
+    id: 1,
+    title: "Use gh for GitHub",
     choices: [
       { scope: "clot" as const, label: "Only this Clot", consequence: "Saved to Home's own memory.", file: "github-cli.md", listed: "Own", body: "Use `gh` for GitHub." },
       { scope: "all" as const, label: "All Clots", consequence: "Saved for every Clot.", file: "global-clot-github-cli.md", listed: "Shared", body: "Use `gh` for GitHub." },

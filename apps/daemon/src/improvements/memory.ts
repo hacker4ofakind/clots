@@ -94,10 +94,18 @@ export class MemoryEffects {
     return own.has(file) ? { drops: { text: own.get(file)! } } : {};
   }
 
-  /** The changes each choice would make, from the state as it is now. */
-  async prepare(clot: string, i: Intent): Promise<Prepared> {
+  /** The changes each choice would make, from the state as it is now. `readable` bounds what may be looked at for them. */
+  async prepare(clot: string, i: Intent, readable?: (file: string) => boolean): Promise<Prepared> {
     if (!TOPIC.test(i.topic) || i.topic === "memory" || i.topic.startsWith("global-clot-")) return { refused: "the topic must be a short name in lowercase letters, digits and hyphens, such as github-cli." };
     if (i.action === "save" && (i.text === undefined || i.text.trim() === "")) return { refused: "say what to remember in `text`." };
+    // Before anything is read: what was named, what the topic would lead to, and the index. One that may not be read is told
+    // apart from one that is not there by nothing.
+    if (readable) {
+      const candidates = [...(i.file === undefined ? [] : [i.file]), `global-clot-${i.topic}.md`, `${i.topic}.md`, "MEMORY.md"];
+      if ((i.file !== undefined && !isMemoryName(i.file)) || !candidates.every(readable)) {
+        return { refused: i.file !== undefined ? "there is no memory file by that name." : i.action === "remove" ? "there is no memory about that to remove." : "that cannot be saved from here." };
+      }
+    }
     const { files } = await this.folder(clot);
     const canonical = this.d.store.approvedMemories();
     const effective = this.d.memory.effective(clot);

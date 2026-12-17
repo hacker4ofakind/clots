@@ -9,6 +9,8 @@ import { slugOf } from "./clot-name.js";
 import { DockerMemoryFolders, FolderLocks, MEMORY_ROOT } from "./agent/memory-folder.js";
 import { improvementCards, improvementKind } from "./asks/improvement.js";
 import { MemoryEffects } from "./improvements/memory.js";
+import { Inventory } from "./audit/inventory.js";
+import { memoryPath, permitted, storedFor, takeSnapshot, type AuditSupport } from "./audit/tools.js";
 import { Improvements } from "./improvements/service.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
@@ -42,7 +44,7 @@ import { checklist, markPush, markWebhook, resetWebhook } from "./onboarding/che
 import { ConversationService } from "./conversation/conversation.js";
 import { LiveEnv } from "./live-env.js";
 import { EventBus } from "./ui-api/events.js";
-import { registerClotRoutes } from "./ui-api/routes/clots.js";
+import { closingOf, registerClotRoutes } from "./ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "./ui-api/routes/prefs.js";
 import { registerPermissionRoutes } from "./ui-api/routes/permissions.js";
 import { registerPushRoutes } from "./ui-api/routes/push.js";
@@ -879,6 +881,21 @@ improvements = new Improvements({
   cards: improvementCards(() => asks, improvementAsk, () => store.openAsks()),
 });
 toolDeps.improvements = improvements;
+/** What a session that is closing is reviewed with: the same proposals, over the same folders, under the same rules. */
+const audit: AuditSupport = {
+  store,
+  improvements,
+  inventory: new Inventory({
+    store,
+    folders: memoryFolders,
+    locks: memoryLocks,
+    now: () => Date.now(),
+    readable: (clot, file) => permitted(permissionRules.forClot(clot), memoryPath(file)),
+  }),
+  rules: (clot) => permissionRules.forClot(clot),
+  snapshot: (clot) => takeSnapshot({ folders: memoryFolders, locks: memoryLocks, memory, userRules: () => importer.userRules() }, clot),
+  stored: (clot, file, text) => storedFor({ folders: memoryFolders, locks: memoryLocks }, clot, file, text),
+};
 
 // The UI's API: loopback only, on a port of its own (8788), refusing every request without the shared secret.
 const UI_API_PORT = 8788;
@@ -1222,6 +1239,8 @@ registerPrefsRoutes(ui, { store, emit: (prefs) => void bus.emit("config.changed"
 store.onWorkerChange((w) => {
   if (w.turnId !== null) bus.emit("workers.updated", { clot: w.clot, turnId: w.turnId });
 });
+// The chat shows a session that is closing, and until when it waits for answers.
+store.audit.onChange((clot) => bus.emit("clot.closing", { clot, closing: closingOf(store, clot) }));
 // Whether the setup chat runs is decided before anything can reach the first Clot: a message typed while it starts must not end it.
 onboarding.decide();
 try {
@@ -1281,6 +1300,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     store,
     conv,
     runner,
+    audit,
     workerLines: (name) => workers.lines(name),
     workers: { stop: (clot, id) => workers.stop(clot, id) },
     asks: { withdraw: (id, reason) => asks.withdraw(id, reason) },

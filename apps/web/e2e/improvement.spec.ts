@@ -159,6 +159,9 @@ for (const size of WIDTHS) {
     await improve(request, "restart");
     await page.getByLabel("Message Home").fill("/close nosummary");
     await page.getByLabel("Message Home").press("Enter");
+    // The card was made in this session, so the close waits its five minutes for an answer.
+    await expect(page.locator("[data-closing-note]")).toBeVisible();
+    await control(request, "/audit/advance", { ms: 300_000 });
     await expect(page.getByText("New session, started from scratch at your request.")).toBeVisible({ timeout: 15_000 });
     await gotoLive(page, "/c/home");
     await expect(card(page)).toHaveAttribute("data-ask-id", id!);

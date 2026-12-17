@@ -5,13 +5,16 @@ import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
 import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
-import { CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, isMemoryPath, LOCK_REMOVED_TOOLS, lockDecision, MEMORY_REFUSAL, mentionsCredentials, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
+import { AUDIT_TOOL_SERVER, CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, isMemoryPath, LOCK_REMOVED_TOOLS, lockDecision, MEMORY_REFUSAL, mentionsCredentials, memoryReads, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
 import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, stillConnecting, waitForConnectors, type Connectors } from "./connectors.js";
 import { memoryDir } from "./memory-folder.js";
 import { askRuleFor, ruleAsked, ruleRefusal, type TurnRules } from "../permissions/gate.js";
 import { FIRST_PUSH_TIMEOUT_MS, pushRules, type LiveQueries } from "../permissions/live.js";
 import type { NativeRules, ResolvedRules, ValidRule } from "../permissions/rules.js";
-import { toolServer, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
+import { confinedToolServer, toolServer, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
+import { confinedToolSpecs } from "../audit/tool-specs.js";
+import type { ConfinedTools } from "../audit/tools.js";
+import { MAX_REQUESTS, type TurnGuard } from "../audit/budget.js";
 import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
 import { planCut } from "./rewind.js";
 import { CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "./prompts.js";
@@ -127,6 +130,19 @@ export interface MainTurnRequest extends TurnBase {
    * errors, so that a widget is written again); undefined lets it end. `lastMessage` is the text of the session's last reply.
    */
   onStop?: (info: { lastMessage?: string }) => Promise<string | undefined>;
+  /** Called with the memory entries a call of this turn read. Bound to the turn's session and input, however late it is called. */
+  onRead?: (files: string[]) => void;
+  /**
+   * A turn of a session that is closing: an audit, a discussion of one of its cards, or its recap. No built-in tool, no other
+   * MCP server, no project setting, hook, plugin or memory of its own: only `tools`, when it has any.
+   */
+  confined?: Confinement;
+}
+
+export interface Confinement {
+  tools?: ConfinedTools;
+  /** Holds the turn to its budget. */
+  guard?: TurnGuard;
 }
 
 /** A worker's turn: it works freely in its own directory, behind the worker guard. */
@@ -153,6 +169,8 @@ export interface TurnResult {
   responded?: boolean;
   /** The session's running cost in USD, as its last result reported it. Undefined when the turn failed before one. */
   totalCostUsd?: number;
+  /** The session's context after the turn, in tokens, and the model's window. Undefined when it could not be read. */
+  context?: { tokens: number; window: number };
 }
 
 export interface TurnHandle {
@@ -466,6 +484,7 @@ ${rules}`) },
       spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
     };
   }
+  if (req.confined) return confinedOptions(req, o, req.confined, { common, container, cwd, live, turnRules, folderOf });
   // A side session's question quotes a stranger: it may call nothing, whatever else its request says.
   const noTools = req.noTools === true || req.side !== undefined;
   // The lock's verdict on a call: an MCP tool's from mcpDecision, any other's from the lock's rules.
@@ -510,7 +529,18 @@ ${rules}`) },
           ],
         },
       ],
-      PostToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PostToolUse" ? postToolAnswer(o, hook) : {})] }],
+      PostToolUse: [
+        {
+          hooks: [
+            async (hook) => {
+              if (hook.hook_event_name !== "PostToolUse") return {};
+              const read = noTools ? [] : memoryReads(hook.tool_name, hook.tool_input);
+              if (read.length > 0) req.onRead?.(read);
+              return postToolAnswer(o, hook);
+            },
+          ],
+        },
+      ],
       // The widgets the turn wrote are checked before it ends (spec 5): errors send it back to write them again.
       ...(req.onStop
         ? {
@@ -542,6 +572,75 @@ ${rules}`) },
       return verdict.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: verdict.reason };
     },
     spawnClaudeCodeProcess: makeSpawn({ container, cwd, env: o.env }),
+  };
+}
+
+/** What a confined turn is refused with. */
+const CONFINED_REFUSAL = "Refused: only this review's own tools run here, and nothing else can be used.";
+
+/**
+ * The options of a confined turn. The resumed session keeps its system prompt, its history and the CLI's record of the
+ * tools it had, so nothing of the prefix it has cached changes; what it can call is only what is named here. Each gate
+ * fails closed: what is offered, the hook before a call, and the permission callback.
+ */
+function confinedOptions(
+  req: MainTurnRequest,
+  o: RunnerOptions,
+  confinement: Confinement,
+  t: { common: object; container: string; cwd: string; live: TurnLive; turnRules: () => TurnRules | undefined; folderOf: (callId: string | undefined) => string },
+): Options {
+  const { tools, guard } = confinement;
+  const allowed = new Set(tools ? confinedToolSpecs(tools).map((spec) => `mcp__${AUDIT_TOOL_SERVER}__${spec.name}`) : []);
+  const verdict = async (toolName: string, input: unknown, callId: string | undefined): Promise<Verdict> => {
+    if (!allowed.has(toolName) || !ownServerAlone(await t.live.status.get(), AUDIT_TOOL_SERVER)) return { ok: false, reason: CONFINED_REFUSAL };
+    // The user's rules bind these calls too, and none of them can be asked about from here.
+    const turn = t.turnRules();
+    return (turn && (await ruleRefusal({ ...turn, gate: undefined }, toolName, asRecord(input), { cwd: t.folderOf(callId), own: AUDIT_TOOL_SERVER, callId }))) ?? { ok: true };
+  };
+  const env: Record<string, string> = {
+    ...o.env,
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    DISABLE_AUTO_COMPACT: "1",
+    CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1",
+    ...(guard ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(guard.budget.maxOutput) } : {}),
+  };
+  // Nothing here has a use for GitHub.
+  delete env.GH_TOKEN;
+  return {
+    ...(t.common as Options),
+    tools: [],
+    mcpServers: tools ? { [AUDIT_TOOL_SERVER]: confinedToolServer(tools, (result) => (guard ? guard.fit(result) : Promise.resolve(result))) } : {},
+    strictMcpConfig: true,
+    settingSources: [],
+    plugins: [],
+    permissionMode: "default",
+    settings: { attribution: { pr: PR_ATTRIBUTION }, autoMemoryEnabled: false, autoMemoryDirectory: memoryDir() } as Options["settings"],
+    disallowedTools: [...REMOVED_TOOLS, ...LOCK_REMOVED_TOOLS],
+    includePartialMessages: true,
+    ...(guard ? { maxTurns: MAX_REQUESTS } : {}),
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [
+            async (hook, callId) => {
+              if (hook.hook_event_name !== "PreToolUse") return {};
+              return hookAnswer(await verdict(hook.tool_name, hook.tool_input, callId));
+            },
+          ],
+        },
+      ],
+      ...(guard
+        ? {
+            // Asked before the next request, once every call of the reply is done.
+            PostToolBatch: [{ hooks: [async (hook) => (hook.hook_event_name === "PostToolBatch" && !guard.afterBatch() ? { continue: false, stopReason: "The review's budget is used up." } : {})] }],
+          }
+        : {}),
+    },
+    canUseTool: async (toolName: string, toolInput: Record<string, unknown>, options: { toolUseID?: string }) => {
+      const said = await verdict(toolName, toolInput, options?.toolUseID);
+      return said.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: said.reason };
+    },
+    spawnClaudeCodeProcess: makeSpawn({ container: t.container, cwd: t.cwd, env }),
   };
 }
 
@@ -636,7 +735,9 @@ export class SdkRunner implements AgentRunner {
 
   startTurn(req: TurnRequest): TurnHandle {
     // On the Claude sign-in the session has the account's connectors, which connect after it starts: its first message waits for them.
-    const waitForLogin = this.onOwnLogin();
+    // A confined turn has none, and waits for none.
+    const confined = req.role === "main" ? req.confined : undefined;
+    const waitForLogin = this.onOwnLogin() && !confined;
     // And for the permission rules, which the session has to hold before its first request.
     const rules = this.o.permissions;
     const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId, req.typed, req.context)], { held: waitForLogin || rules !== undefined });
@@ -653,11 +754,12 @@ export class SdkRunner implements AgentRunner {
     // Aborting kills the host's `docker exec` only: the process it started goes on in the container.
     side?.abort.signal.addEventListener("abort", () => void killSession(container, side.id), { once: true });
 
-    const ownLogin = waitForLogin;
+    const ownLogin = this.onOwnLogin();
     const login = this.logins;
     // The hooks read the session's MCP status, which exists once the query does.
     let running: Query | undefined;
     const live: TurnLive = { status: new McpStatusCache(async () => (running ? running.mcpServerStatus() : [])), granted: new Set() };
+    const guard = confined?.guard;
     const session = query({
       prompt: input,
       options: { ...turnOptions(req, this.o, live), ...sessionIdentity(req, resume) },
@@ -698,6 +800,8 @@ export class SdkRunner implements AgentRunner {
           collector.observe(message);
           this.observe(message, result);
           if (message.type === "assistant") result.responded = true;
+          // A reply nothing should follow ends the turn here. The CLI may have asked again already: the budget has room for that.
+          if (guard && message.type === "stream_event" && message.parent_tool_use_id === null && guard.observe(message.event) === "stop") interrupt();
           if (message.type === "stream_event" && message.parent_tool_use_id === null && req.onTextDelta) {
             const delta = streams.observe(message.event);
             if (delta) req.onTextDelta(delta.key, delta.text);
@@ -727,9 +831,12 @@ export class SdkRunner implements AgentRunner {
             result.sessionId = message.session_id;
             result.ok = isSuccessfulResult(message);
             try {
-              result.contextPercent = (await session.getContextUsage()).percentage;
+              const usage = await session.getContextUsage();
+              result.contextPercent = usage.percentage;
+              result.context = { tokens: usage.totalTokens, window: usage.maxTokens };
             } catch {
               // Leave the previous value; rollover is retried after the next turn.
+              result.context = undefined;
             }
             if (grace) clearTimeout(grace);
             grace = undefined;

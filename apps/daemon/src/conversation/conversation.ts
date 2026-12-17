@@ -46,6 +46,9 @@ export interface Conversation {
   activityLine(clot: string, line: ActivityLine): void;
   setState(clot: string, state: ClotState, reason?: string): void;
   stateOf(clot: string): { state: ClotState; reason?: string };
+
+  /** Replaces what a message is drawn from; the returned function tells the UI, once any transaction around it has committed. */
+  setData(clot: string, messageId: string, data: Record<string, unknown>): () => void;
   /** Puts an ask in the Clot's chat. Returns the message's ID. */
   postAsk(clot: string, askId: number): Promise<string>;
   /** Puts the workers a turn started in the Clot's chat, once. Returns the message's ID. */

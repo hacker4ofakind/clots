@@ -148,7 +148,7 @@ The chat's own Clot takes no messages until setup ends, and it cannot be deleted
 
 ### Talking to a Clot
 
-Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot writes a recap and starts a fresh session from it, and the chat continues in the same place. The fresh session checks what the recap names as open before answering or acting on it, and tells you what has changed.
+Each Clot has one long conversation. When it gets too long, or when you send `/close`, the Clot first looks back over the session for anything worth remembering (see [Rules and memory](#rules-and-memory)), then writes a recap and starts a fresh session from it, and the chat continues in the same place. The fresh session checks what the recap names as open before answering or acting on it, and tells you what has changed.
 
 The copy button next to the time under a reply copies that reply, as the Clot wrote it. A widget in it comes out as its source.
 
@@ -247,6 +247,8 @@ Standing rules live in `rulebook/`, a separate git repository the daemon creates
 
 Clots also keep memories. A Clot can read its memory but not write it: when you correct it twice about the same thing, give it a clear piece of feedback or ask it to remember something, it offers a change on a card in its chat. The card shows why, the exact wording and whom the Clot recommends it for. Pick **Only this Clot** or **All Clots** to read what that does, then press **Confirm**, or press **Deny**. Nothing is written until you confirm, the card waits as long as you like, and typing in the chat only discusses it.
 
+Before a session closes, whether it ran long or you sent `/close`, the Clot gets one short, read-only turn in that session to review it and the memories it met: what you corrected, what it learned, what has stopped helping. Once a week that review also covers older memories it has not looked at lately, a few at a time. The Clot says so in the chat first, and anything it finds comes as the same cards. The closing waits up to five minutes for you to answer them. Press **Discuss** on a card to talk one over with the Clot: it can reword that card and note why, and nothing else. Your answers still count after the wait, and the cards stay open until you answer them. Messages you send meanwhile queue for the next session. An audit that finds nothing worth changing is a good result, and the session is never kept open longer than that wait. When the usage limit is near, the review is skipped and the session closes at once.
+
 A no holds until you say something new about the subject, and "stop suggesting that" holds until you take it back. Ask "what did you improve recently?" for the history, or ask the Clot to undo a change: the reversal comes on a card of its own. Global memories apply to every Clot, and each other Clot is told of a change with its next message. `/memory` lists them and `/memory undo` reverts the last change.
 
 ### The browser
@@ -301,7 +303,7 @@ Type `/` in a chat to see them all.
 
 | Command | What it does |
 |---|---|
-| `/close` | Starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
+| `/close` | Reviews the session for memory changes, then starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
 | `/effort low` or `/effort medium` | Sets the effort for your next message. Messages run at medium otherwise. |
 | `/rules`, `/rules undo` | Lists the rules in force, or reverts the last edit from chat. |
 | `/permissions`, `/permissions undo` | Lists the [permission rules](#permission-rules), or reverts the Clot's last change to them. |

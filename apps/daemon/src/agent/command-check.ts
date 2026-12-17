@@ -237,10 +237,25 @@ export function isMemoryPath(filePath: unknown): boolean {
   return typeof filePath === "string" && filePath.startsWith("/") && MEMORY_PATH.test(path.posix.normalize(filePath));
 }
 
+/** The calls that show a session what a file holds. */
+const READS = new Set(["Read", "Grep", "Bash"]);
+
+/** The memory entries a tool call names, when it is one that reads: what the weekly review takes as encountered. */
+export function memoryReads(toolName: string, input: unknown): string[] {
+  if (!READS.has(toolName) || typeof input !== "object" || input === null) return [];
+  const record = input as Record<string, unknown>;
+  const named = [record.file_path, record.path, record.command].filter((value) => typeof value === "string").join(" ");
+  const found = [...named.matchAll(/\/var\/lib\/clots\/memory\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md)/g)].map((match) => match[1]!);
+  return [...new Set(found)].filter((file) => file.toLowerCase() !== "memory.md");
+}
+
 export const MEMORY_REFUSAL = "Refused: memory is read-only. A lasting change is a proposal the user reviews: the main session makes it with memory_propose.";
 
 /** The name under which the daemon's own tools are given to a turn. */
 export const DAEMON_TOOL_SERVER = "clots";
+
+/** The server of a confined turn's tools: a name of its own, so that nothing of the daemon's ordinary ones answers to it. */
+export const AUDIT_TOOL_SERVER = "clots_audit";
 
 /**
  * How the daemon's tools are named in a turn. They run in the daemon, not in the container,

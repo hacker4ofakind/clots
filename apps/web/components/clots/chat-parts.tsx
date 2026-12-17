@@ -4,7 +4,7 @@ import { Fragment, useId, useState } from "react";
 import Link from "next/link";
 import { ArrowCounterClockwiseIcon, CaretRightIcon, CheckIcon, CopyIcon, InfoIcon } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { handoffOf, type HandoffNote as Handoff, type MessageView } from "@clots/ui-api-schemas";
+import { discussionOf, handoffOf, type Discussion, type HandoffNote as Handoff, type MessageView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { labelOfName } from "@/lib/clots";
@@ -268,12 +268,21 @@ function HandoffNote({ handoff, text }: { handoff: Handoff; text: string }) {
   );
 }
 
+/** What became of a message about a memory card. */
+export function discussionLabel(about: Discussion): string {
+  if (about.status === "revised") return `Revised “${about.title}”`;
+  if (about.status === "queued") return "Queued for next session — card unchanged";
+  if (about.status === "answered") return `Discussed “${about.title}”`;
+  return `Discussing “${about.title}”`;
+}
+
 /**
  * The user's own message: a muted bubble on the right, with its pictures, and Retry when it did not go. With `onRewind` there is a quiet
  * "Rewind to here" button under it: shown on hover and on keyboard focus with a pointer, always on a touch screen.
  */
 export function UserBubble({ item, onRetry, dimmed, onRewind, rewinding }: { item: Item; onRetry: () => void; dimmed: boolean; onRewind?: () => void; rewinding?: boolean }) {
   const { message } = item;
+  const about = discussionOf(message);
   const sources = item.images ?? Array.from({ length: message.images }, (_, i) => `/api/d/clots/${encodeURIComponent(message.clot)}/messages/${message.id}/images/${i}`);
   return (
     <div className={cn("group/bubble flex w-full flex-col items-end gap-1", dimmed && "opacity-55")} data-message-kind="user">
@@ -288,6 +297,11 @@ export function UserBubble({ item, onRetry, dimmed, onRewind, rewinding }: { ite
         {/* The bubble is the muted fill, so code in it takes the card's. */}
         {message.text ? <Markdown typed text={message.text} className="[&_code]:bg-card [&_pre]:bg-card [&_pre_code]:bg-transparent" /> : null}
       </div>
+      {about ? (
+        <p className="max-w-3/4 text-right text-caption text-muted-foreground" data-discussion={about.status}>
+          {discussionLabel(about)}
+        </p>
+      ) : null}
       {onRewind ? (
         <Button
           type="button"

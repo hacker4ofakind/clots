@@ -22,6 +22,7 @@ import { ClapboardIcon } from "./clapboard-icon";
 import { ClapboardList } from "./clapboard-list";
 import { ConfirmDialog } from "./confirm-dialog";
 import { Composer, type ComposerHandle } from "./composer";
+import { DiscussContext, type DiscussionTarget } from "./discussion";
 import { InfoPane } from "./info-pane";
 import { MessageList } from "./message-list";
 import { useSidePane } from "./side-pane";
@@ -80,6 +81,16 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
   const stop = useCallback(() => void api(`/clots/${encodeURIComponent(clot)}/stop`, { method: "POST", body: {} }).catch(() => toast("Could not stop. Try again.")), [clot]);
   const lastIsStreaming = items.at(-1)?.streaming === true;
 
+  // A card being discussed, with the window it was chosen in: a later window, or a card that moved on, never takes it over.
+  const waiting = state?.closing?.phase === "waiting" ? state.closing.deadline : null;
+  const [picked, setPicked] = useState<DiscussionTarget & { window: number }>();
+  const discussion = picked && picked.window === waiting && asks.some((a) => a.clot === clot && a.state === "open" && a.view.proposal?.id === picked.proposal && a.view.proposal.revision === picked.revision) ? picked : undefined;
+  const discuss = (target: DiscussionTarget) => {
+    if (waiting === null) return;
+    setPicked({ ...target, window: waiting });
+    composer.current?.focus();
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-4 max-md:h-auto max-md:px-2 max-md:pt-[max(calc(env(safe-area-inset-top)-6px),42px)] max-md:pb-1.5">
@@ -123,7 +134,9 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
               </p>
             ) : null}
             <ChatRefetch value={refetch}>
-              <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} onRewind={locked ? undefined : (id) => void rewind.rewind(id)} rewinding={rewind.busy} />
+              <DiscussContext value={waiting === null ? undefined : discuss}>
+                <MessageList items={items} openAsks={asks} outcomes={outcomes} focusAsk={focusAsk} onRetry={retry} onRewind={locked || state?.closing ? undefined : (id) => void rewind.rewind(id)} rewinding={rewind.busy} />
+              </DiscussContext>
             </ChatRefetch>
             {state?.state === "working" && !lastIsStreaming ? (
               <p className="flex items-center gap-2 text-caption text-muted-foreground" role="status">
@@ -144,7 +157,7 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
       </div>
       <div className="shrink-0 pt-1">
         <div className="content-width">
-          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} locked={locked} placeholder={settingUp ? COMPOSER_LOCKED : undefined} working={state?.state === "working"} onStop={stop} />
+          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} locked={locked} placeholder={settingUp ? COMPOSER_LOCKED : undefined} working={state?.state === "working"} onStop={stop} waiting={waiting !== null} discussion={discussion} ended={discussion ? undefined : picked} onExitDiscussion={() => setPicked(undefined)} />
         </div>
       </div>
       <ConfirmDialog open={skipping} onOpenChange={setSkipping} title="Skip setup?" description="You can do all of this later in Settings" confirmLabel="Skip setup" cancelLabel="Keep going" onConfirm={skip} />

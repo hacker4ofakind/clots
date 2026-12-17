@@ -15,7 +15,8 @@ export function useChatSend(clot: string, setItems: Dispatch<SetStateAction<Item
   const submit = useCallback(
     async (id: string, draft: Draft) => {
       try {
-        await api(`/clots/${encodeURIComponent(clot)}/messages`, { method: "POST", body: { id, text: draft.text, images: draft.images } });
+        const discuss = draft.discuss && { proposal: draft.discuss.proposal, revision: draft.discuss.revision };
+        await api(`/clots/${encodeURIComponent(clot)}/messages`, { method: "POST", body: { id, text: draft.text, images: draft.images, ...(discuss ? { discuss } : {}) } });
         pending.current.delete(id);
         setItems((list) => list.map((i) => (i.message.id === id ? { ...i, status: undefined } : i)));
       } catch {
@@ -30,7 +31,8 @@ export function useChatSend(clot: string, setItems: Dispatch<SetStateAction<Item
       const id = crypto.randomUUID();
       pending.current.set(id, draft);
       onSent();
-      setItems((list) => [...list, { status: "sending", images: draft.images, message: { id, clot, sessionId: null, kind: "user", text: draft.text, ref: null, data: null, createdAt: Date.now(), images: 0 } }]);
+      const data = draft.discuss ? { discuss: { ...draft.discuss, status: "sent" } } : null;
+      setItems((list) => [...list, { status: "sending", images: draft.images, message: { id, clot, sessionId: null, kind: "user", text: draft.text, ref: null, data, createdAt: Date.now(), images: 0 } }]);
       void submit(id, draft);
     },
     [clot, setItems, onSent, submit],

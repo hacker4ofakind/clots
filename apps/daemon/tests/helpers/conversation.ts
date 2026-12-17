@@ -22,6 +22,14 @@ export class FakeConversation implements Conversation {
   readonly blocks = new Map<string, WidgetBlock[]>();
   replacements: { id: string; text: string }[] = [];
 
+  /** Where a test keeps what a message's data is changed to, as the real conversation keeps it in its store. */
+  onSetData?: (messageId: string, data: Record<string, unknown>) => void;
+
+  setData(_clot: string, messageId: string, data: Record<string, unknown>): () => void {
+    this.onSetData?.(messageId, data);
+    return () => undefined;
+  }
+
   async post(clot: string, text: string, o: PostOptions = {}): Promise<string> {
     this.counter += 1;
     const id = o.id ?? `m${this.counter}`;

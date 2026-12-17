@@ -24,6 +24,8 @@ export const UI_EVENT_TYPES = [
   "message.removed",
   "activity",
   "clot.state",
+  /** A Clot's session began to close, moved on, or finished; carries { clot, closing }, null when none is under way. */
+  "clot.closing",
   "ask.opened",
   "ask.updated",
   "ask.closed",
@@ -59,6 +61,13 @@ export type ClotStateName = (typeof CLOT_STATES)[number];
 export const clotIconSchema = z.union([z.object({ phosphor: z.string().min(1).max(60), color: z.string().min(1).max(30) }), z.object({ upload: z.string().min(1).max(100) })]);
 export type ClotIcon = z.infer<typeof clotIconSchema>;
 
+/**
+ * A session that is closing: how far it has got, and while it waits for the user's answers on memory cards, when it goes on
+ * without them (ms).
+ */
+export const closingSchema = z.object({ phase: z.enum(["ready", "auditing", "waiting", "recap"]), deadline: z.number().nullable() });
+export type Closing = z.infer<typeof closingSchema>;
+
 export const clotSummarySchema = z.object({
   name: z.string(),
   icon: clotIconSchema.optional(),
@@ -74,6 +83,8 @@ export const clotSummarySchema = z.object({
   resumesAt: z.number().nullable(),
   /** Its container is still being built: the New Clot flow is not done. */
   building: z.boolean().optional(),
+  /** Its session is closing. */
+  closing: closingSchema.optional(),
 });
 export type ClotSummary = z.infer<typeof clotSummarySchema>;
 
@@ -142,6 +153,21 @@ export function handoffOf(message: { kind: string; data: Record<string, unknown>
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * A message written about one memory card while its Clot's session was closing (`data.discuss` of a `user` message): the
+ * card's proposal and revision, its title, and what became of the message.
+ */
+export const DISCUSSION_STATUSES = ["sent", "discussing", "answered", "revised", "queued"] as const;
+export const discussionSchema = z.object({ proposal: z.number().int(), revision: z.number().int(), title: z.string(), status: z.enum(DISCUSSION_STATUSES) });
+export type Discussion = z.infer<typeof discussionSchema>;
+
+/** The card a message was written about, when it was. */
+export function discussionOf(message: { kind: string; data: Record<string, unknown> | null }): Discussion | undefined {
+  if (message.kind !== "user") return undefined;
+  const parsed = discussionSchema.safeParse(message.data?.discuss);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export const messageViewSchema = z.object({
   id: z.string(),
   clot: z.string(),
@@ -170,6 +196,8 @@ export const sendMessageSchema = z.object({
   widget: z.object({ messageId: z.string().min(1).max(64), block: z.number().int().min(0).max(1000), /** What each input held, exactly: the text lines are only for the Clot. */ values: z.record(z.string().max(2000), z.string().max(100_000)).optional() }).optional(),
   /** Set when the message is a Clapboard's submit: the Clapboard's name. */
   clapboard: z.string().regex(/^[a-z0-9-]{1,48}$/).optional(),
+  /** Set when the message is about one memory card, from the card's Discuss: its proposal and the revision shown. It is never feedback to an ask. */
+  discuss: z.object({ proposal: z.number().int().positive(), revision: z.number().int().positive() }).optional(),
 });
 export type SendMessage = z.infer<typeof sendMessageSchema>;
 
@@ -201,6 +229,9 @@ export const askViewSchema = z.object({
       reason: z.string(),
       recommended: z.enum(["clot", "all"]),
       recommendedWhy: z.string(),
+      /** Which proposal the card is of, and the memory's name, for a message about it. */
+      id: z.number().int(),
+      title: z.string(),
       choices: z.array(z.object({ scope: z.enum(["clot", "all"]), label: z.string(), consequence: z.string(), file: z.string(), listed: z.string(), body: z.string(), previous: z.string().optional() })).min(1),
     })
     .optional(),

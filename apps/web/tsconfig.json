@@ -42,6 +42,7 @@
   "exclude": [
     "node_modules",
     "e2e/fake-daemon.mts",
-    "e2e/fake-memory.mts"
+    "e2e/fake-memory.mts",
+    "e2e/fake-audit.mts"
   ]
 }
