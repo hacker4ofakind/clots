@@ -374,7 +374,3 @@ what its sessions were given, and `/improve/reset {}` clears the fake memory bet
 ## Out of scope
 
 Stage 3 setup writers, extensions and integrations, stage 4 project publication, Secret Storage, new settings pages and worker audits.
-
-## Differences after polish
-
-- **The note before the audit is the Clot's own message (`audit/handoff.ts`, spec §2).** It was posted as kind `note`, which the chat draws as a small muted notice; it is now posted as kind `clot`, drawn like any reply of the Clot. The wording is unchanged. The successor's first note (a recap, drawn as one) and the composer's waiting line (interface text, not something the Clot says) stay as they are. `audit-turn.test.ts` reads it among the Clot's messages. Claude Design's board already drew it as a Clot message (`.msg`), so it needed no change.
