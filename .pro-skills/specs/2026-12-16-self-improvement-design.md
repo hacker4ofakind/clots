@@ -27,7 +27,7 @@ The daemon owns the lifecycle in the main Clot's handoff path. Before writing a 
 
 Use the actual cause. The usage exception applies once to that handoff, even across retries. It neither disables subsequent audits in the window nor marks maintenance complete. Leave any previously pending proposals available.
 
-Post a chat note before an eligible audit, adapting the wording for a requested close.
+Post a message from the Clot itself (its own kind, drawn as its reply, not as a notice) before an eligible audit, adapting the wording for a requested close.
 
 > Before we roll over, I'm going to see what we can improve in your setup. I'll ask you before changing anything.
 

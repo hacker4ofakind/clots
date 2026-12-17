@@ -14,6 +14,8 @@ let clot: Clot;
 
 const confined = (req: TurnRequest) => (req as MainTurnRequest).confined!;
 const notes = () => h.conv.posts.filter((p) => p.kind === "note").map((p) => p.text);
+/** What the Clot says in its own voice: the audit's note is one of its messages, not a notice. */
+const said = () => h.conv.posts.filter((p) => p.kind === "clot").map((p) => p.text);
 const active = () => h.store.activeSession("graphite")!;
 const audits = () => h.runner.calls.filter((c) => (c as MainTurnRequest).confined?.tools);
 const audit = () => audits()[0] as MainTurnRequest;
@@ -44,7 +46,9 @@ describe("one audit before the recap", () => {
     expect(audit().prompt).toContain("a.md");
     expect(audit().roster).toBe(h.runner.calls[0] && (h.runner.calls[0] as MainTurnRequest).roster);
     expect(confined(h.runner.calls[2]!)).toEqual({});
-    expect(notes().indexOf(CLOSE_NOTE)).toBeLessThan(notes().indexOf("Closing this session at your request. Writing a recap..."));
+    expect(said()).toContain(CLOSE_NOTE);
+    expect(notes()).not.toContain(CLOSE_NOTE);
+    expect(h.conv.posts.findIndex((p) => p.text === CLOSE_NOTE)).toBeLessThan(h.conv.posts.findIndex((p) => p.text === "Closing this session at your request. Writing a recap..."));
     // What the audit wrote is its own: nothing of it reaches the chat.
     expect(h.conv.texts()).not.toContain("done");
     expect(finished()).toMatchObject({ audit: "completed", phase: "complete" });
@@ -57,7 +61,7 @@ describe("one audit before the recap", () => {
     const id = h.owner("Use gh for GitHub.");
     await clot.onMessage(h.msg("fill it"));
     await h.settled(() => expect(active().seed).toBe("RECAP"));
-    expect(notes()).toContain(NOTE);
+    expect(said()).toContain(NOTE);
     expect(audit().prompt).toContain(id);
   });
 
@@ -82,7 +86,7 @@ describe("one audit before the recap", () => {
       await clot.onMessage(h.msg("/close"));
       await h.settled(() => expect(active().seed).toBe("RECAP"));
       expect(audits()).toEqual([]);
-      expect(notes()).not.toContain(CLOSE_NOTE);
+      expect(said()).not.toContain(CLOSE_NOTE);
       expect(finished().audit).toBe("budget");
     }
   });

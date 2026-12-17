@@ -168,7 +168,7 @@ Expose auditPrompt(cause, budget, items) and a confined TurnRequest mode bound t
   reserving 10% for recap when requested and 2% safety margin. Require 4096 usable tokens, cap audit at 8192 incremental tokens,
   eight model requests and 90 seconds. Check before each request including bounded tool output and output allowance.
   If bounds or remaining space cannot be established, yield to handoff. Test an existing session with no stored measurement.
-- Post exactly the §2 note before dispatch, substituting “Before we close” for “Before we roll over” on request.
+- Post exactly the §2 note before dispatch as the Clot's own message (kind `clot`), substituting “Before we close” for “Before we roll over” on request.
   Supply cause, remaining allowance, session and weekly items, §1 and §§3–5 rubric, previous decisions, owner evidence IDs,
   explicit review acknowledgements and instruction to submit independent supported cards then finish without waiting.
   Suppress raw model output. Keep tool receipts private and bounded. No recursive threshold check from audit or recap.
@@ -374,3 +374,7 @@ what its sessions were given, and `/improve/reset {}` clears the fake memory bet
 ## Out of scope
 
 Stage 3 setup writers, extensions and integrations, stage 4 project publication, Secret Storage, new settings pages and worker audits.
+
+## Differences after polish
+
+- **The note before the audit is the Clot's own message (`audit/handoff.ts`, spec §2).** It was posted as kind `note`, which the chat draws as a small muted notice; it is now posted as kind `clot`, drawn like any reply of the Clot. The wording is unchanged. The successor's first note (a recap, drawn as one) and the composer's waiting line (interface text, not something the Clot says) stay as they are. `audit-turn.test.ts` reads it among the Clot's messages. Claude Design's board already drew it as a Clot message (`.msg`), so it needed no change.

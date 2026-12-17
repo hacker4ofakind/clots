@@ -67,7 +67,7 @@ export interface HandoffHost {
   paused(): boolean;
   /** Whether a rewind is waiting for the drain. */
   held(): boolean;
-  post(text: string, o?: { recap?: boolean; id?: string }): Promise<void>;
+  post(text: string, o?: { recap?: boolean; id?: string; kind?: "clot" | "note" }): Promise<void>;
   /** Writes the recap with a turn of the session, after posting `notice`. */
   recap(h: Handoff, notice: string, extra: string | undefined): Promise<RecapResult>;
   limited(resetsAt: number): Promise<void>;
@@ -128,7 +128,8 @@ export class HandoffDriver {
       const turn = await audit.plan(store.audit.get(h.sessionId)!, attempt);
       if (turn === undefined) ended = { outcome: "budget" };
       else {
-        await this.host.post(auditNotice(h.cause));
+        // The Clot speaks here, so it is drawn as its own message and not as a notice.
+        await this.host.post(auditNotice(h.cause), { kind: "clot" });
         ended = await turn.run();
       }
     } catch (error) {
