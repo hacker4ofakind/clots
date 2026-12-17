@@ -3,7 +3,9 @@ import { z } from "zod";
 import { ComposioRecipeSchema, type WatchRecipe } from "../rulebook.js";
 import type { ClapboardTools, DaemonTools, SharedTools, WorkerTools } from "../tools.js";
 import { browserToolList } from "./browser-tool-list.js";
-import { DAEMON_TOOL_SERVER } from "./command-check.js";
+import { AUDIT_TOOL_SERVER, DAEMON_TOOL_SERVER } from "./command-check.js";
+import { confinedToolSpecs } from "../audit/tool-specs.js";
+import type { ConfinedTools } from "../audit/tools.js";
 import { permissionToolList } from "./permission-tool-list.js";
 
 /** Runs a tool and gives its text back in the shape the SDK expects. A tool that throws says so instead of ending the turn. */
@@ -286,6 +288,15 @@ export function workerToolServer(tools: WorkerTools) {
           ]),
       ...sharedToolList(tools, "worker"),
     ],
+  });
+}
+
+/** A confined turn's tools as an in-process MCP server. `fit` cuts each result to what the turn's budget has room for. */
+export function confinedToolServer(tools: ConfinedTools, fit: (result: string) => Promise<string>) {
+  return createSdkMcpServer({
+    name: AUDIT_TOOL_SERVER,
+    version: "1.0.0",
+    tools: confinedToolSpecs(tools).map((spec) => tool(spec.name, spec.description, spec.shape, (a) => reply(async () => fit(await spec.run(a as never))), always)),
   });
 }
 

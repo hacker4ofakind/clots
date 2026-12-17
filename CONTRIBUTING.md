@@ -29,7 +29,7 @@ pnpm run test:e2e
 
 The first three run through Turborepo, which skips a package whose inputs have not changed since it last passed (add `--force` to run it anyway).
 
-Three sets of daemon tests are opt-in and are run without Turborepo, so that a saved result is never reported for them: `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test browser` and `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test memory-integration` (real containers from the Clot image, or from `CLOTS_TEST_IMAGE`), and `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer` (scores the reviewer against the real model). Setting those variables on `pnpm test` does nothing.
+Four sets of daemon tests are opt-in and are run without Turborepo, so that a saved result is never reported for them: `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test browser` and `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test memory-integration`, `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon test audit-integration` (a confined session audit in a real container, against a local model transport, so it costs nothing; real containers from the Clot image, or from `CLOTS_TEST_IMAGE`), and `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer` (scores the reviewer against the real model). Setting those variables on `pnpm test` does nothing.
 
 The e2e tests run the web app against a fake daemon with a fake GitHub and a fake Docker, so they need no Docker or secrets. `pnpm --filter @clots/claritee test` tests the Claritee language on its own.
 

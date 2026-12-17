@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { CheckIcon } from "@phosphor-icons/react";
 import type { AskAnswerBody, AskSnapshot } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
+import { Questionnaire, QuestionnaireChoice, QuestionnaireChoiceDescription, QuestionnaireChoices, QuestionnaireItem, QuestionnaireTitle } from "@/components/ui/questionnaire";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
@@ -12,6 +12,11 @@ import { InlineCode, ProseText } from "./inline-code";
 
 type Proposal = NonNullable<AskSnapshot["view"]["proposal"]>;
 type Choice = Proposal["choices"][number];
+/** What can be picked: refusing, or one of the scopes. */
+type Pick = "deny" | Choice["scope"];
+
+/** What refusing does, as a scope's consequence says what saving does. */
+export const DENY_CONSEQUENCE = "Nothing is saved, and this is not proposed again unless you ask.";
 
 /** The words a choice would leave, against those there now when there are any. */
 function Wording({ choice }: { choice: Choice }) {
@@ -23,17 +28,36 @@ function Wording({ choice }: { choice: Choice }) {
   );
 }
 
+/** One thing to pick, with what it does: a questionnaire row. */
+interface Option {
+  pick: Pick;
+  label: string;
+  consequence: string;
+  file?: string;
+  /** Its wording, only when it differs from the one the card shows. */
+  wording?: string;
+}
+
 /**
- * A memory proposal's part of its card: why, the wording, whom it is recommended for, and Deny or one of the scopes. Choosing
- * a scope shows its wording and what it would do, and only Confirm carries it out. Nothing is chosen until the user chooses.
- * The recommended scope is the primary button until then; after, Confirm is, so only one button is ever filled.
+ * A memory proposal's part of its card: why, the wording, whom it is recommended for, and the choice among Deny and the scopes.
+ * A pick is carried out only by Confirm, Deny as well as a scope, and nothing is picked until the user picks. Picking changes
+ * nothing in the card's size: what each option does is in the option, never in a line that appears.
+ *
+ * The choice is a questionnaire whose rows say what they do. The recommended row is the emphasised one; Confirm is apart at the far right.
  */
 export function ProposalForm({ proposal, off, working, send }: { proposal: Proposal; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void }) {
-  const [picked, setPicked] = useState<Choice["scope"]>();
-  const chosen = proposal.choices.find((c) => c.scope === picked);
-  // Until the user picks, the wording shown is the recommended scope's.
-  const shown = chosen ?? proposal.choices.find((c) => c.scope === proposal.recommended) ?? proposal.choices[0]!;
+  const [picked, setPicked] = useState<Pick>();
   const recommended = proposal.choices.find((c) => c.scope === proposal.recommended);
+  // The card shows one wording, the recommended scope's, whatever is picked.
+  const shown = recommended ?? proposal.choices[0]!;
+  const options: Option[] = [
+    { pick: "deny", label: "Deny", consequence: DENY_CONSEQUENCE },
+    ...proposal.choices.map((c): Option => ({ pick: c.scope, label: c.label, consequence: c.consequence, file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) })),
+  ];
+  const confirm = () => {
+    if (off || picked === undefined) return;
+    send(picked === "deny" ? { action: "deny", revision: proposal.revision } : { action: "apply", scope: picked, revision: proposal.revision });
+  };
 
   return (
     <>
@@ -47,13 +71,6 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
         <dd className="break-words">
           <InlineCode text={shown.listed} />
         </dd>
-        <dt className="text-muted-foreground">File</dt>
-        {/* A path in the mono face, without a chip's ground, which would set its text in from the others. */}
-        <dd className="break-all">
-          <code className="font-mono text-code" data-proposal-file>
-            {shown.file}
-          </code>
-        </dd>
         {recommended ? (
           <>
             <dt className="text-muted-foreground">Recommended</dt>
@@ -66,33 +83,72 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
           </>
         ) : null}
       </dl>
-      <div role="group" aria-label="Your choice" className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="lg" disabled={off} onClick={() => send({ action: "deny", revision: proposal.revision })} className="h-11 flex-auto md:h-9 md:flex-none">
-          Deny
-        </Button>
-        {/* A scope that is not chosen is padded by half the check mark's room on each side, and each button's share of the row
-            starts from its own width (flex-auto), so choosing one moves no button. */}
-        {proposal.choices.map((choice) => {
-          const on = choice.scope === picked;
-          return (
-            <Button key={choice.scope} type="button" variant={picked === undefined && choice === recommended ? "default" : "outline"} size="lg" disabled={off} aria-pressed={on} onClick={() => setPicked(choice.scope)} className={cn("h-11 flex-auto whitespace-nowrap md:h-9 md:flex-none", on ? "border-foreground bg-muted px-1.5 dark:border-foreground" : "px-4.25")}>
-              {on ? <CheckIcon aria-hidden /> : null}
-              {choice.label}
-            </Button>
-          );
-        })}
-      </div>
-      {chosen ? (
-        <div className="flex flex-col gap-2.5 md:flex-row md:items-end md:justify-between">
-          <p role="status" data-proposal-consequence className="text-body text-foreground-soft">
-            <InlineCode text={chosen.consequence} />
-          </p>
-          <Button type="button" size="lg" disabled={off} onClick={() => send({ action: "apply", scope: chosen.scope, revision: proposal.revision })} className="h-11 shrink-0 md:h-9">
+      <Questionnaire
+        item="choice"
+        onItemChange={() => undefined}
+        items={[{ name: "choice" }]}
+        onSubmit={(e) => {
+          e.preventDefault();
+          confirm();
+        }}
+        aria-label="Your choice"
+        data-proposal-choice
+      >
+        <QuestionnaireItem name="choice" className="gap-1.5 [&[hidden]]:flex">
+          <QuestionnaireTitle className="sr-only">Your choice</QuestionnaireTitle>
+          <QuestionnaireChoices className="-mx-3">
+            {options.map((option) => {
+              const suggested = option.pick === proposal.recommended;
+              return (
+                <QuestionnaireChoice
+                  key={option.pick}
+                  value={option.pick}
+                  checked={picked === option.pick}
+                  disabled={off}
+                  onChange={() => setPicked(option.pick)}
+                  data-option={option.pick}
+                  // The recommended row is the emphasised one, picked or not: a tint and the primary ink, never a check the user did not make.
+                  className={cn(suggested && "bg-primary-soft hover:bg-primary-soft/70 [&_[data-slot=questionnaire-choice-indicator]]:border-primary")}
+                >
+                  <span className="font-medium">
+                    {option.label}
+                    {suggested ? <span className="font-medium text-primary-ink"> (Recommended)</span> : null}
+                  </span>
+                  <QuestionnaireChoiceDescription>
+                    <Effect option={option} />
+                  </QuestionnaireChoiceDescription>
+                </QuestionnaireChoice>
+              );
+            })}
+          </QuestionnaireChoices>
+        </QuestionnaireItem>
+        {/* Confirm is not an option: it sits apart, below the rows, at the far right. */}
+        <div className="flex justify-end pt-2">
+          <Button type="submit" size="lg" disabled={off || picked === undefined} className="h-11 md:h-9">
             {working ? <Spinner /> : null}
             Confirm
           </Button>
         </div>
+      </Questionnaire>
+    </>
+  );
+}
+
+/** What an option does, in words: its effect, where it is saved (no full stop after the file, which could wrap onto a line of its own), and its own wording when that differs. */
+function Effect({ option }: { option: Option }) {
+  return (
+    <>
+      <span data-proposal-consequence={option.pick}>{option.consequence}</span>
+      {option.file !== undefined ? (
+        <>
+          {" "}
+          Saved as{" "}
+          <code className="font-mono text-code break-all" data-proposal-file={option.pick}>
+            {option.file}
+          </code>
+        </>
       ) : null}
+      {option.wording !== undefined ? <span className="block">Wording: {option.wording}</span> : null}
     </>
   );
 }

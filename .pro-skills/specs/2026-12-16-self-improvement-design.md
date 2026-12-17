@@ -27,7 +27,7 @@ The daemon owns the lifecycle in the main Clot's handoff path. Before writing a 
 
 Use the actual cause. The usage exception applies once to that handoff, even across retries. It neither disables subsequent audits in the window nor marks maintenance complete. Leave any previously pending proposals available.
 
-Post a chat note before an eligible audit, adapting the wording for a requested close.
+Post a message from the Clot itself (its own kind, drawn as its reply, not as a notice) before an eligible audit, adapting the wording for a requested close.
 
 > Before we roll over, I'm going to see what we can improve in your setup. I'll ask you before changing anything.
 
@@ -42,7 +42,7 @@ Track progress per resource and revision. Prioritise old, frequently encountered
 ### Decision window and handoff
 
 - Start one five-minute deadline when the audit batch is ready. Include unresolved proposals from this session, without repeating cards. Previously carried proposals alone do not reopen a wait. No outstanding decisions means immediate handoff.
-- Keep approvals and discussion available during the wait. A clarification or replacement does not extend the deadline. Finish early when all decisions arrive. Do not hold handoff for external publication or long-running operations.
+- Keep approvals and discussion available during the wait. A clarification or replacement does not extend the deadline. Finish early when all decisions arrive. Do not hold handoff for external publication or long-running operations. A card of this session's batch can be discussed: the owner's comment is words, never a command, and may revise only the revision it was written about, and a card the rules now hide is not shown to the model. A comment the window cuts off, or one about a card outside the batch, queues for the next session and is labelled as such with the card unchanged. Leaving a discussion by keyboard returns the focus to that card's Discuss button.
 - At recap time, give the old session a consistent view of applied, denied, pending, failed and deferred results. Skip redundant preferences only when successfully stored and accessible to the successor. Preserve needed context for unapplied changes without treating them as instructions. Respect no-summary mode even when proposals survive.
 - After five minutes continue automatically. Cards remain actionable. Route late results to the current session without reopening the old one. Resolve races at the recap boundary without losing a result.
 - Persist progress and the original deadline across restarts. Keep queued work in order. A failed, stopped or budget-constrained audit leaves completed proposals intact and yields to handoff. Retain ordinary pause and retry behaviour for usage limits and failed recaps. Retrying a handoff must not repeat the same audit, deadline or writes.
@@ -107,7 +107,7 @@ Render natural-language content as ordinary body text, including proposed memori
 
 Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recommends and the owner decides. For shared content, a local action must be a genuine local override or exclusion. Never silently mutate the shared original. A shared change that would replace the proposing Clot's own version says so on the card, is stale when that version changed, and gives it back on undo. Show only supported scopes for integrations. Project cards offer Deny and Apply to this project. Show the actual effect of each choice before approval.
 
-Choosing a scope shows its wording, file and effect, and a separate Confirm carries it out. Deny applies at once. A card has no deadline. The recommended scope is the primary button until a scope is picked, and is never selected for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
+Deny and each scope are rows of one questionnaire, and a separate Confirm, off until a row is picked and set apart at the far right, carries out the pick, a refusal too. What a row does (its effect, its file and, when it differs, its wording) is in the row, never in a line that appears, so picking changes nothing in the card's size. A card has no deadline. The recommended row is the emphasised one (a tint and "Recommended" in the primary ink), picked or not, and nothing is picked for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
 
 ### Enforcement and recovery
 

@@ -31,7 +31,7 @@ import { ConversationService } from "@clots/daemon/conversation/conversation.js"
 import { Store } from "@clots/daemon/store.js";
 import type { AgentRunner, RewindResult, TurnHandle, TurnRequest } from "@clots/daemon/agent/runner.js";
 import { EventBus } from "@clots/daemon/ui-api/events.js";
-import { registerClotRoutes } from "@clots/daemon/ui-api/routes/clots.js";
+import { closingOf, registerClotRoutes } from "@clots/daemon/ui-api/routes/clots.js";
 import { registerPrefsRoutes } from "@clots/daemon/ui-api/routes/prefs.js";
 import { registerWorkerRoutes } from "@clots/daemon/ui-api/routes/workers.js";
 import { registerPushRoutes } from "@clots/daemon/ui-api/routes/push.js";
@@ -41,6 +41,7 @@ import { ClotCreator, noRepoReadyText, onboardingMessage, type HeldTools } from 
 import { IconStore } from "@clots/daemon/onboarding/icons.js";
 import { registerSettingsRoutes } from "@clots/daemon/ui-api/routes/settings.js";
 import { registerFakeIntegrations } from "./fake-integrations.mts";
+import { createFakeAudit } from "./fake-audit.mts";
 import { createFakeMemory } from "./fake-memory.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
@@ -111,7 +112,9 @@ const toolAsk = toolKind({ calls: { allowKey: () => undefined }, tellWorker: asy
 let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
 // Memory: the real proposals, decisions and delivery over folders held in memory (see fake-memory.mts).
-const fakeMemory = createFakeMemory({ store, conv, names: NAMES });
+const fakeMemory = createFakeMemory({ store, conv, names: NAMES, quiet: () => fakeAudit.quiet() });
+// A closing session: the real handoff over that memory, on a clock the tests move (see fake-audit.mts).
+const fakeAudit = createFakeAudit({ store, names: NAMES, memory: fakeMemory });
 const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk, fakeMemory.kind], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
 fakeMemory.attach(asks);
 
@@ -126,6 +129,14 @@ class FakeRunner implements AgentRunner {
   startTurn(req: TurnRequest): TurnHandle {
     let stopped = false;
     const done = (async () => {
+      const sessionId = req.newSessionId ?? req.resume ?? "";
+      const context = fakeAudit.context();
+      // The turns of a session that is closing have a script of their own.
+      const closing = await fakeAudit.act(this.clot, req, () => stopped);
+      if (closing) {
+        if (closing.ok) req.onText(closing.text);
+        return { sessionId, contextPercent: 5, ok: closing.ok, responded: true, context };
+      }
       // A memory phrase calls the memory tools, and the reply is what they said.
       const text = (await fakeMemory.act(this.clot, req)) ?? `You said: ${req.prompt.split("\n").pop()}`;
       const key = `msg_${randomUUID()}:0`;
@@ -138,10 +149,9 @@ class FakeRunner implements AgentRunner {
         req.onTextDelta?.(key, ".");
         await new Promise((r) => setTimeout(r, 40));
       }
-      const sessionId = req.newSessionId ?? req.resume ?? "";
       if (stopped) return { sessionId, contextPercent: 5, ok: false, responded: true };
       req.onText(text, key);
-      return { sessionId, contextPercent: 5, ok: true, responded: true };
+      return { sessionId, contextPercent: 5, ok: true, responded: true, context };
     })();
     return { push: () => false, stop: () => void (stopped = true), done };
   }
@@ -166,11 +176,14 @@ const config = { ui: { owner: process.env.CLOTS_UI_DEV_OWNER ?? "owner@example.c
 // The setup chat is made further down; until then nothing is held. A box for it, since the Clots made first ask of it already.
 const late: { onboarding?: ReturnType<typeof registerFakeOnboarding> } = {};
 const heldBySetup = (name: string) => () => late.onboarding?.chat.running(name) === true;
+const makeClot = (name: string) => new Clot({ name, store, conv, runner: new FakeRunner(name), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name), ...fakeMemory.clotDeps(name), ...fakeAudit.deps(name, heldBySetup(name)) });
+fakeAudit.attach({ clots, make: makeClot });
 for (const name of NAMES) {
-  const clot = new Clot({ name, store, conv, runner: new FakeRunner(name), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(name), ...fakeMemory.clotDeps(name) });
+  const clot = makeClot(name);
   clots.set(name, clot);
   await clot.init();
 }
+store.audit.onChange((clot) => void bus.emit("clot.closing", { clot, closing: closingOf(store, clot) }));
 
 const api = new UiApi({ secret: () => SECRET, bus });
 // The test's controls can make a GET route answer 500 or answer late, to look at the loading and failed states: one map from the route
@@ -179,6 +192,7 @@ const failing = new Map<string, { mode: "error" | "slow"; ms?: number }>();
 const addRoute = api.route.bind(api);
 api.route = (method, route, handler, o) =>
   addRoute(method, route, async (req) => {
+    if (method === "POST" && route === "/clots/:clot/messages" && fakeAudit.failSend()) return new ApiResult(503, { error: "e2e: the send failed" });
     const fault = method === "GET" ? failing.get(route) : undefined;
     if (fault?.mode === "error") return new ApiResult(500, { error: "e2e: failing" });
     if (fault?.mode === "slow") await new Promise((r) => setTimeout(r, fault.ms ?? 0));
@@ -331,7 +345,7 @@ const creator = new ClotCreator({
       throw error;
     }
     if (!clots.has(def.name)) {
-      const clot = new Clot({ name: def.name, store, conv, runner: new FakeRunner(def.name), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: randomUUID, schedule: (ms, fn) => void setTimeout(fn, ms), workers: workersDep, asks, held: heldBySetup(def.name), ...fakeMemory.clotDeps(def.name) });
+      const clot = makeClot(def.name);
       clots.set(def.name, clot);
       await clot.init();
     }
@@ -479,7 +493,10 @@ const control = http.createServer(async (req, res) => {
   const data = body ? JSON.parse(body) : {};
   const url = req.url ?? "";
   let out: unknown = { ok: true };
-  if (url.startsWith("/improve/")) out = (await fakeMemory.control(url, data, clots)) ?? { error: "no such control" };
+  // Emptying memory empties the closing sessions with it, so no test starts with one still waiting.
+  if (url === "/improve/reset") await fakeAudit.reset(() => fakeMemory.reset());
+  else if (url.startsWith("/improve/")) out = (await fakeMemory.control(url, data, clots)) ?? { error: "no such control" };
+  else if (url.startsWith("/audit/")) out = (await fakeAudit.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   // An event for a Clot, as a source would deliver one: { clot, title }.
   else if (url === "/event") {
     const id = `e2e-${randomUUID()}`;

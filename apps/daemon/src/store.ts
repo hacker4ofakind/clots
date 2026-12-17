@@ -7,6 +7,7 @@ import { ConversationStore } from "./conversation/store.js";
 import { FileStore } from "./files/store.js";
 import { ImportStore } from "./import/store.js";
 import { ImprovementStore } from "./improvements/store.js";
+import { AuditStore } from "./audit/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
 import type { Effort, MainEffort, SeedReason, WorkerModel } from "./types.js";
@@ -33,10 +34,19 @@ export interface SessionRow {
   /** The hand-over the cut-off turn was for, so that its continuation reports back too. */
   interruptedHandoff: string | null;
   active: boolean;
+  /** Counts the times a rewind took the session back to its start: its ID is the same, its history is not. */
+  generation: number;
+  /** The context the last turn left, in tokens, and the window it is measured against. Null when it could not be read. */
+  contextTokens: number | null;
+  contextWindow: number | null;
 }
 
-/** "digested": an event gathered into a digest row, which carries it from there. "command": one answered without a turn, still being carried out. */
-export type InboxStatus = "pending" | "running" | "done" | "digested" | "command";
+/**
+ * "digested": an event gathered into a digest row, which carries it from there. "command": one answered without a turn, still
+ * being carried out. "closing": a `/close` its session's handoff owns. "discussing": a message about a memory proposal, in
+ * the turn of its own it gets while the session is closing.
+ */
+export type InboxStatus = "pending" | "running" | "done" | "digested" | "command" | "closing" | "discussing";
 
 /**
  * A message from the user, an event waiting for its own turn, a worker's report, question or
@@ -467,6 +477,9 @@ function toSession(r: any): SessionRow {
     interruptedOutsider: r.interrupted_outsider === 1,
     interruptedHandoff: r.interrupted_handoff ?? null,
     active: r.active === 1,
+    generation: r.generation,
+    contextTokens: r.context_tokens ?? null,
+    contextWindow: r.context_window ?? null,
   };
 }
 
@@ -539,6 +552,8 @@ export class Store {
   readonly imports: ImportStore;
   /** The memory proposals, the Clots' own versions of global memories and the notes waiting for their Clots. */
   readonly improvements: ImprovementStore;
+  /** The handoffs of sessions, and what the weekly review has looked at. */
+  readonly audit: AuditStore;
 
   constructor(path: string, o: { filesDir?: string; clapboardsDir?: string; importDir?: string } = {}) {
     this.db = new Database(path);
@@ -554,6 +569,7 @@ export class Store {
     this.browser = new BrowserStore(this.db);
     this.imports = new ImportStore(this.db, o.importDir ?? (path === ":memory:" ? undefined : "data"));
     this.improvements = new ImprovementStore(this.db);
+    this.audit = new AuditStore(this.db, this);
     this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
     this.files.keepIf((id) => this.clapboards.usesFile(id));
     this.addColumn("memory_changes", "clot", "TEXT");
@@ -563,6 +579,12 @@ export class Store {
     if ((this.db.pragma("table_info(memory_restores_old)") as unknown[]).length > 0) this.db.exec("INSERT OR IGNORE INTO memory_restores (clot, file) SELECT 'home', file FROM memory_restores_old; DROP TABLE memory_restores_old");
     this.addColumn("sessions", "seed_reason", "TEXT NOT NULL DEFAULT 'context'");
     this.addColumn("sessions", "first_seed", "TEXT");
+    this.addColumn("sessions", "generation", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("sessions", "context_tokens", "INTEGER");
+    this.addColumn("sessions", "context_window", "INTEGER");
+    this.addColumn("improvements", "session_generation", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("improvement_deliveries", "seq", "INTEGER");
+    this.addColumn("session_handoffs", "outcomes", "TEXT");
     this.addColumn("clots", "next_effort", "TEXT");
     this.addColumn("inbox", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.addColumn("sessions", "interrupted_kind", "TEXT NOT NULL DEFAULT 'message'");
@@ -860,7 +882,12 @@ export class Store {
 
   /** Takes a session back to before its first message (a rewind of it): not started, with the recap it began with. */
   resetSessionStart(id: string): void {
-    this.db.prepare("UPDATE sessions SET started = 0, seed = first_seed, first_seed = NULL, interrupted = 0, interrupted_kind = 'message', interrupted_event = NULL, interrupted_outsider = 0 WHERE id = ?").run(id);
+    this.db.prepare("UPDATE sessions SET started = 0, seed = first_seed, first_seed = NULL, interrupted = 0, interrupted_kind = 'message', interrupted_event = NULL, interrupted_outsider = 0, generation = generation + 1, context_tokens = NULL, context_window = NULL WHERE id = ?").run(id);
+  }
+
+  /** Keeps the context a turn of the session left; undefined when it could not be read, which is not the same as none. */
+  setContext(id: string, context: { tokens: number; window: number } | undefined): void {
+    this.db.prepare("UPDATE sessions SET context_tokens = ?, context_window = ? WHERE id = ?").run(context?.tokens ?? null, context?.window ?? null, id);
   }
 
   setInterrupted(id: string, interrupted: boolean, kind: InboxKind = "message", eventId: string | null = null, outsider = false, handoffId: string | null = null): void {
@@ -1026,6 +1053,22 @@ export class Store {
 
   finishRunning(clot: string): void {
     this.db.prepare("UPDATE inbox SET status = 'done' WHERE clot = ? AND status = 'running'").run(clot);
+  }
+
+  /** The inbox rows of a Clot from the first of these on, in the order they arrived. */
+  inboxFrom(clot: string, ids: string[]): string[] {
+    const first = ids.map((id) => this.db.prepare("SELECT rowid FROM inbox WHERE id = ? AND clot = ?").pluck().get(id, clot) as number | undefined).filter((r): r is number => r !== undefined);
+    return first.length === 0 ? [] : (this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND rowid >= ?").pluck().all(clot, Math.min(...first)) as string[]);
+  }
+
+  /** The messages about a proposal that a stop or restart caught in their turn. */
+  discussingIds(clot: string): string[] {
+    return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'discussing' ORDER BY rowid").pluck().all(clot) as string[];
+  }
+
+  /** Puts a message about a proposal that a stop caught in its turn back in the queue. */
+  requeueDiscussing(clot: string): void {
+    this.db.prepare("UPDATE inbox SET status = 'pending' WHERE clot = ? AND status = 'discussing'").run(clot);
   }
 
   /** The commands a stop caught being carried out, oldest first: they run again, and replay what they recorded. */

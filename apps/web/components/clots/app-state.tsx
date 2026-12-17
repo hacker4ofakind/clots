@@ -105,6 +105,9 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
       case "clot.state":
         setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, state: event.data.state, reason: event.data.reason } : c)));
         break;
+      case "clot.closing":
+        setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, closing: event.data.closing ?? undefined } : c)));
+        break;
       case "message.created":
       case "message.done": {
         const message = event.data.message;

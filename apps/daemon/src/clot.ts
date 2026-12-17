@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { AgentRunner, CallGate, TurnHandle, TurnRequest, TurnResult } from "./agent/runner.js";
 import { promptIdOf } from "./agent/rewind.js";
-import { buildPrompt, CONTINUE_TEXT, MIDTURN_PREFIX, promptContext, recapPrompt } from "./agent/prompts.js";
+import { auditPrompt, buildPrompt, carriedDiscussionNote, CONTINUE_TEXT, discussionNote, MIDTURN_PREFIX, outcomesNote, promptContext, recapPrompt, type OutcomeLine } from "./agent/prompts.js";
+import { memoryParts } from "./improvements/memory.js";
 import { COMMAND_USAGE, parseCommand, type Command } from "./commands.js";
 import type { Checker } from "./claritee/check.js";
 import { TurnWidgets } from "./claritee/lint-turn.js";
@@ -16,13 +17,18 @@ import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
 import { OPUS } from "./models.js";
 import type { Handoff } from "./pipeline.js";
+import { AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
+import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
+import type { Handoff as SessionHandoff, HandoffCause } from "./audit/store.js";
+import { confinedTools, proposalReadable, type AuditSupport, type ConfinedContext } from "./audit/tools.js";
+import { confinedToolTokens } from "./audit/tool-specs.js";
 import { SessionRoster, type RosterEntry } from "./roster.js";
 import type { BookArgs } from "./spend.js";
 import type { InboxRow, SessionRow, Store, WorkerRow } from "./store.js";
 import type { StandingMatch } from "./standing.js";
 import type { DaemonTools, TurnContext, TurnKind } from "./tools.js";
 import type { SeedReason } from "./types.js";
-import type { Irreversible } from "@clots/ui-api-schemas";
+import { discussionOf, type Discussion, type Irreversible } from "@clots/ui-api-schemas";
 import type { MessageRow } from "./conversation/store.js";
 
 export interface ClotDeps {
@@ -85,6 +91,8 @@ export interface ClotDeps {
   asks?: { withdraw(id: number, reason: string): Promise<boolean> };
   /** Checks the widgets a main session writes, and copies the files they name. Absent: no widget is ever drawn. */
   widgets?: { check: Checker; snapshot: (clot: string, path: string, kind?: "image") => Promise<Snapshot> };
+  /** What a session that is closing is reviewed with. Absent: it goes straight to its recap. */
+  audit?: AuditSupport;
 }
 
 /** A command the daemon answers at once, without a turn and without the session. */
@@ -95,31 +103,13 @@ function instantCommand(command: Command): InstantCommand | undefined {
   return command.kind === "invalid" || command.kind === "rules" || command.kind === "permissions" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" || (command.kind === "effort" && command.rest === "") ? command : undefined;
 }
 
-const HANDOFF_TEXT: Record<SeedReason, { notice: string; failed: string; intro: string }> = {
-  context: {
-    notice: "This session is full. Writing a recap for the next one...",
-    failed: "The recap could not be written. This session stays open; I'll try again after the next message.",
-    intro: "New session. This is the recap of the previous one. Correct anything that is wrong before I continue.",
-  },
-  user: {
-    notice: "Closing this session at your request. Writing a recap...",
-    failed: "The recap could not be written, so this session stays open. Send `/close` to try again, or `/close nosummary` to start without one.",
-    intro: "New session, started at your request. This is the recap of the previous one. Correct anything that is wrong before I continue.",
-  },
-  move: {
-    notice: "Moving to a repository. Writing a recap for the new session...",
-    failed: "The recap could not be written, so nothing was moved.",
-    intro: "New session, started because I was moved onto a repository. This is the recap of the previous one. Correct anything that is wrong before I continue.",
-  },
-  usage: {
-    notice: "Your 5-hour usage is at 90%, so I'm starting a fresh session, which will be cheaper to carry on from. Writing a recap...",
-    failed: "Your 5-hour usage is at 90%, but the recap for a fresh session could not be written, so this session stays open. Send `/close` to try again.",
-    intro: "New session, started because your 5-hour usage was at 90%. This is the recap of the previous one. Correct anything that is wrong before I continue.",
-  },
-};
-
 /** What the model is told in place of a message that holds only an image. */
 const IMAGE_ONLY = "[The user sent an image without any text.]";
+
+/** How many entries of the weekly review one audit is given. */
+const WEEKLY_ITEMS = 6;
+/** An estimate on the high side of what Claude Code adds to a confined turn's request on its own. */
+const CLI_REMINDERS = 700;
 
 /** A message the user sent from the web app. */
 export interface UserMessage {
@@ -165,7 +155,9 @@ export class Clot {
   /** Rewinds run one at a time. */
   private rewindChain: Promise<unknown> = Promise.resolve();
   /** What the running turn is for. Only a chat turn takes in the user's messages while it runs. */
-  private liveKind: TurnKind | "keep-warm" = "chat";
+  private liveKind: TurnKind | "keep-warm" | "audit" | "discussion" = "chat";
+  /** An audit is being prepared or run: a stop asked for now is for it. */
+  private auditing = false;
   /** No keep-warm ping is tried before this time: the last one failed. */
   private keepWarmRetryAt = 0;
   /** The running chat turn's context, so a message fed into it joins the text the write reviewer may trust. */
@@ -197,9 +189,14 @@ export class Clot {
   private widgets?: TurnWidgets;
   /** The texts the running main turn has written, so a stop that names the last one knows it has arrived. */
   private turnTexts = new Set<string>();
+  /** Takes a session that is being replaced through its phases. */
+  private readonly handoffs: HandoffDriver;
+  /** Ends the wait of a handoff that is sleeping. */
+  private waker?: () => void;
 
   constructor(private d: ClotDeps) {
     if (d.roster) this.roster = new SessionRoster({ store: d.store, name: d.name, roster: d.roster });
+    this.handoffs = new HandoffDriver(this.handoffHost());
   }
 
   async init(): Promise<void> {
@@ -214,7 +211,7 @@ export class Clot {
 
     // A command answered without a turn that a stop caught runs again first, and replays what it had done.
     for (const row of store.requeueCommands(name)) {
-      const command = parseCommand(row.text);
+      const command = this.commandOf(row.id, row.text);
       const instant = instantCommand(command);
       if (instant) await this.runInstant(row.id, instant).catch((error) => console.error(`[${name}] finishing a command failed:`, error));
     }
@@ -223,12 +220,28 @@ export class Clot {
     if (store.activeSession(name)!.started && this.lastTurnAt() === undefined) store.setState(`last-turn:${name}`, String(this.d.now().getTime()));
 
     if (store.requeueRunning(name) > 0) store.setInterrupted(store.activeSession(name)!.id, true);
+    // A message about a proposal that a stop caught goes on waiting, and an audit it caught is spent.
+    // A message whose revision was committed before the stop has had its effect: it is not sent to the successor again.
+    for (const id of store.discussingIds(name)) {
+      const about = this.discussionOfRow(id);
+      if (about && store.getState(`discussion-revised:${id}`) !== undefined) {
+        store.setInboxStatus(id, "done");
+        this.markDiscussion(id, "revised");
+      }
+    }
+    store.requeueDiscussing(name);
+    this.handoffs.recover();
+    // A restart after the successor was committed and before its first note was posted.
+    const unintroduced = store.audit.introPending(name);
+    if (unintroduced && !store.conversation.get(`handoff-intro:${unintroduced.sessionId}`)) await this.handoffs.introduce(unintroduced);
     store.improvements.releaseOrphans(name);
     // Nothing is running after a restart either.
     await this.turnEnded();
 
     // A pause that expired while the daemon was down still goes through the resume path, so the cut-off work continues.
     if (clot.pausedUntil !== null) this.scheduleResume(clot.pausedUntil);
+    // A handoff can wait minutes: the drain is taken for it now, and the daemon's start goes on meanwhile.
+    else if (this.handingOff()) this.kick();
     else await this.drain();
   }
 
@@ -237,14 +250,22 @@ export class Clot {
     const text = m.text.trim() === "" && (m.images ?? 0) > 0 ? IMAGE_ONLY : m.text;
     if (!store.enqueue({ id: m.id, clot: name, text, receivedAt: m.at.getTime() })) return;
 
-    const command = parseCommand(text);
+    const command = this.commandOf(m.id, text);
     const instant = instantCommand(command);
     if (instant) {
       await this.runInstant(m.id, instant);
       return;
     }
 
+    if (this.handingOff()) {
+      // Past the window there is nothing left to discuss: the message waits with the rest.
+      if (store.audit.current(name)?.phase === "recap" && this.discussionOfRow(m.id)) this.queueDiscussion(m.id);
+      this.wake();
+    }
+
     if (this.live) {
+      // A session that is closing takes nothing into its turn: what is sent waits for its successor.
+      if (this.handingOff()) return;
       if (command.kind === "close") {
         // Stays pending; the drain loop closes the session once this turn is over.
         await conv.post(name, "I'll close this session when the current turn finishes.", { kind: "note" });
@@ -289,6 +310,8 @@ export class Clot {
     const gate = this.gateState();
     // Given to the input by its ID: the same input run again is given the same ones.
     const updates = UPDATE_KINDS.has(row.kind) ? this.d.store.improvements.bind(this.d.name, row.id) : [];
+    // A memory the turn is told of is one the session has met.
+    this.reads(session, row)(updates.flatMap((update) => (update.target.startsWith("memory:") ? [update.target.slice("memory:".length)] : [])));
     return {
       seed: session.seed,
       seedReason: session.seedReason,
@@ -297,6 +320,15 @@ export class Clot {
       ...(updates.length === 0 ? {} : { updates }),
       workers: this.workerLines(),
       ...(gate.holds === null ? {} : { tight: describeGate(gate, this.d.timeZone, this.d.now().getTime()) }),
+    };
+  }
+
+  /** Keeps what a turn read, under the session and input it was made for, whatever is running by the time it is told. */
+  private reads(session: SessionRow, row: InboxRow): (files: string[]) => void {
+    const { store, name } = this.d;
+    const { id, generation } = session;
+    return (files) => {
+      for (const file of new Set(files)) store.audit.encounter(name, id, generation, row.id, file);
     };
   }
 
@@ -314,7 +346,7 @@ export class Clot {
   async stopTurn(): Promise<void> {
     const live = this.live;
     if (!live) {
-      if (this.liveRow !== undefined) this.stopRequested = true;
+      if (this.liveRow !== undefined || this.auditing) this.stopRequested = true;
       return;
     }
     if (this.liveKind === "keep-warm") return;
@@ -344,7 +376,13 @@ export class Clot {
     return this.d.runner.startTurn(gate === undefined ? req : { ...req, calls: gate });
   }
 
-  /** The user's message `messageId` as a rewind needs it. Throws RewindError for a message that is not there, is not the user's, or belongs to a closed session. */
+  /** Whether the session is being replaced, and nothing but its handoff may run. */
+  private handingOff(): boolean {
+    const open = this.d.store.audit.current(this.d.name);
+    return open !== undefined && !open.parked;
+  }
+
+  /** The user's message `messageId` as a rewind needs it. Throws RewindError for a message that is not there, is not the user's, or belongs to a session that is closed or closing. */
   private bubbleOf(messageId: string): { row: MessageRow; session: SessionRow } {
     const { store, name } = this.d;
     const row = store.conversation.get(messageId);
@@ -353,6 +391,7 @@ export class Clot {
     if (row.data?.setup === true) throw new RewindError(409, "An answer given during setup can't be rewound.");
     const session = store.activeSession(name)!;
     if (row.sessionId !== session.id) throw new RewindError(409, "That message belongs to a session that was closed.");
+    if (this.handingOff()) throw new RewindError(409, "This session is closing. Rewind once the new one has started.");
     return { row, session };
   }
 
@@ -495,11 +534,19 @@ export class Clot {
     conv.removeFrom(name, row.id);
     // What the removed turns were told of memory is gone with them: it is given again.
     if (o.cut || o.empty) store.improvements.reopenAfter(name, row.id);
+    // What the removed turns read is not something the session met: looked up while their inputs are still there.
+    if (o.cut || o.empty) store.audit.dropEncounters(name, store.inboxFrom(name, userIds));
     store.removeInboxAfter(name, row.id, { userIds, stoppedWorkers: o.stoppedWorkers, continuations: o.cut && !o.keepInterrupted });
     store.improvements.releaseOrphans(name);
     if (o.noteBase !== undefined) store.clearNotesAfter(name, o.noteBase);
-    if (o.empty && session.started) store.resetSessionStart(session.id);
-    else if (o.cut) store.setInterrupted(session.id, o.keepInterrupted);
+    // Back at its start, the session keeps its ID and none of its history: a handoff it had parked goes with that.
+    if (o.empty && session.started) {
+      store.inTransaction(() => {
+        store.resetSessionStart(session.id);
+        store.audit.drop(session.id);
+        store.audit.forgetSession(session.id);
+      });
+    } else if (o.cut) store.setInterrupted(session.id, o.keepInterrupted);
     store.deleteState(`rewinding:${name}`);
   }
 
@@ -557,7 +604,7 @@ export class Clot {
     try {
       if (store.getClot(name)!.pausedUntil !== null) return { ok: false, error: `${name} has paused at the usage limit. Try again after it resumes.` };
       if (store.activeSession(name)!.started) {
-        const outcome = await this.handoff("move", true);
+        const outcome = await this.moveSession();
         if (outcome === "failed") return { ok: false, error: `${name} could not write the recap for its new session, so nothing was moved. Try again.` };
         if (outcome === "paused" || outcome === "resumed") return { ok: false, error: `${name} reached the usage limit while writing the recap, so nothing was moved. Try again after it resumes.` };
       }
@@ -585,6 +632,11 @@ export class Clot {
     if (result.ok || result.responded === true || result.contextPercent > 0) this.d.store.setState(`last-turn:${this.d.name}`, String(this.d.now().getTime()));
   }
 
+  /** Keeps the context a turn of the session left, for the budget of an audit. */
+  private measured(sessionId: string, result: TurnResult): void {
+    if (result.ok || result.responded === true || result.contextPercent > 0) this.d.store.setContext(sessionId, result.context);
+  }
+
   /**
    * Sends the session one small message so that its prompt cache does not expire, when nothing else is using the Clot.
    * It holds the drain, so it never runs beside another turn and a message that arrives meanwhile waits, then runs. The
@@ -592,7 +644,7 @@ export class Clot {
    */
   async keepWarm(): Promise<void> {
     const { store, name } = this.d;
-    if (this.draining || this.live || this.holdDrain) return;
+    if (this.draining || this.live || this.holdDrain || this.handingOff()) return;
     const session = store.activeSession(name);
     // Nothing is cached before the session's first turn, and a paused Clot would only meet the limit again.
     if (!session?.started) return;
@@ -623,6 +675,7 @@ export class Clot {
       }
       // Only a ping that worked starts the clock again; a failed one is tried again after the retry delay.
       if (result.ok) this.touch(result);
+      if (result.ok) this.measured(session.id, result);
       await this.bookMain(session.id, result.totalCostUsd, "the keep-warm turn's");
       this.d.keepWarmLog?.(name, result.ok ? `reply: ${reply.join(" ").trim() || "(none)"}` : "the turn did not finish");
       if (result.limit) {
@@ -632,7 +685,8 @@ export class Clot {
         this.keepWarmRetryAt = this.d.now().getTime() + KEEP_WARM_RETRY_MS;
       } else if (result.contextPercent >= this.d.rolloverPercent) {
         // Pings add to the session like any turn, so an idle one rolls over the same way.
-        await this.handoff("context", true);
+        this.rollOver(false);
+        await this.handoffs.drive();
       }
     } finally {
       this.draining = false;
@@ -781,10 +835,15 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         if (this.d.held?.()) return;
         const paused = store.getClot(name)!.pausedUntil;
         if (paused !== null && paused * 1000 > this.d.now().getTime()) return;
+        // A session being replaced runs nothing but its handoff: what is waiting is for its successor.
+        if (this.handingOff()) {
+          if ((await this.handoffs.drive()) === "stopped") return;
+          continue;
+        }
         // Looked at between turns, so a running turn ends first and what is waiting runs in the new session.
         const spent = this.usageRolloverDue();
         if (spent !== undefined) {
-          if (!(await this.rolloverForUsage(spent))) return;
+          this.rolloverForUsage(spent);
           continue;
         }
         const plan = planDrain(store.pendingRows(name), this.gateState().holds !== null);
@@ -795,6 +854,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
           for (const chunk of plan.digest) {
             if (this.holdDrain) return;
             if (!(await this.process(store.makeDigest(name, chunk)))) return;
+            // The session filled up: the chunks left go to its successor, in the same order.
+            if (this.handingOff()) break;
           }
           continue;
         }
@@ -818,18 +879,58 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
    * Starts a fresh session because the five-hour window is nearly used up: its reset is usually further off than the
    * prompt cache lives, and reading a long session again uncached costs far more than starting from a recap. Workers are
    * neither waited for nor stopped: how each ends reaches the new session. A session that has not run has nothing to
-   * leave behind. Returns false when draining must stop (the Clot is now paused).
+   * leave behind.
    */
-  private async rolloverForUsage(resetsAt: number): Promise<boolean> {
+  private rolloverForUsage(resetsAt: number): void {
     const { store, name } = this.d;
-    let outcome: Awaited<ReturnType<Clot["handoff"]>> = "done";
-    try {
-      if (store.activeSession(name)!.started) outcome = await this.handoff("usage", true);
-    } finally {
-      // Marked afterwards, so a restart in the middle tries again; marked even on a failure, so it is not tried over and over.
-      store.setState(`usage-rollover:${name}`, String(resetsAt));
-    }
-    return outcome !== "paused";
+    if (store.activeSession(name)!.started) this.startHandoff("usage", { summary: true, usageReset: resetsAt });
+    else store.setState(`usage-rollover:${name}`, String(resetsAt));
+  }
+
+  /** A full context calls for a new session; a usage window nearly used up at the same moment is the cause instead. */
+  private rollOver(outsider: boolean): void {
+    const spent = this.usageRolloverDue();
+    this.startHandoff(spent === undefined ? "context" : "usage", { summary: true, outsider, ...(spent === undefined ? {} : { usageReset: spent }) });
+  }
+
+  /** Records that the session is to be replaced, or takes up the handoff its failed recap parked. */
+  private startHandoff(cause: HandoffCause, o: { summary: boolean; closeRowId?: string; usageReset?: number; outsider?: boolean }): void {
+    const { store, name } = this.d;
+    if (store.audit.retry(name, { cause, summary: o.summary, closeRowId: o.closeRowId, usageReset: o.usageReset })) return;
+    store.audit.begin({ clot: name, cause, summary: o.summary, outsider: o.outsider ?? false, closeRowId: o.closeRowId, usageReset: o.usageReset, successorId: this.d.newId(), now: this.d.now().getTime() });
+  }
+
+  private handoffHost(): HandoffHost {
+    const { name } = this.d;
+    return {
+      clot: name,
+      store: this.d.store,
+      now: () => this.d.now().getTime(),
+      paused: () => {
+        const until = this.d.store.getClot(name)!.pausedUntil;
+        return until !== null && until * 1000 > this.d.now().getTime();
+      },
+      held: () => this.holdDrain,
+      post: async (text, o) => void (await this.d.conv.post(name, text, { kind: "note", ...o })),
+      // A recap that follows an audit is confined as it was, with nothing to call at all.
+      recap: (h, notice, extra) => this.writeRecap(h.cause, notice, extra, this.d.audit !== undefined && h.cause !== "usage"),
+      limited: async (resetsAt) => {
+        this.d.onLimit?.(resetsAt);
+        await this.pause(resetsAt);
+      },
+      replaced: async () => void (await this.d.onSessionClosed?.(name).catch((error) => console.error(`[${name}] the after-rollover hook failed:`, error))),
+      audit: this.auditSupport(),
+      discussion: (h) => this.nextDiscussion(h),
+      closeWindow: () => {
+        for (const row of this.d.store.pendingRows(name)) if (this.discussionOfRow(row.id)) this.queueDiscussion(row.id);
+      },
+      sleep: (ms) =>
+        new Promise<void>((resolve) => {
+          this.waker = resolve;
+          this.d.schedule(ms, resolve);
+        }),
+      wake: () => this.wake(),
+    };
   }
 
   private async runInstant(id: string, command: InstantCommand): Promise<void> {
@@ -878,7 +979,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     // An event or a worker's report is data: text in it that looks like a command is not one.
     const isEvent = row.kind === "event";
-    const command: Command = row.kind !== "message" ? { kind: "none" } : parseCommand(row.text);
+    const command: Command = row.kind !== "message" ? { kind: "none" } : this.commandOf(row.id, row.text);
     const instant = instantCommand(command);
     if (instant) {
       await this.runInstant(row.id, instant);
@@ -886,11 +987,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     }
     if (command.kind === "close") {
       if (session.started) {
-        const outcome = await this.handoff("user", command.summary);
-        // On a usage limit the command stays pending and is retried after the reset.
-        if (outcome === "paused") return false;
-        if (outcome === "resumed") return true;
-      } else if (!command.summary && session.seed !== null) {
+        // The handoff owns the command from here, and the drain takes it through.
+        this.startHandoff("user", { summary: command.summary, closeRowId: row.id });
+        return true;
+      }
+      if (!command.summary && session.seed !== null) {
         // A new session that still carries an unused recap: drop the recap in place.
         store.clearSeed(session.id);
         store.clearNotes(name);
@@ -929,6 +1030,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
     this.widgets = undefined;
     this.touch(result);
+    if (!notStarted) this.measured(session.id, result);
     await this.bookMain(session.id, result.totalCostUsd, "the turn's");
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
       await conv.postActivity(name, result.activity).catch(() => undefined);
@@ -943,11 +1045,14 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     // The session exists on disk once any model response has come back.
     if (result.ok || result.contextPercent > 0) store.markSessionStarted(session.id);
     store.setInterrupted(session.id, false);
-    // What the input was told of memory is done with only when the input was: both in one.
+    // What the input was told of memory is done with only when the input was: both in one. So is the handoff it calls for,
+    // which a stop must not lose once the input is recorded as done.
+    const full = result.ok && !stopped && !result.limit && result.contextPercent >= this.d.rolloverPercent;
     store.inTransaction(() => {
       store.finishRunning(name);
       if (result.ok && !stopped) store.improvements.ack(row.id);
       else store.improvements.release(row.id);
+      if (full) this.rollOver(row.outsider);
     });
 
     if (stopped) {
@@ -995,11 +1100,6 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     }
 
     await this.reportBack(row, false);
-
-    if (result.contextPercent >= this.d.rolloverPercent) {
-      const outcome = await this.handoff("context", true);
-      if (outcome === "paused") return false;
-    }
     return true;
   }
 
@@ -1116,6 +1216,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), event, outsider: row.outsider, ...this.handoffContext(row) }),
       roster: this.rosterPrompt(session),
+      onRead: this.reads(session, row),
       ...this.turnHooks(),
     });
     return this.live.done;
@@ -1141,6 +1242,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), digest: events, outsider: row.outsider }),
       roster: this.rosterPrompt(session),
+      onRead: this.reads(session, row),
       ...this.turnHooks(),
     });
     return this.live.done;
@@ -1162,6 +1264,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "worker", turnId: randomUUID(), outsider: row.outsider, ...(row.kind === "choice" ? { fromTimeout: true } : {}), ...this.handoffContext(row) }),
       roster: this.rosterPrompt(session),
+      onRead: this.reads(session, row),
       ...this.turnHooks(),
     });
     return this.live.done;
@@ -1259,8 +1362,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
 
     store.setInboxStatus(row.id, "running");
+    // A message about a card of the session before, taken up now, says which card it meant.
+    const about = this.discussionOfRow(row.id);
+    if (about) this.markDiscussion(row.id, about.status === "sent" ? "queued" : about.status);
     // Apart from the user's words: it can quote a stranger, and only theirs may name a file to be read.
-    const before = promptContext(this.shared(session, row));
+    const before = [promptContext(this.shared(session, row)), about ? carriedDiscussionNote({ id: about.proposal, title: about.title }) : ""].filter((part) => part !== "").join("\n\n");
 
     this.liveKind = "chat";
     // The user's own words: the one text a write the Clot asks for may be judged against.
@@ -1279,6 +1385,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       model: OPUS,
       tools: this.d.makeTools?.(context),
       roster: this.rosterPrompt(session),
+      onRead: this.reads(session, row),
       ...this.turnHooks(),
     });
     return this.live.done;
@@ -1299,64 +1406,312 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     });
   }
 
-  /**
-   * Replaces the active session with a new one: because the context filled up, or because the user
-   * asked. The chat stays one chat: a note marks where the old session ended and the new one begins.
-   * With a summary, the old session first writes a recap that seeds the new one; without, the new
-   * session starts from nothing.
-   *
-   * Returns "paused" or "resumed" when the recap turn hit the usage limit: the
-   * old session stays active and the handoff has not happened.
-   */
-  private async handoff(reason: SeedReason, summary: boolean): Promise<"done" | "failed" | "paused" | "resumed"> {
-    const { store, conv, name } = this.d;
-    const old = store.activeSession(name)!;
-    const words = HANDOFF_TEXT[reason];
+  /** Ends the wait of a handoff that is sleeping, which looks again at what it waits for. */
+  private wake(): void {
+    const wake = this.waker;
+    this.waker = undefined;
+    wake?.();
+  }
 
-    let recap: string | null = null;
-    if (summary) {
-      const parts: string[] = [];
-      // The notes the session has not read yet (how its asks ended) go into the recap turn: it is the session's last.
-      const recapNotes = this.takeNotes();
-      const recapNotesUpTo = this.liveNotes;
-      this.liveNotes = 0;
-      const recapTurn = this.d.runner.startTurn({
-        resume: old.id,
-        prompt: recapPrompt(reason, this.workerLines(), recapNotes),
-        effort: "medium",
+  /** A comment about a card is its words and nothing else: `/memory undo` in one is not that command. */
+  private commandOf(id: string, text: string): Command {
+    return this.discussionOfRow(id) ? { kind: "none" } : parseCommand(text);
+  }
+
+  private discussionOfRow(id: string): Discussion | undefined {
+    const message = this.d.store.conversation.get(id);
+    return message ? discussionOf(message) : undefined;
+  }
+
+  private markDiscussion(id: string, status: Discussion["status"]): void {
+    const message = this.d.store.conversation.get(id);
+    const about = message && discussionOf(message);
+    if (about && about.status !== status) this.d.conv.setData(this.d.name, id, { ...message.data, discuss: { ...about, status } })();
+  }
+
+  /** Leaves a message about a card for the successor, with the card as it was. */
+  private queueDiscussion(id: string): void {
+    if (this.d.store.inboxStatus(id) === "discussing") this.d.store.setInboxStatus(id, "pending");
+    this.markDiscussion(id, "queued");
+  }
+
+  /** Whether a message can still be taken up: its card is this Clot's, unchanged since, and waits for an answer. */
+  private discussable(about: Discussion): boolean {
+    const p = this.d.store.improvements.latest(about.proposal);
+    return p !== undefined && p.clot === this.d.name && p.revision === about.revision && p.decision === "pending";
+  }
+
+  private nextDiscussion(h: SessionHandoff): InboxRow | undefined {
+    for (const row of this.d.store.pendingRows(this.d.name)) {
+      const about = row.kind === "message" ? this.discussionOfRow(row.id) : undefined;
+      if (!about || about.status === "queued") continue;
+      // Only a card of this window's batch: one left from an earlier session waits for the successor.
+      if (h.batch.includes(about.proposal) && this.discussable(about)) return row;
+      this.queueDiscussion(row.id);
+    }
+    return undefined;
+  }
+
+  private auditSupport(): HandoffAudit | undefined {
+    const support = this.d.audit;
+    if (!support) return undefined;
+    return {
+      plan: (h, attempt) => this.planAudit(support, h, attempt),
+      release: (sessionId) => support.inventory.release(sessionId),
+      writing: (h) => support.improvements.writing(this.d.store.improvements.ofSession(h.sessionId, h.generation).map((p) => p.id)),
+      ended: () => {
+        this.auditing = false;
+        this.stopRequested = false;
+      },
+      discuss: (h, row) => this.discuss(support, h, row),
+      outcomes: (h) => this.outcomes(support, h),
+    };
+  }
+
+  /** Brings what a session reads up to date, as before any turn. */
+  private async upToDate(): Promise<void> {
+    const { name } = this.d;
+    this.preparing = this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
+    await this.preparing;
+    if (this.d.memoryReady !== undefined && !(await this.d.memoryReady(name))) throw new Error("its memory could not be brought up to date");
+  }
+
+  /** The audit of a handoff as a turn ready to run, or undefined when its budget cannot be kept. */
+  private async planAudit(support: AuditSupport, h: SessionHandoff, attempt: string): Promise<AuditTurn | undefined> {
+    const { store, name } = this.d;
+    const session = store.activeSession(name)!;
+    const budget = planBudget({ tokens: session.contextTokens, window: session.contextWindow, summary: h.summary });
+    if (!budget) return undefined;
+    this.stopRequested = false;
+    this.auditing = true;
+    await this.upToDate();
+    let timedOut = false;
+    const active = () => {
+      const now = store.audit.get(h.sessionId);
+      return !timedOut && !this.stopRequested && now?.phase === "auditing" && now.attempt === attempt;
+    };
+    const context: ConfinedContext = { clot: name, mode: "audit", outsider: h.outsider, snapshot: await support.snapshot(name), claims: await support.inventory.claim(h, WEEKLY_ITEMS), active };
+    const tools = confinedTools(support, context);
+    const guard = new TurnGuard(budget);
+    const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
+    const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
+    const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
+    const room = budget.usable - overhead - (1 + CHAIN) * (budget.maxOutput + 200);
+    const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h), weekly: context.claims, evidence: messages.slice(-10), decisions });
+    if (!guard.admits(estimateTokens(prompt) + overhead)) return undefined;
+    return {
+      run: async () => {
+        if (this.stopRequested) return { outcome: "interrupted" };
+        const turn = this.d.runner.startTurn({
+          resume: h.sessionId,
+          prompt,
+          // Low: thinking counts against the short replies this turn is held to.
+          effort: "low",
+          role: "main",
+          model: OPUS,
+          roster: this.rosterPrompt(session),
+          onText: () => undefined,
+          confined: { tools, guard },
+        });
+        this.live = turn;
+        this.liveKind = "audit";
+        this.d.conv.setState(name, "working");
+        this.d.schedule(AUDIT_MS, () => {
+          if (this.live !== turn) return;
+          timedOut = true;
+          turn.stop();
+        });
+        const result = await turn.done.finally(() => {
+          this.live = undefined;
+          this.d.conv.setState(name, "idle");
+        });
+        const stopped = this.stopRequested;
+        this.touch(result);
+        this.measured(h.sessionId, result);
+        await this.bookMain(h.sessionId, result.totalCostUsd, "the audit's");
+        if (result.limit) return { outcome: "limited", resetsAt: result.limit.resetsAt };
+        if (stopped) {
+          await this.d.conv.post(name, "Stopped.", { kind: "note" }).catch(() => undefined);
+          return { outcome: "interrupted" };
+        }
+        if (timedOut) return { outcome: "failed" };
+        return { outcome: guard.exhausted ? "budget" : result.ok ? "completed" : "failed" };
+      },
+    };
+  }
+
+  /**
+   * One message about a card, on the closing session, confined: it can revise that card and record why, and nothing else.
+   * The window's end or a decision on the card cuts it off, and then the message waits for the successor.
+   */
+  private async discuss(support: AuditSupport, h: SessionHandoff, row: InboxRow): Promise<void> {
+    const { store, conv, name } = this.d;
+    const about = this.discussionOfRow(row.id)!;
+    const session = store.activeSession(name)!;
+    const budget = planBudget({ tokens: session.contextTokens, window: session.contextWindow, summary: h.summary });
+    const attempt = randomUUID();
+    if (!budget || !store.audit.advance(h.sessionId, "waiting", { attempt })) return this.queueDiscussion(row.id);
+    store.setInboxStatus(row.id, "discussing");
+    this.markDiscussion(row.id, "discussing");
+    this.stopRequested = false;
+    this.auditing = true;
+    let cut = false;
+    const active = () => {
+      const now = store.audit.get(h.sessionId);
+      return !cut && !this.stopRequested && now?.phase === "waiting" && now.attempt === attempt && this.d.now().getTime() < now.deadline!;
+    };
+    let unsubscribe: (() => void) | undefined;
+    try {
+      await this.upToDate();
+      const snapshot = await support.snapshot(name);
+      // The owner may have answered the card, or the window may have closed, while this was being prepared.
+      if (!active() || !this.discussable(about) || this.stopRequested) return this.queueDiscussion(row.id);
+      const context: ConfinedContext = { clot: name, mode: "discussion", outsider: false, snapshot, claims: [], active, discussion: { proposal: about.proposal, revision: about.revision, messageId: row.id } };
+      const tools = confinedTools(support, context);
+      const guard = new TurnGuard(budget);
+      const p = store.improvements.latest(about.proposal)!;
+      const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0]!;
+      // A file the rules deny now is not read to the model, though the owner still sees the card.
+      const visible = proposalReadable(support, name, p);
+      const wording = visible ? memoryParts(shown.after ?? shown.before ?? "").body : "(withheld: a file of this proposal cannot be read now)";
+      const note = discussionNote({ id: p.id, title: visible ? p.text.title : "a memory the rules now hide", wording, messageId: row.id });
+      if (!guard.admits(estimateTokens(`${note}\n\n${row.text}`) + confinedToolTokens(tools) + CLI_REMINDERS) || this.d.now().getTime() >= h.deadline!) return this.queueDiscussion(row.id);
+      const turn = this.d.runner.startTurn({
+        resume: h.sessionId,
+        // Verbatim, as every confined prompt is: no mention in it is read.
+        prompt: row.text,
+        context: note,
+        effort: "low",
         role: "main",
         model: OPUS,
-        roster: this.rosterPrompt(old),
-        onText: (text) => void parts.push(text),
+        roster: this.rosterPrompt(session),
+        onText: (text) => void (this.posts = this.posts.then(async () => void (await conv.post(name, text))).catch(() => undefined)),
+        confined: { tools, guard },
       });
-      await conv.post(name, words.notice, { kind: "note" }).catch(() => undefined);
+      this.live = turn;
+      this.liveKind = "discussion";
       conv.setState(name, "working");
-      const recapResult = await recapTurn.done.finally(() => conv.setState(name, "idle"));
-      this.touch(recapResult);
-      await this.bookMain(old.id, recapResult.totalCostUsd, "the recap's");
-      if (recapResult.limit) {
-        this.d.onLimit?.(recapResult.limit.resetsAt);
-        return this.pause(recapResult.limit.resetsAt);
+      const cutOff = () => {
+        if (this.live !== turn) return;
+        cut = true;
+        turn.stop();
+      };
+      this.d.schedule(h.deadline! - this.d.now().getTime(), cutOff);
+      unsubscribe = store.improvements.onChange(() => {
+        if (store.improvements.latest(about.proposal)?.decision !== "pending") cutOff();
+      });
+      const result = await turn.done.finally(() => {
+        this.live = undefined;
+        conv.setState(name, "idle");
+      });
+      const stopped = this.stopRequested;
+      await this.posts;
+      this.touch(result);
+      this.measured(h.sessionId, result);
+      await this.bookMain(h.sessionId, result.totalCostUsd, "the discussion's");
+      // A card it replaced is committed: the message has had its effect and is never sent again, a cut-off turn's included.
+      const revised = store.getState(`discussion-revised:${row.id}`) !== undefined;
+      if (result.limit) {
+        if (revised) {
+          store.setInboxStatus(row.id, "done");
+          this.markDiscussion(row.id, "revised");
+        } else this.queueDiscussion(row.id);
+        this.d.onLimit?.(result.limit.resetsAt);
+        await this.pause(result.limit.resetsAt);
+        return;
       }
-      if (!recapResult.ok || parts.length === 0) {
-        await conv.post(name, words.failed, { kind: "note" });
-        return "failed";
-      }
-      recap = parts.join("\n\n");
-      // The recap has them now; a note that arrived while it was written stays for the next session.
-      if (recapNotesUpTo > 0) store.clearNotes(name, recapNotesUpTo);
-    } else {
-      await conv.post(name, words.notice.replace(/ Writing a recap.*$/, ""), { kind: "note" }).catch(() => undefined);
+      if (!revised && !stopped && (cut || !result.ok)) return this.queueDiscussion(row.id);
+      store.setInboxStatus(row.id, "done");
+      this.markDiscussion(row.id, revised ? "revised" : "answered");
+      if (stopped) await conv.post(name, "Stopped.", { kind: "note" }).catch(() => undefined);
+    } catch (error) {
+      console.error(`[${name}] a discussion failed:`, error instanceof Error ? error.message : error);
+      this.queueDiscussion(row.id);
+    } finally {
+      unsubscribe?.();
+      this.auditing = false;
+      this.stopRequested = false;
+      store.audit.advance(h.sessionId, "waiting", { attempt: null });
     }
+  }
 
+  /** What became of the session's proposals, taken at once, with what memory really holds looked at afterwards. */
+  private async outcomes(support: AuditSupport, h: SessionHandoff): Promise<string | undefined> {
+    const { store, name } = this.d;
+    const sealed = store.audit.seal(h.sessionId)?.outcomes;
+    if (!sealed) return undefined;
+    const lines: OutcomeLine[] = [];
+    for (const item of sealed.items) {
+      const p = store.improvements.get(item);
+      const v = p?.variants.find((x) => x.scope === (item.scope ?? p.recommended)) ?? p?.variants[0];
+      if (!p || !v) continue;
+      let state: OutcomeLine["state"] = item.state === "applied" ? "unconfirmed" : item.state;
+      if (item.state === "applied" && (await support.stored(name, v.file, v.after))) state = v.after === null ? "removed" : "saved";
+      const kept = ["unconfirmed", "pending", "failed", "applying"].includes(state) && v.after !== null && proposalReadable(support, name, p) ? memoryParts(v.after).body : undefined;
+      lines.push({ id: item.id, title: proposalReadable(support, name, p) ? item.title : "a memory the rules now hide", state, forAll: (item.scope ?? v.scope) === "all", ...(kept === undefined ? {} : { kept }) });
+    }
+    return outcomesNote(lines);
+  }
+
+  /** The turn of the session being replaced that writes its recap. `notice` is posted once it has started. */
+  private async writeRecap(reason: SeedReason, notice: string, extra?: string, confined = false): Promise<RecapResult> {
+    const { store, conv, name } = this.d;
+    const old = store.activeSession(name)!;
+    const parts: string[] = [];
+    // The notes the session has not read yet (how its asks ended) go into the recap turn: it is the session's last.
+    const recapNotes = this.takeNotes();
+    const notesUpTo = this.liveNotes;
+    this.liveNotes = 0;
+    const turn = this.d.runner.startTurn({
+      resume: old.id,
+      prompt: recapPrompt(reason, this.workerLines(), recapNotes, extra),
+      effort: "medium",
+      role: "main",
+      model: OPUS,
+      roster: this.rosterPrompt(old),
+      onText: (text) => void parts.push(text),
+      ...(confined ? { confined: {} } : {}),
+    });
+    await conv.post(name, notice, { kind: "note" }).catch(() => undefined);
+    conv.setState(name, "working");
+    const result = await turn.done.finally(() => conv.setState(name, "idle"));
+    this.touch(result);
+    this.measured(old.id, result);
+    await this.bookMain(old.id, result.totalCostUsd, "the recap's");
+    if (result.limit) return { kind: "limited", resetsAt: result.limit.resetsAt };
+    if (!result.ok || parts.length === 0) return { kind: "failed" };
+    return { kind: "written", recap: parts.join("\n\n"), notesUpTo };
+  }
+
+  /**
+   * Replaces the session of a Clot moving onto a repository, from a recap. It has its own synchronous outcome: nothing is
+   * moved when it fails. The chat stays one chat: a note marks where the old session ended and the new one begins.
+   *
+   * Returns "paused" or "resumed" when the recap turn hit the usage limit: the old session stays active.
+   */
+  private async moveSession(): Promise<"done" | "failed" | "paused" | "resumed"> {
+    const { store, conv, name } = this.d;
+    const old = store.activeSession(name)!;
+    const words = HANDOFF_TEXT.move;
+    const written = await this.writeRecap("move", words.notice);
+    if (written.kind === "limited") {
+      this.d.onLimit?.(written.resetsAt);
+      return this.pause(written.resetsAt);
+    }
+    if (written.kind === "failed") {
+      await conv.post(name, words.failed, { kind: "note" });
+      return "failed";
+    }
     // Saved before anything is announced: from here the new session is the live one,
     // and the recap is kept, even if a call below fails or the daemon stops.
-    store.createSession({ id: this.d.newId(), clot: name, seed: recap, seedReason: reason });
+    store.inTransaction(() => {
+      // The recap has them now; a note that arrived while it was written stays for the next session.
+      if (written.notesUpTo > 0) store.clearNotes(name, written.notesUpTo);
+      store.createSession({ id: this.d.newId(), clot: name, seed: written.recap, seedReason: "move" });
+      store.audit.drop(old.id);
+    });
     await this.d.onSessionClosed?.(name).catch((error) => console.error(`[${name}] the after-rollover hook failed:`, error));
-    if (!summary) store.clearNotes(name);
-
-    const intro = recap === null ? "New session, started from scratch at your request. Nothing was carried over." : `${words.intro}\n\n${recap}`;
-    await conv.post(name, intro, { kind: "note", recap: recap !== null }).catch((error) => console.error(`[${name}] handoff: posting the new session's first note failed:`, error));
+    await conv.post(name, `${words.intro}\n\n${written.recap}`, { kind: "note", recap: true }).catch((error) => console.error(`[${name}] handoff: posting the new session's first note failed:`, error));
     return "done";
   }
 }

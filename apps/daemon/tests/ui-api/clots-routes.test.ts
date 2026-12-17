@@ -201,6 +201,35 @@ describe("messages", () => {
   });
 });
 
+describe("messages about a memory card, while a session closes", () => {
+  const card = () => store.improvements.create({ clot: "graphite", sessionId: "s-graphite", topic: "tabs", action: "save" }, { text: { title: "About tabs", reason: "r", evidence: "e", recommendedWhy: "w" }, recommended: "clot", sources: [], variants: [], createdAt: 1 });
+
+  it("is kept with its card, is never feedback to an ask, and is refused for another Clot's card or with a picture", async () => {
+    const { id } = card();
+    await asks.open(kind, "graphite", { what: "x" }, { summary: "x", dedupe: "x", max: 5 });
+    const sent = await send("graphite", { id: "client-uuid-d1", text: "Make it shorter.", discuss: { proposal: id, revision: 1 } });
+    expect(sent.status).toBe(201);
+    expect(((await sent.json()) as { message: { data: unknown } }).message.data).toEqual({ discuss: { proposal: id, revision: 1, title: "About tabs", status: "sent" } });
+    expect(answers).toEqual([]);
+    expect(received.map((m) => m.text)).toEqual(["Make it shorter."]);
+    expect((await send("home", { id: "client-uuid-d2", text: "x", discuss: { proposal: id, revision: 1 } })).status).toBe(404);
+    expect((await send("graphite", { id: "client-uuid-d3", text: "x", discuss: { proposal: 99, revision: 1 } })).status).toBe(404);
+    expect((await send("graphite", { id: "client-uuid-d4", text: "x", images: [dataUrl(PNG)], discuss: { proposal: id, revision: 1 } })).status).toBe(400);
+  });
+
+  it("shows a session that is closing, with its deadline only while it waits", async () => {
+    const graphite = async () => ((await (await call("/clots")).json()) as { name: string; closing?: unknown }[]).find((c) => c.name === "graphite")!.closing;
+    expect(await graphite()).toBeUndefined();
+    store.audit.begin({ clot: "graphite", cause: "user", summary: true, outsider: false, successorId: "next", now });
+    expect(await graphite()).toEqual({ phase: "ready", deadline: null });
+    card();
+    store.audit.openWindow("s-graphite", now);
+    expect(await graphite()).toEqual({ phase: "waiting", deadline: now + 300_000 });
+    store.audit.park("s-graphite");
+    expect(await graphite()).toBeUndefined();
+  });
+});
+
 describe("asks", () => {
   it("lists what is waiting, with its message, and answers it once", async () => {
     await asks.open(kind, "graphite", { what: "x" }, { summary: "About x", dedupe: "x", max: 3 });

@@ -121,7 +121,7 @@ Return the persisted Handoff on begin/current (undefined if absent on current), 
 
 **Done when** — pnpm --filter @clots/daemon test audit-handoff clot keep-warm usage-meter passes.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### 2. Select private and shared memory for weekly review
 
@@ -143,6 +143,8 @@ complete(claimId, revision) returning whether the live claim matched. release(ol
 - Claim transactionally before reading. Fence with attempt tokens, reclaim on restart, cancellation or expiry after the audit timeout.
   Mark only explicitly reviewed matching revisions complete regardless of approval. Requeue changed revisions, retire confirmed deletions,
   and finish only after discovery and all outstanding claims settle. Discover new files after sealing next cycle.
+  A shared memory that a Clot overrides or has hidden is not claimed for it and stays open for a Clot that sees it. A shared entry skipped
+  for an overriding Clot is blocked so the cycle can settle, and the next Clot that sees it reopens it in the queue.
 
 **Tests**
 
@@ -151,7 +153,7 @@ complete(claimId, revision) returning whether the live claim matched. release(ol
 
 **Done when** — pnpm --filter @clots/daemon test audit-inventory global-memory memory-folder passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### 3. Run one confined audit turn
 
@@ -166,7 +168,7 @@ Expose auditPrompt(cause, budget, items) and a confined TurnRequest mode bound t
   reserving 10% for recap when requested and 2% safety margin. Require 4096 usable tokens, cap audit at 8192 incremental tokens,
   eight model requests and 90 seconds. Check before each request including bounded tool output and output allowance.
   If bounds or remaining space cannot be established, yield to handoff. Test an existing session with no stored measurement.
-- Post exactly the §2 note before dispatch, substituting “Before we close” for “Before we roll over” on request.
+- Post exactly the §2 note before dispatch as the Clot's own message (kind `clot`), substituting “Before we close” for “Before we roll over” on request.
   Supply cause, remaining allowance, session and weekly items, §1 and §§3–5 rubric, previous decisions, owner evidence IDs,
   explicit review acknowledgements and instruction to submit independent supported cards then finish without waiting.
   Suppress raw model output. Keep tool receipts private and bounded. No recursive threshold check from audit or recap.
@@ -190,7 +192,7 @@ Expose auditPrompt(cause, budget, items) and a confined TurnRequest mode bound t
 
 **Done when** — pnpm --filter @clots/daemon test audit-tools runner prompts improvements passes plus task 5 container proof.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### 4. Coordinate decisions, discussion and the recap cut
 
@@ -210,6 +212,20 @@ Both store operations return the current Handoff after a transactional phase che
   Run focused messages serially on the same session under task 3 confinement with revision and owner feedback allowed,
   no unrelated work. Deadline or final decision cancels discussion, fences further edits and queues unfinished messages for the successor.
   No implicit consumption of peer notices. Return ordinary chat to normal after closure.
+- A comment is words: a message that carries discussion metadata is plain text everywhere (live turn, restart replay, next discussion),
+  so a slash command in it never runs and its original text is kept when it queues. Only a card of the handoff's batch is discussed;
+  an earlier session's card waits for the successor. The window, the stop flag and eligibility are checked again after the snapshot,
+  immediately before dispatch. The confined context carries the card's revision, and a revision made in a discussion is accepted only
+  for the revision the owner wrote about. A proposal whose title or files the rules now deny is left out of the audit's decisions list
+  and withheld from the discussion note and the recap's text, though the owner still sees the card.
+- Settle a discussion as revised only when its revision committed: a successful revision in a discussion records
+  `discussion-revised:<message>` in `state`, and turn completion and restart recovery use that record, never a comparison of revision
+  numbers, so a discussion cut off by a usage limit or a restart neither resends an applied comment nor loses an unapplied one.
+- The successor's first note is posted under the id `handoff-intro:<session>`. Startup posts it again for a complete handoff when no
+  message with that id exists, and the conversation keeps one message per id. Origin acknowledgement takes the proposals the recap
+  carried, so a late decision on an earlier session's card stays pending.
+- A message that waits for the next session keeps the session it was sent in. A rewind to such a message is refused as belonging to a
+  closed session, because moving it would delete the closed session's later replies, cards and the successor's introduction.
 - Atomically seal the latest decision and effect states with a result sequence watermark. Include applied, denied, pending,
   failed, deferred and approved-but-unconfirmed results, stale and reversed outcomes. Check actual effective local memory and
   readable index before advising omission. Preserve needed context for other cases explicitly as unconfirmed, never instructions.
@@ -226,29 +242,49 @@ Both store operations return the current Handoff after a transactional phase che
 
 **Done when** — pnpm --filter @clots/daemon test audit-results clot improvements asks passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### 5. Prove the integrated flow and document it
 
-**Files** — apps/web/components/clots/{ask-card,ask-actions}.tsx and existing composer/send contract, web e2e files above,
+**Files** — apps/web/components/clots/{discussion,ask-card,chat-parts,chat-view,composer,use-chat-send}.tsx, web e2e files above,
 apps/daemon/tests/audit-integration.test.ts, README.md, CLAUDE.md and retained design assets.
 
 **Consumes** — task 4 discussion binding and durable phases. **Produces** — reproducible checks below.
 
 - Wire the discussion control through shared typed chat transport. Preserve readable cards, keyboard access, focus, mobile layout and explicit confirmation.
   Add a compact waiting note explaining the maximum wait and that decisions remain available. No card expiry countdown.
+  `discussion.tsx` holds the context, `useDiscuss` and the draft key (Clot, proposal, revision). A card's "Discuss" button, the composer's
+  "Discussing “…” / Exit discussion" row and the waiting note (`data-closing-note`) carry the rest, and a message about a card is labelled
+  by `discussionLabel` (Discussing, Revised, “Queued for next session — card unchanged”, Discussed). Leaving a discussion returns the focus to
+  that card's Discuss button (the composer if the card has gone); Escape in the box keeps it there. A comment is text only, so the attach
+  control stays the composer's desktop-only button, and pictures are never stored: a draft's picture survives a reconnect, a daemon restart
+  and leaving a discussion, not a page reload. The picked card and its window are kept in storage through a guarded helper, so after a
+  reload the unsent comment is offered back or the discussion resumes in the same window. The web app does not know the batch, so Discuss
+  shows on every pending card and a comment on one outside the batch queues and says so.
+- The memory card is one questionnaire (`components/ui/questionnaire.tsx`, the primitives `ChoiceForm` uses) in `proposal-form.tsx`: a row for Deny and each scope,
+  each saying what it does (its effect, and its file ending the line with no full stop), so the card never changes size on a pick. The recommended row carries a
+  `bg-primary-soft` tint and “Recommended” in the primary ink whether or not it is picked, and nothing is picked for the owner. Confirm is its own footer at the far right
+  under the rows at every width, off until a row is picked, and carries out the pick, Deny included. The answer route and daemon are unchanged (`deny` was always its own answer).
 - Extend the fake daemon with controlled clock and fixtures named below. Pause each named Playwright case at the indicated action in debug mode.
   Back the same scenarios with real SQLite, Clot, asks and scripted runner using a temporary directory, including process reopen and fault injection.
 - Add opt-in Docker checks using the stage 1 image fixture, disposable data and instrumented tool and startup sentinels.
   Record sanitised phase, session, token and effect evidence. Use a separately authorised signed-in smoke run for actual model caching.
+  `audit-integration` runs as `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon exec vitest run tests/audit-integration.test.ts` after
+  `pnpm run image`, over a local model transport (`tests/helpers/model-server.ts`) that costs nothing and needs no sign-in. Its budget case
+  shows every audit request adding less than the 6500 token budget, and the transport tolerates the CLI hanging up on a request the budget stopped.
 - Update close, rollover, weekly review and privacy guidance. Check contributing instructions, examples, project memory, links,
   marketing and Claude Design per CLAUDE.md. Update affected artifacts and tests. No new config knobs.
+- Update README (close and rollover, the review and Discuss paragraph under Rules and memory, `/close`), CLAUDE.md (the Session audits
+  paragraph), CONTRIBUTING.md (the fourth opt-in test set) and Claude Design (the board “Home Clot: a session closing, a memory card discussed”
+  in “Clots Web UI”; the design system and the mobile page are unchanged). `clots.config.example.json` is unchanged.
 - Run pnpm run typecheck, pnpm run lint, pnpm test, pnpm run test:e2e --global-timeout=3000000 and git diff --check.
+  The e2e suite is over 300 specs on one worker and can pass the 50 minute limit on a slow machine; rerun only the specs that did not finish.
+  The fake clock is real time plus the skew a case adds, so MV-2 advances 285 s and crosses the deadline with 30 s of margin.
   Fix regressions. Commit the stage once after checks pass. Report any unverified integration.
 
 **Done when** — all suites and isolated container checks pass and the following scenarios are reproducible.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ## Manual verification checklist
 
@@ -321,6 +357,23 @@ Resume in Inspector to advance each scripted clock or fault. For CLI items run
 - **[user-only]** — Requires authorised paid Claude session. In disposable signed-in chat send “I prefer brief answers”, then /close.
 - **Expected** — Inspect sanitised runner trace for identical session ID and system prefix, report cache-read tokens, one bounded audit and one recap.
   No cache hit guarantee. No tool effects without confirmation.
+
+### Holding the fake stack up
+
+The e2e stack uses fixed ports: web 3100, the fake daemon's UI API 8791 and its control port 8792 (`apps/web/playwright.config.ts`).
+To keep it up for manual checks, run each in its own terminal from `apps/web` and stop both when done:
+
+```bash
+FAKE_DAEMON_PORT=8791 CLOTS_E2E_HARNESS=1 CLOTS_UI_SECRET=e2e-secret node --import tsx e2e/fake-daemon.mts
+CLOTS_DAEMON_URL=http://127.0.0.1:8791 CLOTS_UI_SECRET=e2e-secret CLOTS_UI_DEV_OWNER=owner@example.com CLOTS_UI_DEV_HOST=localhost FAKE_DAEMON_PORT=8791 CLOTS_E2E_HARNESS=1 NEXT_DIST_DIR=.next-e2e node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts --dev -H 127.0.0.1 -p 3100
+```
+
+Open `http://localhost:3100/c/home`; Playwright reuses servers already listening on those ports. Control commands (POST JSON to
+`http://127.0.0.1:8792`; the header of `apps/web/e2e/fake-audit.mts` is the reference): `/audit/scenario {"name":"MV-1"}` empties everything
+and sets one case up (MV-1 to MV-5, MV-11; clear the browser's `draft:*` storage keys first, as ask ids are reused after a reset),
+`/audit/advance {"ms":285000}` moves the daemon's clock and runs what has come due, `/audit/restart {"clot":"home"}` replaces a Clot over
+the same store, `/audit/fail-send {"count":1}` fails the next chat sends, `/audit/state {}` returns each Clot's session, handoff, queue and
+what its sessions were given, and `/improve/reset {}` clears the fake memory between cases.
 
 ## Out of scope
 

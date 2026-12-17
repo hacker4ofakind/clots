@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AskResult } from "@clots/ui-api-schemas";
 import { AskOutcome } from "@/components/clots/ask-card";
-import { ProposalForm } from "@/components/clots/proposal-form";
+import { DENY_CONSEQUENCE, ProposalForm } from "@/components/clots/proposal-form";
 import { endedOutcomes, type Item } from "@/components/clots/chat-items";
 
 const html = (result?: AskResult) => renderToStaticMarkup(<AskOutcome text="Done." result={result} />);
@@ -41,6 +41,8 @@ describe("a memory proposal's choices", () => {
     reason: "You corrected me twice.",
     recommended: "all" as const,
     recommendedWhy: "It is about you, not this project.",
+    id: 1,
+    title: "Use gh for GitHub",
     choices: [
       { scope: "clot" as const, label: "Only this Clot", consequence: "Saved to Home's own memory.", file: "github-cli.md", listed: "Own", body: "Use `gh` for GitHub." },
       { scope: "all" as const, label: "All Clots", consequence: "Saved for every Clot.", file: "global-clot-github-cli.md", listed: "Shared", body: "Use `gh` for GitHub." },
@@ -48,14 +50,35 @@ describe("a memory proposal's choices", () => {
   };
   const html = () => renderToStaticMarkup(<ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} />);
 
-  it("offers Deny and each scope, choosing none for the user and offering no Confirm before a choice", () => {
+  it("offers Deny and each scope as rows, picks none for the user, and keeps Confirm apart and off until a pick", () => {
     const out = html();
-    const buttons = [...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ""));
-    expect(buttons).toEqual(["Deny", "Only this Clot", "All Clots"]);
-    expect(out).not.toContain('aria-pressed="true"');
-    expect(out).toContain(">All Clots</span>");
-    // What a choice does is shown once it is picked, not before.
-    expect(out).not.toContain("Saved for every Clot.");
+    expect([...out.matchAll(/<input[^>]*type="radio"[^>]*>/g)]).toHaveLength(3);
+    expect(out).not.toMatch(/\schecked=/);
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Confirm<\/button>/);
+    expect([...out.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, ""))).toEqual(["Confirm"]);
+    // Confirm is at the far right, below the rows and with no rule between.
+    expect(out).toMatch(/<div class="flex justify-end pt-2">\s*<button/);
+    expect(out).not.toMatch(/\sborder-t[\s"]/);
+  });
+
+  it("stresses the recommended row, whether or not it is picked, and no other", () => {
+    const out = html();
+    expect(out).toContain("(Recommended)");
+    expect(out.match(/\sbg-primary-soft\s/g)).toHaveLength(1);
+    expect(out).toMatch(/class="[^"]*\sbg-primary-soft\s[^"]*" data-option="all"/);
+  });
+
+  it("says what each row does from the start, Deny's included", () => {
+    const out = html();
+    expect(out).toContain("Saved for every Clot.");
+    expect(out).toContain("Saved to Home&#x27;s own memory.");
+    expect(out).toContain(DENY_CONSEQUENCE);
+  });
+
+  it("ends a file's line with the file, never a full stop that could wrap onto a line of its own", () => {
+    const out = html();
+    expect(out).toMatch(/data-proposal-file="all">global-clot-github-cli\.md<\/code><\/span>/);
+    expect(out).not.toMatch(/<\/code>\./);
   });
 
   it("recommends nothing when the recommended scope is not offered, not moving its reason onto another", () => {
@@ -65,8 +88,11 @@ describe("a memory proposal's choices", () => {
     expect(out).toContain(">github-cli.md</code>");
   });
 
-  it("names the file of the scope whose wording it shows", () => {
-    expect(html()).toContain(">global-clot-github-cli.md</code>");
+  it("names the file of each scope, with its own option and not in the card's fields", () => {
+    const out = html();
+    expect(out).toContain('data-proposal-file="all">global-clot-github-cli.md</code>');
+    expect(out).toContain('data-proposal-file="clot">github-cli.md</code>');
+    expect(out).not.toContain("<dt class=\"text-muted-foreground\">File</dt>");
   });
 
   it("lists the memory as the scope whose wording it shows does", () => {
@@ -78,8 +104,8 @@ describe("a memory proposal's choices", () => {
     const out = html();
     expect(out).toContain("font-sans");
     expect(out).toContain(">gh</code>");
-    // The wording's one technical span, and the file's name.
-    expect(out.match(/<code/g)).toHaveLength(2);
+    // The wording's one technical span, and the two files' names.
+    expect(out.match(/<code/g)).toHaveLength(3);
   });
 
   it("sets a memory file's bold parts in bold, leaving the stars of a glob in code", () => {

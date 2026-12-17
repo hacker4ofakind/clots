@@ -107,14 +107,39 @@ const SELECT = "SELECT r.*, i.clot, i.session_id, i.topic, i.action, i.reverses,
 export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & { action?: Proposal["action"] };
 
 export class ImprovementStore {
+  private listeners = new Set<() => void>();
+
   constructor(private db: Database.Database) {
     db.exec(SCHEMA);
+  }
+
+  /** Called after a decision on any proposal changed, or a newer revision took its place. Returns what stops it. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  /** After the transaction the change is part of has ended, so that a listener reads what was committed. */
+  private changed(yes: boolean): boolean {
+    if (yes) queueMicrotask(() => this.listeners.forEach((listener) => listener()));
+    return yes;
+  }
+
+  /** Whether a proposal's latest revision waits for an answer it has never had: one that failed to apply has had one. */
+  undecided(id: number): boolean {
+    const p = this.latest(id);
+    return p?.decision === "pending" && p.decidedAt === null;
+  }
+
+  /** The proposals made in a session, as it was before any rewind to its start, that are still undecided. */
+  undecidedOfSession(sessionId: string, generation: number): number[] {
+    return (this.db.prepare("SELECT id FROM improvements WHERE session_id = ? AND session_generation = ? ORDER BY id").pluck().all(sessionId, generation) as number[]).filter((id) => this.undecided(id));
   }
 
   /** A new proposal with its first revision. */
   create(p: { clot: string; sessionId: string; topic: string; action: "save" | "remove"; reverses?: number }, first: NewRevision): ProposalRef {
     return this.db.transaction(() => {
-      const id = Number(this.db.prepare("INSERT INTO improvements (clot, session_id, topic, action, reverses, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(p.clot, p.sessionId, p.topic, p.action, p.reverses ?? null, first.createdAt).lastInsertRowid);
+      const id = Number(this.db.prepare("INSERT INTO improvements (clot, session_id, session_generation, topic, action, reverses, created_at) VALUES (?, ?, COALESCE((SELECT generation FROM sessions WHERE id = ?), 0), ?, ?, ?, ?)").run(p.clot, p.sessionId, p.sessionId, p.topic, p.action, p.reverses ?? null, first.createdAt).lastInsertRowid);
       this.insertRevision(id, 1, first);
       return { id, revision: 1 };
     })();
@@ -137,6 +162,7 @@ export class ImprovementStore {
       if (this.db.prepare(`UPDATE improvement_revisions SET ${set} WHERE improvement_id = ? AND revision = ? AND ${where}`).run(ref.id, ref.revision).changes !== 1) return undefined;
       this.insertRevision(ref.id, ref.revision + 1, next);
       if (next.action !== undefined) this.db.prepare("UPDATE improvements SET action = ? WHERE id = ?").run(next.action, ref.id);
+      this.changed(true);
       return { id: ref.id, revision: ref.revision + 1 };
     })();
   }
@@ -180,27 +206,27 @@ export class ImprovementStore {
 
   /** Claims a pending revision for the owner's yes. Only the caller that gets true goes on. */
   approve(ref: ProposalRef, scope: Scope, at: number): boolean {
-    return this.db.prepare("UPDATE improvement_revisions SET decision = 'approved', chosen = ?, decided_at = ?, effect = 'applying', failure = NULL WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(scope, at, ref.id, ref.revision).changes === 1;
+    return this.changed(this.db.prepare("UPDATE improvement_revisions SET decision = 'approved', chosen = ?, decided_at = ?, effect = 'applying', failure = NULL WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(scope, at, ref.id, ref.revision).changes === 1);
   }
 
   deny(ref: ProposalRef, at: number): boolean {
-    return this.db.prepare("UPDATE improvement_revisions SET decision = 'denied', decided_at = ? WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(at, ref.id, ref.revision).changes === 1;
+    return this.changed(this.db.prepare("UPDATE improvement_revisions SET decision = 'denied', decided_at = ? WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(at, ref.id, ref.revision).changes === 1);
   }
 
   /** A pending revision taken back without a denial: a rewind, or an effect that another proposal brought about. */
   withdraw(ref: ProposalRef): boolean {
-    return this.db.prepare("UPDATE improvement_revisions SET decision = 'withdrawn' WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(ref.id, ref.revision).changes === 1;
+    return this.changed(this.db.prepare("UPDATE improvement_revisions SET decision = 'withdrawn' WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(ref.id, ref.revision).changes === 1);
   }
 
   applied(ref: ProposalRef, at: number): void {
-    this.db.prepare("UPDATE improvement_revisions SET effect = 'applied', applied_at = ?, failure = NULL WHERE improvement_id = ? AND revision = ? AND effect = 'applying'").run(at, ref.id, ref.revision);
+    this.changed(this.db.prepare("UPDATE improvement_revisions SET effect = 'applied', applied_at = ?, failure = NULL WHERE improvement_id = ? AND revision = ? AND effect = 'applying'").run(at, ref.id, ref.revision).changes === 1);
     const p = this.get(ref);
     if (p?.reverses !== null && p?.reverses !== undefined) this.db.prepare("UPDATE improvements SET reversed_by = ?, reversed_at = ? WHERE id = ?").run(ref.id, at, p.reverses);
   }
 
   /** An application that failed: the revision is pending again, for the same scope only, with why. */
   failed(ref: ProposalRef, failure: string): void {
-    this.db.prepare("UPDATE improvement_revisions SET decision = 'pending', effect = 'failed', failure = ? WHERE improvement_id = ? AND revision = ? AND decision = 'approved'").run(failure, ref.id, ref.revision);
+    this.changed(this.db.prepare("UPDATE improvement_revisions SET decision = 'pending', effect = 'failed', failure = ? WHERE improvement_id = ? AND revision = ? AND decision = 'approved'").run(failure, ref.id, ref.revision).changes === 1);
   }
 
   /** `/memory undo` reverted the change this proposal made; 0 stands for the command, which is no proposal. */
@@ -253,6 +279,30 @@ export class ImprovementStore {
     })();
   }
 
+  /**
+   * Queues what became of a Clot's own proposal. `seq` numbers the transition in the order they are committed, so that each
+   * has an ID of its own: a failure that was read does not stand for the success that follows it on the same revision.
+   */
+  queueOrigin(recipient: string, id: number, revision: number, seq: number, text: string): void {
+    const target = `proposal:${id}`;
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM improvement_deliveries WHERE recipient = ? AND target = ? AND acked = 0 AND input_id IS NULL").run(recipient, target);
+      this.db.prepare("INSERT OR IGNORE INTO improvement_deliveries (id, recipient, target, revision, text, seq) VALUES (?, ?, ?, ?, ?, ?)").run(`${recipient}:${target}:${revision}:${seq}`, recipient, target, revision, text, seq);
+    })();
+  }
+
+  /** What a recap was told of a Clot's own proposals, up to a transition, is done with once its successor exists. */
+  ackOrigin(recipient: string, upTo: number, proposals: number[]): void {
+    // Only the proposals the recap named: a late decision on a card of an earlier session is still to be told.
+    const ack = this.db.prepare("UPDATE improvement_deliveries SET acked = 1 WHERE recipient = ? AND target = ? AND seq IS NOT NULL AND seq <= ? AND acked = 0");
+    for (const id of proposals) ack.run(recipient, `proposal:${id}`, upTo);
+  }
+
+  /** The latest revision of each proposal made in a session, as it was before any rewind to its start. */
+  ofSession(sessionId: string, generation: number): Proposal[] {
+    return (this.db.prepare("SELECT id FROM improvements WHERE session_id = ? AND session_generation = ? ORDER BY id").pluck().all(sessionId, generation) as number[]).map((id) => this.latest(id)!);
+  }
+
   /** Gives an input the notes waiting for its Clot; the same input gets the same ones again. */
   bind(recipient: string, inputId: string): Delivery[] {
     this.db.prepare("UPDATE improvement_deliveries SET input_id = ? WHERE recipient = ? AND acked = 0 AND input_id IS NULL").run(inputId, recipient);
@@ -280,7 +330,7 @@ export class ImprovementStore {
     const params = { clot: recipient, input: inputId };
     this.db.transaction(() => {
       this.db
-        .prepare(`DELETE FROM improvement_deliveries WHERE recipient = @clot AND ${removed} AND EXISTS (SELECT 1 FROM improvement_deliveries newer WHERE newer.recipient = improvement_deliveries.recipient AND newer.target = improvement_deliveries.target AND newer.revision > improvement_deliveries.revision)`)
+        .prepare(`DELETE FROM improvement_deliveries WHERE recipient = @clot AND ${removed} AND EXISTS (SELECT 1 FROM improvement_deliveries newer WHERE newer.recipient = improvement_deliveries.recipient AND newer.target = improvement_deliveries.target AND (newer.revision > improvement_deliveries.revision OR (newer.revision = improvement_deliveries.revision AND newer.seq > improvement_deliveries.seq)))`)
         .run(params);
       this.db.prepare(`UPDATE improvement_deliveries SET input_id = NULL, acked = 0 WHERE recipient = @clot AND ${removed}`).run(params);
     })();

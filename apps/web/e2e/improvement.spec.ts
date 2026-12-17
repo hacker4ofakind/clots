@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { clearFailures, control, expectNoSeriousViolations, gotoLive, improve, memoryState } from "./helpers";
 
 // Memory proposals, against the fake daemon's real proposal code over in-memory folders (e2e/fake-memory.mts). What the real
@@ -41,8 +41,14 @@ async function correctTwice(page: Page, clot = "Home"): Promise<void> {
 }
 
 async function choose(page: Page, label: "Only this Clot" | "All Clots"): Promise<void> {
-  await card(page).getByRole("button", { name: label }).click();
+  await card(page).getByRole("radio", { name: label }).check({ force: true });
   await card(page).getByRole("button", { name: "Confirm" }).click();
+}
+
+/** Refuses a card: Deny is a row picked like a scope's, and carried out by Confirm. */
+async function deny(card: Locator): Promise<void> {
+  await card.getByRole("radio", { name: "Deny" }).check({ force: true });
+  await card.getByRole("button", { name: "Confirm" }).click();
 }
 
 const outcome = (page: Page, text: string | RegExp) => page.locator("[data-ask-outcome]").filter({ hasText: text });
@@ -58,41 +64,53 @@ for (const size of WIDTHS) {
     await expect(card(page)).toHaveCount(1);
     await expect(card(page).getByRole("heading", { name: "Remember “Use gh for GitHub”?" })).toBeVisible();
     await expect(card(page).locator("[data-proposal-recommended]")).toContainText("All Clots");
-    // The recommended scope is filled, and the values of the labelled fields share a left edge.
-    await expect(card(page).getByRole("button", { name: "All Clots" })).toHaveAttribute("data-variant", "default");
-    await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveAttribute("data-variant", "outline");
+    // The values of the labelled fields share a left edge.
     expect(new Set(await card(page).locator("dl dd").evaluateAll((all) => all.map((d) => Math.round(d.getBoundingClientRect().x)))).size).toBe(1);
     // Only `gh` is set as code, in body text.
     await expect(card(page).locator("code").filter({ hasText: /^gh$/ })).toHaveCount(1);
     await expect(card(page).getByText(/Use the authenticated/)).toHaveCSS("font-family", /Rethink Sans/);
-    // Nothing is chosen for the user, and nothing has a deadline.
-    await expect(card(page).locator('[aria-pressed="true"]')).toHaveCount(0);
-    await expect(card(page).getByRole("button", { name: "Confirm" })).toHaveCount(0);
+    // Nothing is chosen for the user, the recommended row only stands out, and nothing has a deadline.
+    await expect(card(page).getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(card(page).locator('[data-option="all"]')).toHaveClass(/bg-primary-soft/);
+    await expect(card(page).locator('[data-option="clot"]')).not.toHaveClass(/bg-primary-soft/);
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toBeDisabled();
     await expect(card(page).locator("[data-timer]")).toHaveCount(0);
-    // Choosing a scope moves none of the buttons sideways or changes their width.
-    const boxes = () => card(page).getByRole("group", { name: "Your choice" }).getByRole("button").evaluateAll((all) => all.map((b) => [Math.round(b.getBoundingClientRect().x), Math.round(b.getBoundingClientRect().width)]));
-    const before = await boxes();
-    for (const label of ["Only this Clot", "All Clots"]) {
-      await card(page).getByRole("button", { name: label }).click();
-      expect(await boxes()).toEqual(before);
+    // Every row says what it does from the start, and picking anything, Deny too, changes neither the card's height nor a row.
+    await expect(card(page).locator('[data-proposal-consequence="all"]')).toContainText("Saved for every Clot");
+    await expect(card(page).locator('[data-proposal-consequence="deny"]')).toContainText("Nothing is saved");
+    const rowsAt = () => card(page).getByRole("radio").evaluateAll((all) => all.map((b) => [Math.round(b.getBoundingClientRect().x), Math.round(b.getBoundingClientRect().y), Math.round(b.getBoundingClientRect().width)]));
+    const height = async () => Math.round((await card(page).boundingBox())!.height);
+    const before = await rowsAt();
+    const tall = await height();
+    for (const label of ["Deny", "Only this Clot", "All Clots"]) {
+      await card(page).getByRole("radio", { name: label }).check({ force: true });
+      await expect(card(page).getByRole("radio", { name: label })).toBeChecked();
+      expect(await rowsAt()).toEqual(before);
+      expect(await height()).toBe(tall);
     }
-    // Once a scope is chosen, Confirm is the one filled button.
-    await expect(card(page).locator('[data-variant="default"]')).toHaveText("Confirm");
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toBeEnabled();
+    // Confirm is not an option: it sits apart, below the rows, at the card's far right.
+    const confirm = (await card(page).getByRole("button", { name: "Confirm" }).boundingBox())!;
+    const last = (await card(page).getByRole("radio").last().boundingBox())!;
+    const edge = await card(page).evaluate((el) => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight));
+    expect(confirm.y).toBeGreaterThan(last.y + last.height);
+    expect(Math.abs(confirm.x + confirm.width - edge)).toBeLessThan(2);
     await page.reload();
     // No sideways scroll at this width.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expectNoSeriousViolations(page);
 
-    await card(page).getByRole("button", { name: "Deny" }).focus();
-    await page.keyboard.press("Tab");
-    await expect(card(page).getByRole("button", { name: "Only this Clot" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(card(page).getByRole("button", { name: "All Clots" })).toBeFocused();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Enter");
-    await expect(card(page).locator("[data-proposal-consequence]")).toContainText("Saved to Home's own memory");
-    await expect(card(page).locator("[data-proposal-file]")).toHaveText("github-cli.md");
-    await page.keyboard.press("Tab");
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toBeDisabled();
+    // The arrow keys move through the rows and pick as they go; Tab leaves them for Confirm.
+    await card(page).getByRole("radio", { name: "Deny" }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(card(page).getByRole("radio", { name: "Only this Clot" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(card(page).getByRole("radio", { name: "All Clots" })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(card(page).getByRole("radio", { name: "Only this Clot" })).toBeChecked();
+    await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("Saved to Home's own memory");
+    await expect(card(page).locator('[data-proposal-file="clot"]')).toHaveText("github-cli.md");
     await page.keyboard.press("Tab");
     await expect(card(page).getByRole("button", { name: "Confirm" })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -159,11 +177,18 @@ for (const size of WIDTHS) {
     await improve(request, "restart");
     await page.getByLabel("Message Home").fill("/close nosummary");
     await page.getByLabel("Message Home").press("Enter");
+    // The card was made in this session, so the close waits its five minutes for an answer.
+    await expect(page.locator("[data-closing-note]")).toBeVisible();
+    await control(request, "/audit/advance", { ms: 300_000 });
     await expect(page.getByText("New session, started from scratch at your request.")).toBeVisible({ timeout: 15_000 });
     await gotoLive(page, "/c/home");
     await expect(card(page)).toHaveAttribute("data-ask-id", id!);
 
-    await card(page).getByRole("button", { name: "Deny" }).click();
+    // Deny is not carried out by the click that picks it.
+    await card(page).getByRole("radio", { name: "Deny" }).check({ force: true });
+    await expect(card(page)).toHaveCount(1);
+    await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toHaveCount(0);
+    await card(page).getByRole("button", { name: "Confirm" }).click();
     await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toBeVisible();
     // The same correction again, word for word.
     await say(page, "Home", "Use gh for GitHub.");
@@ -172,7 +197,7 @@ for (const size of WIDTHS) {
     // Something new said about it.
     await say(page, "Home", "The web UI broke my review, use gh from now on.");
     await expect(card(page)).toHaveCount(1);
-    await card(page).getByRole("button", { name: "Deny" }).click();
+    await deny(card(page));
     await say(page, "Home", "Stop suggesting that.");
     await expect(reply(page, "nothing more about github-cli from me")).toBeVisible();
     await say(page, "Home", "Please use gh for every pull request too.");
@@ -199,7 +224,7 @@ test("Stale change and recovery: a changed target is shown again, and a failed w
   await expect(outcome(page, /changed since you saw this/)).toBeVisible();
   expect((await memoryState(request)).shared[GH]).toContain("never hub");
   await expect(card(page)).toHaveCount(1);
-  await card(page).getByRole("button", { name: "All Clots" }).click();
+  await card(page).getByRole("radio", { name: "All Clots" }).check({ force: true });
   await expect(card(page).locator('[data-diff-line="removed"]').filter({ hasText: "never hub" })).toBeVisible();
   await expectNoSeriousViolations(page);
   await card(page).getByRole("button", { name: "Confirm" }).click();
@@ -211,7 +236,7 @@ test("Stale change and recovery: a changed target is shown again, and a failed w
   await improve(request, "down", { clot: "home" });
   await choose(page, "Only this Clot");
   await expect(card(page).getByRole("alert")).toContainText("could not be written");
-  await expect(card(page).getByRole("button", { name: "All Clots" })).toHaveCount(0);
+  await expect(card(page).getByRole("radio", { name: "All Clots" })).toHaveCount(0);
   await expect(outcome(page, "Saved “tabs” for Home only.")).toHaveCount(0);
   await improve(request, "down", { clot: "home", on: false });
   await choose(page, "Only this Clot");
@@ -234,7 +259,7 @@ test("History and reversal: what changed is listed, undone by a reviewed inverse
   await expect(reply(page, "saved for every Clot")).toBeVisible();
   await say(page, "Home", "undo that");
   await expect(card(page).getByRole("heading", { name: "Undo “Use gh for GitHub”?" })).toBeVisible();
-  await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveCount(0);
+  await expect(card(page).getByRole("radio", { name: "Only this Clot" })).toHaveCount(0);
   await choose(page, "All Clots");
   await expect(outcome(page, SAVED_ALL)).toHaveCount(1);
   await expect(outcome(page, "Removed “Use gh for GitHub” for every Clot.")).toBeVisible();
@@ -264,7 +289,7 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   await say(page, "Home", "remember note-6: Note 6.");
   await expect(reply(page, "Try again once one is answered")).toBeVisible();
   await expect(card(page)).toHaveCount(5);
-  await card(page).first().getByRole("button", { name: "Deny" }).click();
+  await deny(card(page).first());
   await expect(card(page)).toHaveCount(4);
   await say(page, "Home", "remember note-6: Note 6.");
   await expect(card(page)).toHaveCount(5);
@@ -273,8 +298,8 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   await improve(request, "index", { clot: "home" });
   await page.reload();
   await say(page, "Home", "remember tea: Green tea, no sugar.");
-  await card(page).getByRole("button", { name: "Only this Clot" }).click();
-  await expect(card(page).locator("[data-proposal-consequence]")).toContainText("falls past");
+  await card(page).getByRole("radio", { name: "Only this Clot" }).check({ force: true });
+  await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("falls past");
 
   // A rewind takes the waiting card back, and a restart brings no ghost of it.
   const message = page.locator('[data-message-kind="user"]').filter({ hasText: "remember tea" });

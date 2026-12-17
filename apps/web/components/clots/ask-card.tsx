@@ -18,6 +18,7 @@ import { timerView } from "@/lib/timer";
 import { CHOICE_CARD_RADIUS, ChoiceForm } from "./choice-form";
 import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
+import { useDiscuss } from "./discussion";
 import { InlineCode } from "./inline-code";
 import { ProposalForm } from "./proposal-form";
 import { useAnswer } from "./use-answer";
@@ -106,6 +107,7 @@ export function AskCard({ card, focus }: { card: AskCardData; focus?: boolean })
 
 function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }) {
   const { connection } = useAppState();
+  const discuss = useDiscuss();
   const { busy, error, outcome, send: sendAnswer, retry: retryAnswer } = useAnswer(snapshot.id);
   // Noted as the button is pressed: it is disabled while the answer is on its way, and so loses the focus.
   const noteFocus = () => {
@@ -195,6 +197,13 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
         ) : null}
         <ProposalForm key={view.proposal.revision} proposal={view.proposal} off={off} working={working} send={(answer) => void send(answer)} />
         {status}
+        {/* While the session waits to close, a card can be talked over before it is answered. */}
+        {discuss ? (
+          <Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Discuss “${view.proposal.title}”`} data-discuss={`${view.proposal.id}:${view.proposal.revision}`} onClick={() => discuss({ proposal: view.proposal!.id, revision: view.proposal!.revision, title: view.proposal!.title })} className="-ml-2 self-start max-md:h-11">
+            <ChatCircleIcon data-icon="inline-start" />
+            Discuss
+          </Button>
+        ) : null}
       </>,
     );
   }
