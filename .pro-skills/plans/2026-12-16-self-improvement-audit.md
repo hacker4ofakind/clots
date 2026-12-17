@@ -143,6 +143,8 @@ complete(claimId, revision) returning whether the live claim matched. release(ol
 - Claim transactionally before reading. Fence with attempt tokens, reclaim on restart, cancellation or expiry after the audit timeout.
   Mark only explicitly reviewed matching revisions complete regardless of approval. Requeue changed revisions, retire confirmed deletions,
   and finish only after discovery and all outstanding claims settle. Discover new files after sealing next cycle.
+  A shared memory that a Clot overrides or has hidden is not claimed for it and stays open for a Clot that sees it. A shared entry skipped
+  for an overriding Clot is blocked so the cycle can settle, and the next Clot that sees it reopens it in the queue.
 
 **Tests**
 
@@ -210,6 +212,20 @@ Both store operations return the current Handoff after a transactional phase che
   Run focused messages serially on the same session under task 3 confinement with revision and owner feedback allowed,
   no unrelated work. Deadline or final decision cancels discussion, fences further edits and queues unfinished messages for the successor.
   No implicit consumption of peer notices. Return ordinary chat to normal after closure.
+- A comment is words: a message that carries discussion metadata is plain text everywhere (live turn, restart replay, next discussion),
+  so a slash command in it never runs and its original text is kept when it queues. Only a card of the handoff's batch is discussed;
+  an earlier session's card waits for the successor. The window, the stop flag and eligibility are checked again after the snapshot,
+  immediately before dispatch. The confined context carries the card's revision, and a revision made in a discussion is accepted only
+  for the revision the owner wrote about. A proposal whose title or files the rules now deny is left out of the audit's decisions list
+  and withheld from the discussion note and the recap's text, though the owner still sees the card.
+- Settle a discussion as revised only when its revision committed: a successful revision in a discussion records
+  `discussion-revised:<message>` in `state`, and turn completion and restart recovery use that record, never a comparison of revision
+  numbers, so a discussion cut off by a usage limit or a restart neither resends an applied comment nor loses an unapplied one.
+- The successor's first note is posted under the id `handoff-intro:<session>`. Startup posts it again for a complete handoff when no
+  message with that id exists, and the conversation keeps one message per id. Origin acknowledgement takes the proposals the recap
+  carried, so a late decision on an earlier session's card stays pending.
+- A message that waits for the next session keeps the session it was sent in. A rewind to such a message is refused as belonging to a
+  closed session, because moving it would delete the closed session's later replies, cards and the successor's introduction.
 - Atomically seal the latest decision and effect states with a result sequence watermark. Include applied, denied, pending,
   failed, deferred and approved-but-unconfirmed results, stale and reversed outcomes. Check actual effective local memory and
   readable index before advising omission. Preserve needed context for other cases explicitly as unconfirmed, never instructions.
@@ -230,20 +246,36 @@ Both store operations return the current Handoff after a transactional phase che
 
 ### 5. Prove the integrated flow and document it
 
-**Files** — apps/web/components/clots/{ask-card,ask-actions}.tsx and existing composer/send contract, web e2e files above,
+**Files** — apps/web/components/clots/{discussion,ask-card,chat-parts,chat-view,composer,use-chat-send}.tsx, web e2e files above,
 apps/daemon/tests/audit-integration.test.ts, README.md, CLAUDE.md and retained design assets.
 
 **Consumes** — task 4 discussion binding and durable phases. **Produces** — reproducible checks below.
 
 - Wire the discussion control through shared typed chat transport. Preserve readable cards, keyboard access, focus, mobile layout and explicit confirmation.
   Add a compact waiting note explaining the maximum wait and that decisions remain available. No card expiry countdown.
+  `discussion.tsx` holds the context, `useDiscuss` and the draft key (Clot, proposal, revision). A card's "Discuss" button, the composer's
+  "Discussing “…” / Exit discussion" row and the waiting note (`data-closing-note`) carry the rest, and a message about a card is labelled
+  by `discussionLabel` (Discussing, Revised, “Queued for next session — card unchanged”, Discussed). Leaving a discussion returns the focus to
+  that card's Discuss button (the composer if the card has gone); Escape in the box keeps it there. A comment is text only, so the attach
+  control stays the composer's desktop-only button, and pictures are never stored: a draft's picture survives a reconnect, a daemon restart
+  and leaving a discussion, not a page reload. The picked card and its window are kept in storage through a guarded helper, so after a
+  reload the unsent comment is offered back or the discussion resumes in the same window. The web app does not know the batch, so Discuss
+  shows on every pending card and a comment on one outside the batch queues and says so.
 - Extend the fake daemon with controlled clock and fixtures named below. Pause each named Playwright case at the indicated action in debug mode.
   Back the same scenarios with real SQLite, Clot, asks and scripted runner using a temporary directory, including process reopen and fault injection.
 - Add opt-in Docker checks using the stage 1 image fixture, disposable data and instrumented tool and startup sentinels.
   Record sanitised phase, session, token and effect evidence. Use a separately authorised signed-in smoke run for actual model caching.
+  `audit-integration` runs as `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon exec vitest run tests/audit-integration.test.ts` after
+  `pnpm run image`, over a local model transport (`tests/helpers/model-server.ts`) that costs nothing and needs no sign-in. Its budget case
+  shows every audit request adding less than the 6500 token budget, and the transport tolerates the CLI hanging up on a request the budget stopped.
 - Update close, rollover, weekly review and privacy guidance. Check contributing instructions, examples, project memory, links,
   marketing and Claude Design per CLAUDE.md. Update affected artifacts and tests. No new config knobs.
+- Update README (close and rollover, the review and Discuss paragraph under Rules and memory, `/close`), CLAUDE.md (the Session audits
+  paragraph), CONTRIBUTING.md (the fourth opt-in test set) and Claude Design (the board “Home Clot: a session closing, a memory card discussed”
+  in “Clots Web UI”; the design system and the mobile page are unchanged). `clots.config.example.json` is unchanged.
 - Run pnpm run typecheck, pnpm run lint, pnpm test, pnpm run test:e2e --global-timeout=3000000 and git diff --check.
+  The e2e suite is over 300 specs on one worker and can pass the 50 minute limit on a slow machine; rerun only the specs that did not finish.
+  The fake clock is real time plus the skew a case adds, so MV-2 advances 285 s and crosses the deadline with 30 s of margin.
   Fix regressions. Commit the stage once after checks pass. Report any unverified integration.
 
 **Done when** — all suites and isolated container checks pass and the following scenarios are reproducible.
@@ -322,72 +354,23 @@ Resume in Inspector to advance each scripted clock or fault. For CLI items run
 - **Expected** — Inspect sanitised runner trace for identical session ID and system prefix, report cache-read tokens, one bounded audit and one recap.
   No cache hit guarantee. No tool effects without confirmation.
 
-## Out of scope
-
-Stage 3 setup writers, extensions and integrations, stage 4 project publication, Secret Storage, new settings pages and worker audits.
-
-## Differences in execution
-
-Tasks 1–4 were built by an earlier executor session; this section covers Task 5 and what its checks turned up.
-
-- **Task 5 files.** The discussion control is `apps/web/components/clots/discussion.tsx` (a context, `useDiscuss`, and the draft key) wired into `ask-card.tsx`, `chat-parts.tsx`, `chat-view.tsx`, `composer.tsx` and `use-chat-send.ts`; `ask-actions.tsx` needed no change. The waiting note is in the composer (`data-closing-note`), a card's "Discuss" button and the composer's "Discussing “…” / Exit discussion" row (`data-discussing`) carry the rest, and a message about a card is labelled by `discussionLabel` (`Discussing`, `Revised`, `Queued for next session — card unchanged`, `Discussed`; `data-discussion`).
-- **Opt-in Docker check.** `audit-integration` runs as `CLOTS_DOCKER_TESTS=1 pnpm --filter @clots/daemon exec vitest run tests/audit-integration.test.ts` after `pnpm run image`. It uses a local model transport (`tests/helpers/model-server.ts`), so it costs nothing and needs no sign-in. The seven cases passed; MV-13 "sends nothing past its budget" shows each audit request adding less than its budget (for example 3 requests adding at most 406, 776 and 983 of 6500 tokens, and 4 requests at most 861 for a call cut off at its limit). A first run passed all seven cases but exited 1 on an unhandled `ECONNRESET`: the CLI hangs up on a request the budget has stopped, and the model server's handler threw on the aborted read. The handler now catches it and destroys the response. No container or volume of its own is left behind.
-- **MV-2 timing (e2e).** The fake clock is real time plus the skew a test adds, so advancing 299 s left a real second for the click and the send and failed on a slower machine (the message queued instead of revising the card). The case now advances 285 s and crosses the deadline with 30 s. MV-2 is about the window not moving, not about the last second; that edge (revision at 299999 ms) is covered in `audit-results.test.ts`.
-- **The first e2e run's exit 1 with no output.** A full run is 318 specs on one worker and takes longer than the 50 minute limit on this machine: it stopped at the limit with 199 passed, 10 failed and 109 not run, and Playwright's summary only prints at the end, so a log read earlier showed nothing. The ten failures were timing under load (the Claritee screenshots timed out, the choice-ask frame count, accessibility scans and a skeleton height) and passed when their files were rerun alone; the 109 unrun specs passed in a second run (135 passed, one accessibility case that passed on its rerun). As CLAUDE.md says, rerun only what did not finish, and do not run the unit tests or a Docker build alongside.
-- **Docs.** README (close and rollover, the review and Discuss paragraph under Rules and memory, `/close`), CLAUDE.md (a "Session audits" paragraph in Architecture) and CONTRIBUTING.md (the fourth opt-in test set). No new config key, so `clots.config.example.json` is unchanged. Claude Design: a new board "Home Clot: a session closing, a memory card discussed" (`MemoryProposalClosing.dc.html`, desktop page, listed in `canvas.json`) in "Clots Web UI"; the design system "Clots" is unchanged (Discuss is the existing ghost button). The mobile page has no board for it; the layout is the same card and composer rows at a narrow width, checked by the phone project of `audit.spec.ts`.
-
 ### Holding the fake stack up
 
-The e2e stack uses fixed ports: web 3100, the fake daemon's UI API 8791 and its control port 8792 (`apps/web/playwright.config.ts`). To keep it up for manual checks, run each in its own terminal from `apps/web` and stop both when done:
+The e2e stack uses fixed ports: web 3100, the fake daemon's UI API 8791 and its control port 8792 (`apps/web/playwright.config.ts`).
+To keep it up for manual checks, run each in its own terminal from `apps/web` and stop both when done:
 
 ```bash
 FAKE_DAEMON_PORT=8791 CLOTS_E2E_HARNESS=1 CLOTS_UI_SECRET=e2e-secret node --import tsx e2e/fake-daemon.mts
 CLOTS_DAEMON_URL=http://127.0.0.1:8791 CLOTS_UI_SECRET=e2e-secret CLOTS_UI_DEV_OWNER=owner@example.com CLOTS_UI_DEV_HOST=localhost FAKE_DAEMON_PORT=8791 CLOTS_E2E_HARNESS=1 NEXT_DIST_DIR=.next-e2e node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server.mts --dev -H 127.0.0.1 -p 3100
 ```
 
-Playwright reuses servers already listening on those ports (`reuseExistingServer` outside CI), and a case can be paused with `playwright test audit.spec.ts --debug --workers=1 -g "MV-1 "`. Open `http://localhost:3100/c/home` with the header `tailscale-user-login: owner@example.com`.
+Open `http://localhost:3100/c/home`; Playwright reuses servers already listening on those ports. Control commands (POST JSON to
+`http://127.0.0.1:8792`; the header of `apps/web/e2e/fake-audit.mts` is the reference): `/audit/scenario {"name":"MV-1"}` empties everything
+and sets one case up (MV-1 to MV-5, MV-11; clear the browser's `draft:*` storage keys first, as ask ids are reused after a reset),
+`/audit/advance {"ms":285000}` moves the daemon's clock and runs what has come due, `/audit/restart {"clot":"home"}` replaces a Clot over
+the same store, `/audit/fail-send {"count":1}` fails the next chat sends, `/audit/state {}` returns each Clot's session, handoff, queue and
+what its sessions were given, and `/improve/reset {}` clears the fake memory between cases.
 
-Control commands (POST JSON to `http://127.0.0.1:8792`; the header of `apps/web/e2e/fake-audit.mts` is the reference):
+## Out of scope
 
-- `/audit/scenario {"name":"MV-1"}` empties everything and sets one checklist case up (MV-1 to MV-5, MV-11).
-- `/audit/advance {"ms":285000}` moves the daemon's clock and runs what has come due. The clock also runs in real time, so leave seconds before a deadline for the steps that follow.
-- `/audit/restart {"clot":"home"}` replaces a Clot with a new one over the same store, as a daemon restart does.
-- `/audit/fail-send {"count":1}` makes the next sends from the chat fail.
-- `/audit/state {}` returns each Clot's session and handoff, its queue and what its sessions were given.
-- `/improve/reset {}` clears the fake memory between cases.
-
-A full local e2e run does not fit the 50 minute limit on a slow machine (318 specs on one worker); rerun only the specs that did not finish.
-
-## Differences after verification
-
-Round 1 (revision `51c58c6`): 12 checks passed, none failed. The verifier's observations were decided against the spec (§2 "Keep approvals and discussion available during the wait", §6 keyboard and mobile access) as follows.
-
-- **Focus after leaving a discussion (fixed).** Leaving with the "Exit discussion" button removed the focused button, so the focus fell to `<body>`. `chat-view.tsx` now sends the focus back to the Discuss button of the card that was discussed (`data-discuss="<proposal>:<revision>"` on the button in `ask-card.tsx`), or to the composer if that card has gone. Escape in the box still leaves the focus in the box. `audit.spec.ts` MV-11 asserts both on the desktop and phone projects. No mockup shows focus, so Claude Design is unchanged.
-- **Attach control hidden at 390 px (no change).** `max-md:hidden` on the attach button has been the chat composer's rule since the monorepo move (the composer's own comment says "attach (desktop)"); a phone attaches through the same hidden file input or by paste, which the MV-11 e2e case uses. A comment on a card is text only on every width, so the discussion has nothing to attach. The spec does not ask for image attachment on a phone.
-- **Stale drafts (no change, reasoned).** A draft is text in the box, so it can only be sent by the person who sees it there, with Send or Enter. It is never read by an approval (buttons carry the answer, proposal and revision), and a discussion comment is keyed by `discussionDraftKey` (Clot, proposal, revision) and sent with that proposal and revision, which the daemon checks (a revised or answered card makes it a queued note, never an approval). A comment left when the window ends comes back as the "unsent comment" notice and is never sent by itself. The ordinary draft is not read in a discussion and the other way round (`discussion.test.ts`, MV-11). The leftover seen by the verifier came from the fake stack reusing ask ids across scenario resets plus a draft typed earlier: in a real install proposal ids never repeat, and `/close` typed after a draft is the person's own text in the box, as for any slash command.
-- **Image after a full page reload (acceptable, no change).** Images are never stored on the web side (`lib/draft.ts` keeps text only; the spec does not ask for stored pictures), so a picture survives a reconnect, a daemon restart and a leave-and-return within the page, and not a reload. Storing pictures would put image data in browser storage that nothing else in the chat does.
-- **MV-2 old approval.** The old card is replaced in the page once the discussion revises it, so its Confirm cannot be clicked; the answer route refuses a late yes with 409 `withdrawn` and saves nothing. This is the intended result.
-
-## Differences after review rounds
-
-Round 1 (CodeRabbit Plus, revision `c205a87`): nine findings, all valid in part; fixes in one commit.
-
-- **Comments are words (`clot.ts`).** `commandOf` treats a message that carries discussion metadata as plain text in `onMessage`, `process`, restart replay and `nextDiscussion`, so `/memory undo` in a comment is not run, and the original text is kept when the comment is queued.
-- **Batch and revision (`clot.ts`, `audit/tools.ts`, `improvements/service.ts`).** `nextDiscussion(h)` takes only a card of the handoff's batch; an earlier session's card waits for the successor. `discuss` checks the window, the stop flag and `discussable` again after `upToDate` and the snapshot, immediately before dispatch. `ConfinedContext.discussion` gained `revision`, and `Improvements.revise` takes `onlyRevision`, so `memory_revise` in a discussion refuses wording the owner did not write about. (Showing Discuss only on eligible cards was not changed: the web app does not know the batch; an out-of-batch comment queues and is labelled "Queued for next session".)
-- **Read rules (`clot.ts`, `audit/tools.ts`).** New `memoryReadable` and `proposalReadable`: a proposal with a file the rules now deny is left out of the audit's decisions list, its wording is withheld from the discussion note and the recap's "kept" text. The owner still sees the card.
-- **Revision committed before a stop (`clot.ts`, `store.ts`).** A discussion cut off by a usage limit is settled as `revised` when its revision committed, and a restart does the same for rows still `discussing` (`discussingIds`), so an applied comment is not sent to the successor.
-- **Session of a waiting message (not changed after round 2).** Round 1 moved a queued message to the session that runs it; round 2 took that back, because a rewind to it would then delete the closed session's later replies, cards and the successor's introduction. A rewind of such a message is refused as belonging to a closed session, which loses nothing.
-- **Acknowledgement (`improvements/store.ts`, `audit/store.ts`).** `ackOrigin` takes the proposals the recap carried; a late decision on an earlier session's card stays pending.
-- **Inventory (`audit/inventory.ts`).** A shared memory the Clot overrides or has hidden is not claimed for it (it stays open for a Clot that sees it); `audit-inventory.test.ts` expects that instead of both claims.
-- **Successor's first note (`audit/handoff.ts`, `audit/store.ts`, `clot.ts`).** Posted under the id `handoff-intro:<session>`; `Clot.init()` posts it again for a complete handoff whose successor has not started (`introPending`), and the conversation keeps one message per id.
-- **Unsent comment after a reload (`web discussion.tsx`, `chat-view.tsx`).** The picked card and its window are kept in storage (`readPicked`, `writePicked`), so after a reload the comment is offered back, or the discussion resumes in the same window; leaving a discussion clears the pointer. No mockup shows it: Claude Design is unchanged.
-
-Round 2 (revision `21b8065`): seven findings.
-
-- **Titles (`clot.ts`).** The read check covers a proposal's title as well as its wording: a denied proposal is "a memory the rules now hide" in the discussion note and the recap.
-- **Which message revised a card (`audit/tools.ts`, `clot.ts`).** A discussion's successful `memory_revise` records `discussion-revised:<message>` in `state`; turn completion and restart recovery use that record, not a comparison of revision numbers, so a newer revision made some other way never consumes a comment.
-- **Rewind (`conversation/store.ts`, `clot.ts`).** Round 1's `setSession` is removed (see above).
-- **Legacy `command` rows (declined).** The version that could leave a discussion comment in `command` state exists only on this unmerged branch; no deployed install has such a row.
-- **Inventory (`audit/inventory.ts`).** A shared entry skipped for an overriding Clot is blocked, so the cycle can settle; the next Clot that sees it reopens it in `queue`.
-- **Introduction (`audit/store.ts`, `clot.ts`).** `introPending` no longer needs the successor to be unstarted; startup posts the note when no message with its id exists. A note stored under a generated id by the branch's earlier version is not recognised (unmerged, no deployed install).
-- **Storage (`web discussion.tsx`).** `localStorage` is reached in a guarded helper, as `lib/draft.ts` does.
+Stage 3 setup writers, extensions and integrations, stage 4 project publication, Secret Storage, new settings pages and worker audits.
