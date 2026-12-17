@@ -199,7 +199,7 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
         {status}
         {/* While the session waits to close, a card can be talked over before it is answered. */}
         {discuss ? (
-          <Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Discuss “${view.proposal.title}”`} onClick={() => discuss({ proposal: view.proposal!.id, revision: view.proposal!.revision, title: view.proposal!.title })} className="-ml-2 self-start max-md:h-11">
+          <Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Discuss “${view.proposal.title}”`} data-discuss={`${view.proposal.id}:${view.proposal.revision}`} onClick={() => discuss({ proposal: view.proposal!.id, revision: view.proposal!.revision, title: view.proposal!.title })} className="-ml-2 self-start max-md:h-11">
             <ChatCircleIcon data-icon="inline-start" />
             Discuss
           </Button>

@@ -90,6 +90,16 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
     setPicked({ ...target, window: waiting });
     composer.current?.focus();
   };
+  // Leaving a discussion with its button would drop the focus when the button goes, so it returns to the card's own Discuss button (to the box
+  // if that card is gone). Escape in the box keeps the focus where it is.
+  const exitDiscussion = () => {
+    if (picked && document.activeElement?.closest("[data-discussing]")) {
+      const trigger = scroller.current?.querySelector<HTMLElement>(`[data-discuss="${picked.proposal}:${picked.revision}"]`);
+      if (trigger) trigger.focus({ preventScroll: true });
+      else composer.current?.focus();
+    }
+    setPicked(undefined);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -157,7 +167,7 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
       </div>
       <div className="shrink-0 pt-1">
         <div className="content-width">
-          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} locked={locked} placeholder={settingUp ? COMPOSER_LOCKED : undefined} working={state?.state === "working"} onStop={stop} waiting={waiting !== null} discussion={discussion} ended={discussion ? undefined : picked} onExitDiscussion={() => setPicked(undefined)} />
+          <Composer ref={composer} clot={clot} label={label} onSend={send} disabled={connection === "down"} locked={locked} placeholder={settingUp ? COMPOSER_LOCKED : undefined} working={state?.state === "working"} onStop={stop} waiting={waiting !== null} discussion={discussion} ended={discussion ? undefined : picked} onExitDiscussion={exitDiscussion} />
         </div>
       </div>
       <ConfirmDialog open={skipping} onOpenChange={setSkipping} title="Skip setup?" description="You can do all of this later in Settings" confirmLabel="Skip setup" cancelLabel="Keep going" onConfirm={skip} />

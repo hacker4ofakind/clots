@@ -239,6 +239,13 @@ for (const size of WIDTHS) {
       await page.keyboard.press("Enter");
       await expect(box(page)).toHaveText("my ordinary draft");
       await expect(picture).toHaveCount(1);
+      // Leaving by the button gives the focus back to that card's Discuss button, not to the page; Escape in the box leaves it in the box.
+      await expect(page.getByRole("button", { name: "Discuss “Use gh for GitHub”" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("[data-discussing]")).toContainText("Discussing “Use gh for GitHub”");
+      await box(page).press("Escape");
+      await expect(page.locator("[data-discussing]")).toHaveCount(0);
+      await expect(box(page)).toBeFocused();
       await discuss("tabs");
       await expect(box(page)).toHaveText("about tabs");
       await fits(page);
