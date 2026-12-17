@@ -190,6 +190,25 @@ describe("what a recap is told", () => {
     expect(notes()).toEqual([]);
   });
 
+  it("acknowledges only the outcomes the recap carried, not a late decision on another card", async () => {
+    h.store.improvements.queueOrigin("graphite", 1, 1, 1, "One was declined.");
+    h.store.improvements.queueOrigin("graphite", 2, 1, 2, "Two was declined.");
+    h.store.improvements.ackOrigin("graphite", 5, [1]);
+    expect(notes()).toEqual(["Two was declined."]);
+  });
+
+  it("posts the successor's first note under an id of its own, and again under it after a restart that lost it", async () => {
+    await clot.onMessage(h.msg("/close"));
+    await recapped();
+    const intro = `handoff-intro:${SESSION}`;
+    const introductions = () => h.conv.posts.filter((p) => p.id === intro);
+    expect(introductions()).toHaveLength(1);
+    // The conversation keeps one message for an id, so posting it again after a restart cannot show it twice.
+    await h.build().init();
+    await h.settled(() => expect(introductions()).toHaveLength(2));
+    expect(introductions()[1]!.text).toBe(introductions()[0]!.text);
+  });
+
   it("keeps what was decided while the recap was written, for the successor's next input", async () => {
     await propose("tabs");
     await close();
@@ -322,6 +341,24 @@ describe("discussing a card while the session waits", () => {
     expect(h.runner.calls).toHaveLength(2);
     expect([statusOf(stale), statusOf(foreign)]).toEqual(["queued", "queued"]);
     expect(h.store.pendingRows("graphite")).toHaveLength(2);
+  });
+
+  it("takes a comment as its words: a slash command in it does not run", async () => {
+    await open();
+    h.runner.script = [{ say: ["ok"] }];
+    const id = await discuss("/spend", 1, 1);
+    await h.settled(() => expect(statusOf(id)).toBe("answered"));
+    expect((h.runner.calls[2] as MainTurnRequest).prompt).toContain("/spend");
+    expect(h.conv.texts().some((t) => /spent|\$/i.test(t) && t !== "ok")).toBe(false);
+  });
+
+  it("leaves a card that is not in this window's batch for the successor", async () => {
+    await open();
+    await propose("spaces");
+    const id = await discuss("About the later card.", 2, 1);
+    await tick();
+    expect(h.runner.calls).toHaveLength(2);
+    expect(statusOf(id)).toBe("queued");
   });
 
   it("ends like any turn at the user's stop, and is not sent again", async () => {

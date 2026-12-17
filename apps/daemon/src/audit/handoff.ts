@@ -67,7 +67,7 @@ export interface HandoffHost {
   paused(): boolean;
   /** Whether a rewind is waiting for the drain. */
   held(): boolean;
-  post(text: string, o?: { recap?: boolean }): Promise<void>;
+  post(text: string, o?: { recap?: boolean; id?: string }): Promise<void>;
   /** Writes the recap with a turn of the session, after posting `notice`. */
   recap(h: Handoff, notice: string, extra: string | undefined): Promise<RecapResult>;
   limited(resetsAt: number): Promise<void>;
@@ -203,7 +203,13 @@ export class HandoffDriver {
   private async commit(h: Handoff, recap: string | null): Promise<void> {
     if (!this.host.store.audit.finish(h.sessionId, { seed: recap })) return;
     await this.host.replaced();
+    await this.introduce({ ...h, recap });
+  }
+
+  /** Posts the successor's first note under an ID of its own, so a restart between the commit and the post posts it once. */
+  async introduce(h: Handoff): Promise<void> {
+    const recap = h.recap;
     const intro = recap === null ? "New session, started from scratch at your request. Nothing was carried over." : `${HANDOFF_TEXT[h.cause].intro}\n\n${recap}`;
-    await this.host.post(intro, { recap: recap !== null }).catch((error) => console.error(`[${h.clot}] handoff: posting the new session's first note failed:`, error));
+    await this.host.post(intro, { recap: recap !== null, id: `handoff-intro:${h.sessionId}` }).catch((error) => console.error(`[${h.clot}] handoff: posting the new session's first note failed:`, error));
   }
 }

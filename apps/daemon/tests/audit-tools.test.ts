@@ -246,11 +246,20 @@ describe("the confined memory tools", () => {
     expect(session.id).toBe(handoff.sessionId);
   });
 
+  it("refuses a discussion's revision of wording the owner did not write about", async () => {
+    const t = setup();
+    await t.tools().memoryPropose!(t.args);
+    const message = t.h.owner("home", "Make it shorter.");
+    const tools = t.tools({ mode: "discussion", discussion: { proposal: 1, revision: 0, messageId: message } });
+    expect(await tools.memoryRevise!({ ...t.args, proposal: 1, text: "gh." })).toContain("not the card the user wrote about");
+    expect(t.store.improvements.latest(1)!.revision).toBe(1);
+  });
+
   it("allows a discussion only its own proposal: a revision and an explanation, never a new one or a standing instruction", async () => {
     const t = setup();
     await t.tools().memoryPropose!(t.args);
     const message = t.h.owner("home", "Make it shorter.");
-    const tools = t.tools({ mode: "discussion", discussion: { proposal: 1, messageId: message } });
+    const tools = t.tools({ mode: "discussion", discussion: { proposal: 1, revision: 1, messageId: message } });
     expect(tools.memoryPropose).toBeUndefined();
     expect(tools.memoryReviewed).toBeUndefined();
     expect(await tools.memoryFeedback!({ proposal: 1, message, feedback: "stop" })).toMatch(/^Refused/);

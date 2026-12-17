@@ -49,11 +49,13 @@ describe("what a weekly review looks at", () => {
     folders.put("home", "global-clot-quarantined.md", "never approved");
     shared("global-clot-mirror.md", "mirrored");
     shared("global-clot-shadowed.md", "shared text");
+    shared("global-clot-hidden.md", "hidden text");
     store.improvements.setOverride("home", "global-clot-shadowed.md", "my own", clock.now);
     store.improvements.setOverride("home", "global-clot-hidden.md", null, clock.now);
 
+    // The review reads what the Clot sees: a shared memory it overrides or has hidden is not claimed for it, and stays open for a Clot that sees it.
     const items = await inventory.claim(handoff("home"), 6);
-    expect(names(items).sort()).toEqual(["private:a.md", "private:global-clot-shadowed.md", "shared:global-clot-mirror.md", "shared:global-clot-shadowed.md"]);
+    expect(names(items).sort()).toEqual(["private:a.md", "private:global-clot-shadowed.md", "shared:global-clot-mirror.md"]);
     expect(items.find((i) => i.file === "a.md")).toMatchObject({ scope: "private", owner: "home", revision: revisionOf("a") });
     expect(items.find((i) => i.scope === "private" && i.file === "global-clot-shadowed.md")).toMatchObject({ revision: revisionOf("my own") });
   });

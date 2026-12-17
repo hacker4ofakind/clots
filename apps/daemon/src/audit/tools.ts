@@ -113,7 +113,7 @@ export interface ConfinedContext {
   /** Whether this attempt may still act: its turn is not over, stopped or replaced. */
   active: () => boolean;
   /** The proposal a discussion is about and the owner's message that opened it. */
-  discussion?: { proposal: number; messageId: string };
+  discussion?: { proposal: number; revision: number; messageId: string };
 }
 
 export interface ConfinedTools {
@@ -129,8 +129,19 @@ const ENDED = "Refused: this review has ended.";
 const OUTSIDER = "Refused: this session was closing after an outsider's text, so nothing about memory can be proposed from it.";
 const said = (result: { message: string } | { refused: string }) => ("refused" in result ? result.refused : result.message);
 
+/** Whether the Clot's rules let a turn of it read the memory file now. */
+export function memoryReadable(d: Pick<ConfinedDeps, "rules">, clot: string): (file: string) => boolean {
+  return (file) => permitted(d.rules(clot), memoryPath(file));
+}
+
+/** Whether every file a proposal would touch can be read now: a file denied after its card was made stays out of what a model is given. */
+export function proposalReadable(d: Pick<ConfinedDeps, "rules">, clot: string, p: { variants: { file: string; moves?: { file: string } | null; restores?: { file: string } | null }[] }): boolean {
+  const readable = memoryReadable(d, clot);
+  return p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || file === null || readable(file)));
+}
+
 export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTools {
-  const readable = (file: string) => permitted(d.rules(ctx.clot), memoryPath(file));
+  const readable = memoryReadable(d, ctx.clot);
   const guarded: Guarded = {
     readable,
     // Looked at again where the proposal is stored: the attempt, the rules and the text the model was shown.
@@ -153,7 +164,7 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
       acting(async () => {
         if (ctx.outsider) return OUTSIDER;
         if (ctx.discussion && a.proposal !== ctx.discussion.proposal) return "Refused: this discussion is about another proposal.";
-        return said(await d.improvements.revise(ctx.clot, a.proposal, { ...submissionOf(a), evidence: a.evidence }, guarded));
+        return said(await d.improvements.revise(ctx.clot, a.proposal, { ...submissionOf(a), evidence: a.evidence }, guarded, ctx.discussion?.revision));
       }),
   };
   if (ctx.mode === "audit") {

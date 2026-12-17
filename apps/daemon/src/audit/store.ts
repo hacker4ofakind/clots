@@ -206,6 +206,12 @@ export class AuditStore {
     return r && toHandoff(r);
   }
 
+  /** The handoff that made the Clot's active session, while that session has not started: its first note may not have been posted. */
+  introPending(clot: string): Handoff | undefined {
+    const r = this.db.prepare("SELECT h.* FROM session_handoffs h JOIN sessions s ON s.id = h.successor WHERE h.clot = ? AND h.phase = 'complete' AND s.active = 1 AND s.started = 0").get(clot) as Row | undefined;
+    return r && toHandoff(r);
+  }
+
   get(sessionId: string): Handoff | undefined {
     const r = this.db.prepare("SELECT * FROM session_handoffs WHERE session_id = ?").get(sessionId) as Row | undefined;
     return r && toHandoff(r);
@@ -344,7 +350,7 @@ export class AuditStore {
       // neither, and the proposals' outcomes wait for the successor.
       if (!h.summary) this.store.clearNotes(h.clot);
       else if (h.notesUpTo > 0) this.store.clearNotes(h.clot, h.notesUpTo);
-      if (seed.seed !== null && h.outcomes) this.store.improvements.ackOrigin(h.clot, h.outcomes.watermark);
+      if (seed.seed !== null && h.outcomes) this.store.improvements.ackOrigin(h.clot, h.outcomes.watermark, h.outcomes.items.map((item) => item.id));
       this.db.prepare("UPDATE session_handoffs SET phase = 'complete', parked = 0, attempt = NULL, recap = ? WHERE session_id = ?").run(seed.seed, oldId);
       this.changed(h.clot);
       return true;

@@ -20,7 +20,7 @@ import type { Handoff } from "./pipeline.js";
 import { AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
 import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
 import type { Handoff as SessionHandoff, HandoffCause } from "./audit/store.js";
-import { confinedTools, type AuditSupport, type ConfinedContext } from "./audit/tools.js";
+import { confinedTools, proposalReadable, type AuditSupport, type ConfinedContext } from "./audit/tools.js";
 import { confinedToolTokens } from "./audit/tool-specs.js";
 import { SessionRoster, type RosterEntry } from "./roster.js";
 import type { BookArgs } from "./spend.js";
@@ -211,7 +211,7 @@ export class Clot {
 
     // A command answered without a turn that a stop caught runs again first, and replays what it had done.
     for (const row of store.requeueCommands(name)) {
-      const command = parseCommand(row.text);
+      const command = this.commandOf(row.id, row.text);
       const instant = instantCommand(command);
       if (instant) await this.runInstant(row.id, instant).catch((error) => console.error(`[${name}] finishing a command failed:`, error));
     }
@@ -221,8 +221,20 @@ export class Clot {
 
     if (store.requeueRunning(name) > 0) store.setInterrupted(store.activeSession(name)!.id, true);
     // A message about a proposal that a stop caught goes on waiting, and an audit it caught is spent.
+    // A message whose revision was committed before the stop has had its effect: it is not sent to the successor again.
+    for (const id of store.discussingIds(name)) {
+      const about = this.discussionOfRow(id);
+      const latest = about && store.improvements.latest(about.proposal);
+      if (about && latest && latest.revision > about.revision) {
+        store.setInboxStatus(id, "done");
+        this.markDiscussion(id, "revised");
+      }
+    }
     store.requeueDiscussing(name);
     this.handoffs.recover();
+    // A restart after the successor was committed and before its first note was posted.
+    const unintroduced = store.audit.introPending(name);
+    if (unintroduced) await this.handoffs.introduce(unintroduced);
     store.improvements.releaseOrphans(name);
     // Nothing is running after a restart either.
     await this.turnEnded();
@@ -239,7 +251,7 @@ export class Clot {
     const text = m.text.trim() === "" && (m.images ?? 0) > 0 ? IMAGE_ONLY : m.text;
     if (!store.enqueue({ id: m.id, clot: name, text, receivedAt: m.at.getTime() })) return;
 
-    const command = parseCommand(text);
+    const command = this.commandOf(m.id, text);
     const instant = instantCommand(command);
     if (instant) {
       await this.runInstant(m.id, instant);
@@ -909,7 +921,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       },
       replaced: async () => void (await this.d.onSessionClosed?.(name).catch((error) => console.error(`[${name}] the after-rollover hook failed:`, error))),
       audit: this.auditSupport(),
-      discussion: () => this.nextDiscussion(),
+      discussion: (h) => this.nextDiscussion(h),
       closeWindow: () => {
         for (const row of this.d.store.pendingRows(name)) if (this.discussionOfRow(row.id)) this.queueDiscussion(row.id);
       },
@@ -968,7 +980,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     // An event or a worker's report is data: text in it that looks like a command is not one.
     const isEvent = row.kind === "event";
-    const command: Command = row.kind !== "message" ? { kind: "none" } : parseCommand(row.text);
+    const command: Command = row.kind !== "message" ? { kind: "none" } : this.commandOf(row.id, row.text);
     const instant = instantCommand(command);
     if (instant) {
       await this.runInstant(row.id, instant);
@@ -1351,6 +1363,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
 
     store.setInboxStatus(row.id, "running");
+    // A message that waited out a handoff belongs to the session that answers it, so a rewind to it finds that session.
+    if (row.kind === "message") store.conversation.setSession(row.id, session.id);
     // A message about a card of the session before, taken up now, says which card it meant.
     const about = this.discussionOfRow(row.id);
     if (about) this.markDiscussion(row.id, about.status === "sent" ? "queued" : about.status);
@@ -1402,6 +1416,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     wake?.();
   }
 
+  /** A comment about a card is its words and nothing else: `/memory undo` in one is not that command. */
+  private commandOf(id: string, text: string): Command {
+    return this.discussionOfRow(id) ? { kind: "none" } : parseCommand(text);
+  }
+
   private discussionOfRow(id: string): Discussion | undefined {
     const message = this.d.store.conversation.get(id);
     return message ? discussionOf(message) : undefined;
@@ -1425,11 +1444,12 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     return p !== undefined && p.clot === this.d.name && p.revision === about.revision && p.decision === "pending";
   }
 
-  private nextDiscussion(): InboxRow | undefined {
+  private nextDiscussion(h: SessionHandoff): InboxRow | undefined {
     for (const row of this.d.store.pendingRows(this.d.name)) {
       const about = row.kind === "message" ? this.discussionOfRow(row.id) : undefined;
-      if (!about || about.status === "queued" || parseCommand(row.text).kind !== "none") continue;
-      if (this.discussable(about)) return row;
+      if (!about || about.status === "queued") continue;
+      // Only a card of this window's batch: one left from an earlier session waits for the successor.
+      if (h.batch.includes(about.proposal) && this.discussable(about)) return row;
       this.queueDiscussion(row.id);
     }
     return undefined;
@@ -1478,7 +1498,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const guard = new TurnGuard(budget);
     const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
     const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
-    const decisions = store.improvements.recent(name, 8).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
+    const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
     const room = budget.usable - overhead - (1 + CHAIN) * (budget.maxOutput + 200);
     const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h), weekly: context.claims, evidence: messages.slice(-10), decisions });
     if (!guard.admits(estimateTokens(prompt) + overhead)) return undefined;
@@ -1546,12 +1566,17 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     let unsubscribe: (() => void) | undefined;
     try {
       await this.upToDate();
-      const context: ConfinedContext = { clot: name, mode: "discussion", outsider: false, snapshot: await support.snapshot(name), claims: [], active, discussion: { proposal: about.proposal, messageId: row.id } };
+      const snapshot = await support.snapshot(name);
+      // The owner may have answered the card, or the window may have closed, while this was being prepared.
+      if (!active() || !this.discussable(about) || this.stopRequested) return this.queueDiscussion(row.id);
+      const context: ConfinedContext = { clot: name, mode: "discussion", outsider: false, snapshot, claims: [], active, discussion: { proposal: about.proposal, revision: about.revision, messageId: row.id } };
       const tools = confinedTools(support, context);
       const guard = new TurnGuard(budget);
       const p = store.improvements.latest(about.proposal)!;
       const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0]!;
-      const note = discussionNote({ id: p.id, title: p.text.title, wording: memoryParts(shown.after ?? shown.before ?? "").body, messageId: row.id });
+      // A file the rules deny now is not read to the model, though the owner still sees the card.
+      const wording = proposalReadable(support, name, p) ? memoryParts(shown.after ?? shown.before ?? "").body : "(withheld: a file of this proposal cannot be read now)";
+      const note = discussionNote({ id: p.id, title: p.text.title, wording, messageId: row.id });
       if (!guard.admits(estimateTokens(`${note}\n\n${row.text}`) + confinedToolTokens(tools) + CLI_REMINDERS) || this.d.now().getTime() >= h.deadline!) return this.queueDiscussion(row.id);
       const turn = this.d.runner.startTurn({
         resume: h.sessionId,
@@ -1586,14 +1611,17 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       this.touch(result);
       this.measured(h.sessionId, result);
       await this.bookMain(h.sessionId, result.totalCostUsd, "the discussion's");
+      // A card it replaced is committed: the message has had its effect and is never sent again, a cut-off turn's included.
+      const revised = store.improvements.latest(about.proposal)!.revision > about.revision;
       if (result.limit) {
-        this.queueDiscussion(row.id);
+        if (revised) {
+          store.setInboxStatus(row.id, "done");
+          this.markDiscussion(row.id, "revised");
+        } else this.queueDiscussion(row.id);
         this.d.onLimit?.(result.limit.resetsAt);
         await this.pause(result.limit.resetsAt);
         return;
       }
-      // A card it replaced is committed: the message has had its effect and is never sent again.
-      const revised = store.improvements.latest(about.proposal)!.revision > about.revision;
       if (!revised && !stopped && (cut || !result.ok)) return this.queueDiscussion(row.id);
       store.setInboxStatus(row.id, "done");
       this.markDiscussion(row.id, revised ? "revised" : "answered");
@@ -1621,7 +1649,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       if (!p || !v) continue;
       let state: OutcomeLine["state"] = item.state === "applied" ? "unconfirmed" : item.state;
       if (item.state === "applied" && (await support.stored(name, v.file, v.after))) state = v.after === null ? "removed" : "saved";
-      const kept = ["unconfirmed", "pending", "failed", "applying"].includes(state) && v.after !== null ? memoryParts(v.after).body : undefined;
+      const kept = ["unconfirmed", "pending", "failed", "applying"].includes(state) && v.after !== null && proposalReadable(support, name, p) ? memoryParts(v.after).body : undefined;
       lines.push({ id: item.id, title: item.title, state, forAll: (item.scope ?? v.scope) === "all", ...(kept === undefined ? {} : { kept }) });
     }
     return outcomesNote(lines);

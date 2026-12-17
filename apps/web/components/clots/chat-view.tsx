@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowDownIcon, BrowserIcon, CaretLeftIcon, InfoIcon } from "@phosphor-icons/react";
@@ -22,7 +22,7 @@ import { ClapboardIcon } from "./clapboard-icon";
 import { ClapboardList } from "./clapboard-list";
 import { ConfirmDialog } from "./confirm-dialog";
 import { Composer, type ComposerHandle } from "./composer";
-import { DiscussContext, type DiscussionTarget } from "./discussion";
+import { DiscussContext, parsePicked, pickedRaw, writePicked, type DiscussionTarget, type PickedDiscussion } from "./discussion";
 import { InfoPane } from "./info-pane";
 import { MessageList } from "./message-list";
 import { useSidePane } from "./side-pane";
@@ -83,7 +83,21 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
 
   // A card being discussed, with the window it was chosen in: a later window, or a card that moved on, never takes it over.
   const waiting = state?.closing?.phase === "waiting" ? state.closing.deadline : null;
-  const [picked, setPicked] = useState<DiscussionTarget & { window: number }>();
+  // After a reload or a visit elsewhere, the card that was being discussed comes back from storage (read after hydration).
+  const storedPicked = useSyncExternalStore(
+    () => () => undefined,
+    () => pickedRaw(clot),
+    () => "",
+  );
+  const [chosen, setChosen] = useState<{ clot: string; value: PickedDiscussion | undefined }>();
+  const picked = chosen?.clot === clot ? chosen.value : parsePicked(storedPicked);
+  const setPicked = useCallback(
+    (next: PickedDiscussion | undefined) => {
+      setChosen({ clot, value: next });
+      writePicked(clot, next);
+    },
+    [clot],
+  );
   const discussion = picked && picked.window === waiting && asks.some((a) => a.clot === clot && a.state === "open" && a.view.proposal?.id === picked.proposal && a.view.proposal.revision === picked.revision) ? picked : undefined;
   const discuss = (target: DiscussionTarget) => {
     if (waiting === null) return;

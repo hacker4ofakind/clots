@@ -1061,6 +1061,11 @@ export class Store {
     return first.length === 0 ? [] : (this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND rowid >= ?").pluck().all(clot, Math.min(...first)) as string[]);
   }
 
+  /** The messages about a proposal that a stop or restart caught in their turn. */
+  discussingIds(clot: string): string[] {
+    return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'discussing' ORDER BY rowid").pluck().all(clot) as string[];
+  }
+
   /** Puts a message about a proposal that a stop caught in its turn back in the queue. */
   requeueDiscussing(clot: string): void {
     this.db.prepare("UPDATE inbox SET status = 'pending' WHERE clot = ? AND status = 'discussing'").run(clot);

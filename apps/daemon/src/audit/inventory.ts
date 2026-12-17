@@ -91,12 +91,15 @@ export class Inventory {
     const now = this.d.now();
     return store.inTransaction(() => {
       const queues = [SHARED, h.clot].map((owner) => this.queue(owner, h.clot, owner === SHARED ? present.shared : present.own));
+      const held = store.improvements.overrides(h.clot);
       const claims: Claim[] = [];
       while (claims.length < limit && queues.some((q) => q.length > 0)) {
         for (const queue of queues) {
           if (claims.length >= limit) break;
           const next = queue.shift();
           if (!next) continue;
+          // The Clot reads its own version of a shared memory: the shared one stays open for a Clot that sees it.
+          if (next.owner === SHARED && held.has(next.file)) continue;
           const claimId = randomUUID();
           store.audit.claim(next.owner, next.file, claimId, h.sessionId, now);
           claims.push({ ...this.item(present, h.clot, next.owner, next.file)!, claimId });

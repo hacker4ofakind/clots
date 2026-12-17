@@ -202,11 +202,13 @@ export class Improvements {
   }
 
   /** A waiting proposal said again differently. The old card closes; the new one needs its own answer. */
-  revise(clot: string, id: number, s: Omit<Submission, "evidence" | "topic"> & { evidence?: string[] }, guard?: Guarded): Promise<{ ref: ProposalRef; message: string } | Refused> {
+  revise(clot: string, id: number, s: Omit<Submission, "evidence" | "topic"> & { evidence?: string[] }, guard?: Guarded, onlyRevision?: number): Promise<{ ref: ProposalRef; message: string } | Refused> {
     return this.serial(async () => {
       const p = this.records.latest(id);
       if (!p || p.clot !== clot) return { refused: `There is no memory proposal #${id} of yours.` };
       if (p.decision !== "pending") return { refused: `Proposal #${id} is not waiting for an answer any more.` };
+      // A discussion revises the card the owner wrote about, never wording they have not seen.
+      if (onlyRevision !== undefined && p.revision !== onlyRevision) return { refused: `Proposal #${id} is not the card the user wrote about any more.` };
       const long = this.tooLong(s);
       if (long) return { refused: long };
       if (this.secret(s.title, s.description, s.text, s.file, s.reason, s.evidenceSummary, s.whyScope, s.type)) return { refused: SECRET_REFUSAL };

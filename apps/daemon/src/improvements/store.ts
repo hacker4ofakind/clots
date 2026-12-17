@@ -292,8 +292,10 @@ export class ImprovementStore {
   }
 
   /** What a recap was told of a Clot's own proposals, up to a transition, is done with once its successor exists. */
-  ackOrigin(recipient: string, upTo: number): void {
-    this.db.prepare("UPDATE improvement_deliveries SET acked = 1 WHERE recipient = ? AND seq IS NOT NULL AND seq <= ? AND acked = 0").run(recipient, upTo);
+  ackOrigin(recipient: string, upTo: number, proposals: number[]): void {
+    // Only the proposals the recap named: a late decision on a card of an earlier session is still to be told.
+    const ack = this.db.prepare("UPDATE improvement_deliveries SET acked = 1 WHERE recipient = ? AND target = ? AND seq IS NOT NULL AND seq <= ? AND acked = 0");
+    for (const id of proposals) ack.run(recipient, `proposal:${id}`, upTo);
   }
 
   /** The latest revision of each proposal made in a session, as it was before any rewind to its start. */
