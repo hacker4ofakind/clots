@@ -206,9 +206,9 @@ export class AuditStore {
     return r && toHandoff(r);
   }
 
-  /** The handoff that made the Clot's active session, while that session has not started: its first note may not have been posted. */
+  /** The handoff that made the Clot's active session, whose first note may not have been posted. */
   introPending(clot: string): Handoff | undefined {
-    const r = this.db.prepare("SELECT h.* FROM session_handoffs h JOIN sessions s ON s.id = h.successor WHERE h.clot = ? AND h.phase = 'complete' AND s.active = 1 AND s.started = 0").get(clot) as Row | undefined;
+    const r = this.db.prepare("SELECT h.* FROM session_handoffs h JOIN sessions s ON s.id = h.successor WHERE h.clot = ? AND h.phase = 'complete' AND s.active = 1").get(clot) as Row | undefined;
     return r && toHandoff(r);
   }
 

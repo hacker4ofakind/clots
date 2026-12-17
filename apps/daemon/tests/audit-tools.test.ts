@@ -267,6 +267,7 @@ describe("the confined memory tools", () => {
     expect(await tools.memoryRevise!({ ...t.args, proposal: 2 })).toMatch(/^Refused/);
     expect(await tools.memoryFeedback!({ proposal: 1, message, feedback: "explain" })).toBe("Noted with the proposal.");
     expect(await tools.memoryRevise!({ ...t.args, proposal: 1, text: "gh." })).toContain("was replaced");
+    expect(t.store.getState(`discussion-revised:${message}`)).toBe("1");
     expect(t.store.improvements.suppressions("home")).toEqual([]);
   });
 });

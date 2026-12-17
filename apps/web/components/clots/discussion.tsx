@@ -15,15 +15,24 @@ export const discussionDraftKey = (clot: string, target: Pick<DiscussionTarget, 
 /** The card being discussed and the decision window it was chosen in. */
 export type PickedDiscussion = DiscussionTarget & { window: number };
 
+/** Looking at localStorage can throw where storage is blocked: then nothing is kept and the choice lives in the page. */
+const browserStore = (): Storage | undefined => {
+  try {
+    return typeof localStorage === "undefined" ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+};
+
 const pickedKey = (clot: string): string => `discussing:${clot}`;
 
 /** Which card was being discussed, kept so that a reload or a visit elsewhere can still offer back an unsent comment. */
-export function readPicked(clot: string, store: Pick<Storage, "getItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage): PickedDiscussion | undefined {
+export function readPicked(clot: string, store: Pick<Storage, "getItem"> | undefined = browserStore()): PickedDiscussion | undefined {
   return parsePicked(pickedRaw(clot, store));
 }
 
 /** The stored text itself, for a store that compares it by value. */
-export function pickedRaw(clot: string, store: Pick<Storage, "getItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage): string {
+export function pickedRaw(clot: string, store: Pick<Storage, "getItem"> | undefined = browserStore()): string {
   try {
     return store?.getItem(pickedKey(clot)) ?? "";
   } catch {
@@ -41,7 +50,7 @@ export function parsePicked(raw: string): PickedDiscussion | undefined {
   }
 }
 
-export function writePicked(clot: string, picked: PickedDiscussion | undefined, store: Pick<Storage, "setItem" | "removeItem"> | undefined = typeof localStorage === "undefined" ? undefined : localStorage): void {
+export function writePicked(clot: string, picked: PickedDiscussion | undefined, store: Pick<Storage, "setItem" | "removeItem"> | undefined = browserStore()): void {
   try {
     if (picked) store?.setItem(pickedKey(clot), JSON.stringify(picked));
     else store?.removeItem(pickedKey(clot));

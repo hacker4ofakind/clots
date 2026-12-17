@@ -99,7 +99,11 @@ export class Inventory {
           const next = queue.shift();
           if (!next) continue;
           // The Clot reads its own version of a shared memory: the shared one stays open for a Clot that sees it.
-          if (next.owner === SHARED && held.has(next.file)) continue;
+          // Set aside meanwhile, so that a review no Clot can do does not hold the cycle; the next Clot that sees it reopens it.
+          if (next.owner === SHARED && held.has(next.file)) {
+            store.audit.block(next.owner, next.file);
+            continue;
+          }
           const claimId = randomUUID();
           store.audit.claim(next.owner, next.file, claimId, h.sessionId, now);
           claims.push({ ...this.item(present, h.clot, next.owner, next.file)!, claimId });

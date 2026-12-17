@@ -150,11 +150,6 @@ export class ConversationStore {
     return { row: this.get(m.id)!, created };
   }
 
-  /** Moves a message to the session that runs it: one sent while a session was closing is answered by its successor. */
-  setSession(id: string, sessionId: string): void {
-    this.db.prepare("UPDATE messages SET session_id = ? WHERE id = ? AND session_id IS NOT ?").run(sessionId, id, sessionId);
-  }
-
   get(id: string): MessageRow | undefined {
     const r = this.db.prepare(`${SELECT} WHERE id = ?`).get(id);
     return r ? toMessage(r) : undefined;

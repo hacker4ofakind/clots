@@ -224,8 +224,7 @@ export class Clot {
     // A message whose revision was committed before the stop has had its effect: it is not sent to the successor again.
     for (const id of store.discussingIds(name)) {
       const about = this.discussionOfRow(id);
-      const latest = about && store.improvements.latest(about.proposal);
-      if (about && latest && latest.revision > about.revision) {
+      if (about && store.getState(`discussion-revised:${id}`) !== undefined) {
         store.setInboxStatus(id, "done");
         this.markDiscussion(id, "revised");
       }
@@ -234,7 +233,7 @@ export class Clot {
     this.handoffs.recover();
     // A restart after the successor was committed and before its first note was posted.
     const unintroduced = store.audit.introPending(name);
-    if (unintroduced) await this.handoffs.introduce(unintroduced);
+    if (unintroduced && !store.conversation.get(`handoff-intro:${unintroduced.sessionId}`)) await this.handoffs.introduce(unintroduced);
     store.improvements.releaseOrphans(name);
     // Nothing is running after a restart either.
     await this.turnEnded();
@@ -1363,8 +1362,6 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
 
     store.setInboxStatus(row.id, "running");
-    // A message that waited out a handoff belongs to the session that answers it, so a rewind to it finds that session.
-    if (row.kind === "message") store.conversation.setSession(row.id, session.id);
     // A message about a card of the session before, taken up now, says which card it meant.
     const about = this.discussionOfRow(row.id);
     if (about) this.markDiscussion(row.id, about.status === "sent" ? "queued" : about.status);
@@ -1575,8 +1572,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       const p = store.improvements.latest(about.proposal)!;
       const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0]!;
       // A file the rules deny now is not read to the model, though the owner still sees the card.
-      const wording = proposalReadable(support, name, p) ? memoryParts(shown.after ?? shown.before ?? "").body : "(withheld: a file of this proposal cannot be read now)";
-      const note = discussionNote({ id: p.id, title: p.text.title, wording, messageId: row.id });
+      const visible = proposalReadable(support, name, p);
+      const wording = visible ? memoryParts(shown.after ?? shown.before ?? "").body : "(withheld: a file of this proposal cannot be read now)";
+      const note = discussionNote({ id: p.id, title: visible ? p.text.title : "a memory the rules now hide", wording, messageId: row.id });
       if (!guard.admits(estimateTokens(`${note}\n\n${row.text}`) + confinedToolTokens(tools) + CLI_REMINDERS) || this.d.now().getTime() >= h.deadline!) return this.queueDiscussion(row.id);
       const turn = this.d.runner.startTurn({
         resume: h.sessionId,
@@ -1612,7 +1610,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       this.measured(h.sessionId, result);
       await this.bookMain(h.sessionId, result.totalCostUsd, "the discussion's");
       // A card it replaced is committed: the message has had its effect and is never sent again, a cut-off turn's included.
-      const revised = store.improvements.latest(about.proposal)!.revision > about.revision;
+      const revised = store.getState(`discussion-revised:${row.id}`) !== undefined;
       if (result.limit) {
         if (revised) {
           store.setInboxStatus(row.id, "done");
@@ -1650,7 +1648,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       let state: OutcomeLine["state"] = item.state === "applied" ? "unconfirmed" : item.state;
       if (item.state === "applied" && (await support.stored(name, v.file, v.after))) state = v.after === null ? "removed" : "saved";
       const kept = ["unconfirmed", "pending", "failed", "applying"].includes(state) && v.after !== null && proposalReadable(support, name, p) ? memoryParts(v.after).body : undefined;
-      lines.push({ id: item.id, title: item.title, state, forAll: (item.scope ?? v.scope) === "all", ...(kept === undefined ? {} : { kept }) });
+      lines.push({ id: item.id, title: proposalReadable(support, name, p) ? item.title : "a memory the rules now hide", state, forAll: (item.scope ?? v.scope) === "all", ...(kept === undefined ? {} : { kept }) });
     }
     return outcomesNote(lines);
   }

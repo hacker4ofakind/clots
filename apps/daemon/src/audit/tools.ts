@@ -164,7 +164,10 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
       acting(async () => {
         if (ctx.outsider) return OUTSIDER;
         if (ctx.discussion && a.proposal !== ctx.discussion.proposal) return "Refused: this discussion is about another proposal.";
-        return said(await d.improvements.revise(ctx.clot, a.proposal, { ...submissionOf(a), evidence: a.evidence }, guarded, ctx.discussion?.revision));
+        const revised = await d.improvements.revise(ctx.clot, a.proposal, { ...submissionOf(a), evidence: a.evidence }, guarded, ctx.discussion?.revision);
+        // Which message made the revision is recorded with it, so a card replaced by anything else is never taken for this one's effect.
+        if (ctx.discussion && !("refused" in revised)) d.store.setState(`discussion-revised:${ctx.discussion.messageId}`, "1");
+        return said(revised);
       }),
   };
   if (ctx.mode === "audit") {
