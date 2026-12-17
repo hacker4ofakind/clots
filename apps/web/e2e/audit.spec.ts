@@ -64,7 +64,7 @@ for (const size of WIDTHS) {
       await expectNoSeriousViolations(page);
 
       await card(page).getByRole("button", { name: "Only this Clot" }).click();
-      await expect(card(page).locator("[data-proposal-consequence]")).toContainText("Saved to Home's own memory");
+      await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("Saved to Home's own memory");
       expect((await memoryState(request)).folders.home?.files["github-cli.md"]).toBeUndefined();
       await pause(page);
       await card(page).getByRole("button", { name: "Confirm" }).click();
@@ -104,6 +104,7 @@ for (const size of WIDTHS) {
       const old = await page.evaluate(async (id) => (await fetch(`/api/d/asks/${id}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answer: { action: "apply", scope: "clot", revision: 1 } }) })).status, oldId);
       expect(old).toBe(409);
       await cardAbout(page, "tabs").getByRole("button", { name: "Deny" }).click();
+      await cardAbout(page, "tabs").getByRole("button", { name: "Confirm" }).click();
       await expect(outcome(page, "Declined “tabs”. Nothing changed.")).toHaveCount(1);
       expect(await sessionOf(request)).toBe(before);
 
@@ -184,6 +185,7 @@ for (const size of WIDTHS) {
       await expect(page.getByText("Stopped.")).toBeVisible();
       await expect(closingNote(page)).toBeVisible();
       await card(page).getByRole("button", { name: "Deny" }).click();
+      await card(page).getByRole("button", { name: "Confirm" }).click();
       await expect(page.getByText(/The recap could not be written, so this session stays open/)).toBeVisible();
       // The work that waited runs now, the message first, on the session that stayed.
       await expect.poll(async () => (await control(request, "/audit/state")).clots.home.pending.length).toBe(0);

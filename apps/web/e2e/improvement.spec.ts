@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { clearFailures, control, expectNoSeriousViolations, gotoLive, improve, memoryState } from "./helpers";
 
 // Memory proposals, against the fake daemon's real proposal code over in-memory folders (e2e/fake-memory.mts). What the real
@@ -45,6 +45,12 @@ async function choose(page: Page, label: "Only this Clot" | "All Clots"): Promis
   await card(page).getByRole("button", { name: "Confirm" }).click();
 }
 
+/** Refuses a card: Deny is picked like a scope and carried out by Confirm. */
+async function deny(card: Locator): Promise<void> {
+  await card.getByRole("button", { name: "Deny" }).click();
+  await card.getByRole("button", { name: "Confirm" }).click();
+}
+
 const outcome = (page: Page, text: string | RegExp) => page.locator("[data-ask-outcome]").filter({ hasText: text });
 /** The line an answered card about the GitHub preference folds into. */
 const SAVED_ALL = "Saved “Use gh for GitHub” for every Clot.";
@@ -58,31 +64,37 @@ for (const size of WIDTHS) {
     await expect(card(page)).toHaveCount(1);
     await expect(card(page).getByRole("heading", { name: "Remember “Use gh for GitHub”?" })).toBeVisible();
     await expect(card(page).locator("[data-proposal-recommended]")).toContainText("All Clots");
-    // The recommended scope is filled, and the values of the labelled fields share a left edge.
-    await expect(card(page).getByRole("button", { name: "All Clots" })).toHaveAttribute("data-variant", "default");
-    await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveAttribute("data-variant", "outline");
+    // The values of the labelled fields share a left edge.
     expect(new Set(await card(page).locator("dl dd").evaluateAll((all) => all.map((d) => Math.round(d.getBoundingClientRect().x)))).size).toBe(1);
     // Only `gh` is set as code, in body text.
     await expect(card(page).locator("code").filter({ hasText: /^gh$/ })).toHaveCount(1);
     await expect(card(page).getByText(/Use the authenticated/)).toHaveCSS("font-family", /Rethink Sans/);
     // Nothing is chosen for the user, and nothing has a deadline.
     await expect(card(page).locator('[aria-pressed="true"]')).toHaveCount(0);
-    await expect(card(page).getByRole("button", { name: "Confirm" })).toHaveCount(0);
+    // Confirm is there from the start, off and not filled until something is picked.
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toBeDisabled();
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toHaveAttribute("data-variant", "outline");
     await expect(card(page).locator("[data-timer]")).toHaveCount(0);
-    // Choosing a scope moves none of the buttons sideways or changes their width.
-    const boxes = () => card(page).getByRole("group", { name: "Your choice" }).getByRole("button").evaluateAll((all) => all.map((b) => [Math.round(b.getBoundingClientRect().x), Math.round(b.getBoundingClientRect().width)]));
+    // Picking anything, Deny too, moves no button and changes neither the card's height nor any button's width.
+    const boxes = () => card(page).getByRole("group", { name: "Your choice" }).getByRole("button").evaluateAll((all) => all.map((b) => [Math.round(b.getBoundingClientRect().x), Math.round(b.getBoundingClientRect().y), Math.round(b.getBoundingClientRect().width)]));
+    const height = async () => Math.round((await card(page).boundingBox())!.height);
     const before = await boxes();
-    for (const label of ["Only this Clot", "All Clots"]) {
+    const tall = await height();
+    for (const label of ["Deny", "Only this Clot", "All Clots"]) {
       await card(page).getByRole("button", { name: label }).click();
+      await expect(card(page).getByRole("button", { name: label })).toHaveAttribute("data-variant", "default");
       expect(await boxes()).toEqual(before);
+      expect(await height()).toBe(tall);
     }
-    // Once a scope is chosen, Confirm is the one filled button.
-    await expect(card(page).locator('[data-variant="default"]')).toHaveText("Confirm");
+    // The picked one is the filled option, and Confirm is ready.
+    await expect(card(page).getByRole("button", { name: "All Clots" })).toHaveAttribute("aria-pressed", "true");
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toBeEnabled();
     await page.reload();
     // No sideways scroll at this width.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expectNoSeriousViolations(page);
 
+    await expect(card(page).getByRole("button", { name: "Confirm" })).toBeDisabled();
     await card(page).getByRole("button", { name: "Deny" }).focus();
     await page.keyboard.press("Tab");
     await expect(card(page).getByRole("button", { name: "Only this Clot" })).toBeFocused();
@@ -90,8 +102,8 @@ for (const size of WIDTHS) {
     await expect(card(page).getByRole("button", { name: "All Clots" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Enter");
-    await expect(card(page).locator("[data-proposal-consequence]")).toContainText("Saved to Home's own memory");
-    await expect(card(page).locator("[data-proposal-file]")).toHaveText("github-cli.md");
+    await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("Saved to Home's own memory");
+    await expect(card(page).locator('[data-proposal-file="clot"]')).toHaveText("github-cli.md");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await expect(card(page).getByRole("button", { name: "Confirm" })).toBeFocused();
@@ -166,7 +178,11 @@ for (const size of WIDTHS) {
     await gotoLive(page, "/c/home");
     await expect(card(page)).toHaveAttribute("data-ask-id", id!);
 
+    // Deny is not carried out by the click that picks it.
     await card(page).getByRole("button", { name: "Deny" }).click();
+    await expect(card(page)).toHaveCount(1);
+    await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toHaveCount(0);
+    await card(page).getByRole("button", { name: "Confirm" }).click();
     await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toBeVisible();
     // The same correction again, word for word.
     await say(page, "Home", "Use gh for GitHub.");
@@ -175,7 +191,7 @@ for (const size of WIDTHS) {
     // Something new said about it.
     await say(page, "Home", "The web UI broke my review, use gh from now on.");
     await expect(card(page)).toHaveCount(1);
-    await card(page).getByRole("button", { name: "Deny" }).click();
+    await deny(card(page));
     await say(page, "Home", "Stop suggesting that.");
     await expect(reply(page, "nothing more about github-cli from me")).toBeVisible();
     await say(page, "Home", "Please use gh for every pull request too.");
@@ -267,7 +283,7 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   await say(page, "Home", "remember note-6: Note 6.");
   await expect(reply(page, "Try again once one is answered")).toBeVisible();
   await expect(card(page)).toHaveCount(5);
-  await card(page).first().getByRole("button", { name: "Deny" }).click();
+  await deny(card(page).first());
   await expect(card(page)).toHaveCount(4);
   await say(page, "Home", "remember note-6: Note 6.");
   await expect(card(page)).toHaveCount(5);
@@ -277,7 +293,7 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   await page.reload();
   await say(page, "Home", "remember tea: Green tea, no sugar.");
   await card(page).getByRole("button", { name: "Only this Clot" }).click();
-  await expect(card(page).locator("[data-proposal-consequence]")).toContainText("falls past");
+  await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("falls past");
 
   // A rewind takes the waiting card back, and a restart brings no ghost of it.
   const message = page.locator('[data-message-kind="user"]').filter({ hasText: "remember tea" });
@@ -317,4 +333,52 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   expect((await memoryState(request)).pending.Encryptify).toEqual(["are you there"]);
   await improve(request, "down", { clot: "Encryptify", on: false });
   await expect(reply(page, "You said: are you there")).toBeVisible({ timeout: 45_000 });
+});
+
+// TEMPORARY, with the two designs of a card's choice (components/clots/proposal-direction.ts): the questionnaire (A) is chosen with ?card=a,
+// the buttons (B) are the default. Delete with the one that loses.
+test("Direction A, the questionnaire: Deny needs Confirm too, every row says what it does, and picking changes nothing in the card's size", async ({ page, request }) => {
+  await gotoLive(page, "/c/home?card=a");
+  await correctTwice(page);
+  await expect(card(page)).toHaveCount(1);
+  const rows = card(page).getByRole("radio");
+  await expect(rows).toHaveCount(3);
+  await expect(card(page).locator('[data-proposal-consequence="all"]')).toContainText("Saved for every Clot");
+  await expect(card(page).locator('[data-proposal-consequence="deny"]')).toContainText("Nothing is saved");
+  await expect(card(page).locator('[data-proposal-file="clot"]')).toHaveText("github-cli.md");
+  await expect(rows.first()).not.toBeChecked();
+  await expect(card(page).getByRole("button", { name: "Confirm" })).toBeDisabled();
+  const height = async () => Math.round((await card(page).boundingBox())!.height);
+  const tall = await height();
+  for (const label of ["Deny", "Only this Clot", "All Clots"]) {
+    await card(page).getByRole("radio", { name: label }).check({ force: true });
+    expect(await height()).toBe(tall);
+  }
+  await expectNoSeriousViolations(page);
+  await card(page).getByRole("radio", { name: "Deny" }).check({ force: true });
+  await expect(outcome(page, /Declined/)).toHaveCount(0);
+  await card(page).getByRole("button", { name: "Confirm" }).click();
+  await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toBeVisible();
+  expect((await memoryState(request)).shared).toEqual({});
+});
+
+test.describe("Direction B on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("a tap picks the option and shows what it does, as a hover would", async ({ page }) => {
+    await gotoLive(page, "/c/home");
+    // Enter is a new line on a touch screen: each message goes with the Send button.
+    for (const text of ["Use gh for GitHub.", "Again, use the gh CLI, not the web."]) {
+      await page.getByLabel("Message Home").fill(text);
+      await page.getByRole("button", { name: "Send" }).tap();
+      await expect(page.locator('[data-message-kind="user"]').filter({ hasText: text })).toBeVisible();
+      await expect(page.locator('[data-message-kind="clot"][data-streaming="true"]')).toHaveCount(0, { timeout: 15_000 });
+    }
+    await expect(card(page)).toHaveCount(1);
+    await card(page).getByRole("button", { name: "Only this Clot" }).tap();
+    await expect(page.getByRole("tooltip").first()).toContainText("Saved to Home's own memory");
+    await expect(card(page).getByRole("button", { name: "Only this Clot" })).toHaveAttribute("aria-pressed", "true");
+    await card(page).getByRole("button", { name: "Deny" }).tap();
+    await expect(page.getByRole("tooltip").first()).toContainText("Nothing is saved");
+  });
 });
