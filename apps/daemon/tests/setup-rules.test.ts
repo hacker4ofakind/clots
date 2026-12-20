@@ -52,6 +52,9 @@ describe("startup rules through shared and private layers", () => {
     await choose(h, "all");
     expect(prompt(h, "home")).toContain("Home uses tabs of four.");
     expect(prompt(h, "graphite")).toContain("Graphite uses spaces.");
+    // Each is told what its rules hold now, whichever version that is.
+    expect(h.service.pendingDeliveries("home").at(-1)!.text).toContain("Home uses tabs of four.");
+    expect(h.service.pendingDeliveries("graphite").at(-1)!.text).toContain("Graphite uses spaces.");
   });
 
   it("sets aside a replacement whose base was re-imported or removed, and offers it for review", async () => {
@@ -100,11 +103,21 @@ describe("enforcement", () => {
 
   it("retires the words only when the rule covers the only way", async () => {
     const h = setupHarness({ imported: [PUBLISH] });
-    expect(coverage("Clots(merge_pull_request)").uncovered).toEqual([]);
+    expect(coverage("Clots(merge_pull_request)")).toEqual({ covered: ["the daemon's merge_pull_request tool, the only way to do this"], uncovered: [] });
     await h.propose("home", { ...toRule, to: { family: "permission", id: "Clots(merge_pull_request)" } });
     await choose(h, "clot");
     expect(prompt(h, "home")).not.toContain("publishing");
     expect(prompt(h, "graphite")).toContain("publishing");
+  });
+
+  it.each(["Composio(LINEAR_UPDATE_*)", "Mcp(docs:*)", "Browser(*.chase.com)", "mcp__claude_ai_Slack__send", "Delete(~/exports/**)", "Write(/etc/**)"])("keeps the words beside %s, which is not the only way", async (rule) => {
+    const h = setupHarness({ imported: [PUBLISH] });
+    await h.propose("home", { ...toRule, to: { family: "permission", id: rule } });
+    const [mine] = h.view(h.latestCard().id).proposal!.choices;
+    expect(mine!.coverage!.uncovered).not.toEqual([]);
+    expect(mine!.consequence).toContain("The guidance stays");
+    await choose(h, "clot");
+    expect(prompt(h, "home")).toContain("publishing");
   });
 
   it("keeps a deny over the new ask, and never grants: a shared rule offers no private lifting", async () => {

@@ -162,8 +162,10 @@ export class Guidance {
         const drop = version.presence === "present" ? step(version, null) : undefined;
         if (drop) {
           steps.push(drop);
-          previews.push(shown(`${who}'s own version, replaced`, base.path, mine?.text, undefined));
-          notes.push(`${who}'s own version of it is replaced by the shared one.`);
+          // Leaving a Clot out is its own version too, and ending that gives it something to read, not less.
+          const left = (version.value as Overlay).mode === "hide";
+          previews.push(left ? shown(`${who} reads it again`, base.path, undefined, value.text) : shown(`${who}'s own version, replaced`, base.path, mine?.text, undefined));
+          notes.push(left ? `${who}, which stopped reading it, reads it again.` : `${who}'s own version of it is replaced by the shared one.`);
         }
         return { steps, previews, notes };
       }
@@ -214,8 +216,9 @@ export class Guidance {
 // ---------------------------------------------------------------- permission rules
 
 /**
- * Which calls a rule covers and which reach the same thing another way. Only the daemon's own tools have no other way: what
- * Claude Code matches itself can be done by a script or another program.
+ * Which calls a rule covers and which reach the same thing another way. Only the daemon's own tools (`Clots(...)`) have no
+ * other way: what Claude Code matches itself can be done by a script or another program, and a service or a site the daemon
+ * guards can be reached without the guarded tool.
  */
 export function coverage(rule: string): { covered: string[]; uncovered: string[] } {
   const parsed = parseRule(rule);
@@ -227,7 +230,10 @@ export function coverage(rule: string): { covered: string[]; uncovered: string[]
   }
   if (parsed.form === "connector") return { covered: ["that connector tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as its command line or website"] };
   if (parsed.form === "delete") return { covered: ["deletions the daemon recognises"], uncovered: ["a deletion made inside a script or another program"] };
-  return { covered: [`the daemon's ${parsed.tool} tool, the only way to do this`], uncovered: [] };
+  if (parsed.form === "composio") return { covered: ["that Composio tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as a connector, its command line or website"] };
+  if (parsed.form === "mcp") return { covered: ["that MCP server's tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as its command line or website"] };
+  if (parsed.form === "browser") return { covered: ["the Clot's browser on that site, in chat sessions and workers"], uncovered: ["the same site reached with a shell command or a script"] };
+  return { covered: [`the daemon's ${parsed.spec} tool, the only way to do this`], uncovered: [] };
 }
 
 export interface PermissionDestinationDeps {

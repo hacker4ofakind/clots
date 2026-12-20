@@ -129,6 +129,7 @@ fakeMemory.attach(asks, () => ({
   },
   readable: (clot, plan) => fakeSetup.support().readable(clot, plan),
   faultRevision: (clot, family, item) => fakeSetup.support().faultRevision!(clot, family, item),
+  guidanceText: (clot, id) => fakeSetup.support().guidanceText(clot, id),
 }));
 
 /**

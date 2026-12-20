@@ -94,6 +94,8 @@ for (const size of WIDTHS) {
     await expect(changes).toContainText("references/example.md");
     await expect(changes).toContainText("stops reading it");
     await expect(changes).toContainText("<img src=x onerror=alert(1)> stays words.");
+    // The body font's ligatures would draw "(1)" as a circled digit, so what is approved would not look as written.
+    await expect(changes.getByText("stays words.")).toHaveCSS("font-variant-ligatures", "no-common-ligatures");
     await expect(c.locator("img[src=x]")).toHaveCount(0);
     expect(await c.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expectNoSeriousViolations(page);

@@ -414,11 +414,11 @@ export class Improvements {
     this.d.store.inTransaction(() => {
       this.records.applied(p, this.d.now());
       const mine = plan.steps.filter((s) => s.key.layer === p.clot || s.key.layer === "shared");
-      this.tellOrigin(p, `Your proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where(p)}.${reading(mine)}`);
-      const notes = peerNotes(p, plan);
+      const textOf = (clot: string) => (id: string) => this.d.setup!.guidanceText(clot, id);
+      this.tellOrigin(p, `Your proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where(p)}.${reading(mine, textOf(p.clot))}`);
       for (const other of this.d.clots) {
         if (other === p.clot || !this.d.setup!.readable(other, plan)) continue;
-        for (const note of notes) {
+        for (const note of peerNotes(p, plan, textOf(other))) {
           // The change that replaces an earlier one of the same thing carries the same target but for its proposal.
           const resource = note.target.slice(note.target.indexOf(":", "setup:".length) + 1);
           this.records.queue(other, `setup:${resource}`, this.d.store.nextCounter("proposal-transition"), note.text);
@@ -488,7 +488,7 @@ export class Improvements {
       const made = await planIntent(setup, clot, s.intent);
       const no = this.standing(clot, topic, "refused" in made ? "save" : made.action, sources, p?.id);
       if (no) return { refused: no };
-      if ("refused" in made) return { refused: `Not proposed: ${made.refused}.` };
+      if ("refused" in made) return { refused: `Not proposed: ${made.refused.replace(/\.$/, "")}.` };
       const { plans, action, intent } = made;
       if (this.secret(...strings(plans))) return { refused: "Not proposed: what it would change holds what looks like a password, token or key. Tell the user, so that they can remove it." };
       if (Buffer.byteLength(JSON.stringify(plans)) > MAX_PLAN_BYTES) return { refused: "Not proposed: the whole change is too large to show in full. Split it into smaller ones." };

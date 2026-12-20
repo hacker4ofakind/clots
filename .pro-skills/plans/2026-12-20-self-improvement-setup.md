@@ -326,3 +326,15 @@ Project files, repository skills and publication (§8 and stage 4), Secret Stora
 - **MV-14** runs through `apps/daemon/scripts/mv14.sh`, a disposable Linux container that uses the host's Docker.
 - **Not changed:** `clots.config.example.json` (no new keys) and the Clots design system (no new tokens or components).
 
+
+## Differences after verification
+
+Round one (12 pass, 6 fail) found one behaviour fault and five cases whose traces did not show each expected point.
+
+- **Task 2, notes of a guidance change (MV-18).** `reading()` and `peerNotes()` take what each recipient's rules hold now (`SetupSupport.guidanceText(clot, id)`), not the value the step wrote. Undoing a shared replacement had told the other Clots that the rule no longer applied to them. A Clot with its own version is told that version.
+- **Task 2, rule coverage (spec §4, MV-06).** `coverage()` counts only `Clots(...)` as the one way to do a thing. `Composio`, `Mcp` and `Browser` rules report gaps, so a move to one keeps the guidance. They had claimed to cover everything, which retired the words, and a `Clots` rule named its tool "Clots" on the card.
+- **Task 2, the card of a shared change over an exclusion (MV-18).** It says the Clot reads the guidance again ("<Clot> reads it again"), not that its own version is replaced.
+- **Task 3, precedence of extensions (spec §5, MV-07).** Each composed section is labelled "Added for this Clot." or "Added for every Clot.", and the skill ends by saying which wins where parts disagree. Two added sections had had only their order.
+- **Task 6, prose as written (MV-03).** Common ligatures are off for the whole web app: Rethink Sans drew `(1)` as a circled digit. The canvas's `clots.css` and the design system's type guidance say the same.
+- **Task 5, a refusal's punctuation.** "Not proposed: ..." no longer ends in two full stops.
+- **Tests.** `tests/helpers/session.ts` (`inSession`) puts a call through a session's own gates, shared by `permissions-order` and MV-06. MV-06, 07, 08, 12, 15 and 18 trace each expected point; MV-06 seeds a second rule about merging, which is the one a daemon tool fully covers.

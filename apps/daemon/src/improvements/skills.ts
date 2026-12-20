@@ -153,6 +153,7 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
   const assets: Resolved["assets"] = [];
   if (!parent) return { parent: name, body: undefined, assets, revision, flags: layers.length > 0 ? [`The shipped skill ${name} is gone; its extension is kept and not loaded.`] : [] };
   let body = parent.text;
+  let added = false;
   for (const { layer, extension } of layers) {
     if (!related(extension.base.description, parent.description)) {
       flags.push(`The shipped skill ${name} is now another skill than the ${layer} extension was made for, which is kept and not loaded.`);
@@ -160,19 +161,27 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
     }
     // A layer's references are to its own files, wherever another layer has one of the same name.
     const own = (text: string) => Object.keys(extension.files).reduce((out, file) => out.split(`](${file})`).join(`](${ROOT}/${layer}/${file})`).split(`\`${file}\``).join(`\`${ROOT}/${layer}/${file}\``), text.trim());
+    const label = `_Added for ${layer === "shared" ? "every Clot" : "this Clot"}._`;
     for (const section of extension.sections) {
+      const words = `${label}\n\n${own(section.text)}`;
       if (parent.text.includes(section.text.trim())) flags.push(`The ${layer} extension of ${name} repeats what the shipped skill says under "${section.heading}".`);
       if (section.mode === "add") {
         if (parent.headings.includes(section.heading)) flags.push(`The ${layer} extension of ${name} adds "${section.heading}", which the shipped skill has too.`);
-        body = `${body.trimEnd()}\n\n## ${section.heading}\n\n${own(section.text)}\n`;
+        body = `${body.trimEnd()}\n\n## ${section.heading}\n\n${words}\n`;
       } else {
-        const next = replaceSection(body, section.heading, own(section.text));
-        if (next === undefined) flags.push(`The ${layer} extension of ${name} replaces "${section.heading}", which the shipped skill no longer has.`);
-        else body = next;
+        const next = replaceSection(body, section.heading, words);
+        if (next === undefined) {
+          flags.push(`The ${layer} extension of ${name} replaces "${section.heading}", which the shipped skill no longer has.`);
+          continue;
+        }
+        body = next;
       }
+      added = true;
     }
     for (const [file, text] of Object.entries(extension.files)) assets.push({ layer, path: file, text });
   }
+  // Said in the skill itself: two added sections can disagree without either replacing the other.
+  if (added) body = `${body.trimEnd()}\n\nWhere parts of this skill disagree, what was added for this Clot wins over what was added for every Clot, and both over the shipped text. Permission rules hold over all of it.\n`;
   const folder = `${GENERATIONS_DIR}/${generationOf(assets)}`;
   if (assets.length > 0) body = `${body.trimEnd()}\n\nThe files of these additions are under ${folder}/. Loading them runs nothing.\n`;
   return { parent: name, body: body.split(ROOT).join(folder), assets, revision, flags };

@@ -82,6 +82,7 @@ export function createSetup(p: SetupParts) {
     coordinator,
     readable: (clot: string, plan: ScopePlan) => [...plan.steps.map((s) => s.key), ...plan.reads.map((r) => r.key)].every((key) => pathsOf(key).every((file) => readable(clot, file))),
     faultRevision: (clot, family, item) => inspector.faultRevision(clot, family, item),
+    guidanceText: (clot, id) => guidance.effective(clot).entries.find((e) => e.id === id)?.text,
   };
 
   /** Whether a waiting note about a setup change may still be given to the Clot. */

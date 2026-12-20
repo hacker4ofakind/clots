@@ -18,6 +18,8 @@ export interface SetupSupport {
   readable: (clot: string, plan: ScopePlan) => boolean;
   /** The revision a fault has now, which an observation of it is bound to. */
   faultRevision?: (clot: string, family: string, item: string) => string | undefined;
+  /** What a piece of guidance says to the Clot now: undefined when it reads none by that id. */
+  guidanceText: (clot: string, id: string) => string | undefined;
 }
 
 export interface SetupSubmission {
@@ -149,22 +151,25 @@ export function setupHeading(p: Proposal): string {
  * What a Clot that reads a changed shared thing is told: what, why and where, and never the evidence. One note for each
  * thing changed, so that a later change of it takes the place of this one.
  */
-export function peerNotes(p: Proposal, plan: ScopePlan): { target: string; text: string }[] {
+export function peerNotes(p: Proposal, plan: ScopePlan, textOf: (id: string) => string | undefined): { target: string; text: string }[] {
   return plan.steps
     .filter((s) => s.key.layer === SHARED_LAYER)
     .map((s) => ({
       target: `setup:${p.id}:${keyOf(s.key)}`,
-      text: `A shared part of your setup changed: “${p.text.title}” (${FAMILY_WORD[s.key.family]} \`${s.key.id.replace(/^[a-z]:/, "")}\`). The user approved it for every Clot.${reading([s])}`,
+      text: `A shared part of your setup changed: “${p.text.title}” (${FAMILY_WORD[s.key.family]} \`${s.key.id.replace(/^[a-z]:/, "")}\`). The user approved it for every Clot.${reading([s], textOf)}`,
     }));
 }
 
-/** What a session that is already running is told of guidance it was started with. */
-export function reading(steps: ScopePlan["steps"]): string {
+/**
+ * What a session that is already running is told of guidance it was started with. It is told what its rules hold now, not
+ * what the step wrote: taking a replacement or an exclusion away brings back what is under it.
+ */
+export function reading(steps: ScopePlan["steps"], textOf: (id: string) => string | undefined): string {
   const parts = steps.flatMap((s) => {
     if (s.key.family !== "guidance") return s.key.family === "skill" || s.key.family === "extension" ? [`Read it again with setup_inspect before relying on it.`] : [];
-    const value = s.after.value as { text?: string; value?: { text?: string }; mode?: string } | null;
-    const text = value?.text ?? value?.value?.text;
-    return s.after.presence === "present" && text !== undefined ? [`Your rules now read, in place of what you were told before:\n${text}`] : [`What your rules said there (${s.key.id.slice(2)}) no longer applies to you.`];
+    const id = s.key.id.slice(2);
+    const text = textOf(id);
+    return [text === undefined ? `What your rules said there (${id}) no longer applies to you.` : `Your rules now read, in place of what you were told before:\n${text}`];
   });
   return parts.length === 0 ? "" : ` ${[...new Set(parts)].join("\n")}`;
 }

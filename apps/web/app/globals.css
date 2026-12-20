@@ -281,6 +281,8 @@
   html {
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
+    /* The body font's ligatures draw "(1)" as a circled digit: what a person reads and approves must look as it is written. */
+    font-variant-ligatures: no-common-ligatures;
   }
   body {
     @apply bg-background text-foreground text-body;

@@ -1,38 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
-import { turnOptions, type CallGate, type TurnRequest } from "../src/agent/runner.js";
 import { BrowserChecks } from "../src/browser/checks.js";
 import { ComposioActions } from "../src/composio/actions.js";
 import { Composio } from "../src/composio/component.js";
 import { Supervisor } from "../src/listeners.js";
 import { McpCalls } from "../src/mcp/calls.js";
-import { LiveQueries } from "../src/permissions/live.js";
 import { PermissionRules } from "../src/permissions/rules.js";
 import { Store } from "../src/store.js";
 import { FakeComposioApi, tool } from "./fake-composio.js";
+import { inSession, type Outcome } from "./helpers/session.js";
 
 /**
  * One order for every kind of call: the fixed floors, then deny, then ask, and only then the ratings and reviewers. Each row is one path a
  * call takes; "free" means it got past the rules to whatever the path does with no rule.
  */
-type Outcome = "refused by a floor" | "denied" | "asked" | "free";
-
 const reviewer = vi.fn(async () => ({ verdict: "run" as const, rating: "low" as const, reason: "fine" }));
-
-/** A worker's or a main session's hook and permission callback, as Claude Code calls them. */
-async function inSession(role: "main" | "worker", rules: PermissionRules, name: string, input: Record<string, unknown>): Promise<Outcome> {
-  let asked = false;
-  const gate: CallGate = { take: () => false, ask: async () => "CONNECTOR", askRule: async () => ((asked = true), "ASKED") };
-  const base = { prompt: "p", effort: "low" as const, model: "m", onText: () => undefined, calls: gate };
-  const req: TurnRequest = role === "main" ? { ...base, role } : { ...base, role, cwd: "/workspace/worktrees/w", systemPrompt: "W", guard: { branch: "b", base: "main", repo: "o/r" }, workerTools: {} as never, onStep: () => undefined };
-  const permissions = { rules: () => rules.forClot("graphite"), native: () => rules.native("graphite"), live: new LiveQueries() };
-  const options = turnOptions(req, { clot: "graphite", env: {}, permissions }, { status: { get: async () => [{ name: "claude.ai Slack", scope: "claudeai", status: "connected", tools: [{ name: "read", annotations: { readOnly: true } }] }, { name: "clots", scope: "dynamic" }, { name: "clots_worker", scope: "dynamic" }] } as never, granted: new Set() }) as any;
-  const hook = await options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_name: name, tool_input: input, tool_use_id: "t", cwd: req.cwd ?? "/workspace/repo" }, "t", {});
-  const refused: string | undefined = hook.hookSpecificOutput?.permissionDecisionReason;
-  if (refused !== undefined) return refused === "ASKED" ? "asked" : refused.startsWith("Refused by the permission rule") ? "denied" : "refused by a floor";
-  // What Claude Code does next with one of its own ask rules.
-  if (rules.native("graphite").ask.length > 0) await options.canUseTool(name, input, { toolUseID: "t", decisionReasonType: "rule" });
-  return asked ? "asked" : "free";
-}
 
 async function composio(rules: PermissionRules, slug: string): Promise<Outcome> {
   const api = new FakeComposioApi();

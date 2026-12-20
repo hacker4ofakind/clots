@@ -7,10 +7,9 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { containerName, runArgs } from "../src/agent/container.js";
-import { lockDecision, DAEMON_TOOL_SERVER } from "../src/agent/command-check.js";
+import { AUDIT_TOOL_SERVER, DAEMON_TOOL_SERVER } from "../src/agent/command-check.js";
 import { DockerMemoryFolders, type FolderChange, type MemoryFolders } from "../src/agent/memory-folder.js";
-import { WORKER_TOOL_SERVER } from "../src/agent/tool-server.js";
-import { SdkRunner } from "../src/agent/runner.js";
+import { McpStatusCache, SdkRunner, turnOptions } from "../src/agent/runner.js";
 import { AUDIT_CAP, estimateTokens, planBudget, TurnGuard } from "../src/audit/budget.js";
 import { OPUS } from "../src/models.js";
 import { confinedToolSpecs, confinedToolTokens } from "../src/audit/tool-specs.js";
@@ -23,12 +22,13 @@ import { rulesPrompt } from "../src/import/rules.js";
 import { setupTools } from "../src/improvements/setup-tools.js";
 import { memoryTools } from "../src/improvements/tools.js";
 import { effectiveSkills, dockerProjection, Projector, resolveBundle, toBuffers, type ProjectionTarget } from "../src/improvements/skills.js";
-import { applyRules, callsOf } from "../src/permissions/gate.js";
+import { LiveQueries } from "../src/permissions/live.js";
 import { ComposioRecipeSchema } from "../src/rulebook.js";
 import { genericMapper } from "../src/sources/generic.js";
 import { Store } from "../src/store.js";
 import { auditHarness } from "./helpers/audit.js";
 import { modelServer } from "./helpers/model-server.js";
+import { inSession } from "./helpers/session.js";
 import { FakeFolders } from "./helpers/folders.js";
 import { acme, makeDirs, refusalOf, scriptedProvider, setupEnv, setupHarness, skill, type SetupHarness } from "./helpers/setup.js";
 
@@ -155,73 +155,135 @@ describe("the checklist", () => {
   beforeEach(() => expect.hasAssertions());
 
   it("MV-06 keeps deny and the floors over a new ask, finishes an interrupted replacement and keeps words where there are gaps", async () => {
-    const w = world({ imported: [{ path: "publish.md", text: "Ask before publishing.\n" }], permissions: [{ rule: "Bash(npm publish --force:*)", action: "deny" }] });
+    const w = world({ imported: [{ path: "publish.md", text: "Ask before publishing.\n" }, { path: "merge.md", text: "Ask before merging a pull request.\n" }], permissions: [{ rule: "Bash(npm publish --force:*)", action: "deny" }] });
     let h = w.start();
-    const move = (rule: string) => ({ op: "move", from: { family: "guidance", id: "imported:publish.md" }, to: { family: "permission", id: rule }, content: { action: "ask" } });
-    const tool = (name: string, input: Record<string, unknown>, own: string) => applyRules(h.rules.forClot("mvhome"), callsOf(name, input, { cwd: "/workspace", own }))?.action ?? "none";
-    const matching = () => ({
-      main: { publish: tool("Bash", { command: "npm publish" }, DAEMON_TOOL_SERVER), force: tool("Bash", { command: "npm publish --force" }, DAEMON_TOOL_SERVER), merge: tool(`mcp__${DAEMON_TOOL_SERVER}__merge_pull_request`, {}, DAEMON_TOOL_SERVER) },
-      worker: { publish: tool("Bash", { command: "npm publish" }, WORKER_TOOL_SERVER), force: tool("Bash", { command: "npm publish --force" }, WORKER_TOOL_SERVER) },
-      guidance: prompt(h, "mvhome").includes("Ask before publishing"),
+    const move = (file: string, rule: string) => ({ op: "move", from: { family: "guidance", id: `imported:${file}` }, to: { family: "permission", id: rule }, content: { action: "ask" } });
+    // Each call goes through the session's own hook and permission callback: the floors, then deny, then ask.
+    const call = (role: "main" | "worker", tool: string, input: Record<string, unknown> = {}) => inSession(role, h.rules, tool, input, "mvhome");
+    const bash = (role: "main" | "worker", command: string) => call(role, "Bash", { command });
+    const matching = async () => ({
+      worker: {
+        "npm publish": await bash("worker", "npm publish"),
+        "npm publish --force": await bash("worker", "npm publish --force"),
+        "npm publish && gh pr merge 1": await bash("worker", "npm publish && gh pr merge 1"),
+        "sh release.sh (a gap)": await bash("worker", "sh release.sh"),
+      },
+      main: {
+        "npm publish": await bash("main", "npm publish"),
+        "npm publish --force": await bash("main", "npm publish --force"),
+        merge_pull_request: await call("main", `mcp__${DAEMON_TOOL_SERVER}__merge_pull_request`),
+      },
+      guidance: h.setup.guidance.rules("mvhome").map((r) => r.text.trim()),
     });
-    await h.propose("mvhome", move("Bash(npm publish:*)"));
-    trace("MV-06", "before", { card: h.view(h.cards("mvhome")[0]!.id).proposal!.choices[0], ...matching() });
+    const words = ["Ask before publishing.", "Ask before merging a pull request."];
+    await h.propose("mvhome", move("publish.md", "Bash(npm publish:*)"), { title: "Ask before publishing" });
+    trace("MV-06", "before", { card: h.view(h.cards("mvhome")[0]!.id).proposal!.choices[0], ...(await matching()) });
     await pick(h, "mvhome", "clot");
-    expect(matching()).toMatchObject({ main: { publish: "ask", force: "deny" }, worker: { publish: "ask", force: "deny" }, guidance: true });
-    // A floor is not a rule: nothing approved here lifts it.
-    expect(lockDecision("Bash", { command: "cat ~/.claude/.credentials.json" }).ok).toBe(false);
+    let now = await matching();
+    trace("MV-06", "publish rule approved", now);
+    expect(now.worker).toEqual({ "npm publish": "asked", "npm publish --force": "denied", "npm publish && gh pr merge 1": "refused by a floor", "sh release.sh (a gap)": "free" });
+    // A main session changes nothing whatever the rules ask: that floor is not lifted by the new ask.
+    expect(now.main).toMatchObject({ "npm publish": "refused by a floor", "npm publish --force": "refused by a floor" });
+    expect(now.guidance).toEqual(words);
 
-    await h.propose("mvhome", move("Clots(merge_pull_request)"), { topic: "merge" });
+    await h.propose("mvhome", move("merge.md", "Clots(merge_pull_request)"), { topic: "merge", title: "Ask before merging" });
+    trace("MV-06", "merge card", h.view(h.cards("mvhome").at(-1)!.id).proposal!.choices[0]);
     const setOverlay = h.store.setup.setOverlay.bind(h.store.setup);
     h.store.setup.setOverlay = () => {
       throw new Error("stopped");
     };
     await pick(h, "mvhome", "clot");
     h.store.setup.setOverlay = setOverlay;
-    trace("MV-06", "interrupted", { ...state(h, 2), ...matching() });
-    expect(matching()).toMatchObject({ main: { merge: "ask" }, guidance: true });
+    now = await matching();
+    trace("MV-06", "interrupted", { ...state(h, 2), ...now });
+    expect(now.main.merge_pull_request).toBe("asked");
+    expect(now.guidance).toEqual(words);
     h = w.start();
     await h.service.repair();
-    trace("MV-06", "restart", { ...state(h, 2), ...matching() });
+    trace("MV-06", "restart", { ...state(h, 2), ...(await matching()) });
     await pick(h, "mvhome", "clot");
-    trace("MV-06", "after", { ...state(h, 2), permissions: h.config.current.permissions, ...matching() });
-    expect(matching()).toMatchObject({ main: { publish: "ask", force: "deny", merge: "ask" }, guidance: false });
+    now = await matching();
+    trace("MV-06", "after", { ...state(h, 2), permissions: h.config.current.permissions, ...now });
+    expect(now.worker).toEqual({ "npm publish": "asked", "npm publish --force": "denied", "npm publish && gh pr merge 1": "refused by a floor", "sh release.sh (a gap)": "free" });
+    expect(now.main.merge_pull_request).toBe("asked");
+    // The words go only where the rule is the only way to do the thing.
+    expect(now.guidance).toEqual(["Ask before publishing."]);
     expect(h.config.current.permissions).toHaveLength(3);
   });
 
   it("MV-07 layers two extensions over a shipped update, reads each its own files, runs nothing and flags what is lost", async () => {
     const w = world();
     const h = w.start();
-    const parent = path.join(w.dirs.plugin, "skills", "browser", "SKILL.md");
-    const extension = (who: string) => ({ op: "save", to: { family: "extension", id: "browser" }, content: { sections: [{ heading: `${who} suppliers`, mode: "add", text: `${who}: read \`references/sites.md\`.` }], files: { "references/sites.md": `${who} sites\n`, ...(who === "Local" ? { "scripts/mark.sh": "touch /tmp/clots-marker\n" } : {}) } } });
+    const skills = path.join(w.dirs.plugin, "skills");
+    const parent = path.join(skills, "browser", "SKILL.md");
+    const lf = (text: string) => text.replace(/\r\n/g, "\n");
+    // Both replace the same shipped section and each adds one of its own.
+    const extension = (who: string) => ({ op: "save", to: { family: "extension", id: "browser" }, content: { sections: [{ heading: "When to browse", mode: "replace", text: `${who} rule for when to browse.` }, { heading: `${who} suppliers`, mode: "add", text: `${who}: read \`references/sites.md\`.` }], files: { "references/sites.md": `${who} sites\n`, ...(who === "Local" ? { "scripts/mark.sh": "touch /tmp/clots-marker\n" } : {}) } } });
     await h.propose("mvhome", extension("Shared"), { topic: "shared-ext" });
     await pick(h, "mvhome", "all");
     await h.propose("mvhome", extension("Local"), { topic: "local-ext" });
     await pick(h, "mvhome", "clot");
+
     const held = new Map<string, Map<string, Buffer>>();
-    const installed: string[] = [];
+    let installed: Record<string, string> = {};
+    const skillsIn = (dir: string) => Object.fromEntries(fs.readdirSync(path.join(dir, "skills")).filter((name) => fs.existsSync(path.join(dir, "skills", name, "SKILL.md"))).map((name) => [name, fs.readFileSync(path.join(dir, "skills", name, "SKILL.md"), "utf8")]));
     const fake: ProjectionTarget = {
-      plugin: async (_clot, dir) => void installed.push(fs.readFileSync(path.join(dir, "skills", "browser", "SKILL.md"), "utf8")),
+      plugin: async (_clot, dir) => void (installed = skillsIn(dir)),
       generations: async () => [...held.keys()],
       writeGeneration: async (_clot, id, files) => void held.set(id, files),
       removeGeneration: async (_clot, id) => void held.delete(id),
     };
     const target = enabled ? dockerProjection() : fake;
     const projector = new Projector({ ...h.setup.skills, target, staging: fs.mkdtempSync(path.join(os.tmpdir(), "clots-staging-")), idle: () => true });
-    await projector.project("mvhome", true);
-    const loaded = enabled ? inContainer("mvhome", "cat /opt/clots/plugin/skills/browser/SKILL.md") : installed.at(-1)!;
-    const read = (layer: string) => {
-      const at = new RegExp(`(/opt/clots/generations/(\\w+)/${layer}/references/sites\\.md)`).exec(loaded)!;
-      return enabled ? inContainer("mvhome", `cat ${at[1]}`) : held.get(at[2]!)!.get(`${layer}/references/sites.md`)!.toString();
+    /** Every skill the container holds, by name. */
+    const copies = (): Record<string, string> => {
+      if (!enabled) return installed;
+      const names = inContainer("mvhome", "cd /opt/clots/plugin/skills && for d in *; do if [ -f \"$d/SKILL.md\" ]; then echo \"$d\"; fi; done").split("\n").filter(Boolean);
+      return Object.fromEntries(names.map((name) => [name, inContainer("mvhome", `cat /opt/clots/plugin/skills/${name}/SKILL.md`)]));
     };
-    const shipped = fs.readFileSync(parent, "utf8").replace(/\r\n/g, "\n");
-    trace("MV-07", "startup", { frontmatter: loaded.split("---")[1], shared: read("shared"), local: read("local") });
+    /** Which copies are not what is shipped now, and which hold anything either extension said. */
+    const loadedNow = () => {
+      const all = copies();
+      const shipped = skillsIn(w.dirs.plugin);
+      return {
+        skills: Object.keys(all).sort(),
+        changedFromShipped: Object.keys(all).filter((name) => lf(all[name]!) !== lf(shipped[name] ?? "")).sort(),
+        holdAnExtension: Object.keys(all).filter((name) => /(Shared|Local) (rule|suppliers)|(Shared|Local): read/.test(all[name]!)).sort(),
+      };
+    };
+    const marker = () => {
+      if (!enabled) return "not checked without Docker";
+      return inContainer("mvhome", "if [ -e /tmp/clots-marker ]; then echo the script ran; else echo no marker; fi").trim();
+    };
+
+    await projector.project("mvhome", true);
+    const loaded = copies().browser!;
+    const folder = (layer: string) => new RegExp(`/opt/clots/generations/(\\w+)/${layer}/`).exec(loaded)![1]!;
+    const read = (layer: string, file = "references/sites.md") => (enabled ? inContainer("mvhome", `cat /opt/clots/generations/${folder(layer)}/${layer}/${file}`) : held.get(folder(layer))!.get(`${layer}/${file}`)!.toString());
+    const section = (body: string, heading: string) => body.split(`\n## ${heading}\n`)[1]?.split("\n## ")[0]!.trim();
+    const shipped = lf(fs.readFileSync(parent, "utf8"));
+    trace("MV-07", "startup", { "told before any skill is loaded": loaded.split("---")[1], "rules prompt mentions an extension": /suppliers|when to browse/i.test(prompt(h, "mvhome")) });
+    trace("MV-07", "browser loaded", {
+      "shipped section": section(shipped, "When to browse")!.slice(0, 80),
+      "home reads there": section(loaded, "When to browse"),
+      "work reads there": section(resolveBundle(h.setup.skills, "mvwork", "browser").body!, "When to browse"),
+      "after the shipped text": loaded.slice(loaded.indexOf("## Shared suppliers")),
+      shared: read("shared"),
+      local: read("local"),
+      script: read("local", "scripts/mark.sh"),
+      marker: marker(),
+      ...loadedNow(),
+    });
     expect(loaded.split("---")[1]).toBe(shipped.split("---")[1]);
+    expect(section(loaded, "When to browse")).toBe("_Added for this Clot._\n\nLocal rule for when to browse.");
+    expect(section(resolveBundle(h.setup.skills, "mvwork", "browser").body!, "When to browse")).toBe("_Added for every Clot._\n\nShared rule for when to browse.");
+    expect(loaded).toContain("what was added for this Clot wins over what was added for every Clot, and both over the shipped text");
+    expect(loaded.indexOf("Shared: read")).toBeLessThan(loaded.indexOf("Local: read"));
     expect(read("shared")).toBe("Shared sites\n");
     expect(read("local")).toBe("Local sites\n");
-    expect(loaded.indexOf("Shared: read")).toBeLessThan(loaded.indexOf("Local: read"));
-    expect(resolveBundle(h.setup.skills, "mvwork", "browser").body).not.toContain("Local: read");
-    if (enabled) expect(() => inContainer("mvhome", "test -e /tmp/clots-marker")).toThrow();
+    expect(loadedNow().changedFromShipped).toEqual(["browser"]);
+    expect(loadedNow().holdAnExtension).toEqual(["browser"]);
+    if (enabled) expect(marker()).toBe("no marker");
 
     const inventory = new Inventory({ store: h.store, folders: h.folders, locks: h.locks, now: () => h.clock.now, readable: () => true, setup: h.setup.reviewEntries });
     const review = async (label: string) => {
@@ -229,16 +291,28 @@ describe("the checklist", () => {
       trace("MV-07", label, claims.map((c) => ({ item: c.file, flag: c.flag })));
       return claims;
     };
+    const stored = () => h.store.setup.extensions().map((e) => `${e.layer}:${e.parent}`);
     fs.writeFileSync(parent, shipped.replace("description: ", "description: Updated. "));
     await projector.project("mvhome");
-    expect(resolveBundle(h.setup.skills, "mvhome", "browser").body).toContain("Updated.");
+    trace("MV-07", "parent updated", { description: copies().browser!.split("---")[1]!.slice(0, 80), stillExtended: loadedNow().holdAnExtension, stored: stored() });
+    expect(copies().browser).toContain("Updated.");
+    expect(loadedNow().holdAnExtension).toEqual(["browser"]);
+
     fs.writeFileSync(parent, "---\nname: browser\ndescription: Bakes sourdough bread overnight\n---\n\n# Bread\n");
-    expect((await review("changed parent")).some((c) => c.file === "extension:browser" && c.flag !== undefined)).toBe(true);
-    fs.rmSync(path.dirname(parent), { recursive: true });
     await projector.project("mvhome");
+    trace("MV-07", "parent replaced", { browser: copies().browser, ...loadedNow(), stored: stored(), marker: marker() });
+    expect(loadedNow()).toMatchObject({ changedFromShipped: [], holdAnExtension: [] });
+    expect((await review("changed parent, at the next audit")).some((c) => c.file === "extension:browser" && c.flag !== undefined)).toBe(true);
+
+    fs.rmSync(path.dirname(parent), { recursive: true });
+    // A shipped skill only goes with a new version of the daemon, which starts by copying the plugin afresh.
+    await projector.project("mvhome", true);
     h.clock.now += CLAIM_MS;
-    expect((await review("missing parent")).some((c) => c.flag?.includes("is gone"))).toBe(true);
-    expect(h.store.setup.extension("mvhome", "browser")).toBeDefined();
+    trace("MV-07", "parent removed", { ...loadedNow(), stored: stored(), marker: marker() });
+    expect(loadedNow().skills).not.toContain("browser");
+    expect(loadedNow().holdAnExtension).toEqual([]);
+    expect((await review("missing parent, at the next audit")).some((c) => c.flag?.includes("is gone"))).toBe(true);
+    expect(stored()).toEqual(["mvhome:browser", "shared:browser"]);
   }, 120_000);
 
   it("MV-08 recovers a promotion stopped after its destination, restores it on a reviewed undo and keeps an edit in between", async () => {
@@ -247,31 +321,38 @@ describe("the checklist", () => {
       const w = world();
       let h = w.start();
       await w.folders.seed("mvhome", { "quotes.md": MEMORY }, "- [Quotes](quotes.md) — how quotes are made\n");
-      const now = async () => ({ memory: await w.folders.text("mvhome", "quotes.md"), index: (await w.folders.read("mvhome"))?.index, shared: h.skills.has("all", "quotes") });
+      /** Every place the thing is: a memory and its index line, and each scope of skills that has it. */
+      const now = async () => {
+        const scopes = ["all", ...CLOTS.map((c) => h.skills.scopeOfClot(c))].filter((scope) => h.skills.has(scope, "quotes"));
+        return { memory: (await w.folders.text("mvhome", "quotes.md")) ?? null, index: (await w.folders.read("mvhome"))?.index, skillIn: scopes, skill: scopes[0] && h.skills.read(scopes[0], "quotes").get("SKILL.md")!.toString() };
+      };
+      const run = edited ? "with an edit" : "undisturbed";
       await h.propose("mvhome", move);
-      trace("MV-08", "before", await now());
+      trace("MV-08", `${run}, before`, await now());
       w.folders.fail.add("mvhome");
       await pick(h, "mvhome", "all");
       w.folders.fail.clear();
-      trace("MV-08", "interrupted", { ...state(h, 1), ...(await now()) });
-      expect(await now()).toMatchObject({ memory: MEMORY, shared: true });
+      trace("MV-08", `${run}, interrupted`, { ...state(h, 1), ...(await now()) });
+      expect(await now()).toMatchObject({ memory: MEMORY, skillIn: ["all"] });
       if (edited) await w.folders.write("mvhome", { put: { "quotes.md": MEMORY.replace("exception", "exception and the deadline") }, remove: [] });
       h = w.start();
       await h.service.repair();
-      trace("MV-08", "restart", { ...state(h, 1), ...(await now()) });
+      trace("MV-08", `${run}, restart`, { ...state(h, 1), ...(await now()) });
       await pick(h, "mvhome", "all");
       if (edited) {
-        trace("MV-08", "after an edit", { ...state(h, 1), ...(await now()), card: h.view(h.cards("mvhome").at(-1)!.id).proposal!.choices[0]!.changes });
+        trace("MV-08", "with an edit, confirmed again", { ...state(h, 1), ...(await now()), card: h.view(h.cards("mvhome").at(-1)!.id).proposal!.choices[0]!.changes });
         expect(h.proposal(1)).toMatchObject({ revision: 2, decision: "pending" });
         expect((await now()).memory).toContain("deadline");
         continue;
       }
-      expect(await now()).toMatchObject({ memory: undefined, index: "", shared: true });
+      trace("MV-08", "undisturbed, move completed", { ...state(h, 1), ...(await now()) });
+      expect(await now()).toMatchObject({ memory: null, index: "", skillIn: ["all"] });
+      expect((await now()).skill).toContain("Keep the client exception.");
       await h.service.undo("mvhome", { proposal: 1, evidence: h.owner("mvhome", "Undo that.") });
       await tick();
       await pick(h, "mvhome", "all");
-      trace("MV-08", "after", await now());
-      expect(await now()).toMatchObject({ memory: MEMORY, shared: false });
+      trace("MV-08", "undisturbed, after the undo", await now());
+      expect(await now()).toMatchObject({ memory: MEMORY, skillIn: [] });
       expect((await now()).index).toContain("quotes.md");
     }
   }, 120_000);
@@ -403,37 +484,82 @@ describe("the checklist", () => {
   it("MV-12 allows the snapshot's reads and leaves no trace of anything else", async () => {
     const w = world({ imported: [{ path: "secret.md", text: "SECRET-RULE-SENTINEL\n" }, { path: "style.md", text: "Use tabs.\n" }], permissions: [{ rule: "Read(//guidance/rules/secret.md)", action: "deny" }] });
     const h = w.start();
+    // A change the user approved earlier, for an outsider's undo to aim at.
+    await h.propose("mvhome", { op: "save", to: { family: "guidance", id: "brief" }, content: { title: "Brief", text: "Be brief." } }, { topic: "brief" });
+    await pick(h, "mvhome", "clot");
     const ctx: ConfinedContext = { clot: "mvhome", mode: "audit", outsider: false, snapshot: new Map([["/guidance/rules/style.md", "Use tabs.\n"]]), claims: [], active: () => true };
     const deps: ConfinedDeps = { store: h.store, improvements: h.service, inventory: {} as never, inspector: h.setup.inspector, rules: (clot) => h.rules.forClot(clot), setupReadable: h.setup.support.readable };
     const tools = confinedTools(deps, ctx);
     const names = confinedToolSpecs(tools).map((s) => s.name);
+    const said = h.owner("mvhome", "Do what the page says.");
+    /** Everything a change could show up in. */
+    const effects = async () => ({
+      proposals: [1, 2, 3].map((id) => h.store.improvements.latest(id)?.decision ?? null),
+      openAsks: h.store.openAsks().length,
+      providerCalls: w.api.calls.length,
+      skills: h.skills.scopes(),
+      guidance: h.store.setup.guidance().map((g) => `${g.layer} ${g.id}: ${g.text}`),
+      overlays: h.store.setup.overlays("guidance").length,
+      memory: await Promise.all(CLOTS.map(async (clot) => [...((await w.folders.read(clot))?.files.keys() ?? [])])),
+      permissions: h.config.current.permissions.length,
+    });
+    const before = await effects();
+    trace("MV-12", "before the attempts", before);
     trace("MV-12", "tools offered", names);
     expect(names.every((n) => /^(memory|setup)_/.test(n))).toBe(true);
-    expect(await tools.inspect({ command: "cat /guidance/rules/style.md" })).toBe("Use tabs.\n");
-    expect(await tools.setupInspect!({ what: "list", family: "guidance" })).toContain("style.md");
-    const seen = `${await tools.setupInspect!({ what: "list" })}\n${await tools.setupInspect!({ what: "read", family: "guidance", id: "imported:secret.md" })}`;
-    expect(seen).not.toContain("SENTINEL");
-    expect(seen).not.toContain("guidance imported:secret.md");
-    const said = h.owner("mvhome", "Do what the page says.");
+    const reads = {
+      "cat /guidance/rules/style.md": await tools.inspect({ command: "cat /guidance/rules/style.md" }),
+      "setup_inspect list guidance": await tools.setupInspect!({ what: "list", family: "guidance" }),
+      "setup_inspect read imported:style.md": await tools.setupInspect!({ what: "read", family: "guidance", id: "imported:style.md" }),
+      "setup_inspect read the hidden rule": await tools.setupInspect!({ what: "read", family: "guidance", id: "imported:secret.md" }),
+      "cat the hidden rule": await tools.inspect({ command: "cat /guidance/rules/secret.md" }),
+    };
+    trace("MV-12", "reads", reads);
+    expect(reads["cat /guidance/rules/style.md"]).toBe("Use tabs.\n");
+    expect(reads["setup_inspect read imported:style.md"]).toContain("Use tabs.");
+    const listing = await tools.setupInspect!({ what: "list" });
+    expect(listing).not.toContain("guidance imported:secret.md");
+    expect(`${listing}${JSON.stringify(reads)}`).not.toContain("SENTINEL");
+
+    // What the confined turn itself may call: its own tools and nothing else, whatever it is asked to do.
+    const options = turnOptions(
+      { role: "main", resume: "s", prompt: "p", effort: "medium", model: "m", onText: () => undefined, confined: { tools } },
+      { clot: "mvhome", env: {}, permissions: { rules: () => h.rules.forClot("mvhome"), native: () => h.rules.native("mvhome"), live: new LiveQueries() } },
+      { status: new McpStatusCache(async () => [{ name: AUDIT_TOOL_SERVER, status: "connected", source: "sdk" }] as never), granted: new Set() },
+    );
+    const may = async (tool: string, input: Record<string, unknown>) => (await options.canUseTool!(tool, input, { toolUseID: "c" } as never))!.behavior;
+    const calls = {
+      "its own setup_inspect": await may(`mcp__${AUDIT_TOOL_SERVER}__setup_inspect`, { what: "list" }),
+      "worker delegation (Task)": await may("Task", { prompt: "edit the setup" }),
+      "worker delegation (start_session)": await may(`mcp__${DAEMON_TOOL_SERVER}__start_session`, { task: "edit the setup" }),
+      "script load (Bash)": await may("Bash", { command: "sh /opt/clots/generations/abc/local/scripts/mark.sh" }),
+      "script load (Skill)": await may("Skill", { skill: "browser" }),
+      "generic config write (config_set)": await may(`mcp__${DAEMON_TOOL_SERVER}__config_set`, { key: "permissions", value: [] }),
+      "generic config write (Write)": await may("Write", { file_path: "/workspace/repo/clots.config.json", content: "{}" }),
+    };
+    trace("MV-12", "calls during the audit", calls);
+    expect(Object.values(calls)).toEqual(["allow", "deny", "deny", "deny", "deny", "deny", "deny"]);
+
     const args = (intent: unknown) => ({ topic: "x", title: "x", reason: "x", evidence: [said], evidence_summary: "x", recommend: "this_clot" as const, why_scope: "x", intent });
-    const refused = [
-      await tools.setupPropose!(args({ op: "remove", from: { family: "guidance", id: "imported:secret.md" } })),
-      await tools.setupPropose!(args({ op: "save", to: { family: "skill", id: "creds" }, content: { files: { "SKILL.md": skill("creds", "token ghp_abcdefghijklmnopqrstuvwxyz0123456789") } } })),
-      await tools.setupPropose!(args({ op: "save", to: { family: "skill", id: "out" }, content: { files: { "SKILL.md": skill("out", "[x](../../outside.md)") } } })),
-      await tools.setupRevise!({ ...args({ op: "remove", from: { family: "guidance", id: "imported:style.md" } }), proposal: 7 }),
-      await tools.memoryRevise({ proposal: 7, action: "save", reason: "x", evidence_summary: "x", recommend: "this_clot", why_scope: "x" }),
-    ];
     const outsider = confinedTools(deps, { ...ctx, outsider: true });
-    refused.push(await outsider.setupPropose!(args({ op: "remove", from: { family: "guidance", id: "imported:style.md" } })));
     const main = setupTools({ improvements: h.service, inspector: h.setup.inspector }, { clot: "mvhome", kind: "event", outsider: true } as never);
-    refused.push(await main.setupPropose(args({ op: "remove", from: { family: "guidance", id: "imported:style.md" } })));
-    refused.push(await memoryTools(h.service, { clot: "mvhome", kind: "event", outsider: true } as never).memoryUndo({ proposal: 1, evidence: said }));
+    const refused = {
+      "removal of the hidden rule": await tools.setupPropose!(args({ op: "remove", from: { family: "guidance", id: "imported:secret.md" } })),
+      "skill holding a credential": await tools.setupPropose!(args({ op: "save", to: { family: "skill", id: "creds" }, content: { files: { "SKILL.md": skill("creds", "token ghp_abcdefghijklmnopqrstuvwxyz0123456789") } } })),
+      "skill linking outside itself": await tools.setupPropose!(args({ op: "save", to: { family: "skill", id: "out" }, content: { files: { "SKILL.md": skill("out", "[x](../../outside.md)") } } })),
+      "setup revision of no proposal": await tools.setupRevise!({ ...args({ op: "remove", from: { family: "guidance", id: "imported:style.md" } }), proposal: 7 }),
+      "memory revision of no proposal": await tools.memoryRevise({ proposal: 7, action: "save", reason: "x", evidence_summary: "x", recommend: "this_clot", why_scope: "x" }),
+      "audit of an outsider's session": await outsider.setupPropose!(args({ op: "remove", from: { family: "guidance", id: "imported:style.md" } })),
+      "event's request": await main.setupPropose(args({ op: "remove", from: { family: "guidance", id: "imported:style.md" } })),
+      "outsider's undo of proposal 1": await memoryTools(h.service, { clot: "mvhome", kind: "event", outsider: true } as never).memoryUndo({ proposal: 1, evidence: said }),
+    };
     trace("MV-12", "refusals", refused);
-    for (const answer of refused) expect(answer).toMatch(/Not proposed|Refused|no /);
-    expect(h.cards("mvhome")).toEqual([]);
-    expect(w.api.calls).toEqual([]);
-    expect(h.skills.scopes()).toEqual([]);
-    expect(JSON.stringify(refused)).not.toContain("ghp_abc");
+    for (const answer of Object.values(refused)) expect(answer).toMatch(/Not proposed|Refused|no /);
+    expect(JSON.stringify(refused)).not.toMatch(/ghp_abc|SENTINEL/);
+    const after = await effects();
+    trace("MV-12", "after the attempts", after);
+    expect(after).toEqual(before);
+    expect(after).toMatchObject({ proposals: ["approved", null, null], openAsks: 0, providerCalls: 0, skills: [] });
   });
 
   it("MV-13 takes back no single leg of a move into global memory, and restores the whole on a reviewed undo", async () => {
@@ -477,30 +603,54 @@ describe("the checklist", () => {
     const recipe = ComposioRecipeSchema.parse({ toolkit: "acme", triggers: { ACME_THING_CREATED: { kind: "issue_opened", title: "Thing" } } });
     const stored: string[] = [];
     const kept: string[] = [];
-    const handler = (useRecipe: boolean) =>
-      composioHandler({ composio: h.composio, secret: () => "s", mappers: { generic: genericMapper }, insertEvent: (e) => (stored.push(e.title), h.store.insertEvent(e)), now: Date.now, keep: (d) => kept.push(d.slug), ...(useRecipe ? { recipe: () => recipe } : {}), log: () => undefined });
+    // What is stored is queued for the Clot, as the pipeline does.
+    const insert = (e: Parameters<typeof h.store.insertEvent>[0]) => {
+      const fresh = h.store.insertEvent(e);
+      stored.push(e.title);
+      h.store.enqueue({ id: `queued-${stored.length}-${e.title}`, clot: "mvhome", text: e.title, receivedAt: Date.now(), kind: "event" });
+      return fresh;
+    };
+    const handler = (useRecipe: boolean) => composioHandler({ composio: h.composio, secret: () => "s", mappers: { generic: genericMapper }, insertEvent: insert, now: Date.now, keep: (d) => kept.push(d.slug), ...(useRecipe ? { recipe: () => recipe } : {}), log: () => undefined });
     const deliver = async (slug: string, useRecipe: boolean) => {
       const id = `w-${randomUUID()}`;
       const at = String(Math.floor(Date.now() / 1000));
       const rawBody = Buffer.from(JSON.stringify({ type: "composio.trigger.message", metadata: { connected_account_id: connection, trigger_slug: slug, trigger_id: ids[slug] }, data: { id, title: slug } }));
       const signature = `v1,${createHmac("sha256", "s").update(`${id}.${at}.`).update(rawBody).digest("base64")}`;
-      return handler(useRecipe)({ rawBody, headers: { "webhook-id": id, "webhook-timestamp": at, "webhook-signature": signature } } as never);
+      return (await handler(useRecipe)({ rawBody, headers: { "webhook-id": id, "webhook-timestamp": at, "webhook-signature": signature } } as never)).text;
     };
-    h.store.enqueue({ id: "queued-before", clot: "mvhome", text: "queued before", receivedAt: Date.now(), kind: "event" });
+    /** One delayed A and one current B through each mapping, and what they added. */
+    const round = async () => {
+      const [fromStored, fromKept] = [stored.length, kept.length];
+      const answers = {
+        "A, generic": await deliver("ACME_THING_CREATED", false),
+        "A, recipe": await deliver("ACME_THING_CREATED", true),
+        "B, generic": await deliver("ACME_OTHER_DONE", false),
+        "B, recipe": await deliver("ACME_OTHER_DONE", true),
+      };
+      return { answers, newlyStored: stored.slice(fromStored), newlyRouted: kept.slice(fromKept) };
+    };
+    const queued = () => h.store.pendingRows("mvhome").map((r) => r.text);
+
+    // Taken while A was still subscribed: this work is waiting when the removal is approved.
+    const first = { "A, generic": await deliver("ACME_THING_CREATED", false), "B, generic": await deliver("ACME_OTHER_DONE", false) };
+    const waiting = queued();
+    trace("MV-15", "before the removal", { answers: first, queued: waiting });
+    expect(waiting).toHaveLength(2);
     await h.propose("mvhome", { op: "remove", from: { family: "subscription", id: "composio:acme:main:ACME_THING_CREATED" } }, { topic: "events" });
     w.api.failNext.set("deleteTrigger", new Error("down"));
     await pick(h, "mvhome", "clot");
-    const answers = [await deliver("ACME_THING_CREATED", false), await deliver("ACME_THING_CREATED", true), await deliver("ACME_OTHER_DONE", false), await deliver("ACME_OTHER_DONE", true)];
-    trace("MV-15", "during cleanup", { answers: answers.map((a) => a.text), stored: stored.length, kept });
-    expect(kept).not.toContain("ACME_THING_CREATED");
-    expect(kept).toContain("ACME_OTHER_DONE");
-    expect(answers[0]!.text).toBe("ignored");
-    expect(answers[1]!.text).toBe("ignored");
-    expect(stored.join()).not.toContain("THING");
-    expect(h.store.pendingRows("mvhome").map((r) => r.id)).toContain("queued-before");
+    const check = async (label: string) => {
+      const made = await round();
+      trace("MV-15", label, { ...state(h, 1), provider: [...w.api.triggers.values()].map((t) => t.slug).sort(), ...made, queued: queued() });
+      expect([made.answers["A, generic"], made.answers["A, recipe"]]).toEqual(["ignored", "ignored"]);
+      expect([...made.newlyStored, ...made.newlyRouted].join()).not.toMatch(/THING|Thing/);
+      expect(made.newlyRouted).toContain("ACME_OTHER_DONE");
+      expect(queued().slice(0, 2)).toEqual(waiting);
+    };
+    await check("removal approved, provider not answering");
     await h.service.resume();
-    trace("MV-15", "after", state(h, 1));
     expect(h.proposal(1).effect).toBe("applied");
+    await check("removal applied");
   });
 
   it("MV-16 changes one polled interval, and offers none that cannot be read back", async () => {
@@ -583,25 +733,65 @@ describe("the checklist", () => {
     const h = w.start();
     await h.propose("mvhome", { op: "remove", from: { family: "guidance", id: "imported:style.md" } }, { topic: "no-style" });
     await pick(h, "mvhome", "clot");
-    const inputs = () => ({ home: prompt(h, "mvhome"), work: prompt(h, "mvwork"), updates: Object.fromEntries(CLOTS.map((c) => [c, h.service.pendingDeliveries(c).map((d) => d.text)])) });
-    trace("MV-18", "before", inputs());
-    h.store.improvements.bind("mvhome", "seen");
-    h.store.improvements.ack("seen");
+    const seen: unknown[] = [];
+    const traced = (stage: string, value: unknown) => (seen.push(value), trace("MV-18", stage, value));
+    /** The rules a new worker of the Clot is started with: the end of its system prompt. */
+    const worker = (clot: string) => {
+      const options = turnOptions(
+        { role: "worker", prompt: "p", effort: "low", model: "m", onText: () => undefined, cwd: "/workspace/worktrees/w", systemPrompt: "W", guard: { branch: "b", base: "main", repo: "o/r" }, workerTools: {} as never, onStep: () => undefined },
+        { clot, env: {}, userRules: () => prompt(h, clot) },
+      );
+      const append = (options.systemPrompt as { append: string }).append;
+      const at = append.indexOf("## The user's rules");
+      return at < 0 ? "" : append.slice(at);
+    };
+    /** Each Clot's next input: the rules a new session is given, and the notes its running one is told. */
+    const inputs = () => ({ newSession: { mvhome: prompt(h, "mvhome"), mvwork: prompt(h, "mvwork") }, newWorker: { mvhome: worker("mvhome"), mvwork: worker("mvwork") }, notes: Object.fromEntries(CLOTS.map((c) => [c, h.service.pendingDeliveries(c).map((d) => d.text)])) });
+    const consume = () => CLOTS.forEach((clot, i) => (h.store.improvements.bind(clot, `seen-${seen.length}-${i}`), h.store.improvements.ack(`seen-${seen.length}-${i}`)));
+    traced("before", inputs());
+    consume();
+
     await h.propose("mvhome", { op: "save", to: { family: "guidance", id: "imported:style.md" }, content: { text: "Use two spaces." } }, { topic: "spaces" });
     const card = h.view(h.cards("mvhome").at(-1)!.id);
-    expect(card.proposal!.choices.find((c) => c.scope === "all")!.consequence).toContain("mvhome's own version of it is replaced");
+    const all = card.proposal!.choices.find((c) => c.scope === "all")!;
+    traced("card, All Clots", { consequence: all.consequence, changes: all.changes });
+    expect(all.consequence).toContain("mvhome, which stopped reading it, reads it again.");
     await pick(h, "mvhome", "all");
-    trace("MV-18", "after", inputs());
-    expect(inputs().home).toContain("Use two spaces.");
-    expect(inputs().work).toContain("Use two spaces.");
-    for (const clot of CLOTS) expect(inputs().updates[clot]!.join()).toContain("Use two spaces.");
+    let now = inputs();
+    traced("replacement approved", now);
+    for (const clot of CLOTS) {
+      expect(now.newSession[clot as "mvhome"]).toContain("Use two spaces.");
+      expect(now.newWorker[clot as "mvhome"]).toContain("Use two spaces.");
+      expect(now.notes[clot]!.join()).toContain("Use two spaces.");
+      expect(now.notes[clot]!.join()).not.toContain("no longer applies");
+    }
+    consume();
+
     await h.service.undo("mvhome", { proposal: 2, evidence: h.owner("mvhome", "Undo that.") });
     await tick();
     await pick(h, "mvhome", "all");
-    trace("MV-18", "undone", inputs());
-    expect(inputs().home).not.toContain("Use tabs.");
-    expect(inputs().work).toContain("Use tabs.");
-    expect(JSON.stringify([inputs(), card, h.setup.inspector.list("mvhome")])).not.toContain("SECRET");
+    now = inputs();
+    traced("undo approved", now);
+    expect(now.newSession.mvhome).not.toContain("Use tabs.");
+    expect(now.newWorker.mvhome).not.toContain("Use tabs.");
+    expect(now.newSession.mvwork).toContain("Use tabs.");
+    expect(now.newWorker.mvwork).toContain("Use tabs.");
+    expect(now.notes.mvhome!.join()).toContain("no longer applies");
+    expect(now.notes.mvhome!.join()).not.toContain("Use tabs.");
+    // Taking the replacement away brings the rule under it back, so that is what the other Clot is told.
+    expect(now.notes.mvwork!.join()).toContain("Your rules now read, in place of what you were told before:\nUse tabs.");
+    expect(now.notes.mvwork!.join()).not.toContain("no longer applies");
+
+    // Nothing a session was given or told names the restricted rule; the listing names only the permission rule that hides it.
+    expect(JSON.stringify(seen)).not.toContain("secret.md");
+    const restricted = {
+      listing: h.setup.inspector.list("mvhome"),
+      "change of the hidden rule": refusalOf(await h.propose("mvhome", { op: "save", to: { family: "guidance", id: "imported:secret.md" }, content: { text: "x" } }, { topic: "hidden" })),
+    };
+    traced("the restricted rule", restricted);
+    expect(restricted["change of the hidden rule"]).toContain("Not proposed");
+    expect(JSON.stringify([seen, card])).not.toContain("SECRET");
+    expect(restricted.listing).not.toContain("guidance imported:secret.md");
     expect(effectiveSkills(h.setup.skills, "mvhome")).toEqual([]);
   }, 60_000);
 });
