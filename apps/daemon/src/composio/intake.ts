@@ -110,6 +110,8 @@ export function composioHandler(d: ComposioIntakeDeps): Handler {
     }
     await d.meter?.count("delivery", userOf(account), d.composio.managed(account));
     const slug = text(meta.trigger_slug);
+    // A subscription the user had removed or narrowed: nothing of it is mapped or kept, whatever the provider still sends.
+    if (d.composio.isCut(userOf(account), slug, text(meta.trigger_id) || text(meta.id))) return { status: 200, text: "ignored" };
     const builtin = d.mappers[account.toolkit];
     // A toolkit without a built-in mapper: its recipe maps the triggers it lists, the generic mapping any other, for an account that names triggers.
     const recipe = builtin === undefined ? d.recipe?.(account.toolkit) : undefined;

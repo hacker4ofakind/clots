@@ -261,11 +261,11 @@ describe("a key connection", () => {
 
     const SECRET = "phx_SUPER_SECRET_VALUE_123";
     // At the moment the entry is saved, the key it names is already in .env: loadConfig needs it.
-    const real = h.config.save.bind(h.config);
+    const real = h.config.update.bind(h.config);
     let keyThere: boolean | undefined;
-    vi.spyOn(h.config, "save").mockImplementation(async (patch) => {
+    vi.spyOn(h.config, "update").mockImplementation((plan) => {
       keyThere = fs.readFileSync(h.envFile, "utf8").includes(`POSTHOG_GRAPHITE_KEY=${SECRET}`);
-      return real(patch);
+      return real(plan);
     });
     await h.jobs.putKey(jobId, SECRET);
     expect(keyThere).toBe(true);

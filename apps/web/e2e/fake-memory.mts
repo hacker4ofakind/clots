@@ -20,6 +20,7 @@ import type { ConversationService } from "@clots/daemon/conversation/conversatio
 import { GlobalMemory } from "@clots/daemon/global-memory.js";
 import { MemoryEffects } from "@clots/daemon/improvements/memory.js";
 import { Improvements } from "@clots/daemon/improvements/service.js";
+import type { SetupSupport } from "@clots/daemon/improvements/setup-proposals.js";
 import { memoryTools } from "@clots/daemon/improvements/tools.js";
 import type { Store } from "@clots/daemon/store.js";
 import type { DaemonTools, TurnContext } from "@clots/daemon/tools.js";
@@ -83,9 +84,9 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
   const kind = improvementKind(() => improvements);
 
   /** Called once the asks component exists, with the kind above among its kinds. */
-  function attach(component: Asks): void {
+  function attach(component: Asks, setup?: () => SetupSupport): void {
     asks = component;
-    improvements = new Improvements({ store: d.store, effects: new MemoryEffects({ store: d.store, folders, locks, memory, clots: d.names }), clots: d.names, now: () => Date.now(), cards: improvementCards(() => asks, kind, () => d.store.openAsks()) });
+    improvements = new Improvements({ ...(setup ? { setup: setup() } : {}), store: d.store, effects: new MemoryEffects({ store: d.store, folders, locks, memory, clots: d.names }), clots: d.names, now: () => Date.now(), cards: improvementCards(() => asks, kind, () => d.store.openAsks()) });
   }
 
   /** What a Clot says after a memory tool: the tool's result is for the session, never for the chat. */

@@ -1,4 +1,5 @@
 import type { Improvements } from "./improvements/service.js";
+import { setupTools, type SetupInspector, type SetupTools } from "./improvements/setup-tools.js";
 import { memoryTools, type MemoryTools } from "./improvements/tools.js";
 import type { PermissionAction } from "@clots/ui-api-schemas";
 import type { ClotPermissions } from "./permissions/clot-tools.js";
@@ -150,7 +151,7 @@ export interface WorkerTools extends SharedTools {
 }
 
 /** The main session's tools for one turn: the shared ones, and those that start and steer work, set rules and change the daemon. */
-export interface DaemonTools extends SharedTools, Partial<MemoryTools> {
+export interface DaemonTools extends SharedTools, Partial<MemoryTools>, Partial<SetupTools> {
   send(a: { rule: string; text?: string; event?: string }): Promise<string>;
   show(): Promise<string>;
   prefilter(a: { action: "add" | "remove"; file: RuleScope; rule: Prefilter }): Promise<string>;
@@ -194,6 +195,8 @@ export interface ToolDeps {
   };
   store: Store;
   /** Memory proposals. Absent: no memory tools. Main session only. */
+  /** Looks at what can be changed besides memory; with `improvements`, the setup tools. */
+  inspector?: SetupInspector;
   improvements?: Improvements;
   /** Clapboards: published from a file in the container, edited live. Absent: no Clapboard tools. */
   clapboards?: ClapboardService;
@@ -487,6 +490,7 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
     ...(d.asks.merge === undefined ? {} : { mergePullRequest: (a: { number: number; repo?: string }) => gate(ctx, "mergePullRequest", undefined, () => d.asks.merge!(ctx.clot, a, ctx.outsider)) }),
     // A proposal changes nothing until the user chooses on its card, so it needs no rating.
     ...(d.improvements === undefined ? {} : memoryTools(d.improvements, ctx)),
+    ...(d.improvements === undefined || d.inspector === undefined ? {} : setupTools({ improvements: d.improvements, inspector: d.inspector }, ctx)),
     // Choosing between two ways commits no one to anything: the axes hold at each later step instead.
     askChoice: (a, signal) =>
       gate(ctx, "askChoice", async () => {

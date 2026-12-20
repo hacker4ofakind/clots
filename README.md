@@ -251,6 +251,18 @@ Before a session closes, whether it ran long or you sent `/close`, the Clot gets
 
 A no holds until you say something new about the subject, and "stop suggesting that" holds until you take it back. Ask "what did you improve recently?" for the history, or ask the Clot to undo a change: the reversal comes on a card of its own. Global memories apply to every Clot, and each other Clot is told of a change with its next message. `/memory` lists them and `/memory undo` reverts the last change.
 
+### Changing the setup
+
+A Clot can suggest more than memories, on the same cards:
+
+- **Rules** every session reads, including your [imported](#importing-your-claude-code-setup) ones. A choice for one Clot gives it its own version or hides the shared one from it; the others keep theirs.
+- **Permission rules**, to have something asked about or refused. The card says which calls the rule covers and which reach the same thing another way; where it does not cover everything, the written guidance stays beside it. Removing one for a single Clot leaves it out of a rule every Clot has, without allowing anything; Settings, Permissions says so beside the rule.
+- **Skills**, with their reference files and scripts, and **additions to the built-in skills** (browsing, Clapboards, integrations, settings), which apply only when that skill is loaded and survive updates.
+- **What connected services send**: adding, editing or removing an event a signed-in account delivers, or a watch recipe. It cannot connect an account or ask for a key; that stays in Settings, Integrations.
+- **Moves** between any of these and memory, both sides on one card.
+
+A card shows every file with what it holds before and after, and each choice says what it does. Nothing is changed until you pick a row and press **Confirm**. A change that a service has yet to take says so and is finished later; if something it would change moves meanwhile, you get a fresh card instead. To take a change back, ask the Clot: the whole change is undone on one card, never half of it (`/memory undo` and `/permissions undo` refuse to undo a part). When what a skill or rule addition was made for is gone or replaced, it is kept, not loaded, and offered for review.
+
 ### The browser
 
 Every Clot has its own Chromium. Press Browser in the chat header to watch it live. Take over gives you the mouse and keyboard, for logging in or getting past a captcha; Give back returns it. The Clots never type passwords. While you have control you can close any tab with its x; closing the tab of a worker that is working at that moment asks first, and the worker is told.
@@ -335,7 +347,7 @@ The daemon's own keys (the Claude token, the webhook secret, the UI secret and t
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
-- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. They're on the same disk as the data, so copy them somewhere else.
+- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, taught and added skills, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. A copy made while a change was moving something between these is thrown away and made again. They're on the same disk as the data, so copy them somewhere else.
 - Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your public address and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 

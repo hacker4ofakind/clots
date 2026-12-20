@@ -104,10 +104,9 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
     setPicked({ ...target, window: waiting });
     composer.current?.focus();
   };
-  // Leaving a discussion with its button would drop the focus when the button goes, so it returns to the card's own Discuss button (to the box
-  // if that card is gone). Escape in the box keeps the focus where it is.
+  // Leaving a discussion, by its button or with Escape, returns the focus to the card's own Discuss button (to the box if that card is gone).
   const exitDiscussion = () => {
-    if (picked && document.activeElement?.closest("[data-discussing]")) {
+    if (picked) {
       const trigger = scroller.current?.querySelector<HTMLElement>(`[data-discuss="${picked.proposal}:${picked.revision}"]`);
       if (trigger) trigger.focus({ preventScroll: true });
       else composer.current?.focus();

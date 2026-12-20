@@ -18,46 +18,69 @@ today=$(date +%F)
 work=$(mktemp -d "$dest/.work.XXXXXX")
 trap 'rm -rf "$work" "$dest/.$today.tar.gz.part"' EXIT
 
-# The online backup API: consistent while the daemon runs in WAL mode.
-sqlite3 data/clots.db ".backup '$work/clots.db'"
+# A change that moves something between the database, the memory volumes and the data folders must not be caught half-way: the
+# daemon counts such moves and marks the ones under way. A copy that overlaps one is thrown away and made again.
+moves() {
+  sqlite3 data/clots.db "SELECT coalesce((SELECT value FROM state WHERE key = 'setup:moving'), ''), coalesce((SELECT value FROM state WHERE key = 'setup:moves'), '0')"
+}
 
-if [ -d rulebook ]; then cp -a rulebook "$work/rulebook"; fi
+copy_all() {
+  # The online backup API: consistent while the daemon runs in WAL mode.
+  sqlite3 data/clots.db ".backup '$work/clots.db'"
 
-# The icons the user uploaded for their Clots (the conversation itself is in the database above).
-if [ -d data/icons ]; then cp -a data/icons "$work/icons"; fi
+  if [ -d rulebook ]; then cp -a rulebook "$work/rulebook"; fi
 
-# The Clapboards the Clots published (every kept version) and the files they handed over. The image cache is not kept: it refills itself.
-if [ -d data/clapboards ]; then cp -a data/clapboards "$work/clapboards"; fi
-if [ -d data/files ]; then cp -a data/files "$work/files"; fi
+  # The icons the user uploaded for their Clots (the conversation itself is in the database above).
+  if [ -d data/icons ]; then cp -a data/icons "$work/icons"; fi
 
-# The skills the user taught (per Clot and for every Clot).
-if [ -d data/skills ]; then cp -a data/skills "$work/skills"; fi
+  # The Clapboards the Clots published (every kept version) and the files they handed over. The image cache is not kept: it refills itself.
+  if [ -d data/clapboards ]; then cp -a data/clapboards "$work/clapboards"; fi
+  if [ -d data/files ]; then cp -a data/files "$work/files"; fi
 
-# What was imported from the user's Claude Code setup: the plugin copies, updates waiting for a yes, and project memories not yet written into their Clot.
-if [ -d data/plugins ]; then cp -a data/plugins "$work/plugins"; fi
-if [ -d data/plugins-held ]; then cp -a data/plugins-held "$work/plugins-held"; fi
-if [ -d data/import/memory ]; then mkdir -p "$work/import" && cp -a data/import/memory "$work/import/memory"; fi
+  # The skills the user taught (per Clot and for every Clot).
+  if [ -d data/skills ]; then cp -a data/skills "$work/skills"; fi
 
-# The configuration is gitignored and the Clots edit it, so it is kept too. It names .env keys and holds no secret; .env itself is not backed up here.
-if [ -f clots.config.json ]; then cp -a clots.config.json "$work/clots.config.json"; fi
+  # What was imported from the user's Claude Code setup: the plugin copies, updates waiting for a yes, and project memories not yet written into their Clot.
+  if [ -d data/plugins ]; then cp -a data/plugins "$work/plugins"; fi
+  if [ -d data/plugins-held ]; then cp -a data/plugins-held "$work/plugins-held"; fi
+  if [ -d data/import/memory ]; then mkdir -p "$work/import" && cp -a data/import/memory "$work/import/memory"; fi
 
-# Each Clot's home volume holds its session transcripts, and its memory volume (root's) its memory. The work volumes are left out:
-# they are clones GitHub already holds. So is the Claude sign-in's volume (clots-claude-home): its refresh
-# token is replaced several times a day, so a backed-up one is dead. Sign in again after a restore.
-# A Clot's .credentials.json (its short-lived copy of the sign-in) is mode 600 and owned by the
-# container's user, so the volume is read as root, and the archive is handed back to this user.
-# The npm and tool caches are left out too: they refill themselves and one npm install made a
-# home tar ten times bigger. A running Clot can write while tar reads; GNU tar then exits 1
-# ("file changed as we read it") with a usable archive, so only an exit above 1 fails the run.
-uid=$(id -u)
-gid=$(id -g)
-# A failing `docker volume ls` stops the script (set -e) instead of looking like "no volumes".
-all_volumes=$(docker volume ls --format '{{.Name}}')
-while read -r vol; do
-  [ -n "$vol" ] || continue
-  docker run --rm -v "$vol:/v:ro" -v "$work:/out" --user 0 --entrypoint sh "$IMAGE" \
-    -c "tar cf /out/$vol.tar --exclude=./.npm --exclude=./.cache -C /v .; rc=\$?; [ \$rc -le 1 ] && chown $uid:$gid /out/$vol.tar"
-done < <(grep -E '^clot-.*-(home|memory)$' <<< "$all_volumes" || true)
+  # The configuration is gitignored and the Clots edit it, so it is kept too. It names .env keys and holds no secret; .env itself is not backed up here.
+  if [ -f clots.config.json ]; then cp -a clots.config.json "$work/clots.config.json"; fi
+
+  # Each Clot's home volume holds its session transcripts, and its memory volume (root's) its memory. The work volumes are left out:
+  # they are clones GitHub already holds. So is the Claude sign-in's volume (clots-claude-home): its refresh
+  # token is replaced several times a day, so a backed-up one is dead. Sign in again after a restore.
+  # A Clot's .credentials.json (its short-lived copy of the sign-in) is mode 600 and owned by the
+  # container's user, so the volume is read as root, and the archive is handed back to this user.
+  # The npm and tool caches are left out too: they refill themselves and one npm install made a
+  # home tar ten times bigger. A running Clot can write while tar reads; GNU tar then exits 1
+  # ("file changed as we read it") with a usable archive, so only an exit above 1 fails the run.
+  uid=$(id -u)
+  gid=$(id -g)
+  # A failing `docker volume ls` stops the script (set -e) instead of looking like "no volumes".
+  all_volumes=$(docker volume ls --format '{{.Name}}')
+  while read -r vol; do
+    [ -n "$vol" ] || continue
+    docker run --rm -v "$vol:/v:ro" -v "$work:/out" --user 0 --entrypoint sh "$IMAGE" \
+      -c "tar cf /out/$vol.tar --exclude=./.npm --exclude=./.cache -C /v .; rc=\$?; [ \$rc -le 1 ] && chown $uid:$gid /out/$vol.tar"
+  done < <(grep -E '^clot-.*-(home|memory)$' <<< "$all_volumes" || true)
+}
+
+for attempt in 1 2 3 4 5; do
+  before=$(moves)
+  if [[ $before == "|"* ]]; then
+    copy_all
+    [ "$(moves)" = "$before" ] && break
+    echo "A change moved something while it was being copied; copying again."
+    rm -rf "${work:?}"/*
+  fi
+  if [ "$attempt" = 5 ]; then
+    echo "Changes kept moving things, so no new backup was written; the last one is kept." >&2
+    exit 1
+  fi
+  sleep "${BACKUP_RETRY_SECONDS:-20}"
+done
 
 # Write under a temp name, then rename, so a failed run never leaves a half archive.
 tar czf "$dest/.$today.tar.gz.part" -C "$work" .

@@ -76,4 +76,8 @@ export const TOOL_AXES: Record<RatedTool, Axes> = {
   memoryHistory: LOW,
   memoryFeedback: LOW,
   memoryUndo: LOW,
+  // Looking changes nothing, and a setup proposal changes nothing until the user chooses on its card.
+  setupInspect: LOW,
+  setupPropose: LOW,
+  setupRevise: LOW,
 };

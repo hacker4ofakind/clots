@@ -29,15 +29,65 @@ export function slugSkillName(name: string): string {
 export type SkillCheck = { ok: true; name: string; description: string; skillMd: string } | { ok: false; reason: string };
 
 /**
+ * `teach`, the default, keeps Markdown only. `setup` also takes scripts and other text, for a change whose whole manifest the
+ * user reads on a card.
+ */
+export type SkillMode = "teach" | "setup";
+
+/** How many files a bundle may hold. */
+const MAX_FILES = 40;
+/** Front matter keys that would let a skill run things, add servers or grant itself tools. */
+const REFUSED_FRONT = /^\s*["']?(hooks|mcpServers|permissionMode|allowed-tools|allowedTools|tools)["']?\s*:/m;
+/** A command Claude Code would run when the skill is loaded. */
+const INLINE_RUN = /(^|\s)!`[^`\n]+`|^```!/m;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** Why a bundle's file may not be kept, beyond what every mode refuses. */
+function setupProblem(files: Map<string, Buffer>): string | undefined {
+  if (files.size > MAX_FILES) return `The skill folder holds more than ${MAX_FILES} files.`;
+  const names = new Set<string>();
+  for (const [file, data] of files) {
+    const folded = file.toLowerCase();
+    if (names.has(folded)) return `Two files differ only in capitals: ${file}.`;
+    names.add(folded);
+    if (folded === "hooks.json" || folded.startsWith("hooks/")) return "A skill cannot bring hooks.";
+    let text: string;
+    try {
+      text = utf8.decode(data);
+    } catch {
+      return `${file} is not a UTF-8 text file.`;
+    }
+    if (text.includes("\u0000")) return `${file} is not a text file.`;
+    if (!file.endsWith(".md")) continue;
+    const front = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
+    if (front !== undefined && REFUSED_FRONT.test(front)) return `${file} asks for hooks or tools in its front matter.`;
+    if (INLINE_RUN.test(text)) return `${file} holds a command that would run when it is loaded.`;
+  }
+  // A link to a file the bundle does not hold would dangle.
+  for (const [file, data] of files) {
+    if (!file.endsWith(".md")) continue;
+    for (const match of data.toString("utf8").matchAll(/\]\((?!https?:|mailto:|#|\/)([^)\s#]+)[^)]*\)/g)) {
+      const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1]!));
+      if (!files.has(target)) return `${file} links to ${match[1]}, which is not in the skill.`;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Whether a folder can be saved as a skill: `SKILL.md` with a name and a description in its front matter, plus any more `.md` files,
  * at most 200 KB all told. The reason is what the Teach card says.
  */
-export function validateSkill(files: Map<string, Buffer>): SkillCheck {
+export function validateSkill(files: Map<string, Buffer>, mode: SkillMode = "teach"): SkillCheck {
   let total = 0;
   for (const [file, data] of files) {
-    if (!FILE_PATH.test(file) || file.split("/").some((part) => part === "." || part === "..")) return { ok: false, reason: `The skill folder holds a file it should not: ${file.slice(0, 80)}. Only .md files are kept.` };
-    if (!file.endsWith(".md")) return { ok: false, reason: `The skill folder holds ${file}, which is not a .md file. Only .md files are kept.` };
+    if (!FILE_PATH.test(file) || file.split("/").some((part) => part === "." || part === "..")) return { ok: false, reason: `The skill folder holds a file it should not: ${file.slice(0, 80)}.${mode === "teach" ? " Only .md files are kept." : ""}` };
+    if (mode === "teach" && !file.endsWith(".md")) return { ok: false, reason: `The skill folder holds ${file}, which is not a .md file. Only .md files are kept.` };
     total += data.length;
+  }
+  if (mode === "setup") {
+    const problem = setupProblem(files);
+    if (problem !== undefined) return { ok: false, reason: problem };
   }
   if (total > MAX_SKILL_BYTES) return { ok: false, reason: "The skill folder is over 200 KB." };
   const skill = files.get("SKILL.md");
@@ -53,9 +103,29 @@ export function validateSkill(files: Map<string, Buffer>): SkillCheck {
 /** Taught skills on disk: `<root>/<scope>/<name>/`, scope being a Clot's slug or `all`. Every path is checked to stay inside the root. */
 export class SkillStore {
   private root: string;
+  /** Whether a change across formats holds the skill: Teach, sharing and Settings then leave it. */
+  held?: (scope: string, name: string) => boolean;
 
   constructor(root: string) {
     this.root = path.resolve(root);
+    this.recover();
+  }
+
+  /** A stop in the middle of a swap: the bundle that stood aside comes back, and what was staged goes. */
+  recover(): void {
+    if (!fs.existsSync(this.root)) return;
+    for (const scope of fs.readdirSync(this.root)) {
+      const base = path.join(this.root, scope);
+      if (!fs.statSync(base).isDirectory()) continue;
+      // What stood aside is looked at first: it is what comes back when the new one is not in place.
+      for (const entry of fs.readdirSync(base).sort((a, b) => Number(b.endsWith(".old")) - Number(a.endsWith(".old")))) {
+        const found = /^\.([a-z0-9-]{1,48})\.tmp-[0-9a-f]+(\.old)?$/.exec(entry);
+        if (!found) continue;
+        const dir = path.join(base, found[1]!);
+        if (found[2] && !fs.existsSync(dir)) fs.renameSync(path.join(base, entry), dir);
+        else fs.rmSync(path.join(base, entry), { recursive: true, force: true });
+      }
+    }
   }
 
   /** A Clot's scope: its slug, except that a Clot named "all" must not share the folder of every Clot. */
@@ -124,11 +194,16 @@ export class SkillStore {
     return out;
   }
 
-  /** Writes a validated folder, replacing the skill of that name in one rename. */
-  save(scope: string, name: string, files: Map<string, Buffer>): void {
+  private free(scope: string, name: string): void {
+    if (this.held?.(scope, name)) throw new Error("a change to that skill is being made just now");
+  }
+
+  /** Writes a validated folder, replacing the skill of that name in one rename. `journal` is the writer that holds it. */
+  save(scope: string, name: string, files: Map<string, Buffer>, o: { mode?: SkillMode; journal?: boolean } = {}): void {
     const dir = this.dirOf(scope, name);
     if (scope !== ALL && name.startsWith("all-")) throw new Error("a Clot's own skill name cannot start with all-");
-    const check = validateSkill(files);
+    if (!o.journal) this.free(scope, name);
+    const check = validateSkill(files, o.mode);
     if (!check.ok) throw new Error(check.reason);
     const tmp = path.join(path.dirname(dir), `.${name}.tmp-${randomBytes(4).toString("hex")}`);
     fs.mkdirSync(tmp, { recursive: true });
@@ -139,16 +214,25 @@ export class SkillStore {
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, data);
       }
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.renameSync(tmp, dir);
+      // The old one stands aside until the new one is in place, so a stop between leaves one of them.
+      const old = `${tmp}.old`;
+      if (fs.existsSync(dir)) fs.renameSync(dir, old);
+      try {
+        fs.renameSync(tmp, dir);
+      } catch (error) {
+        if (fs.existsSync(old)) fs.renameSync(old, dir);
+        throw error;
+      }
+      fs.rmSync(old, { recursive: true, force: true });
     } catch (error) {
       fs.rmSync(tmp, { recursive: true, force: true });
       throw error;
     }
   }
 
-  remove(scope: string, name: string): boolean {
+  remove(scope: string, name: string, o: { journal?: boolean } = {}): boolean {
     const dir = this.dirOf(scope, name);
+    if (!o.journal) this.free(scope, name);
     if (!fs.existsSync(dir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     return true;
@@ -159,6 +243,8 @@ export class SkillStore {
     if (scope === ALL) return { ok: false, reason: "that skill is already every Clot's" };
     const from = this.dirOf(scope, name);
     if (!fs.existsSync(from)) return { ok: false, reason: "that skill no longer exists" };
+    this.free(scope, name);
+    this.free(ALL, name);
     const to = this.dirOf(ALL, name);
     if (fs.existsSync(to)) return { ok: false, reason: `every Clot already has a skill named ${name}` };
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -185,6 +271,10 @@ export interface SkillFolders {
 
 export interface TaughtSkillsDeps {
   store: SkillStore;
+  /** What a Clot's own version or exclusion hides of every Clot's skills, by name. */
+  hidden?: (clot: string) => Set<string>;
+  /** What of a bundle goes into the skills folder: scripts live apart, in an immutable folder of their own. */
+  project?: (files: Map<string, Buffer>) => Map<string, Buffer>;
   /** A Clot's scope in the store. */
   scopeOf(clot: string): string;
   folders(clot: string): SkillFolders;
@@ -210,11 +300,22 @@ export class TaughtSkills {
   private async sync(clot: string): Promise<void> {
     const { store } = this.d;
     const want = new Map<string, Map<string, Buffer>>();
-    for (const s of store.list(this.d.scopeOf(clot))) want.set(`${OWN_PREFIX}${s.name}`, store.read(this.d.scopeOf(clot), s.name));
-    for (const s of store.list(ALL)) want.set(`${ALL_PREFIX}${s.name}`, store.read(ALL, s.name));
+    const project = this.d.project ?? ((files: Map<string, Buffer>) => files);
+    const hidden = this.d.hidden?.(clot) ?? new Set<string>();
+    for (const s of store.list(this.d.scopeOf(clot))) want.set(`${OWN_PREFIX}${s.name}`, project(store.read(this.d.scopeOf(clot), s.name)));
+    for (const s of store.list(ALL)) if (!hidden.has(s.name)) want.set(`${ALL_PREFIX}${s.name}`, project(store.read(ALL, s.name)));
     const folders = this.d.folders(clot);
     const have = await folders.hashes(clot);
-    for (const [folder, files] of want) if (have.get(folder) !== hashOf(files)) await folders.write(clot, folder, files);
+    for (const [folder, files] of want) {
+      if (have.get(folder) === hashOf(files)) continue;
+      try {
+        await folders.write(clot, folder, files);
+      } catch (error) {
+        // The copy there says what is no longer approved: it goes rather than stands in.
+        await folders.remove(clot, folder).catch(() => undefined);
+        throw error;
+      }
+    }
     for (const folder of have.keys()) if (folder.startsWith(OWN_PREFIX) && !want.has(folder)) await folders.remove(clot, folder);
   }
 }

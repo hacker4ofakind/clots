@@ -79,7 +79,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — From apps/daemon run `pnpm exec vitest run setup-journal improvement` with all cases passing.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### 2. Resolve startup rules and enforce consequential restrictions
 
@@ -98,7 +98,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-rules permission` in apps/daemon passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### 3. Maintain skills and compose shipped extensions
 
@@ -120,7 +120,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-skills teach import` in apps/daemon passes.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### 4. Change supported subscriptions without changing account authority
 
@@ -145,7 +145,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-integrations integration composio` in apps/daemon passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### 5. Bring the destinations into work, moves and audits
 
@@ -168,7 +168,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-integration audit` in apps/daemon passes.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### 6. Show the exact decision and prove the complete flow
 
@@ -186,7 +186,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — All checks pass, the checklist is runnable and documentation matches the implemented behavior.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ## Manual verification checklist
 
@@ -312,3 +312,17 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 ## Out of scope
 
 Project files, repository skills and publication (§8 and stage 4), Secret Storage, new service adapters, autonomous credential setup, scheduled model wakes and a new Settings page.
+
+## Differences in execution
+
+- **Task 1, memory proposals are not converted into plans.** Rows keep `variants` and `MemoryEffects` stays their writer; `improvement_revisions.plans` (`{v: 1, intent, plans}`) holds only changes across formats. Both claim the same resource keys (`variantKeys`), so they never write one file at once. Public preview data for a memory proposal comes from its variants as before.
+- **Task 1, interface names.** A format is a `Destination` (`improvements/resources.ts`): `save`/`remove`/`read` prepare a `Part`, and its `ResourceAdapter` has `inspect`, `apply` and optional `observe`, `refusal`, `depends`. There is no `prepare` on the adapter. The planner is `improvements/planner.ts`, the assembly for daemon, tests and fake `improvements/setup.ts`, the lifecycle additions `improvements/setup-proposals.ts`. A change stopped partway whose rest moved is rebased onto a new revision that keeps the finished steps, so undo still takes back the whole.
+- **Task 1, size budget.** `MAX_PLAN_BYTES` is 1,000,000: a full 200 KB skill bundle, before and after, under both choices. A lower bound refused an ordinary edit of a skill with a 40 KiB reference.
+- **Task 2, private exclusion of a shared permission rule.** Kept in SQLite (`setup_overlays`, family `permission`) with the action it was made from; `PermissionRules` takes it, so a rule made stricter binds again. Settings, Permissions shows "Not for <Clot>" (`PermissionsView.exclusions`) and `/permissions` says so.
+- **Task 4, verification.** Intervals a listing reports are cached by `Subscriptions.refresh()` (ordinary turns asking about subscriptions, a minute after start, then hourly); a review never calls a service. A provider refusal (4xx other than 429) fails the change; anything else stays waiting. The catalog is in `improvements/integrations.ts`; no change to `integrations/{entry,apply,jobs}.ts` beyond building account writes inside `ConfigStore.update`.
+- **Task 4, conflict control.** `ConfigStore` now refuses every save, Settings included, while the file on disk is not the one in force.
+- **Task 6, discussion focus.** Escape while discussing now returns focus to that card's Discuss button (spec §2, MV-02). Stage 2 left it in the composer; `audit.spec.ts` asserts the new behaviour.
+- **Task 6, card.** Each distinct write is shown once with the choices that make it; long diffs are focusable so the keyboard can scroll them.
+- **MV-14** runs through `apps/daemon/scripts/mv14.sh`, a disposable Linux container that uses the host's Docker.
+- **Not changed:** `clots.config.example.json` (no new keys) and the Clots design system (no new tokens or components).
+

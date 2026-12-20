@@ -4,10 +4,11 @@ import type { FolderLocks, FolderState, MemoryFolders } from "../agent/memory-fo
 import type { GlobalMemory } from "../global-memory.js";
 import { pastStartLimit } from "../improvements/memory.js";
 import { isGlobalFile, LINK } from "../memory-index.js";
+import { submissionOfSetup, type InspectArgs, type SetupArgs, type SetupInspector } from "../improvements/setup-tools.js";
 import type { ProposalArgs } from "../improvements/tools.js";
 import { submissionOf } from "../improvements/tools.js";
 import type { Improvements, Guarded } from "../improvements/service.js";
-import type { Variant } from "../improvements/types.js";
+import type { ScopePlan, Variant } from "../improvements/types.js";
 import { applyRules, callsOf } from "../permissions/gate.js";
 import type { ResolvedRules } from "../permissions/rules.js";
 import type { Store } from "../store.js";
@@ -98,6 +99,13 @@ export function inspect(line: string, snapshot: Snapshot, allowed: (path: string
 export interface ConfinedDeps {
   store: Store;
   improvements: Improvements;
+  /** Looks at what can be changed besides memory, from what is cached; without it a review is of memory alone. */
+  inspector?: SetupInspector;
+  setupReadable?: (clot: string, plan: ScopePlan) => boolean;
+  /** Whether a waiting note may still be given to the Clot. */
+  deliverable?: (clot: string, note: { target: string; text: string }) => boolean;
+  /** Whether everything a choice writes holds what it wrote. */
+  inPlace?: (plan: ScopePlan) => Promise<boolean>;
   inventory: Inventory;
   /** The rules that bind the Clot, as they are now. */
   rules: (clot: string) => ResolvedRules;
@@ -123,6 +131,11 @@ export interface ConfinedTools {
   memoryPropose?: (a: ProposalArgs & { topic: string; evidence: string[] }) => Promise<string>;
   memoryReviewed?: (a: { item: string; revision: string }) => Promise<string>;
   memoryFeedback?: (a: { proposal: number; message: string; feedback: "explain" | "stop" | "resume" }) => Promise<string>;
+  setupInspect?: (a: InspectArgs) => Promise<string>;
+  setupPropose?: (a: SetupArgs) => Promise<string>;
+  setupRevise?: (a: SetupArgs & { proposal: number }) => Promise<string>;
+  /** Told of each result as it goes to the model, and whether it went whole. */
+  delivered?: (result: string, whole: boolean) => void;
 }
 
 const ENDED = "Refused: this review has ended.";
@@ -135,9 +148,9 @@ export function memoryReadable(d: Pick<ConfinedDeps, "rules">, clot: string): (f
 }
 
 /** Whether every file a proposal would touch can be read now: a file denied after its card was made stays out of what a model is given. */
-export function proposalReadable(d: Pick<ConfinedDeps, "rules">, clot: string, p: { variants: { file: string; moves?: { file: string } | null; restores?: { file: string } | null }[] }): boolean {
+export function proposalReadable(d: Pick<ConfinedDeps, "rules" | "setupReadable">, clot: string, p: { variants: { file: string; moves?: { file: string } | null; restores?: { file: string } | null }[]; plans?: ScopePlan[] }): boolean {
   const readable = memoryReadable(d, clot);
-  return p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || file === null || readable(file)));
+  return p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || file === null || readable(file))) && (p.plans ?? []).every((plan) => d.setupReadable?.(clot, plan) ?? false);
 }
 
 export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTools {
@@ -170,12 +183,47 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
         return said(revised);
       }),
   };
+  const inspector = d.inspector;
+  if (inspector) {
+    const revise = (a: SetupArgs & { proposal: number }) =>
+      acting(async () => {
+        if (ctx.outsider) return OUTSIDER;
+        if (ctx.discussion && a.proposal !== ctx.discussion.proposal) return "Refused: this discussion is about another proposal.";
+        const revised = await d.improvements.submitSetup(ctx.clot, submissionOfSetup(a), guarded, { id: a.proposal, ...(ctx.discussion ? { revision: ctx.discussion.revision } : {}) });
+        if (ctx.discussion && !("refused" in revised)) d.store.setState(`discussion-revised:${ctx.discussion.messageId}`, "1");
+        return said(revised);
+      });
+    tools.setupRevise = revise;
+    if (ctx.mode === "audit") {
+      // What is handed over in full is written down, so that a long file counts as read only once all of it was.
+      // Only what reaches the model counts: a result cut to fit the budget is not read.
+      const pages = new Map<string, () => void>();
+      tools.delivered = (result, whole) => {
+        const read = pages.get(result);
+        pages.delete(result);
+        if (whole) read?.();
+      };
+      tools.setupInspect = async (a) => {
+        let read: (() => void) | undefined;
+        const result = await acting(async () =>
+          inspector.inspect(ctx.clot, a, (item, revision, from, to) => {
+            read = () => void d.store.setup.acknowledge(ctx.clot, item, revision, from, to);
+          }),
+        );
+        if (read) pages.set(result, read);
+        return result;
+      };
+      tools.setupPropose = (a) => acting(async () => (ctx.outsider ? OUTSIDER : said(await d.improvements.submitSetup(ctx.clot, submissionOfSetup(a), guarded))));
+    }
+  }
   if (ctx.mode === "audit") {
     tools.memoryPropose = (a) => acting(async () => (ctx.outsider ? OUTSIDER : said(await d.improvements.submit(ctx.clot, { ...submissionOf(a), topic: a.topic, evidence: a.evidence }, guarded))));
     tools.memoryReviewed = (a) =>
       acting(async () => {
         const claim = ctx.claims.find((c) => c.claimId === a.item);
-        if (!claim || !readable(claim.file) || !d.inventory.complete(a.item, a.revision)) return "Refused: that is not an entry of this review, or not the revision you were given.";
+        const setup = claim?.family !== undefined;
+        if (claim && setup && !d.inventory.wholeRead(ctx.clot, claim.file)) return "Refused: not all of it has been read yet. Read on; what was read is kept for the next review.";
+        if (!claim || (!setup && !readable(claim.file)) || !d.inventory.complete(a.item, a.revision)) return "Refused: that is not an entry of this review, or not the revision you were given.";
         return "Noted.";
       });
   } else {
@@ -202,8 +250,10 @@ export interface SnapshotDeps {
   folders: MemoryFolders;
   locks: FolderLocks;
   memory: Pick<GlobalMemory, "effective">;
-  /** The user's imported rules, which every session is given; "" with none. */
+  /** The rules every session of the Clot is given, as one block; "" with none. */
   userRules: () => string;
+  /** What else a turn may inspect under /guidance, by virtual path, from what the daemon holds: never a call to a service. */
+  extra?: () => [string, string][];
 }
 
 /**
@@ -239,5 +289,6 @@ export async function takeSnapshot(d: SnapshotDeps, clot: string): Promise<Snaps
   if (folder?.index != null) snapshot.set(memoryPath("MEMORY.md"), folder.index);
   const rules = d.userRules();
   if (rules !== "") snapshot.set(`${GUIDANCE_ROOT}/user-rules.md`, rules);
+  for (const [file, text] of d.extra?.() ?? []) snapshot.set(file, text);
   return snapshot;
 }

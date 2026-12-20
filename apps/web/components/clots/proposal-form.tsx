@@ -12,6 +12,7 @@ import { InlineCode, ProseText } from "./inline-code";
 
 type Proposal = NonNullable<AskSnapshot["view"]["proposal"]>;
 type Choice = Proposal["choices"][number];
+type Change = NonNullable<Choice["changes"]>[number];
 /** What can be picked: refusing, or one of the scopes. */
 type Pick = "deny" | Choice["scope"];
 
@@ -28,6 +29,62 @@ function Wording({ choice }: { choice: Choice }) {
   );
 }
 
+interface Group {
+  change: Change;
+  /** The choices that write exactly this, each with what it calls it. */
+  rows: { label: string; title: string }[];
+}
+
+/** Each thing a change writes, once, with the choices that write it: the same detail is shown once. */
+function grouped(choices: Choice[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const choice of choices) {
+    for (const change of choice.changes ?? []) {
+      const key = JSON.stringify([change.where, change.before, change.after]);
+      const group = groups.get(key) ?? { change, rows: [] };
+      group.rows.push({ label: choice.label, title: change.title });
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()];
+}
+
+/**
+ * The files, rules and subscriptions a setup change writes, each with its full before and after. Words are read in the page's
+ * own face; commands, code and paths in the mono one. Nothing here is rendered as anything but text.
+ */
+function Changes({ choices }: { choices: Choice[] }) {
+  return (
+    <ul className="flex flex-col gap-3" data-proposal-changes>
+      {grouped(choices).map(({ change, rows }, i) => {
+        // One name for it when every choice writes it under the same one; else each choice's own.
+        const same = rows.length === choices.length && rows.every((row) => row.title === rows[0]!.title);
+        return (
+          <li key={i} className="flex min-w-0 flex-col gap-1" data-proposal-change>
+            <p className="text-body break-words">
+              {change.where !== undefined ? <code className="font-mono text-code break-all">{change.where}</code> : null}
+              {same ? (
+                <span className="block font-medium">
+                  <InlineCode text={change.title} />
+                </span>
+              ) : (
+                rows.map((row) => (
+                  <span key={row.label} className="block">
+                    <span className="text-muted-foreground">{row.label}: </span>
+                    <InlineCode text={row.title} />
+                  </span>
+                ))
+              )}
+            </p>
+            {/* A file's closing newline is not a line of it. */}
+            <DiffBlock before={(change.before ?? "").trimEnd()} after={(change.after ?? "").trimEnd()} prose={!change.code} focusable />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** One thing to pick, with what it does: a questionnaire row. */
 interface Option {
   pick: Pick;
@@ -36,6 +93,8 @@ interface Option {
   file?: string;
   /** Its wording, only when it differs from the one the card shows. */
   wording?: string;
+  coverage?: Choice["coverage"];
+  activation?: string;
 }
 
 /**
@@ -50,9 +109,18 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
   const recommended = proposal.choices.find((c) => c.scope === proposal.recommended);
   // The card shows one wording, the recommended scope's, whatever is picked.
   const shown = recommended ?? proposal.choices[0]!;
+  // A change across formats shows what each file holds, rather than one memory's wording and name.
+  const setup = proposal.choices.some((c) => c.changes !== undefined);
   const options: Option[] = [
     { pick: "deny", label: "Deny", consequence: DENY_CONSEQUENCE },
-    ...proposal.choices.map((c): Option => ({ pick: c.scope, label: c.label, consequence: c.consequence, file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) })),
+    ...proposal.choices.map(
+      (c): Option => ({
+        pick: c.scope,
+        label: c.label,
+        consequence: c.consequence,
+        ...(setup ? { coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
+      }),
+    ),
   ];
   const confirm = () => {
     if (off || picked === undefined) return;
@@ -64,13 +132,17 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
       <p className="text-chat break-words">
         <InlineCode text={proposal.reason} />
       </p>
-      <Wording choice={shown} />
+      {setup ? <Changes choices={proposal.choices} /> : <Wording choice={shown} />}
       {/* One column of labels and one of values, so the values share a left edge at every width. */}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-label font-normal leading-normal md:text-body md:leading-normal">
-        <dt className="text-muted-foreground">Listed as</dt>
-        <dd className="break-words">
-          <InlineCode text={shown.listed} />
-        </dd>
+        {setup ? null : (
+          <>
+            <dt className="text-muted-foreground">Listed as</dt>
+            <dd className="break-words">
+              <InlineCode text={shown.listed} />
+            </dd>
+          </>
+        )}
         {recommended ? (
           <>
             <dt className="text-muted-foreground">Recommended</dt>
@@ -138,7 +210,15 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
 function Effect({ option }: { option: Option }) {
   return (
     <>
-      <span data-proposal-consequence={option.pick}>{option.consequence}</span>
+      <span data-proposal-consequence={option.pick}>
+        <InlineCode text={option.consequence} />
+      </span>
+      {option.coverage !== undefined ? (
+        <span className="block break-words" data-proposal-coverage={option.pick}>
+          Covers {option.coverage.covered.join("; ")}.{option.coverage.uncovered.length > 0 ? ` Not covered: ${option.coverage.uncovered.join("; ")}.` : ""}
+        </span>
+      ) : null}
+      {option.activation !== undefined ? <span className="block">{option.activation}</span> : null}
       {option.file !== undefined ? (
         <>
           {" "}

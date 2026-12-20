@@ -225,7 +225,23 @@ export class ConfigStore {
     });
   }
 
+  /**
+   * Why the file on disk is not the one in force, or undefined. A file someone else wrote since, or left invalid, or took
+   * away, is theirs: nothing is saved over it.
+   */
+  private drifted(): string | undefined {
+    let text: string;
+    try {
+      text = fs.readFileSync(this.d.file, "utf8");
+    } catch {
+      return "clots.config.json is missing, so nothing was saved over it.";
+    }
+    return hash(text) === this.lastWritten ? undefined : "clots.config.json was changed on disk and has not been taken in. Nothing was saved over it; try again once it loads.";
+  }
+
   private async doSave(patch: Json): Promise<SaveResult> {
+    const conflict = this.drifted();
+    if (conflict !== undefined) return { ok: false, errors: { [Object.keys(patch)[0] ?? "config"]: conflict } };
     const candidate: Json = { ...this.raw, ...patch };
     for (const [key, value] of Object.entries(patch)) if (value === undefined) delete candidate[key];
     // The old name of the ask timeout goes from the file once it is written again, its value kept under the new name.

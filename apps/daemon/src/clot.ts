@@ -309,7 +309,9 @@ export class Clot {
   private shared(session: SessionRow, row: InboxRow) {
     const gate = this.gateState();
     // Given to the input by its ID: the same input run again is given the same ones.
-    const updates = UPDATE_KINDS.has(row.kind) ? this.d.store.improvements.bind(this.d.name, row.id) : [];
+    const bound = UPDATE_KINDS.has(row.kind) ? this.d.store.improvements.bind(this.d.name, row.id) : [];
+    // Read rules are looked at again as a note is given out: one the Clot may not read now is left out whole, its name too.
+    const updates = bound.filter((update) => this.d.audit?.deliverable?.(this.d.name, update) ?? true);
     // A memory the turn is told of is one the session has met.
     this.reads(session, row)(updates.flatMap((update) => (update.target.startsWith("memory:") ? [update.target.slice("memory:".length)] : [])));
     return {
@@ -1497,7 +1499,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
     const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
     const room = budget.usable - overhead - (1 + CHAIN) * (budget.maxOutput + 200);
-    const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h), weekly: context.claims, evidence: messages.slice(-10), decisions });
+    const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h), weekly: context.claims, evidence: messages.slice(-10), decisions }, support.inspector !== undefined);
     if (!guard.admits(estimateTokens(prompt) + overhead)) return undefined;
     return {
       run: async () => {
@@ -1570,11 +1572,13 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       const tools = confinedTools(support, context);
       const guard = new TurnGuard(budget);
       const p = store.improvements.latest(about.proposal)!;
-      const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0]!;
+      const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0];
       // A file the rules deny now is not read to the model, though the owner still sees the card.
       const visible = proposalReadable(support, name, p);
-      const wording = visible ? memoryParts(shown.after ?? shown.before ?? "").body : "(withheld: a file of this proposal cannot be read now)";
-      const note = discussionNote({ id: p.id, title: visible ? p.text.title : "a memory the rules now hide", wording, messageId: row.id });
+      // A change across formats is revised from what was asked for, so the model is given that.
+      const setup = p.plans.length > 0;
+      const wording = !visible ? "(withheld: a file of this proposal cannot be read now)" : setup ? JSON.stringify(p.intent) : memoryParts(shown!.after ?? shown!.before ?? "").body;
+      const note = discussionNote({ id: p.id, title: visible ? p.text.title : "a memory the rules now hide", wording, messageId: row.id, setup });
       if (!guard.admits(estimateTokens(`${note}\n\n${row.text}`) + confinedToolTokens(tools) + CLI_REMINDERS) || this.d.now().getTime() >= h.deadline!) return this.queueDiscussion(row.id);
       const turn = this.d.runner.startTurn({
         resume: h.sessionId,
@@ -1643,6 +1647,17 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const lines: OutcomeLine[] = [];
     for (const item of sealed.items) {
       const p = store.improvements.get(item);
+      if (p && p.plans.length > 0) {
+        const plan = p.plans.find((x) => x.scope === (item.scope ?? p.recommended)) ?? p.plans[0]!;
+        const readable = proposalReadable(support, name, p);
+        // In place only when it is seen to be; else what it would say is kept as context, never as an instruction.
+        const partly = item.state === "failed" && [...store.journal.states(p).values()].includes("verified");
+        const state: OutcomeLine["state"] = item.state === "applied" ? ((await support.inPlace?.(plan)) ? "active" : "unconfirmed") : partly ? "partial" : item.state;
+        const after = plan.previews.flatMap((preview) => (preview.after === undefined ? [] : [preview.after])).join("\n");
+        const kept = ["unconfirmed", "pending", "failed", "applying", "partial"].includes(state) && after !== "" && readable ? (state === "partial" ? `${p.failure ?? ""} ${after}` : after) : undefined;
+        lines.push({ id: item.id, title: readable ? item.title : "a change the rules now hide", state, forAll: (item.scope ?? plan.scope) === "all", ...(kept === undefined ? {} : { kept }) });
+        continue;
+      }
       const v = p?.variants.find((x) => x.scope === (item.scope ?? p.recommended)) ?? p?.variants[0];
       if (!p || !v) continue;
       let state: OutcomeLine["state"] = item.state === "applied" ? "unconfirmed" : item.state;

@@ -87,6 +87,8 @@ function toProposal(r: Row): Proposal {
     recommended: r.recommended,
     sources: JSON.parse(r.sources),
     variants: JSON.parse(r.variants),
+    plans: r.plans ? JSON.parse(r.plans).plans : [],
+    intent: r.plans ? JSON.parse(r.plans).intent : null,
     decision: r.decision,
     effect: r.effect,
     chosen: r.chosen,
@@ -104,7 +106,7 @@ function toProposal(r: Row): Proposal {
 const SELECT = "SELECT r.*, i.clot, i.session_id, i.topic, i.action, i.reverses, i.reversed_by, i.reversed_at FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id";
 
 /** `action` is given when a revision turns a proposal from saving into removing, or back. */
-export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & { action?: Proposal["action"] };
+export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & Partial<Pick<Proposal, "plans" | "intent">> & { action?: Proposal["action"] };
 
 export class ImprovementStore {
   private listeners = new Set<() => void>();
@@ -147,8 +149,8 @@ export class ImprovementStore {
 
   private insertRevision(id: number, revision: number, r: NewRevision): void {
     this.db
-      .prepare("INSERT INTO improvement_revisions (improvement_id, revision, text, recommended, sources, variants, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, revision, JSON.stringify(r.text), r.recommended, JSON.stringify(r.sources), JSON.stringify(r.variants), r.createdAt);
+      .prepare("INSERT INTO improvement_revisions (improvement_id, revision, text, recommended, sources, variants, plans, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, revision, JSON.stringify(r.text), r.recommended, JSON.stringify(r.sources), JSON.stringify(r.variants), r.plans === undefined || r.plans.length === 0 ? null : JSON.stringify({ v: 1, intent: r.intent ?? null, plans: r.plans }), r.createdAt);
   }
 
   /**

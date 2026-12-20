@@ -1,3 +1,5 @@
+import type { SetupEntry } from "../../src/audit/inventory.js";
+import type { AuditSupport } from "../../src/audit/tools.js";
 import { vi } from "vitest";
 import type { AgentRunner, RewindResult, TurnHandle, TurnRequest, TurnResult } from "../../src/agent/runner.js";
 import { Inventory } from "../../src/audit/inventory.js";
@@ -125,7 +127,16 @@ export function clotHarness(o: { store?: Store; deps?: () => Partial<ClotDeps>; 
 }
 
 /** A Clot that audits: the real proposals, asks and memory code over folders held here, with a scripted session. */
-export function auditHarness(o: Parameters<typeof clotHarness>[0] & { usageRollover?: ClotDeps["usageRollover"]; folders?: FakeFolders } = {}) {
+export function auditHarness(
+  o: Parameters<typeof clotHarness>[0] & {
+    usageRollover?: ClotDeps["usageRollover"];
+    folders?: FakeFolders;
+    /** What makes setup changes, and what a review is given of them. */
+    setup?: Parameters<typeof harness<FakeFolders>>[4];
+    review?: () => Partial<AuditSupport>;
+    reviewEntries?: (clot: string) => SetupEntry[];
+  } = {},
+) {
   const store = o.store ?? new Store(":memory:");
   let memory!: ReturnType<typeof harness<FakeFolders>>;
   let inventory!: Inventory;
@@ -135,6 +146,7 @@ export function auditHarness(o: Parameters<typeof clotHarness>[0] & { usageRollo
     store,
     deps: () => ({
       audit: {
+        ...o.review?.(),
         store,
         improvements: memory.service,
         inventory,
@@ -146,8 +158,8 @@ export function auditHarness(o: Parameters<typeof clotHarness>[0] & { usageRollo
       ...o.deps?.(),
     }),
   });
-  memory = harness(store, o.folders ?? new FakeFolders(), h.clock, ["graphite", "widgets"]);
-  inventory = new Inventory({ store, folders: memory.folders, locks: memory.locks, now: () => h.clock.now, readable: (_clot, file) => permitted(rules, memoryPath(file)) });
+  memory = harness(store, o.folders ?? new FakeFolders(), h.clock, ["graphite", "widgets"], o.setup);
+  inventory = new Inventory({ store, folders: memory.folders, locks: memory.locks, now: () => h.clock.now, readable: (_clot, file) => permitted(rules, memoryPath(file)), ...(o.reviewEntries ? { setup: o.reviewEntries } : {}) });
   h.conv.onSetData = (id, data) => store.conversation.setData(id, data);
   /** A message the owner typed earlier, as evidence. */
   const owner = (text: string): string => memory.owner("graphite", text);

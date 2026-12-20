@@ -65,7 +65,7 @@ export function memoryParts(text: string): { front: Record<string, unknown>; bod
 }
 
 /** A memory file in the usual format. The front matter of the one it replaces is kept where the new one says nothing. */
-function compose(existing: string | undefined, i: Intent): string {
+export function compose(existing: string | undefined, i: Pick<Intent, "topic" | "title" | "description" | "text" | "type">): string {
   const was = existing === undefined ? {} : memoryParts(existing).front;
   const front = Object.fromEntries(
     Object.entries({ ...was, name: i.title ?? was.name ?? i.topic, description: i.description ?? was.description, type: i.type ?? was.type ?? "feedback" }).filter(([, value]) => value !== undefined),

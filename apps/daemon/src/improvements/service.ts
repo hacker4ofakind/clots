@@ -4,7 +4,9 @@ import type { AskView } from "../asks.js";
 import type { Store } from "../store.js";
 import { memoryParts, type Intent, type MemoryEffects } from "./memory.js";
 import { holdsSecret } from "./screen.js";
-import type { Delivery, Proposal, ProposalRef, Scope, Variant } from "./types.js";
+import { digest, type Refusal } from "./resources.js";
+import { MAX_PLAN_BYTES, observationProblem, peerNotes, planIntent, reading, rebase, setupHeading, setupView, signature, strings, variantKeys, where, type SetupSubmission, type SetupSupport } from "./setup-proposals.js";
+import type { Delivery, Proposal, ProposalRef, Scope, ScopePlan, Variant } from "./types.js";
 
 /**
  * The life of a memory proposal: what may be proposed, what the card shows, what the owner's choice does, what is kept of
@@ -28,7 +30,9 @@ export type DecideResult =
   | { status: "denied"; outcome: string }
   | { status: "stale"; outcome: string }
   | { status: "failed"; reason: string }
-  | { status: "gone"; outcome: string };
+  | { status: "gone"; outcome: string }
+  /** Approved, and waiting for a service to take it: not yet in place. */
+  | { status: "waiting"; outcome: string };
 
 export interface ImprovementsDeps {
   store: Store;
@@ -38,6 +42,10 @@ export interface ImprovementsDeps {
   now: () => number;
   /** Values of the daemon's own that must never be kept or shown. */
   secrets?: () => string[];
+  /** What changes more than memory; without it only memory proposals are made. */
+  setup?: SetupSupport;
+  /** Posts a line in a Clot's chat: a change that waited is in place. */
+  say?: (clot: string, text: string) => Promise<void>;
   cards: {
     open(clot: string, ref: ProposalRef, summary: string): Promise<void>;
     withdraw(ref: ProposalRef, reason: string): Promise<void>;
@@ -57,6 +65,7 @@ const LIMITS = { title: 80, description: 200, text: 4000, reason: 600, evidenceS
 const MAX_EVIDENCE = 10;
 
 export const SECRET_REFUSAL = "Not proposed: part of it looks like a password, token or key, which is never kept in memory. Leave it out.";
+const OBSERVATION = "obs:";
 
 const normalise = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[.!?\s]+$/g, "").trim();
 const hashOf = (text: string) => createHash("sha256").update(normalise(text)).digest("hex").slice(0, 24);
@@ -65,7 +74,7 @@ const hashOf = (text: string) => createHash("sha256").update(normalise(text)).di
 export const scopeLabel = (scope: Scope) => (scope === "clot" ? "Only this Clot" : "All Clots");
 
 /** The line a card folds into once answered. It names the memory, since a chat may hold several. */
-export const appliedOutcome = (p: Proposal) => `${p.action === "remove" ? "Removed" : "Saved"} “${p.text.title}” for ${p.chosen === "all" ? "every Clot" : `${labelOf(p.clot)} only`}.`;
+export const appliedOutcome = (p: Proposal) => (p.plans.length > 0 ? `${p.reverses !== null ? "Undone:" : p.action === "remove" ? "Removed" : "Changed"} “${p.text.title}” ${where(p)}.` : `${p.action === "remove" ? "Removed" : "Saved"} “${p.text.title}” for ${p.chosen === "all" ? "every Clot" : `${labelOf(p.clot)} only`}.`);
 export const deniedOutcome = (p: Proposal) => `Declined “${p.text.title}”. Nothing changed.`;
 /** The same for a yes that came too late, saying what became of it since. */
 export const staleOutcome = (p: Proposal, then: string) => `${p.action === "remove" ? "Not removed" : "Not saved"}: “${p.text.title}” changed since you saw this${then}`;
@@ -137,7 +146,7 @@ export class Improvements {
   }
 
   private capacity(clot: string, revising: boolean): string | undefined {
-    if (!revising && this.records.where({ decision: "pending", clot }).length >= MAX_PENDING) return `Not proposed: ${MAX_PENDING} memory proposals already wait for the user. Try again once one is answered.`;
+    if (!revising && this.records.where({ decision: "pending", clot }).length >= MAX_PENDING) return `Not proposed: ${MAX_PENDING} proposals already wait for the user. Try again once one is answered.`;
     if (this.records.createdSince(clot, this.d.now() - HOUR) >= MAX_PER_HOUR) return `Not proposed: you have made ${MAX_PER_HOUR} proposals in the last hour. Try again later.`;
     return undefined;
   }
@@ -249,6 +258,7 @@ export class Improvements {
   }
 
   private heading(p: Proposal): string {
+    if (p.plans.length > 0) return setupHeading(p);
     const v = p.variants[0];
     const verb = p.reverses !== null ? "Undo" : p.action === "remove" ? "Forget" : v?.before === null ? "Remember" : "Change what is remembered about";
     return `${verb} “${p.text.title}”?`;
@@ -258,6 +268,7 @@ export class Improvements {
   view(ref: ProposalRef): AskView {
     const p = this.records.get(ref);
     if (!p) return { heading: "A memory proposal", shortHeading: "A memory proposal", rows: [] };
+    if (p.plans.length > 0) return setupView(p, this.heading(p), this.secret(...strings(p.plans)));
     const offered = p.effect === "failed" && p.chosen ? p.variants.filter((v) => v.scope === p.chosen) : p.variants;
     const shown = offered.find((v) => v.scope === p.recommended) ?? offered[0]!;
     const words = (text: string | null) => (text === null ? "" : memoryParts(text).body);
@@ -294,7 +305,7 @@ export class Improvements {
     const p = this.records.get(ref);
     if (!p || p.decision !== "pending" || this.records.latest(ref.id)?.revision !== ref.revision) return "This card is out of date.";
     if (d.action === "deny") return undefined;
-    if (!p.variants.some((v) => v.scope === d.scope) || (p.effect === "failed" && p.chosen !== d.scope)) return "That choice is not offered for this.";
+    if (![...p.variants, ...p.plans].some((v) => v.scope === d.scope) || (p.effect === "failed" && p.chosen !== d.scope)) return "That choice is not offered for this.";
     return undefined;
   }
 
@@ -305,6 +316,7 @@ export class Improvements {
     if (d.action === "deny") {
       const done = this.d.store.inTransaction(() => {
         if (!this.records.deny(ref, this.d.now())) return false;
+        this.d.store.journal.release(p.id);
         this.tellOrigin(p, `The user declined your memory proposal #${p.id} (“${p.text.title}”). Nothing changed. Do not suggest it again unless they say something new about it.`);
         return true;
       });
@@ -330,7 +342,16 @@ export class Improvements {
 
   private async apply(ref: ProposalRef): Promise<DecideResult> {
     const p = this.records.get(ref)!;
+    if (p.plans.length > 0) return this.make(p);
+    const made = p.variants.find((v) => v.scope === p.chosen);
+    // A change across formats that holds one of these files goes first.
+    if (made && this.d.store.journal.claim(p.id, variantKeys(p.clot, made)) !== undefined) {
+      const reason = "another approved change to the same thing is still being made";
+      this.recordResult(p, { status: "failed", reason });
+      return { status: "failed", reason };
+    }
     const result = await this.d.effects.apply(p, () => this.recordResult(p, { status: "applied" }));
+    this.d.store.journal.release(p.id);
     if (result.status === "failed") {
       this.recordResult(p, result);
       return { status: "failed", reason: result.reason };
@@ -356,6 +377,160 @@ export class Improvements {
       const where = p.chosen === "all" ? "for every Clot" : "for you only";
       this.tellOrigin(p, `Your memory proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where}.`);
     });
+  }
+
+  /** Makes a change that is more than memory, or finishes it. */
+  private async make(p: Proposal): Promise<DecideResult> {
+    const setup = this.d.setup;
+    const plan = p.plans.find((x) => x.scope === p.chosen);
+    if (!setup || !plan) return { status: "failed", reason: "that choice cannot be made any more" };
+    if (!setup.readable(p.clot, plan)) {
+      const reason = "a permission rule refuses it now";
+      this.recordResult(p, { status: "failed", reason });
+      return { status: "failed", reason };
+    }
+    const result = await setup.coordinator.run(p, p.clot, plan, () => this.finalise(p, plan));
+    if (result.status === "applied") {
+      await this.retireDuplicates(p);
+      return { status: "applied", outcome: appliedOutcome(p) };
+    }
+    if (result.status === "waiting") return { status: "waiting", outcome: `Approved “${p.text.title}”. ${result.note}` };
+    if (result.status === "stale") return this.prepareAgain(p, plan);
+    if (result.changed) {
+      const states = this.d.store.journal.states(p);
+      const next = await rebase(setup, plan, (i) => states.get(i) === "verified");
+      if (!this.secret(...strings(next))) {
+        const ref = this.records.supersede(p, { text: p.text, recommended: p.recommended, sources: p.sources, variants: [], plans: [next], intent: p.intent, createdAt: this.d.now() }, "stale");
+        if (ref) await this.card(ref);
+        return { status: "stale", outcome: staleOutcome(p, " partway. A new card shows what is left as it is now.") };
+      }
+    }
+    this.recordResult(p, { status: "failed", reason: result.reason });
+    return { status: "failed", reason: result.reason };
+  }
+
+  /** The end of a change across formats: what it was, what the Clot is told and what the others are, in one commit. */
+  private finalise(p: Proposal, plan: ScopePlan): void {
+    this.d.store.inTransaction(() => {
+      this.records.applied(p, this.d.now());
+      const mine = plan.steps.filter((s) => s.key.layer === p.clot || s.key.layer === "shared");
+      this.tellOrigin(p, `Your proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where(p)}.${reading(mine)}`);
+      const notes = peerNotes(p, plan);
+      for (const other of this.d.clots) {
+        if (other === p.clot || !this.d.setup!.readable(other, plan)) continue;
+        for (const note of notes) {
+          // The change that replaces an earlier one of the same thing carries the same target but for its proposal.
+          const resource = note.target.slice(note.target.indexOf(":", "setup:".length) + 1);
+          this.records.queue(other, `setup:${resource}`, this.d.store.nextCounter("proposal-transition"), note.text);
+        }
+      }
+    });
+  }
+
+  /** What a change rested on moved: it is shown again as it would be made now, for another yes. */
+  private async prepareAgain(p: Proposal, was: ScopePlan): Promise<DecideResult> {
+    const setup = this.d.setup!;
+    let plans: ScopePlan[] = [];
+    if (p.reverses !== null) {
+      const original = this.records.latest(p.reverses);
+      const made = original?.plans.find((x) => x.scope === original.chosen);
+      const back = made ? await setup.planner.reverse(made) : { refused: "gone" };
+      if (!("refused" in back)) plans = [back];
+    } else {
+      const again = await planIntent(setup, p.clot, p.intent);
+      if (!("refused" in again)) plans = again.plans.some((x) => x.scope === was.scope) ? again.plans : [];
+    }
+    if (plans.length === 0 || this.secret(...strings(plans))) {
+      this.d.store.inTransaction(() => {
+        this.records.failed(p, "what it would change is different now");
+        this.records.withdraw(p);
+        this.tellOrigin(p, `Your proposal #${p.id} (“${p.text.title}”) was approved, but what it would change is different now, and nothing was left to change.`);
+      });
+      return { status: "stale", outcome: staleOutcome(p, ", and there is nothing left to change.") };
+    }
+    const next = this.records.supersede(p, { text: p.text, recommended: p.recommended, sources: p.sources, variants: [], plans, intent: p.intent, createdAt: this.d.now() }, "stale");
+    if (next) await this.card(next);
+    return { status: "stale", outcome: staleOutcome(p, ". A new card shows it as it is now.") };
+  }
+
+  /** What the owner's messages or, for upkeep, the daemon's own observations a setup proposal rests on. */
+  private grounds(clot: string, ids: string[], intent: unknown): Sources | Refused {
+    const observed = ids.filter((id) => id.startsWith(OBSERVATION));
+    if (observed.length === 0) return this.sources(clot, ids);
+    for (const id of observed) {
+      const problem = observationProblem(this.d.store, this.d.setup!, clot, id, intent);
+      if (problem !== undefined) return { refused: `Not proposed: ${problem}.` };
+    }
+    const said = ids.filter((id) => !id.startsWith(OBSERVATION));
+    const owner = said.length === 0 ? [] : this.sources(clot, said);
+    if ("refused" in owner) return owner;
+    return [...owner, ...observed.map((id) => ({ id, hash: hashOf(id) }))];
+  }
+
+  /** A change to guidance, skills, rules, subscriptions or memory across them, put to the owner. `replaces` revises one that waits. */
+  submitSetup(clot: string, s: SetupSubmission, guard?: Guarded, replaces?: { id: number; revision?: number }): Promise<{ ref: ProposalRef; message: string } | Refused> {
+    return this.serial(async () => {
+      const setup = this.d.setup;
+      if (!setup) return { refused: "Not proposed: only memory can be changed here." };
+      const p = replaces === undefined ? undefined : this.records.latest(replaces.id);
+      if (replaces !== undefined) {
+        if (!p || p.clot !== clot || p.plans.length === 0) return { refused: `There is no setup proposal #${replaces.id} of yours.` };
+        if (p.decision !== "pending") return { refused: `Proposal #${p.id} is not waiting for an answer any more.` };
+        if (replaces.revision !== undefined && p.revision !== replaces.revision) return { refused: `Proposal #${p.id} is not the card the user wrote about any more.` };
+      }
+      const topic = p?.topic ?? s.topic;
+      if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(topic)) return { refused: "Not proposed: the topic must be a short name in lowercase letters, digits and hyphens." };
+      const long = this.tooLong({ title: s.title, reason: s.reason, evidenceSummary: s.evidenceSummary, whyScope: s.whyScope, evidence: s.evidence });
+      if (long) return { refused: long };
+      if (this.secret(topic, ...strings([s.title, s.reason, s.evidenceSummary, s.whyScope, s.intent]))) return { refused: SECRET_REFUSAL };
+      const sources = p && s.evidence.length === 0 ? p.sources : this.grounds(clot, s.evidence, s.intent);
+      if ("refused" in sources) return sources;
+      const made = await planIntent(setup, clot, s.intent);
+      const no = this.standing(clot, topic, "refused" in made ? "save" : made.action, sources, p?.id);
+      if (no) return { refused: no };
+      if ("refused" in made) return { refused: `Not proposed: ${made.refused}.` };
+      const { plans, action, intent } = made;
+      if (this.secret(...strings(plans))) return { refused: "Not proposed: what it would change holds what looks like a password, token or key. Tell the user, so that they can remove it." };
+      if (Buffer.byteLength(JSON.stringify(plans)) > MAX_PLAN_BYTES) return { refused: "Not proposed: the whole change is too large to show in full. Split it into smaller ones." };
+      const others = this.records.where({ decision: "pending" }).filter((x) => x.id !== p?.id && x.plans.length > 0);
+      const same = others.find((x) => x.clot === clot && signature(x.plans) === signature(plans));
+      if (same) return { ref: { id: same.id, revision: same.revision }, message: `Already with the user as proposal #${same.id}.` };
+      if (others.some((x) => x.clot === clot && x.topic === topic && x.action === action)) return { refused: "Not proposed: a proposal about this still waits for the user. Change it with setup_revise." };
+      const shared = plans.some((x) => x.scope === "all") ? signature(plans, "all") : undefined;
+      if (shared !== undefined && others.some((x) => x.plans.some((y) => y.scope === "all") && signature(x.plans, "all") === shared)) return { refused: "Not proposed: the same change for every Clot already waits for the user." };
+      const full = this.capacity(clot, p !== undefined);
+      if (full) return { refused: full };
+      const revision = {
+        text: { title: s.title, reason: s.reason, evidence: s.evidenceSummary, recommendedWhy: s.whyScope },
+        recommended: s.recommend,
+        sources,
+        variants: [],
+        plans,
+        intent,
+        createdAt: this.d.now(),
+      };
+      const stored = this.d.store.inTransaction(() => {
+        const why = guard?.check([]);
+        if (why !== undefined) return why;
+        if (p) return this.records.supersede(p, { ...revision, action }, "pending");
+        return this.records.create({ clot, sessionId: this.d.store.activeSession(clot)?.id ?? "", topic, action }, revision);
+      });
+      if (typeof stored === "string") return { refused: stored };
+      if (!stored) return { refused: "Not proposed: that card was answered meanwhile." };
+      if (p) await this.d.cards.withdraw(p, "replaced by a newer proposal");
+      await this.card(stored);
+      return { ref: stored, message: p ? `Proposal #${p.id} was replaced. The user has to answer the new card.` : `Put to the user as proposal #${stored.id}. Carry on; the answer reaches you with a later message.` };
+    });
+  }
+
+  /** Changes waiting on a service: looked at again, and finished once it has taken them. */
+  async resume(): Promise<void> {
+    for (const p of this.records.where({ decision: "approved", effect: "applying" })) {
+      if (p.plans.length === 0 || !this.d.clots.includes(p.clot) || this.writes.has(p.id)) continue;
+      const done = await this.carryOut(p).catch((error) => void console.error(`[${p.clot}] finishing a change failed:`, error instanceof Error ? error.message : error));
+      // The card was answered long ago, so the chat is told where it stands now.
+      if (done?.status === "applied") await this.d.say?.(p.clot, `“${p.text.title}” is in place now.`).catch(() => undefined);
+    }
   }
 
   /** What the Clot that made a proposal is told with its next input, recorded in the transaction of the change. */
@@ -390,9 +565,16 @@ export class Improvements {
    */
   private async retireDuplicates(done: Proposal): Promise<void> {
     if (done.chosen !== "all") return;
+    if (done.plans.length > 0) {
+      const made = signature(done.plans, "all");
+      for (const other of this.records.where({ decision: "pending" })) {
+        if (other.id !== done.id && other.plans.some((x) => x.scope === "all") && signature(other.plans, "all") === made && this.records.withdraw(other)) await this.d.cards.withdraw(other, "it is in place for every Clot already");
+      }
+      return;
+    }
     const made = done.variants.find((v) => v.scope === "all")!;
     for (const other of this.records.where({ decision: "pending" })) {
-      if (other.id === done.id) continue;
+      if (other.id === done.id || other.plans.length > 0) continue;
       const same = other.variants.find((v) => v.scope === "all" && v.file === made.file && v.after === made.after);
       if (!same) continue;
       const left = await this.d.effects.refresh(other.clot, other.variants.filter((v) => v !== same)).catch(() => undefined);
@@ -410,7 +592,7 @@ export class Improvements {
 
   /** A card taken back without an answer (a rewind): nothing is denied, and the same can be proposed again. */
   retire(ref: ProposalRef): void {
-    this.records.withdraw(ref);
+    if (this.records.withdraw(ref)) this.d.store.journal.release(ref.id);
   }
 
   /** The notes waiting to reach a Clot's next eligible input. */
@@ -434,7 +616,8 @@ export class Improvements {
   /** What the Clot is told of its earlier proposals and the owner's recent words. `readable` leaves out what may not be read. */
   history(clot: string, readable: (file: string) => boolean = () => true): string {
     const day = (at: number) => new Date(at).toISOString().slice(0, 10);
-    const visible = (p: Proposal) => p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || readable(file)));
+    const visible = (p: Proposal) =>
+      p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || readable(file))) && p.plans.every((plan) => this.d.setup?.readable(clot, plan) ?? false);
     const proposals = this.records.recent(clot, 20).filter(visible).map((p) => {
       const where = p.chosen === "all" ? "for every Clot" : "for this Clot only";
       const made = p.variants.find((v) => v.scope === p.chosen);
@@ -461,7 +644,7 @@ export class Improvements {
       .slice(-20)
       .map((m) => `- ${m.id}: ${this.secret(m.text) ? "(holds what looks like a credential)" : JSON.stringify(m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text)}`);
     return [
-      proposals.length === 0 ? "You have made no memory proposals yet." : `Your memory proposals, newest first:\n${proposals.join("\n")}`,
+      proposals.length === 0 ? "You have made no proposals yet." : `Your proposals, newest first:\n${proposals.join("\n")}`,
       stopped.length === 0 ? "" : `The user asked you to stop suggesting anything about:\n${stopped.join("\n")}`,
       messages.length === 0 ? "" : `The user's recent messages (cite these ids as evidence):\n${messages.join("\n")}`,
     ]
@@ -503,6 +686,7 @@ export class Improvements {
       if (waiting) return { ref: waiting, message: `Already with the user as proposal #${waiting.id}.` };
       const full = this.capacity(clot, false);
       if (full) return { refused: full };
+      if (p.plans.length > 0) return this.undoSetup(p, m);
       const made = p.variants.find((v) => v.scope === p.chosen)!;
       const reverse: Variant = {
         scope: made.scope,
@@ -525,6 +709,21 @@ export class Improvements {
       await this.card(ref);
       return { ref, message: `The reversal is with the user as proposal #${ref.id}.` };
     });
+  }
+
+  /** The reviewed reversal of a whole change across formats; no single leg of it is taken back on its own. */
+  private async undoSetup(p: Proposal, m: { id: string; text: string }): Promise<{ ref: ProposalRef; message: string } | Refused> {
+    const made = p.plans.find((x) => x.scope === p.chosen);
+    if (!made || !this.d.setup) return { refused: "It cannot be undone from here." };
+    const back = await this.d.setup.planner.reverse(made);
+    if ("refused" in back) return { refused: `Not proposed: ${back.refused}.` };
+    if (this.secret(...strings(back))) return { refused: SECRET_REFUSAL };
+    const ref = this.records.create(
+      { clot: p.clot, sessionId: this.d.store.activeSession(p.clot)?.id ?? "", topic: p.topic, action: p.action === "remove" ? "save" : "remove", reverses: p.id },
+      { text: { title: p.text.title, reason: "You asked me to undo this change.", evidence: "Asked in chat.", recommendedWhy: "It takes the earlier change back where it was made." }, recommended: back.scope, sources: [{ id: m.id, hash: hashOf(m.text) }], variants: [], plans: [back], intent: { undo: p.id }, createdAt: this.d.now() },
+    );
+    await this.card(ref);
+    return { ref, message: `The reversal is with the user as proposal #${ref.id}.` };
   }
 
   /** Finishes what a stop caught for one Clot, before anything of its queue runs. */

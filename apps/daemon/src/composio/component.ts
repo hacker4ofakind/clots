@@ -55,6 +55,10 @@ export class Composio implements ToolkitHost {
   private infos = new Map<string, ToolkitInfo>();
   /** Stops each account's own job, by user, so an account taken out of the configuration stops being reconciled. */
   private accountJobs = new Map<string, () => void>();
+  /** Each account's writes to the provider, one at a time, whoever asks: startup, Settings, sign-in, the daily check, an approved change. */
+  private queues = new Map<string, Promise<unknown>>();
+  /** Bumped when an account's entry changes: work planned before it stops rather than writes what is no longer wanted. */
+  private generations = new Map<string, number>();
   /** Whether `start` has run: accounts added after it start their own jobs at once. */
   private started = false;
   /** Whether the webhook and the daily check are running: they start with the first account, whenever it comes. */
@@ -72,6 +76,84 @@ export class Composio implements ToolkitHost {
 
   private log(text: string): void {
     (this.d.log ?? console.log)(`[composio] ${text}`);
+  }
+
+  private serial<T>(user: string, step: () => Promise<T>): Promise<T> {
+    const result = (this.queues.get(user) ?? Promise.resolve()).then(step);
+    this.queues.set(user, result.catch(() => undefined));
+    return result;
+  }
+
+  // ---- what an approved change of subscriptions needs.
+
+  private listed(key: string): string[] {
+    return JSON.parse(this.d.store.getState(key) ?? "[]") as string[];
+  }
+
+  private protectedKey = (user: string) => `composio.protected.${user}`;
+  private cutKey = (user: string) => `composio.cut.${user}`;
+
+  /** Keeps these instances from every cleanup until released: a replacement not yet verified must not cost the old one. */
+  protect(user: string, ids: string[]): void {
+    this.d.store.setState(this.protectedKey(user), JSON.stringify([...new Set([...this.listed(this.protectedKey(user)), ...ids])]));
+  }
+
+  release(user: string): void {
+    this.d.store.deleteState(this.protectedKey(user));
+  }
+
+  /** Stops delivery at once of a trigger that was removed, or of instances that were replaced (`slug` ""). */
+  cut(user: string, slug: string, ids: string[]): void {
+    const all = [...this.listed(this.cutKey(user)), ...(slug === "" ? [] : [`slug:${slug}`]), ...ids.map((id) => `id:${id}`)];
+    this.d.store.setState(this.cutKey(user), JSON.stringify([...new Set(all)].slice(-200)));
+  }
+
+  uncut(user: string, slug: string): void {
+    this.d.store.setState(this.cutKey(user), JSON.stringify(this.listed(this.cutKey(user)).filter((entry) => entry !== `slug:${slug}`)));
+  }
+
+  /** Whether a delivery of this trigger is no longer accepted. */
+  isCut(user: string, slug: string, triggerId: string): boolean {
+    const cut = this.listed(this.cutKey(user));
+    return cut.includes(`slug:${slug}`) || (triggerId !== "" && cut.includes(`id:${triggerId}`));
+  }
+
+  owned(user: string): { slug: string; triggerId: string }[] {
+    return this.d.store.composio.triggers(user).map(({ slug, triggerId }) => ({ slug, triggerId }));
+  }
+
+  identityOfConnection(user: string): { connectionId?: string; identity?: string } {
+    const row = this.d.store.composio.account(user);
+    return { ...(row?.connectionId === undefined ? {} : { connectionId: row.connectionId }), ...(row?.identity === undefined ? {} : { identity: row.identity }) };
+  }
+
+  triggerTypes(toolkit: string): ReturnType<ComposioApi["toolkitTriggers"]> {
+    return this.d.api.toolkitTriggers(toolkit);
+  }
+
+  async instances(user: string): ReturnType<ComposioApi["listTriggers"]> {
+    const id = this.d.store.composio.account(user)?.connectionId;
+    return id === undefined ? [] : this.d.api.listTriggers(id);
+  }
+
+  /** Brings an account's triggers to its entry, deleting the instances named. A refusal or a timeout keeps what was to go. */
+  settle(user: string, remove: string[]): Promise<void> {
+    return this.serial(user, async () => {
+      // Only what is still listed is asked to go: a deletion whose answer was lost is not made twice.
+      const listed = remove.length === 0 ? new Set<string>() : new Set((await this.instances(user)).map((i) => i.id));
+      for (const id of remove) {
+        try {
+          if (!listed.has(id)) throw Object.assign(new Error("404 not found"), { status: 404 });
+          await this.d.api.deleteTrigger(id);
+        } catch (e) {
+          if (!isNotFound(e)) throw e;
+        }
+        for (const row of this.d.store.composio.triggers(user)) if (row.triggerId === id) this.d.store.composio.deleteTrigger(user, row.slug, row.key);
+      }
+      const a = this.d.accounts.find((x) => userOf(x) === user);
+      const connectionId = this.d.store.composio.account(user)?.connectionId;
+      if (a && connectionId !== undefined) await this.syncTriggers(a, connectionId, { verify: false });
+    });
   }
 
   userOf(a: ComposioAccount): string {
@@ -248,6 +330,7 @@ export class Composio implements ToolkitHost {
     const added = [...now.keys()].filter((user) => !before.has(user));
     const removed = [...before.keys()].filter((user) => !now.has(user));
     const changed = [...now.keys()].filter((user) => before.has(user) && before.get(user) !== JSON.stringify(now.get(user)));
+    for (const user of [...removed, ...changed]) this.generations.set(user, (this.generations.get(user) ?? 0) + 1);
     if (!this.started) return { added, removed, changed };
     for (const user of removed) {
       this.accountJobs.get(user)?.();
@@ -303,9 +386,15 @@ export class Composio implements ToolkitHost {
 
   /** Deletes the trigger instances of an account that left the configuration. Its connection stays: it is cheap, and reconnecting stays instant. */
   async reconcileRemoved(): Promise<void> {
+    const present = new Set([...this.d.accounts.map(userOf), ...(this.d.skipped ?? [])]);
+    for (const row of this.d.store.composio.accounts()) if (!present.has(row.user)) await this.serial(row.user, () => this.removeAccount(row.user));
+  }
+
+  private async removeAccount(user: string): Promise<void> {
     const wanted = new Set([...this.d.accounts.map(userOf), ...(this.d.skipped ?? [])]);
     for (const row of this.d.store.composio.accounts()) {
-      if (wanted.has(row.user)) continue;
+      // Looked at again in the account's turn: the entry may have come back.
+      if (row.user !== user || wanted.has(row.user)) continue;
       for (const t of this.d.store.composio.triggers(row.user)) {
         try {
           await this.d.api.deleteTrigger(t.triggerId);
@@ -391,7 +480,13 @@ export class Composio implements ToolkitHost {
   }
 
   /** Brings one account up: auth choice, connection, identity, triggers. Idempotent. */
-  async reconcileAccount(a: ComposioAccount): Promise<void> {
+  reconcileAccount(a: ComposioAccount): Promise<void> {
+    return this.serial(userOf(a), () => this.bringUp(a));
+  }
+
+  private async bringUp(asked: ComposioAccount): Promise<void> {
+    // The entry as it is when its turn comes, not as it was when the run was asked for.
+    const a = this.d.accounts.find((x) => userOf(x) === userOf(asked)) ?? asked;
     const { store } = this.d;
     const user = userOf(a);
     const auth = await this.resolveAuth(a);
@@ -649,11 +744,14 @@ export class Composio implements ToolkitHost {
   private async signedIn(a: ComposioAccount, connectionId: string, status: Connection["status"], name: string): Promise<void> {
     const user = userOf(a);
     this.signingIn.delete(user);
-    const staged = this.d.store.getState(this.stagedKey(user))?.split("|");
     try {
-      if (staged !== undefined && staged[1] === connectionId) await this.completeSwap(a, connectionId, staged[0], status, staged[2]);
-      else this.d.store.composio.setAccount(user, { status });
-      await this.afterConnected(a, connectionId, name);
+      // In the account's turn: a sign-in completing writes triggers like every other path.
+      await this.serial(user, async () => {
+        const staged = this.d.store.getState(this.stagedKey(user))?.split("|");
+        if (staged !== undefined && staged[1] === connectionId) await this.completeSwap(a, connectionId, staged[0], status, staged[2]);
+        else this.d.store.composio.setAccount(user, { status });
+        await this.afterConnected(a, connectionId, name);
+      });
     } catch (e) {
       this.log(`bringing ${user} up after its sign-in failed: ${e instanceof Error ? e.message : String(e)}; the next daily check tries again`);
     }
@@ -679,7 +777,11 @@ export class Composio implements ToolkitHost {
    * Deletes the account's connection at Composio and what the daemon stored of it, without connecting again: the first half of
    * `reconnect`, for the dialog, which makes the new sign-in link itself. Returns why it could not, or undefined when done.
    */
-  async forget(a: ComposioAccount): Promise<string | undefined> {
+  forget(a: ComposioAccount): Promise<string | undefined> {
+    return this.serial(userOf(a), () => this.drop(a));
+  }
+
+  private async drop(a: ComposioAccount): Promise<string | undefined> {
     const { api, store } = this.d;
     const user = userOf(a);
     const row = store.composio.account(user);
@@ -736,13 +838,21 @@ export class Composio implements ToolkitHost {
   private async syncTriggers(a: ComposioAccount, connectionId: string, o: { verify: boolean; force?: boolean }): Promise<void> {
     const { api, store } = this.d;
     const user = userOf(a);
+    const planned = this.generations.get(user);
     const wants = await defFor(a.toolkit).triggers(a, this);
     const wanted = new Set<string>();
+    const kept = new Set(this.listed(this.protectedKey(user)));
     for (const want of wants) {
+      // The entry changed while this waited on the provider: the change's own run does it.
+      if (this.generations.get(user) !== planned) return;
       const key = configKey(want.config);
       wanted.add(`${want.slug}|${key}`);
-      const have = o.force ? undefined : store.composio.trigger(user, want.slug, key);
+      const row = store.composio.trigger(user, want.slug, key);
+      // A polled trigger whose replacement is under way is made again: only the interval may differ.
+      const have = o.force || (row !== undefined && kept.has(row) && want.pollingMinutes !== undefined) ? undefined : row;
       if (have !== undefined && !(o.verify && (await api.triggerState(have)) !== "active")) continue;
+      // Looked at again after the wait: what was wanted when this began may be gone now.
+      if (this.generations.get(user) !== planned) return;
       try {
         await this.makeTrigger(a, connectionId, want, key);
       } catch (e) {
@@ -751,11 +861,16 @@ export class Composio implements ToolkitHost {
       }
     }
     for (const row of store.composio.triggers(user)) {
-      if (wanted.has(`${row.slug}|${row.key}`)) continue;
+      if (this.generations.get(user) !== planned) return;
+      if (wanted.has(`${row.slug}|${row.key}`) || kept.has(row.triggerId)) continue;
       try {
         await api.deleteTrigger(row.triggerId);
       } catch (e) {
-        this.log(`deleting a trigger of ${user} failed: ${e instanceof Error ? e.message : String(e)}`);
+        // Still there as far as anyone knows: the row stays, and the next run tries again.
+        if (!isNotFound(e)) {
+          this.log(`deleting a trigger of ${user} failed: ${e instanceof Error ? e.message : String(e)}`);
+          continue;
+        }
       }
       store.composio.deleteTrigger(user, row.slug, row.key);
     }
@@ -779,7 +894,10 @@ export class Composio implements ToolkitHost {
           await this.connectionProblem(a);
           continue;
         }
-        await this.syncTriggers(a, id, { verify: true });
+        await this.serial(user, async () => {
+          const now = this.d.accounts.find((x) => userOf(x) === user);
+          if (now) await this.syncTriggers(now, id, { verify: true });
+        });
       } catch (e) {
         this.log(`the daily check of ${user} failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -808,7 +926,7 @@ export class Composio implements ToolkitHost {
     if (!row || !a || !connectionId) return;
     try {
       const want = (await defFor(a.toolkit).triggers(a, this)).find((w) => w.slug === row.slug && configKey(w.config) === row.key);
-      if (want) await this.makeTrigger(a, connectionId, want, row.key);
+      if (want) await this.serial(row.user, () => this.makeTrigger(a, connectionId, want, row.key));
     } catch (e) {
       await this.tellOnce(`trigger:${row.user}|${row.slug}|${row.key}`, a, `Composio turned off ${row.slug} events for ${row.user}, and they could not be switched back on (${e instanceof Error ? e.message : String(e)}).`);
     }

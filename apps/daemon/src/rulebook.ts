@@ -569,6 +569,11 @@ export class Rulebook {
     return this.names().flatMap((file) => this.file(file).watches.filter((recipe) => !over.has(recipe.name) && inForce.some((entry) => entry.name === recipe.name && entry.file === file && entry.kind === "watch")).map((recipe) => ({ recipe, file })));
   }
 
+  /** The webhook recipes in force, each with the file it is in. */
+  webhooks(): { name: string; file: string }[] {
+    return this.recipes().filter((entry) => entry.kind === "webhook").map(({ name, file }) => ({ name, file }));
+  }
+
   /** Where a recipe's events go: the Clot whose file it is in, or routing for one in global.yaml. Undefined for no recipe. */
   recipeBinding(name: string): Binding | undefined {
     const entry = this.recipes().find((candidate) => candidate.name === name && candidate.kind !== "composio");

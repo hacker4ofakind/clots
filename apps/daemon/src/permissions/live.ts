@@ -35,14 +35,18 @@ export class LiveQueries {
     return () => void this.sessions.delete(session);
   }
 
-  /** Gives every running session of these Clots its rules as they are now. A push that fails is logged: the session has them from its next turn. */
-  async push(clots: string[] | "all", rulesFor: (clot: string) => NativeRules): Promise<void> {
+  /** Gives every running session of these Clots its rules as they are now. A push that fails is logged: the session has them from its next turn. Returns how many failed. */
+  async push(clots: string[] | "all", rulesFor: (clot: string) => NativeRules): Promise<number> {
     const wanted = [...this.sessions].filter(([, s]) => clots === "all" || clots.includes(s.clot));
-    await Promise.all(
+    const taken = await Promise.all(
       wanted.map(([session, { clot, denyOnly }]) => {
         const rules = rulesFor(clot);
-        return pushRules(session, denyOnly ? { ask: [], deny: rules.deny } : rules).catch((error) => console.warn(`[${clot}] a running session did not take the new permission rules: ${error instanceof Error ? error.message : String(error)}`));
+        return pushRules(session, denyOnly ? { ask: [], deny: rules.deny } : rules).then(
+          () => true,
+          (error) => (console.warn(`[${clot}] a running session did not take the new permission rules: ${error instanceof Error ? error.message : String(error)}`), false),
+        );
       }),
     );
+    return taken.filter((ok) => !ok).length;
   }
 }

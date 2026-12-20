@@ -213,6 +213,8 @@ export const permissionsViewSchema = z.object({
   skipped: z.array(skippedRuleSchema),
   clots: z.array(z.string()),
   version: z.string(),
+  /** Clots left out of a rule every Clot has, by an approved change. */
+  exclusions: z.array(z.object({ rule: z.string(), clot: z.string() })).optional(),
 });
 export type PermissionsView = z.infer<typeof permissionsViewSchema>;
 

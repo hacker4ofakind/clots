@@ -232,7 +232,25 @@ export const askViewSchema = z.object({
       /** Which proposal the card is of, and the memory's name, for a message about it. */
       id: z.number().int(),
       title: z.string(),
-      choices: z.array(z.object({ scope: z.enum(["clot", "all"]), label: z.string(), consequence: z.string(), file: z.string(), listed: z.string(), body: z.string(), previous: z.string().optional() })).min(1),
+      choices: z
+        .array(
+          z.object({
+            scope: z.enum(["clot", "all"]),
+            label: z.string(),
+            consequence: z.string(),
+            file: z.string(),
+            listed: z.string(),
+            body: z.string(),
+            previous: z.string().optional(),
+            /** A change across formats, one entry for each thing it writes: its full before and after. `code`: commands and scripts, not words. */
+            changes: z.array(z.object({ title: z.string(), where: z.string().optional(), before: z.string().optional(), after: z.string().optional(), code: z.boolean().optional() })).optional(),
+            /** Which calls a permission change covers, and which reach the same thing another way. */
+            coverage: z.object({ covered: z.array(z.string()), uncovered: z.array(z.string()) }).optional(),
+            /** When it takes effect, when that is not at once. */
+            activation: z.string().optional(),
+          }),
+        )
+        .min(1),
     })
     .optional(),
 });

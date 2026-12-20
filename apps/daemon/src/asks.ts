@@ -66,7 +66,19 @@ export interface AskView {
     /** Which proposal the card is of, and the memory's name, for a message about it. */
     id: number;
     title: string;
-    choices: { scope: "clot" | "all"; label: string; consequence: string; file: string; listed: string; body: string; previous?: string }[];
+    choices: {
+      scope: "clot" | "all";
+      label: string;
+      consequence: string;
+      file: string;
+      listed: string;
+      body: string;
+      previous?: string;
+      /** A change across formats: what each thing it writes holds before and after. */
+      changes?: { title: string; where?: string; before?: string; after?: string; code?: boolean }[];
+      coverage?: { covered: string[]; uncovered: string[] };
+      activation?: string;
+    }[];
   };
 }
 
