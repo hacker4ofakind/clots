@@ -90,6 +90,7 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
   const told: string[] = [];
   const writes: unknown[] = [];
   const watches: { name: string; every: number; file: string }[] = [];
+  const shadowed = new Set<string>();
   const clock = { now: Date.now() };
   let setup!: Setup;
   let edits!: PermissionEdits;
@@ -136,6 +137,7 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
         recipes: {
           watches: () => watches.map((w) => ({ name: w.name, every: w.every, recipe: { name: w.name, every: w.every }, file: w.file })),
           webhooks: () => [],
+          shadowed: (name: string) => shadowed.has(name),
           writer: {
             apply: (_clot: string, _scope: string, edit: { op: string; name?: string; recipe?: { every: number; name: string } }) => {
               writes.push(edit);
@@ -164,6 +166,7 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
     told,
     writes,
     watches,
+    shadowed,
     imported,
     clock,
     clots,
@@ -216,7 +219,7 @@ export function setupHarness<F extends MemoryFolders = FakeFolders>(o: SetupOpti
   };
   const proposal = (id: number) => store.improvements.latest(id)!;
   const latestCard = (clot = "home") => h.cards(clot).at(-1)!;
-  return { ...h, dirs: env.dirs, config: env.config, rules: env.rules, edits: env.edits, skills: env.skills, composio, api: env.api, setup, folders, pushes: env.pushes, state: env.state, writes: env.writes, watches: env.watches, told: env.told, imported: env.imported, propose, connect, proposal, latestCard };
+  return { ...h, dirs: env.dirs, config: env.config, rules: env.rules, edits: env.edits, skills: env.skills, composio, api: env.api, setup, folders, pushes: env.pushes, state: env.state, writes: env.writes, watches: env.watches, shadowed: env.shadowed, told: env.told, imported: env.imported, propose, connect, proposal, latestCard };
 }
 
 export type SetupHarness = ReturnType<typeof setupHarness>;

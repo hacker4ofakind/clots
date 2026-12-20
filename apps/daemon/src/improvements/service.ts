@@ -402,7 +402,11 @@ export class Improvements {
       const states = this.d.store.journal.states(p);
       const next = await rebase(setup, plan, (i) => states.get(i) === "verified");
       if (!this.secret(...strings(next))) {
-        const ref = this.records.supersede(p, { text: p.text, recommended: p.recommended, sources: p.sources, variants: [], plans: [next], intent: p.intent, createdAt: this.d.now() }, "stale");
+        const ref = this.d.store.inTransaction(() => {
+          const made = this.records.supersede(p, { text: p.text, recommended: p.recommended, sources: p.sources, variants: [], plans: [next], intent: p.intent, createdAt: this.d.now() }, "stale");
+          if (made) this.d.store.journal.carry(made, next.scope, states);
+          return made;
+        });
         if (ref) await this.card(ref);
         return { status: "stale", outcome: staleOutcome(p, " partway. A new card shows what is left as it is now.") };
       }

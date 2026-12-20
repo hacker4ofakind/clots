@@ -890,6 +890,7 @@ const setup = createSetup({
     recipes: {
       watches: () => rulebook.watches().map(({ recipe, file }) => ({ name: recipe.name, every: recipe.every, recipe, file })),
       webhooks: () => rulebook.webhooks(),
+      shadowed: (name) => rulebook.shadowed(name),
       writer,
     },
     firstClot,
@@ -900,6 +901,7 @@ const setup = createSetup({
   },
 });
 setup.subscriptions.hold();
+setup.recut();
 /** Each container's copies of the shipped skills as extended, and of skills' scripts. */
 const projector = new Projector({
   ...setup.skills,

@@ -353,3 +353,11 @@ Round one (13 findings, all valid) and one addition the owner asked for.
 - **Task 4, recipes.** A recipe's `SubscriptionValue` holds the recipe whole and its file: a later edit to the body makes the card stale, and undo puts a removed recipe back. `Rulebook.webhooks()` returns the recipe too.
 - **Task 4, recovery.** A daemon that is starting holds subscription changes (`Subscriptions.hold/open/ready`) until the live `sources` handler is in place and the toolkit's triggers are read. Recovery cuts delivery again before it asks the provider. Predecessors are protected per trigger, and the instance that is wanted is let through again.
 - **Task 5, weekly review.** A shared entry that one Clot does not see is set aside, not retired; only one that is gone is.
+
+Round two (9 findings; 6 fixed, 3 declined).
+
+- **Task 1.** A rebased card takes over the steps already verified (`Journal.carry`, `opIdOf`), so a second edit of the source keeps the destination and the warning.
+- **Task 3.** Taught copies that are gone or denied are removed before any copy is written.
+- **Task 4.** `Subscriptions.ready` does not wait for an account or provider that is gone, `recut` cuts from the saved configuration at start, and a save that throws before the file takes it forgets its protection. A recipe with another of its name behind it cannot be changed from here (`Rulebook.shadowed`).
+- **Task 5.** An expired claim of a shared entry is let go before the entry is set aside.
+- **Declined:** migrating the layer id `shared`, the list form of trigger protections and watch snapshots without their recipe. No released daemon wrote any of them.

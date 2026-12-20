@@ -67,6 +67,8 @@ export interface SubscriptionDeps {
   recipes: {
     watches(): { name: string; every: number; recipe: object; file: string }[];
     webhooks(): { name: string; recipe: object; file: string }[];
+    /** Whether another recipe of the name would take over were the one in force removed. */
+    shadowed?: (name: string) => boolean;
     writer: Pick<RuleWriter, "apply">;
   };
   /** The first Clot, which takes what routing gives to no other. */
@@ -103,7 +105,28 @@ export class Subscriptions {
 
   ready(id: string): boolean {
     if (!this.gated) return true;
-    return !this.held && (!id.startsWith("composio:") || this.types.has(userOfId(id).split(":")[0]!));
+    if (this.held) return false;
+    const user = userOfId(id);
+    // With no provider or no such account nothing more will be read: the change goes on, to fail or be shown anew.
+    if (!id.startsWith("composio:") || !this.d.composio()?.accounts().some((a) => userKey(a) === user)) return true;
+    return this.types.has(user.split(":")[0]!);
+  }
+
+  /**
+   * A stop between a save and its cut-off leaves the old trigger delivering: what the configuration already says is cut
+   * again from what was written down, with nothing asked of the service.
+   */
+  recut(s: Step, opId: string): void {
+    const composio = this.d.composio();
+    const kept = this.d.state.getState(pendingKey(opId));
+    if (!composio || kept === undefined || !s.key.id.startsWith("composio:")) return;
+    const user = userOfId(s.key.id);
+    const slug = slugOfId(s.key.id);
+    const entry = composio.accounts().find((a) => userKey(a) === user)?.triggers.find((t) => t.slug === slug);
+    const now = entry ? { config: entry.config, ...(entry.pollMinutes === undefined ? {} : { pollMinutes: entry.pollMinutes }) } : null;
+    // Before the save there is nothing to cut.
+    if (snapshot(s.key, now).revision !== s.after.revision) return;
+    composio.cut(user, slug, (JSON.parse(kept) as { predecessors?: string[] }).predecessors ?? []);
   }
 
   /**
@@ -170,7 +193,8 @@ export class Subscriptions {
     }
     const recipe = (provider: "watch" | "webhook", name: string, file: string, current: SubscriptionValue): Capability => {
       const clot = file === "global" ? undefined : file;
-      return { id: `${provider}:${name}`, provider, title: `${name} (${provider === "watch" ? "watched" : "webhook"} recipe)`, recipients: this.recipients(clot), ...(clot === undefined ? {} : { clot }), current, settings: [], polled: provider === "watch" };
+      const unavailable = this.d.recipes.shadowed?.(name) ? "another recipe has that name too and would take over; change them in the rulebook" : undefined;
+      return { id: `${provider}:${name}`, provider, title: `${name} (${provider === "watch" ? "watched" : "webhook"} recipe)`, recipients: this.recipients(clot), ...(clot === undefined ? {} : { clot }), current, settings: [], polled: provider === "watch", ...(unavailable === undefined ? {} : { unavailable }) };
     };
     for (const w of this.d.recipes.watches()) out.push(recipe("watch", w.name, w.file, { config: {}, pollMinutes: w.every, recipe: w.recipe, file: w.file }));
     for (const w of this.d.recipes.webhooks()) out.push(recipe("webhook", w.name, w.file, { config: {}, recipe: w.recipe, file: w.file }));
@@ -187,7 +211,8 @@ export class Subscriptions {
     if (!c) return null;
     const user = userOfId(id);
     const connection = c.provider === "composio" ? this.d.composio()?.identityOfConnection(user) : undefined;
-    return { provider: c.provider, recipients: c.recipients, settings: c.settings.map((s) => [s.name, s.type]), polled: c.polled, ...(connection ?? {}) };
+    const taken = c.provider === "composio" || c.unavailable === undefined ? {} : { unavailable: c.unavailable };
+    return { provider: c.provider, recipients: c.recipients, settings: c.settings.map((s) => [s.name, s.type]), polled: c.polled, ...taken, ...(connection ?? {}) };
   }
 
   /** Who may be offered which choice: a shared account does not mean every Clot gets its events. */
@@ -267,7 +292,11 @@ export class Subscriptions {
     const predecessors = composio.owned(user).filter((t) => t.slug === slug).map((t) => t.triggerId);
     this.d.state.setState(pendingKey(opId), JSON.stringify({ predecessors, connectionId: composio.identityOfConnection(user).connectionId }));
     composio.protect(user, slug, predecessors);
-    const done = await this.d.configStore.update<string>((raw) => {
+    const forget = () => {
+      composio.release(user, slug);
+      this.d.state.deleteState(pendingKey(opId));
+    };
+    const save = this.d.configStore.update<string>((raw) => {
       const sources = (raw.sources ?? {}) as { composio?: Record<string, unknown>[] };
       const list = sources.composio ?? [];
       const at = list.findIndex((e) => `${String(e.toolkit)}:${String(e.account)}` === user);
@@ -281,10 +310,14 @@ export class Subscriptions {
       const next = after === null ? rest : [...rest, { slug, config: after.config, ...(after.pollMinutes === undefined ? {} : { pollMinutes: after.pollMinutes }) }];
       return { patch: { sources: { ...sources, composio: list.map((e, i) => (i === at ? { ...e, triggers: next } : e)) } } };
     });
+    const done = await save.catch(async (error: unknown) => {
+      // Kept only if the file did take it: then there is something to recover from.
+      if ((await this.adapter.inspect(s.key)).revision === s.before.revision) forget();
+      throw error;
+    });
     const unsaved = "refused" in done ? done.refused : done.saved.ok ? undefined : (Object.values(done.saved.errors)[0] ?? "the configuration could not be saved");
     if (unsaved !== undefined) {
-      composio.release(user, slug);
-      this.d.state.deleteState(pendingKey(opId));
+      forget();
       throw new Error(unsaved);
     }
     // Access taken away or narrowed is cut at this commit, however long the provider takes; what is new is let through once

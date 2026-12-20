@@ -337,6 +337,8 @@ export class TaughtSkills {
     for (const s of store.list(ALL)) if (!hidden.has(s.name) && readable(s.name, true)) want.set(`${ALL_PREFIX}${s.name}`, project(store.read(ALL, s.name)));
     const folders = this.d.folders(clot);
     const have = await folders.hashes(clot);
+    // What is gone or may not be read any more goes first: a copy that cannot be written must not leave it in place.
+    const gone = await Promise.allSettled([...have.keys()].filter((folder) => folder.startsWith(OWN_PREFIX) && !want.has(folder)).map((folder) => folders.remove(clot, folder)));
     for (const [folder, files] of want) {
       if (have.get(folder) === hashOf(files)) continue;
       try {
@@ -347,7 +349,8 @@ export class TaughtSkills {
         throw error;
       }
     }
-    for (const folder of have.keys()) if (folder.startsWith(OWN_PREFIX) && !want.has(folder)) await folders.remove(clot, folder);
+    const kept = gone.find((one) => one.status === "rejected");
+    if (kept) throw kept.reason;
   }
 }
 

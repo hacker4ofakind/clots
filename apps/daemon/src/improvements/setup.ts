@@ -11,7 +11,7 @@ import type { Store } from "../store.js";
 import { Guidance, guidancePath, permissionDestination } from "./guidance.js";
 import { Subscriptions, type SubscriptionDeps } from "./integrations.js";
 import { holdsSecret } from "./screen.js";
-import { Coordinator } from "./journal.js";
+import { opIdOf, Coordinator } from "./journal.js";
 import { memoryDestination } from "./memory-destination.js";
 import { SetupPlanner } from "./planner.js";
 import { keyOf, SHARED_LAYER } from "./resources.js";
@@ -146,6 +146,14 @@ export function createSetup(p: SetupParts) {
 
   support.ready = (plan) => plan.steps.every((s) => s.key.family !== "subscription" || subscriptions.ready(s.key.id));
 
+  /** For a daemon starting: what a stop left saved and not cut off is cut before any delivery is taken. */
+  const recut = () => {
+    for (const proposal of p.store.improvements.where({ decision: "approved", effect: "applying" })) {
+      const plan = proposal.plans.find((x) => x.scope === proposal.chosen);
+      plan?.steps.forEach((s, i) => subscriptions.recut(s, opIdOf(proposal, plan.scope, i)));
+    }
+  };
+
   /** Whether a shared entry of a review is there at all, whatever one Clot's view of it is. */
   const sharedExists = (entry: string): boolean => {
     const at = entry.indexOf(":");
@@ -157,7 +165,7 @@ export function createSetup(p: SetupParts) {
     return false;
   };
 
-  return { sharedExists, support, inspector, guidance, skills, subscriptions, planner, coordinator, reviewEntries, inPlace, deliverable };
+  return { recut, sharedExists, support, inspector, guidance, skills, subscriptions, planner, coordinator, reviewEntries, inPlace, deliverable };
 }
 
 export type Setup = ReturnType<typeof createSetup>;

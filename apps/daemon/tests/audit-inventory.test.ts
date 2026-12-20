@@ -3,7 +3,7 @@ import { memoryReads } from "../src/agent/command-check.js";
 import { MEMORY_ROOT } from "../src/agent/container.js";
 import { FolderLocks } from "../src/agent/memory-folder.js";
 import type { MainTurnRequest, TurnRequest } from "../src/agent/runner.js";
-import { Inventory, revisionOf, WEEK_MS } from "../src/audit/inventory.js";
+import { CLAIM_MS, Inventory, revisionOf, WEEK_MS } from "../src/audit/inventory.js";
 import type { Handoff } from "../src/audit/store.js";
 import { Store } from "../src/store.js";
 import { clotHarness } from "./helpers/audit.js";
@@ -151,6 +151,10 @@ describe("what a weekly review looks at", () => {
     expect(claimed!.file).toBe("guidance:g:x");
     expect(await it.claim(handoff("widgets"), 6)).toEqual([]);
     expect(state()).not.toBe("gone");
+    // The claim runs out: a Clot that does not see it lets it go, so that the cycle can settle.
+    clock.now += CLAIM_MS;
+    await it.claim(handoff("widgets"), 6);
+    expect(state()).toBe("blocked");
     there.clear();
     await it.claim(handoff("widgets"), 6);
     expect(state()).toBe("gone");

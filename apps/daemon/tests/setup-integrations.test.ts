@@ -233,6 +233,51 @@ describe("recipes, restarts and overlapping changes", () => {
     expect(h.proposal(1)).toMatchObject({ effect: "applied" });
   });
 
+  it("cuts delivery at start, from what was saved, before anything is asked of the service", async () => {
+    const h = setupHarness({ accounts: TWO });
+    await h.connect();
+    const gone = [...h.api.triggers.values()].find((t) => t.slug === "ACME_THING_CREATED")!.id;
+    await propose(h, off(THING));
+    h.api.failNext.set("deleteTrigger", new Error("timed out"));
+    await choose(h);
+    expect(h.proposal(1)).toMatchObject({ effect: "applying" });
+    h.store.deleteState("composio.cut.acme:main");
+    const calls = h.api.of("deleteTrigger").length;
+    h.setup.recut();
+    expect(h.composio.isCut("acme:main", "ACME_THING_CREATED", gone)).toBe(true);
+    expect(h.api.of("deleteTrigger")).toHaveLength(calls);
+  });
+
+  it("does not wait for the triggers of an account that is gone", async () => {
+    const h = setupHarness({ accounts: TWO });
+    await h.connect();
+    h.setup.subscriptions.hold();
+    h.setup.subscriptions.open();
+    expect(h.setup.subscriptions.ready("composio:acme:gone:ACME_THING_CREATED")).toBe(true);
+  });
+
+  it("forgets what it kept for a save that threw before the file took it", async () => {
+    const h = setupHarness({ accounts: TWO });
+    await h.connect();
+    await propose(h, off(THING));
+    const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    await choose(h);
+    rename.mockRestore();
+    expect(h.proposal(1)).toMatchObject({ effect: "failed" });
+    expect(h.store.getState("composio.protected.acme:main")).toBeUndefined();
+    expect(h.store.getState("subscription:op:1:1:clot:0")).toBeUndefined();
+  });
+
+  it("offers no change to a recipe that stands in front of another of its name", async () => {
+    const h = setupHarness();
+    h.watches.push({ name: "releases", every: 60, file: "graphite" });
+    h.shadowed.add("releases");
+    await h.setup.subscriptions.refresh();
+    expect(refusalOf(await propose(h, off("watch:releases")))).toContain("would take over");
+  });
+
   it("lets go of one trigger's predecessors without letting go of another's", async () => {
     const h = setupHarness({ accounts: TWO });
     await h.connect();

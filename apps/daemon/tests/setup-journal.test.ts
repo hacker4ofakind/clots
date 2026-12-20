@@ -181,6 +181,21 @@ describe("recovery", () => {
     expect(choice!.consequence).toBe("Part of this is done already. The skill `quotes` was written before the memory `quotes.md` was edited, and does not have the newer words. Confirming removes the memory `quotes.md` and drops them.");
     expect(choice!.changes![0]).toMatchObject({ title: "Still to remove, with newer words that skill `quotes` does not have", where: "quotes.md", before: expect.stringContaining("deadline") });
     expect(memoryOf(h)).toBe(edited);
+    // Edited once more before the answer: what was written stays on record, and so does the warning.
+    const again = edited.replace("deadline", "deadline and the currency");
+    r.folders.folders.get("home")!.files.set("quotes.md", again);
+    await h.choose(h.latestCard().id, "clot");
+    expect(h.proposal(1)).toMatchObject({ revision: 3, decision: "pending" });
+    const [next] = h.view(h.latestCard().id).proposal!.choices;
+    expect(next!.consequence).toContain("does not have the newer words");
+    expect(next!.changes![0]!.before).toContain("currency");
+    await h.choose(h.latestCard().id, "clot");
+    expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+    await h.service.undo("home", { proposal: 1, evidence: h.owner("home", "Undo that.") });
+    await new Promise((resolve) => setImmediate(resolve));
+    await h.choose(h.latestCard().id, "clot");
+    expect(memoryOf(h)).toBe(again);
+    expect(bundle(h, "home")).toBeUndefined();
   });
 
   it("refuses to revise a change that is partly made, or one that takes a change back", async () => {

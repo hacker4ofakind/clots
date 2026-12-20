@@ -160,12 +160,15 @@ export class Inventory {
     }
     for (const entry of audit.manifest(owner)) {
       const text = files.get(entry.file);
-      // Hidden from, or replaced for, this Clot: set aside for one that sees it.
-      if (text === undefined && owner === SHARED && this.d.sharedExists?.(entry.file)) audit.block(owner, entry.file);
-      else if (text === undefined) audit.retire(owner, entry.file);
+      const expired = entry.state === "claimed" && entry.claimedAt! + CLAIM_MS <= now;
+      // Hidden from, or replaced for, this Clot: set aside for one that sees it. A claim long over is let go first.
+      if (text === undefined && owner === SHARED && this.d.sharedExists?.(entry.file)) {
+        if (expired) audit.reopen(owner, entry.file);
+        audit.block(owner, entry.file);
+      } else if (text === undefined) audit.retire(owner, entry.file);
       else if (revisionOf(text) !== entry.revision) audit.requeue(owner, entry.file, revisionOf(text), now);
       // A claim of an attempt that is long over, and a read rule that changed, put an entry back.
-      else if ((entry.state === "claimed" && entry.claimedAt! + CLAIM_MS <= now) || (entry.state === "blocked" && (setup.has(entry.file) || this.d.readable(clot, entry.file)))) audit.reopen(owner, entry.file);
+      else if (expired || (entry.state === "blocked" && (setup.has(entry.file) || this.d.readable(clot, entry.file)))) audit.reopen(owner, entry.file);
       if (text !== undefined && !setup.has(entry.file) && !this.d.readable(clot, entry.file)) audit.block(owner, entry.file);
     }
     // Something found wrong is looked at in this cycle, not the next.

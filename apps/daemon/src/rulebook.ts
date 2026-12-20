@@ -573,7 +573,16 @@ export class Rulebook {
   webhooks(): { name: string; recipe: WebhookRecipe; file: string }[] {
     return this.recipes()
       .filter((entry) => entry.kind === "webhook")
-      .flatMap(({ name, file }) => this.file(file).webhooks.filter((recipe) => recipe.name === name).map((recipe) => ({ name, recipe, file })));
+      .flatMap(({ name, file }) => {
+        // The first of a name is the one in force, and the one an edit changes.
+        const recipe = this.file(file).webhooks.find((one) => one.name === name);
+        return recipe ? [{ name, recipe, file }] : [];
+      });
+  }
+
+  /** Whether another recipe of the name stands behind the one in force, and would take over were it removed. */
+  shadowed(name: string): boolean {
+    return this.names().flatMap((file) => this.recipeNamesIn(this.file(file))).filter((recipe) => recipe.name === name).length > 1;
   }
 
   /** Where a recipe's events go: the Clot whose file it is in, or routing for one in global.yaml. Undefined for no recipe. */

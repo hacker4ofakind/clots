@@ -30,6 +30,9 @@ export const MOVING_KEY = "setup:moving";
 
 export type StepState = "intent" | "verified" | "waiting";
 
+/** The operation of one step: the same however often it is taken up again. */
+export const opIdOf = (ref: ProposalRef, scope: string, idx: number): string => `${ref.id}:${ref.revision}:${scope}:${idx}`;
+
 export interface JournalStore {
   db: Database.Database;
   getState(key: string): string | undefined;
@@ -71,6 +74,11 @@ export class Journal {
 
   set(ref: ProposalRef, idx: number, opId: string, state: StepState): void {
     this.s.db.prepare("INSERT OR REPLACE INTO improvement_steps (improvement_id, revision, idx, op_id, state) VALUES (?, ?, ?, ?, ?)").run(ref.id, ref.revision, idx, opId, state);
+  }
+
+  /** Takes the writes already verified over to a new revision of the same choice, whose steps keep their places. */
+  carry(ref: ProposalRef, scope: string, states: Map<number, StepState>): void {
+    for (const [i, state] of states) if (state === "verified") this.set(ref, i, opIdOf(ref, scope, i), state);
   }
 
   /** Records the outcome and lets go in one commit: a stop between would leave an applied change holding its claims. */
@@ -152,7 +160,7 @@ export class Coordinator {
   }
 
   private async make(ref: ProposalRef, clot: string, plan: ScopePlan, finalise: () => void): Promise<RunResult> {
-    const opOf = (i: number) => `${ref.id}:${ref.revision}:${plan.scope}:${i}`;
+    const opOf = (i: number) => opIdOf(ref, plan.scope, i);
     const states = this.journal.states(ref);
     const made = () => [...states.values()].filter((s) => s === "verified").length;
     const fail = (reason: string): RunResult => {

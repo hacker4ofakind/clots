@@ -154,7 +154,13 @@ describe("taught copies and read rules", () => {
     h.skills.save("home", "mine", toBuffers({ "SKILL.md": skill("mine", "Mine.") }));
     await skills.beforeTurn("home");
     expect([...taught.folders("home").keys()].sort()).toEqual(["taught-all-quotes", "taught-mine"]);
+    // The revoked copy goes even though writing another fails.
     refused.add("true:quotes");
+    h.skills.save("home", "mine", toBuffers({ "SKILL.md": skill("mine", "Mine, changed.") }));
+    taught.failing.add("taught-mine");
+    await skills.beforeTurn("home");
+    expect([...taught.folders("home").keys()]).toEqual([]);
+    taught.failing.clear();
     await skills.beforeTurn("home");
     expect([...taught.folders("home").keys()]).toEqual(["taught-mine"]);
   });
