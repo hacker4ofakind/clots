@@ -93,13 +93,23 @@ export class Composio implements ToolkitHost {
   private protectedKey = (user: string) => `composio.protected.${user}`;
   private cutKey = (user: string) => `composio.cut.${user}`;
 
-  /** Keeps these instances from every cleanup until released: a replacement not yet verified must not cost the old one. */
-  protect(user: string, ids: string[]): void {
-    this.d.store.setState(this.protectedKey(user), JSON.stringify([...new Set([...this.listed(this.protectedKey(user)), ...ids])]));
+  private protectedOf(user: string): Record<string, string[]> {
+    return JSON.parse(this.d.store.getState(this.protectedKey(user)) ?? "{}") as Record<string, string[]>;
   }
 
-  release(user: string): void {
-    this.d.store.deleteState(this.protectedKey(user));
+  /** Keeps these instances from every cleanup until released: a replacement not yet verified must not cost the old one. */
+  protect(user: string, slug: string, ids: string[]): void {
+    const all = this.protectedOf(user);
+    all[slug] = [...new Set([...(all[slug] ?? []), ...ids])];
+    this.d.store.setState(this.protectedKey(user), JSON.stringify(all));
+  }
+
+  /** Lets go of what one trigger's change held, and of nothing another's holds. */
+  release(user: string, slug: string): void {
+    const all = this.protectedOf(user);
+    delete all[slug];
+    if (Object.keys(all).length === 0) this.d.store.deleteState(this.protectedKey(user));
+    else this.d.store.setState(this.protectedKey(user), JSON.stringify(all));
   }
 
   /** Stops delivery at once of a trigger that was removed, or of instances that were replaced (`slug` ""). */
@@ -108,8 +118,10 @@ export class Composio implements ToolkitHost {
     this.d.store.setState(this.cutKey(user), JSON.stringify([...new Set(all)].slice(-200)));
   }
 
-  uncut(user: string, slug: string): void {
-    this.d.store.setState(this.cutKey(user), JSON.stringify(this.listed(this.cutKey(user)).filter((entry) => entry !== `slug:${slug}`)));
+  /** Lets the trigger through again, and the instances that are wanted: a change made in place keeps its ID. */
+  uncut(user: string, slug: string, ids: string[] = []): void {
+    const lifted = new Set([`slug:${slug}`, ...ids.map((id) => `id:${id}`)]);
+    this.d.store.setState(this.cutKey(user), JSON.stringify(this.listed(this.cutKey(user)).filter((entry) => !lifted.has(entry))));
   }
 
   /** Whether a delivery of this trigger is no longer accepted. */
@@ -841,7 +853,7 @@ export class Composio implements ToolkitHost {
     const planned = this.generations.get(user);
     const wants = await defFor(a.toolkit).triggers(a, this);
     const wanted = new Set<string>();
-    const kept = new Set(this.listed(this.protectedKey(user)));
+    const kept = new Set(Object.values(this.protectedOf(user)).flat());
     for (const want of wants) {
       // The entry changed while this waited on the provider: the change's own run does it.
       if (this.generations.get(user) !== planned) return;

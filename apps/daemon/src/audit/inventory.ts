@@ -59,6 +59,8 @@ export interface SetupEntry {
 export interface InventoryDeps {
   /** What may be read besides memory; without it a review is of memory alone. */
   setup?: (clot: string) => SetupEntry[];
+  /** Whether a shared one of those is there at all, though this Clot's view does not hold it. */
+  sharedExists?: (entry: string) => boolean;
   store: Store;
   folders: MemoryFolders;
   locks: FolderLocks;
@@ -158,7 +160,9 @@ export class Inventory {
     }
     for (const entry of audit.manifest(owner)) {
       const text = files.get(entry.file);
-      if (text === undefined) audit.retire(owner, entry.file);
+      // Hidden from, or replaced for, this Clot: set aside for one that sees it.
+      if (text === undefined && owner === SHARED && this.d.sharedExists?.(entry.file)) audit.block(owner, entry.file);
+      else if (text === undefined) audit.retire(owner, entry.file);
       else if (revisionOf(text) !== entry.revision) audit.requeue(owner, entry.file, revisionOf(text), now);
       // A claim of an attempt that is long over, and a read rule that changed, put an entry back.
       else if ((entry.state === "claimed" && entry.claimedAt! + CLAIM_MS <= now) || (entry.state === "blocked" && (setup.has(entry.file) || this.d.readable(clot, entry.file)))) audit.reopen(owner, entry.file);

@@ -67,7 +67,8 @@ export function unmoved(step: Step, value: unknown, presence?: Presence): void {
   if (now !== step.before.revision && now !== step.after.revision) throw new Error(`${keyOf(step.key)} changed just before it was written`);
 }
 
-export const SHARED_LAYER = "shared";
+/** Not a name a Clot can have, so that no Clot's own layer is the shared one. */
+export const SHARED_LAYER = "*";
 /** The layer a choice writes to. */
 export const layerOf = (scope: Scope, clot: string): string => (scope === "all" ? SHARED_LAYER : clot);
 

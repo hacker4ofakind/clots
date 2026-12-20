@@ -144,7 +144,20 @@ export function createSetup(p: SetupParts) {
     return made && `That rule came with other changes (proposal #${made.id}), so it is not undone on its own. Ask ${labelOf(made.clot)} to undo that change.`;
   };
 
-  return { support, inspector, guidance, skills, subscriptions, planner, coordinator, reviewEntries, inPlace, deliverable };
+  support.ready = (plan) => plan.steps.every((s) => s.key.family !== "subscription" || subscriptions.ready(s.key.id));
+
+  /** Whether a shared entry of a review is there at all, whatever one Clot's view of it is. */
+  const sharedExists = (entry: string): boolean => {
+    const at = entry.indexOf(":");
+    const family = entry.slice(0, at);
+    const id = entry.slice(at + 1);
+    if (family === "guidance") return guidance.shared().entries.some((e) => e.id === id);
+    if (family === "extension") return p.store.setup.extension(SHARED_LAYER, id) !== undefined;
+    if (family === "skill") return p.skills.has(ALL, id.replace(/^shared:/, ""));
+    return false;
+  };
+
+  return { sharedExists, support, inspector, guidance, skills, subscriptions, planner, coordinator, reviewEntries, inPlace, deliverable };
 }
 
 export type Setup = ReturnType<typeof createSetup>;

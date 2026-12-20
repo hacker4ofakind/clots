@@ -5,7 +5,7 @@ import type { TurnContext } from "../tools.js";
 import { guidancePath, type Guidance } from "./guidance.js";
 import type { Subscriptions } from "./integrations.js";
 import { CONTENT, FAMILIES, IDS, type SetupPlanner } from "./planner.js";
-import { digest } from "./resources.js";
+import { digest, SHARED_LAYER } from "./resources.js";
 import type { Improvements } from "./service.js";
 import type { SetupSubmission } from "./setup-proposals.js";
 import { effectiveSkills, extensionPath, parentNames, resolveBundle, type SkillDeps } from "./skills.js";
@@ -112,7 +112,7 @@ export class SetupInspector {
       const { entries, detached } = this.d.guidance.effective(clot);
       for (const e of entries) out.push({ family: "guidance", id: e.id, line: `${e.title} (${e.path}, ${e.text.length} characters)`, revision: e.revision });
       for (const id of detached) {
-        const own = this.d.store.setup.overlay(clot, "guidance", id) ?? this.d.store.setup.overlay("shared", "guidance", id);
+        const own = this.d.store.setup.overlay(clot, "guidance", id) ?? this.d.store.setup.overlay(SHARED_LAYER, "guidance", id);
         out.push({ family: "guidance", id, line: "a replacement that is not applied", fault: "what it replaced was re-imported, changed or removed", revision: digest(own) });
       }
     }
@@ -122,11 +122,11 @@ export class SetupInspector {
       }
     }
     if (want("extension")) {
-      const names = new Set([...parentNames(this.d.skills.plugin), ...this.d.store.setup.extensions().filter((e) => e.layer === "shared" || e.layer === clot).map((e) => e.parent)]);
+      const names = new Set([...parentNames(this.d.skills.plugin), ...this.d.store.setup.extensions().filter((e) => e.layer === SHARED_LAYER || e.layer === clot).map((e) => e.parent)]);
       for (const name of [...names].sort()) {
         if (!this.d.readable(clot, extensionPath(name))) continue;
         const r = resolveBundle(this.d.skills, clot, name);
-        const extended = this.d.store.setup.extension(clot, name) !== undefined || this.d.store.setup.extension("shared", name) !== undefined;
+        const extended = this.d.store.setup.extension(clot, name) !== undefined || this.d.store.setup.extension(SHARED_LAYER, name) !== undefined;
         out.push({ family: "extension", id: name, line: `${r.body === undefined ? "gone" : "shipped"}${extended ? ", extended" : ""}`, ...(r.flags.length > 0 ? { fault: r.flags.join(" ") } : {}), revision: r.revision });
       }
     }

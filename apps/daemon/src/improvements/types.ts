@@ -84,6 +84,8 @@ export interface ScopePlan {
   coverage?: { covered: string[]; uncovered: string[] };
   /** When it takes effect, when that is not at once. */
   activation?: string;
+  /** Keys still to be taken away that were edited after their words were written elsewhere: finishing drops the edit. */
+  lags?: string[];
 }
 
 export type DecisionStatus = "pending" | "superseded" | "denied" | "approved" | "withdrawn";

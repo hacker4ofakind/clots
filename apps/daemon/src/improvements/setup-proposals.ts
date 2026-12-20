@@ -20,6 +20,8 @@ export interface SetupSupport {
   faultRevision?: (clot: string, family: string, item: string) => string | undefined;
   /** What a piece of guidance says to the Clot now: undefined when it reads none by that id. */
   guidanceText: (clot: string, id: string) => string | undefined;
+  /** Whether what a step needs from a connected service has been read yet. */
+  ready?: (plan: ScopePlan) => boolean;
 }
 
 export interface SetupSubmission {
@@ -75,6 +77,8 @@ const shown = (value: unknown): string => {
   return text ?? JSON.stringify(value, null, 2);
 };
 
+const nameOf = (s: ScopePlan["steps"][number]) => `${FAMILY_WORD[s.key.family]} \`${s.key.id.replace(/^[a-z]:/, "")}\``;
+
 /**
  * A change stopped part of the way, with something it has yet to write changed meanwhile: what is left is shown against
  * what is there now. What was done stays in the plan, so that undoing takes back the whole.
@@ -82,6 +86,9 @@ const shown = (value: unknown): string => {
 export async function rebase(setup: SetupSupport, plan: ScopePlan, done: (index: number) => boolean): Promise<ScopePlan> {
   const steps: ScopePlan["steps"] = [];
   const previews: ScopePlan["previews"] = [];
+  const written = plan.steps.filter((s, i) => done(i) && s.after.presence === "present").map(nameOf);
+  const lags: string[] = [];
+  const lagging: string[] = [];
   for (const [i, step] of plan.steps.entries()) {
     if (done(i)) {
       steps.push(step);
@@ -89,14 +96,24 @@ export async function rebase(setup: SetupSupport, plan: ScopePlan, done: (index:
     }
     const now = await setup.coordinator.inspect(step.key);
     steps.push({ ...step, before: now });
+    // Taken away, and no longer what was copied from it: what was written elsewhere lacks the difference.
+    const behind = written.length > 0 && step.after.presence !== "present" && now.presence === "present" && (now.revision !== step.before.revision || (plan.lags?.includes(keyOf(step.key)) ?? false));
+    if (behind) {
+      lags.push(keyOf(step.key));
+      lagging.push(nameOf(step));
+    }
     previews.push({
-      title: "Still to change, as it is now",
+      title: behind ? `Still to remove, with newer words that ${written.join(" and ")} does not have` : "Still to change, as it is now",
       where: step.key.id.replace(/^[a-z]:/, ""),
       ...(now.presence === "present" ? { before: shown(now.value) } : {}),
       ...(step.after.presence === "present" ? { after: shown(step.after.value) } : {}),
     });
   }
-  return { ...plan, steps, previews, reads: [], consequence: "Part of this is done already. Finishing it changes what is shown below, as it stands now." };
+  const consequence =
+    lags.length === 0
+      ? "Part of this is done already. Finishing it changes what is shown below, as it stands now."
+      : `Part of this is done already. The ${written.join(" and ")} was written before the ${lagging.join(" and ")} was edited, and does not have the newer words. Confirming removes the ${lagging.join(" and ")} and drops them.`;
+  return { ...plan, steps, previews, reads: [], consequence, ...(lags.length === 0 ? { lags: undefined } : { lags }) };
 }
 
 /** A fault stands in for the owner's words only for upkeep of what has it: never for a preference, a permission or a subscription. */

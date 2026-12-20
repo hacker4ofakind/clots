@@ -14,6 +14,7 @@ import { AUDIT_CAP, estimateTokens, planBudget, TurnGuard } from "../src/audit/b
 import { OPUS } from "../src/models.js";
 import { confinedToolSpecs, confinedToolTokens } from "../src/audit/tool-specs.js";
 import { confinedTools, type ConfinedContext, type ConfinedDeps } from "../src/audit/tools.js";
+import { SHARED_LAYER } from "../src/improvements/resources.js";
 import { CLAIM_MS, Inventory, WEEK_MS } from "../src/audit/inventory.js";
 import { auditPrompt } from "../src/agent/prompts.js";
 import { composioHandler } from "../src/composio/intake.js";
@@ -312,7 +313,7 @@ describe("the checklist", () => {
     expect(loadedNow().skills).not.toContain("browser");
     expect(loadedNow().holdAnExtension).toEqual([]);
     expect((await review("missing parent, at the next audit")).some((c) => c.flag?.includes("is gone"))).toBe(true);
-    expect(stored()).toEqual(["mvhome:browser", "shared:browser"]);
+    expect(stored()).toEqual(["*:browser", "mvhome:browser"]);
   }, 120_000);
 
   it("MV-08 recovers a promotion stopped after its destination, restores it on a reviewed undo and keeps an edit in between", async () => {
@@ -393,7 +394,7 @@ describe("the checklist", () => {
       h.store.setup.setGuidance(`g:${clot}`, clot, { title: clot, text: `${clot} rule`, paths: [] });
       await w.folders.seed(clot, { [`${clot}.md`]: `${clot} memory\n` }, `- [m](${clot}.md)\n`);
     }
-    h.store.setup.setGuidance("g:everyone", "shared", { title: "Everyone", text: "shared rule", paths: [] });
+    h.store.setup.setGuidance("g:everyone", SHARED_LAYER, { title: "Everyone", text: "shared rule", paths: [] });
 
     // A rollover caused by the usage window consumes nothing: no audit runs, so nothing is claimed.
     let window: number | undefined;
@@ -474,7 +475,7 @@ describe("the checklist", () => {
     expect(replayed).toHaveLength(1);
     expect(replayed[0]!.text).toContain("Quote in euros.");
     expect(replayed[0]!.text).not.toContain("PRIVATE-EVIDENCE");
-    expect(store.setup.guidance("shared")).toHaveLength(1);
+    expect(store.setup.guidance(SHARED_LAYER)).toHaveLength(1);
     store.improvements.ack("event:e1");
     store.enqueue({ id: "event:e2", clot: "widgets", text: "Another", receivedAt: h.clock.now, kind: "event" });
     trace("MV-11", "after", store.improvements.bind("widgets", "event:e2"));

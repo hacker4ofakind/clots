@@ -301,6 +301,8 @@ export interface TaughtSkillsDeps {
   store: SkillStore;
   /** What a Clot's own version or exclusion hides of every Clot's skills, by name. */
   hidden?: (clot: string) => Set<string>;
+  /** Whether the Clot's permission rules let it read a skill; `shared` is one of every Clot's. */
+  readable?: (clot: string, name: string, shared: boolean) => boolean;
   /** What of a bundle goes into the skills folder: scripts live apart, in an immutable folder of their own. */
   project?: (files: Map<string, Buffer>) => Map<string, Buffer>;
   /** A Clot's scope in the store. */
@@ -330,8 +332,9 @@ export class TaughtSkills {
     const want = new Map<string, Map<string, Buffer>>();
     const project = this.d.project ?? ((files: Map<string, Buffer>) => files);
     const hidden = this.d.hidden?.(clot) ?? new Set<string>();
-    for (const s of store.list(this.d.scopeOf(clot))) want.set(`${OWN_PREFIX}${s.name}`, project(store.read(this.d.scopeOf(clot), s.name)));
-    for (const s of store.list(ALL)) if (!hidden.has(s.name)) want.set(`${ALL_PREFIX}${s.name}`, project(store.read(ALL, s.name)));
+    const readable = (name: string, shared: boolean) => this.d.readable?.(clot, name, shared) ?? true;
+    for (const s of store.list(this.d.scopeOf(clot))) if (readable(s.name, false)) want.set(`${OWN_PREFIX}${s.name}`, project(store.read(this.d.scopeOf(clot), s.name)));
+    for (const s of store.list(ALL)) if (!hidden.has(s.name) && readable(s.name, true)) want.set(`${ALL_PREFIX}${s.name}`, project(store.read(ALL, s.name)));
     const folders = this.d.folders(clot);
     const have = await folders.hashes(clot);
     for (const [folder, files] of want) {

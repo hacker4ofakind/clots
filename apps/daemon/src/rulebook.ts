@@ -570,8 +570,10 @@ export class Rulebook {
   }
 
   /** The webhook recipes in force, each with the file it is in. */
-  webhooks(): { name: string; file: string }[] {
-    return this.recipes().filter((entry) => entry.kind === "webhook").map(({ name, file }) => ({ name, file }));
+  webhooks(): { name: string; recipe: WebhookRecipe; file: string }[] {
+    return this.recipes()
+      .filter((entry) => entry.kind === "webhook")
+      .flatMap(({ name, file }) => this.file(file).webhooks.filter((recipe) => recipe.name === name).map((recipe) => ({ name, recipe, file })));
   }
 
   /** Where a recipe's events go: the Clot whose file it is in, or routing for one in global.yaml. Undefined for no recipe. */

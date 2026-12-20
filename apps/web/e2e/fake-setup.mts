@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SkillStore } from "@clots/daemon/browser/teach/skills.js";
+import { SHARED_LAYER } from "@clots/daemon/improvements/resources.js";
 import type { ConfinedTools } from "@clots/daemon/audit/tools.js";
 import type { Clot } from "@clots/daemon/clot.js";
 import { Composio } from "@clots/daemon/composio/component.js";
@@ -197,7 +198,7 @@ export function createFakeSetup(d: { store: Store; conv: ConversationService; na
         },
       );
     } else if (name === "MV-03") {
-      d.store.setup.setGuidance("g:prepare-the-quote", "shared", { title: "Prepare the quote", text: "Prepare the quote with freight on its own line, except for the client who asks for one total.", paths: [] });
+      d.store.setup.setGuidance("g:prepare-the-quote", SHARED_LAYER, { title: "Prepare the quote", text: "Prepare the quote with freight on its own line, except for the client who asks for one total.", paths: [] });
       const first = await owner("The quote steps are too long for your rules.");
       const second = await owner("Make preparing a quote a skill, with the client exception.");
       await propose(args("quote-move", "Prepare the quote", [first, second], { op: "move", from: { family: "guidance", id: "g:prepare-the-quote" }, to: { family: "skill", id: "quotes" }, content: { files: quoteSkill("Prepare the quote with freight on its own line, except for the client who asks for one total.") } }));

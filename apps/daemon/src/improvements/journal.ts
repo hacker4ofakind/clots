@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { keyOf, type Observed, type ResourceAdapter } from "./resources.js";
+import { keyOf, SHARED_LAYER, type Observed, type ResourceAdapter } from "./resources.js";
 import type { ProposalRef, ResourceKey, ScopePlan, Step } from "./types.js";
 
 /**
@@ -73,6 +73,20 @@ export class Journal {
     this.s.db.prepare("INSERT OR REPLACE INTO improvement_steps (improvement_id, revision, idx, op_id, state) VALUES (?, ?, ?, ?, ?)").run(ref.id, ref.revision, idx, opId, state);
   }
 
+  /** Records the outcome and lets go in one commit: a stop between would leave an applied change holding its claims. */
+  finish(id: number, record: () => void): void {
+    this.s.inTransaction(() => {
+      record();
+      this.release(id);
+      this.moving(id, false);
+    });
+  }
+
+  /** Whether any write of a proposal, under any of its revisions, is made or waiting. */
+  started(id: number): boolean {
+    return this.s.db.prepare("SELECT 1 FROM improvement_steps WHERE improvement_id = ? AND state IN ('verified', 'waiting') LIMIT 1").get(id) !== undefined;
+  }
+
   /** Marks a change of several writers as under way, or done. Waiting on a provider alone does not hold the mark. */
   moving(id: number, on: boolean): void {
     this.s.inTransaction(() => {
@@ -95,7 +109,7 @@ export type RunResult =
   /** `partial`: some steps are made and verified, and stay. `changed`: the rest is different now, and needs a fresh yes. */
   | { status: "failed"; reason: string; partial: boolean; changed?: boolean };
 
-const nameOf = (s: Step) => `${s.key.family} ${s.key.id}${s.key.layer === "shared" ? "" : ` of ${s.key.layer}`}`;
+const nameOf = (s: Step) => `${s.key.family} ${s.key.id}${s.key.layer === SHARED_LAYER ? "" : ` of ${s.key.layer}`}`;
 
 export class Coordinator {
   private adapters = new Map<string, ResourceAdapter>();
@@ -169,7 +183,8 @@ export class Coordinator {
       if (made() === 0) {
         for (const [i, s] of plan.steps.entries()) if ((await this.observe(s, opOf(i))) === "conflict") return stale();
       }
-      if (new Set(plan.steps.map((s) => s.key.authority)).size > 1) this.journal.moving(ref.id, true);
+      // Two writes may be in two stores even with one writer: a backup between them would hold only one.
+      if (plan.steps.length > 1) this.journal.moving(ref.id, true);
       for (const [i, s] of plan.steps.entries()) {
         if (states.get(i) === "verified") continue;
         const opId = opOf(i);
@@ -196,9 +211,7 @@ export class Coordinator {
         this.journal.set(ref, i, opId, "verified");
         states.set(i, "verified");
       }
-      finalise();
-      this.journal.release(ref.id);
-      this.journal.moving(ref.id, false);
+      this.journal.finish(ref.id, finalise);
       return { status: "applied" };
     } catch (error) {
       console.error(`[${clot}] making a change failed:`, error instanceof Error ? error.message : error);

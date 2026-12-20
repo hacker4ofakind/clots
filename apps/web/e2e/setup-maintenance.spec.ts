@@ -104,7 +104,7 @@ for (const size of WIDTHS) {
     await expect(outcome(page, "Changed “Prepare the quote” for home only.")).toBeVisible();
     const after = await state(request);
     expect(after.skills).toEqual(["home/quotes"]);
-    expect(after.guidance).toEqual([expect.objectContaining({ layer: "shared" })]);
+    expect(after.guidance).toEqual([expect.objectContaining({ layer: "*" })]);
     expect(after.overlays).toEqual([expect.objectContaining({ layer: "home" })]);
   });
 

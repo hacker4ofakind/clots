@@ -7,7 +7,7 @@ import { isBuiltinToolkit } from "../events/kinds.js";
 import { triggerSettings, type TriggerType } from "../integrations/entry.js";
 import type { RuleWriter } from "../rule-writer.js";
 import { holdsSecret } from "./screen.js";
-import { digest, snapshot, step, type Destination, type Observed, type Part, type Refusal, type ResourceAdapter } from "./resources.js";
+import { digest, SHARED_LAYER, snapshot, step, type Destination, type Observed, type Part, type Refusal, type ResourceAdapter } from "./resources.js";
 import type { ResourceKey, Scope, Step } from "./types.js";
 
 /**
@@ -19,6 +19,9 @@ import type { ResourceKey, Scope, Step } from "./types.js";
 export interface SubscriptionValue {
   config: Record<string, unknown>;
   pollMinutes?: number;
+  /** A recipe whole, and the file it is in: what is compared when it is changed, and what puts it back. */
+  recipe?: object;
+  file?: string;
 }
 
 /** What one account's trigger can be changed to, as last found. */
@@ -51,19 +54,19 @@ export interface SubscriptionDeps {
         instances(user: string): Promise<TriggerInstance[]>;
         owned(user: string): { slug: string; triggerId: string }[];
         /** Keeps these instances from every cleanup until released. */
-        protect(user: string, ids: string[]): void;
-        release(user: string): void;
+        protect(user: string, slug: string, ids: string[]): void;
+        release(user: string, slug: string): void;
         /** Cuts off delivery of a trigger at once, whatever the provider still sends. */
         cut(user: string, slug: string, ids: string[]): void;
-        uncut(user: string, slug: string): void;
+        uncut(user: string, slug: string, ids?: string[]): void;
         /** Runs the account's reconciliation, and then deletes what is meant to go. */
         settle(user: string, remove: string[]): Promise<void>;
       }
     | undefined;
   state: { getState(key: string): string | undefined; setState(key: string, value: string): void; deleteState(key: string): void };
   recipes: {
-    watches(): { name: string; every: number; recipe: unknown; file: string }[];
-    webhooks(): { name: string; file: string }[];
+    watches(): { name: string; every: number; recipe: object; file: string }[];
+    webhooks(): { name: string; recipe: object; file: string }[];
     writer: Pick<RuleWriter, "apply">;
   };
   /** The first Clot, which takes what routing gives to no other. */
@@ -84,6 +87,24 @@ export class Subscriptions {
   private readable = new Map<string, boolean>();
 
   constructor(private d: SubscriptionDeps) {}
+
+  private gated = false;
+  private held = false;
+
+  /** For a daemon starting up: changes of subscriptions wait until `open`, and until their service's triggers are read. */
+  hold(): void {
+    this.gated = this.held = true;
+  }
+
+  /** The live handler of `sources` is in place. */
+  open(): void {
+    this.held = false;
+  }
+
+  ready(id: string): boolean {
+    if (!this.gated) return true;
+    return !this.held && (!id.startsWith("composio:") || this.types.has(userOfId(id).split(":")[0]!));
+  }
 
   /**
    * Reads what each connected account could send, and whether its polled triggers report how often they are checked. What
@@ -151,8 +172,8 @@ export class Subscriptions {
       const clot = file === "global" ? undefined : file;
       return { id: `${provider}:${name}`, provider, title: `${name} (${provider === "watch" ? "watched" : "webhook"} recipe)`, recipients: this.recipients(clot), ...(clot === undefined ? {} : { clot }), current, settings: [], polled: provider === "watch" };
     };
-    for (const w of this.d.recipes.watches()) out.push(recipe("watch", w.name, w.file, { config: {}, pollMinutes: w.every }));
-    for (const w of this.d.recipes.webhooks()) out.push(recipe("webhook", w.name, w.file, { config: {} }));
+    for (const w of this.d.recipes.watches()) out.push(recipe("watch", w.name, w.file, { config: {}, pollMinutes: w.every, recipe: w.recipe, file: w.file }));
+    for (const w of this.d.recipes.webhooks()) out.push(recipe("webhook", w.name, w.file, { config: {}, recipe: w.recipe, file: w.file }));
     return out;
   }
 
@@ -188,14 +209,14 @@ export class Subscriptions {
     const offered = this.offered(clot, scope, c);
     if (offered !== true) return offered === false ? undefined : offered;
     if (c.unavailable !== undefined) return { refused: c.unavailable };
-    const before = await this.adapter.inspect({ family: "subscription", authority: "subscription", id: c.id, layer: c.clot ?? "shared" });
+    const before = await this.adapter.inspect({ family: "subscription", authority: "subscription", id: c.id, layer: c.clot ?? SHARED_LAYER });
     const made = step(before, value);
     if (!made) return { steps: [], previews: [], notes: [] };
     const words = (v: SubscriptionValue | null) => (v === null ? undefined : [Object.entries(v.config).map(([k, x]) => `${k}: ${JSON.stringify(x)}`).join("\n"), v.pollMinutes === undefined ? "" : `checked every ${v.pollMinutes} minutes (about ${callsPerMonth(v.pollMinutes).toLocaleString("en-US")} calls a month)`].filter(Boolean).join("\n") || "These events arrive");
     const notes = [`${value === null ? "These events stop arriving" : before.presence === "present" ? "Its settings change" : "These events start arriving"}. They reach ${c.recipients}.`];
     if (value !== null && before.presence === "present") notes.push("Delivery is interrupted until the service has the new settings.");
     notes.push("The account stays connected and its other events are untouched.");
-    const bound = await this.adapter.inspect({ family: "subscription", authority: "subscription", id: `cap:${c.id}`, layer: c.clot ?? "shared" });
+    const bound = await this.adapter.inspect({ family: "subscription", authority: "subscription", id: `cap:${c.id}`, layer: c.clot ?? SHARED_LAYER });
     return {
       steps: [made],
       reads: [{ key: bound.key, revision: bound.revision }],
@@ -212,13 +233,18 @@ export class Subscriptions {
     apply: async (s: Step, opId: string, clot: string) => {
       if (s.key.id.startsWith("composio:")) return this.applyComposio(s, opId);
       const [kind, name] = s.key.id.split(":") as ["watch" | "webhook", string];
-      const capability = this.find(s.key.id);
-      if (!capability) throw new Error("that recipe is gone");
-      const scope = capability.clot === undefined ? "global" : "own";
-      const owner = capability.clot ?? clot;
+      const before = s.before.value as SubscriptionValue | null;
       const after = s.after.value as SubscriptionValue | null;
-      const watch = this.d.recipes.watches().find((w) => w.name === name);
-      const done = this.d.recipes.writer.apply(owner, scope, after === null ? { op: kind === "watch" ? "remove_watch" : "remove_webhook", name } : { op: "set_watch", recipe: { ...(watch!.recipe as object), every: after.pollMinutes } as never });
+      // One that is being put back is not in the catalog: the reviewed value says where it lives.
+      const file = (after ?? before)!.file!;
+      const scope = file === "global" ? "global" : "own";
+      const owner = file === "global" ? clot : file;
+      const was = (before?.recipe ?? null) as never;
+      const edit =
+        after === null
+          ? { op: kind === "watch" ? ("remove_watch" as const) : ("remove_webhook" as const), name, was }
+          : { op: kind === "watch" ? ("set_watch" as const) : ("set_webhook" as const), recipe: after.recipe as never, was };
+      const done = this.d.recipes.writer.apply(owner, scope, edit);
       if (!done.ok) throw new Error(done.reason);
     },
     observe: async (s: Step, opId: string): Promise<Observed> => {
@@ -240,7 +266,7 @@ export class Subscriptions {
     // What is there now is written down before anything changes: it is what may be deleted, and nothing else.
     const predecessors = composio.owned(user).filter((t) => t.slug === slug).map((t) => t.triggerId);
     this.d.state.setState(pendingKey(opId), JSON.stringify({ predecessors, connectionId: composio.identityOfConnection(user).connectionId }));
-    composio.protect(user, predecessors);
+    composio.protect(user, slug, predecessors);
     const done = await this.d.configStore.update<string>((raw) => {
       const sources = (raw.sources ?? {}) as { composio?: Record<string, unknown>[] };
       const list = sources.composio ?? [];
@@ -255,8 +281,12 @@ export class Subscriptions {
       const next = after === null ? rest : [...rest, { slug, config: after.config, ...(after.pollMinutes === undefined ? {} : { pollMinutes: after.pollMinutes }) }];
       return { patch: { sources: { ...sources, composio: list.map((e, i) => (i === at ? { ...e, triggers: next } : e)) } } };
     });
-    if ("refused" in done) throw new Error(done.refused);
-    if (!done.saved.ok) throw new Error(Object.values(done.saved.errors)[0] ?? "the configuration could not be saved");
+    const unsaved = "refused" in done ? done.refused : done.saved.ok ? undefined : (Object.values(done.saved.errors)[0] ?? "the configuration could not be saved");
+    if (unsaved !== undefined) {
+      composio.release(user, slug);
+      this.d.state.deleteState(pendingKey(opId));
+      throw new Error(unsaved);
+    }
     // Access taken away or narrowed is cut at this commit, however long the provider takes; what is new is let through once
     // the provider is seen to hold it.
     composio.cut(user, slug, predecessors);
@@ -275,7 +305,10 @@ export class Subscriptions {
     if (connectionId !== undefined && now !== connectionId) return { failed: "the account was connected anew meanwhile" };
     const account = composio.accounts().find((a) => userKey(a) === user);
     if (!account) return { failed: "the account is not in the configuration any more" };
+    // A stop between the save and the cut-off would leave deliveries coming in: it is made again, which changes nothing twice.
+    if (kept !== undefined) composio.cut(user, slug, predecessors);
     try {
+      let wanted: string[] = [];
       await composio.settle(user, after === null ? predecessors : []);
       const instances = (await composio.instances(user)).filter((i) => i.slug === slug);
       if (after === null) {
@@ -285,12 +318,14 @@ export class Subscriptions {
       } else {
         const want = instances.find((i) => !i.disabled && sameConfig(i.config, after.config) && (after.pollMinutes === undefined || i.pollMinutes === after.pollMinutes));
         if (!want) return "waiting";
+        wanted = [want.id];
         const old = predecessors.filter((id) => id !== want.id);
         if (old.length > 0) {
           await composio.settle(user, old);
           if ((await composio.instances(user)).some((i) => old.includes(i.id))) return "waiting";
         }
       }
+      if (after !== null) composio.uncut(user, slug, wanted);
     } catch (error) {
       (this.d.log ?? console.warn)(`[subscriptions] checking ${user} failed: ${error instanceof Error ? error.message : String(error)}`);
       // A refusal the service states will not come right by itself; anything else is tried again.
@@ -298,8 +333,7 @@ export class Subscriptions {
       if (status >= 400 && status < 500 && status !== 429) return { failed: "the configuration holds it, and the service refused it" };
       return "waiting";
     }
-    if (after !== null) composio.uncut(user, slug);
-    composio.release(user);
+    composio.release(user, slug);
     this.d.state.deleteState(pendingKey(opId));
     return "after";
   }
@@ -334,7 +368,8 @@ export class Subscriptions {
           // An interval that cannot be read back cannot be verified, so it is not offered.
           if (capability.provider === "composio" && current && this.readable.get(`${userOfId(id)}:${slugOfId(id)}`) !== true) return { refused: "the service does not report how often it checks, so a change to it could not be verified" };
         }
-        return this.part(clot, scope, capability, { config, ...(minutes === undefined ? {} : { pollMinutes: minutes }) });
+        const kept = current?.recipe === undefined ? {} : { recipe: { ...current.recipe, every: minutes }, file: current.file! };
+        return this.part(clot, scope, capability, { config, ...(minutes === undefined ? {} : { pollMinutes: minutes }), ...kept });
       },
       remove: async (clot, scope, id) => {
         const capability = this.find(id);

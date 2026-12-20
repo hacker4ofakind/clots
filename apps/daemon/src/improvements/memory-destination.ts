@@ -35,6 +35,8 @@ const key = (id: string, layer: string): ResourceKey => ({ family: "memory", aut
 const globalName = (id: string) => (isGlobalFile(id) ? id : `global-clot-${id.slice(0, -3)}.md`);
 const fileName = (id: string) => (id.endsWith(".md") ? id : `${id}.md`);
 
+const lineOf = (file: string, text: string | null) => (text === null ? null : indexLine(file, text));
+
 export function memoryDestination(d: MemoryDestinationDeps): Destination {
   const folder = (clot: string) => d.locks.run(clot, () => d.folders.read(clot));
 
@@ -48,6 +50,17 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
       }
       const state = await folder(k.layer);
       return snapshot(k, state?.files.get(k.id));
+    },
+
+    // A private write is the file and its line in MEMORY.md: a stop between the two leaves the step to be made again.
+    async observe(s) {
+      const now = (await adapter.inspect(s.key)).revision;
+      if (now === s.before.revision) return "before";
+      if (now !== s.after.revision) return "conflict";
+      const { id, layer } = s.key;
+      if (layer === SHARED_LAYER || isGlobalFile(id)) return "after";
+      const index = (await folder(layer))?.index ?? "";
+      return withEntry(index, id, lineOf(id, s.after.value as string | null)) === index ? "after" : "before";
     },
 
     refusal(clot, s) {
@@ -92,7 +105,7 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
         const state = (await d.folders.read(layer)) ?? { files: new Map<string, string>(), index: null };
         unmoved(s, state.files.get(id));
         const old = state.index ?? "";
-        const index = withEntry(old, id, after === null ? null : indexLine(id, after));
+        const index = withEntry(old, id, lineOf(id, after));
         await d.folders.write(layer, { put: after === null ? {} : { [id]: after }, remove: after === null && state.files.has(id) ? [id] : [], ...(index === old ? {} : { index }) });
       });
     },

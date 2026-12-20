@@ -184,8 +184,62 @@ describe("a change to one trigger", () => {
     await h.setup.subscriptions.refresh();
     await propose(h, off("watch:releases"));
     await choose(h);
-    expect(h.writes).toEqual([{ op: "remove_watch", name: "releases" }]);
+    expect(h.writes).toEqual([{ op: "remove_watch", name: "releases", was: { name: "releases", every: 60 } }]);
     expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+  });
+});
+
+describe("recipes, restarts and overlapping changes", () => {
+  it("keeps the recipe it removed, and puts it back on undo", async () => {
+    const h = setupHarness();
+    h.watches.push({ name: "releases", every: 60, file: "graphite" });
+    await h.setup.subscriptions.refresh();
+    await propose(h, off("watch:releases"));
+    await choose(h);
+    await h.service.undo("graphite", { proposal: 1, evidence: h.owner("graphite", "Undo that.") });
+    await new Promise((resolve) => setImmediate(resolve));
+    await choose(h);
+    expect(h.writes.at(-1)).toEqual({ op: "set_watch", recipe: { name: "releases", every: 60 }, was: null });
+  });
+
+  it("waits for the triggers to be read before it judges an approved change", async () => {
+    const h = setupHarness({ accounts: TWO });
+    await h.connect();
+    await propose(h, off(THING));
+    h.setup.subscriptions.hold();
+    await choose(h);
+    expect(h.proposal(1)).toMatchObject({ decision: "approved", effect: "applying" });
+    expect(entry(h).triggers).toHaveLength(2);
+    h.setup.subscriptions.open();
+    await h.service.resume();
+    expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+  });
+
+  it("cuts delivery on the way back when the cut-off after the save was lost", async () => {
+    const h = setupHarness({ accounts: TWO });
+    await h.connect();
+    const gone = [...h.api.triggers.values()].find((t) => t.slug === "ACME_THING_CREATED")!.id;
+    await propose(h, off(THING));
+    const cut = h.composio.cut.bind(h.composio);
+    h.composio.cut = () => {
+      h.composio.cut = cut;
+      throw new Error("stopped");
+    };
+    await choose(h);
+    // The config holds the removal and nothing cut it off: looking at it again does.
+    expect(h.composio.isCut("acme:main", "ACME_THING_CREATED", gone)).toBe(true);
+    await choose(h);
+    await h.service.resume();
+    expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+  });
+
+  it("lets go of one trigger's predecessors without letting go of another's", async () => {
+    const h = setupHarness({ accounts: TWO });
+    await h.connect();
+    h.composio.protect("acme:main", "A", ["a1"]);
+    h.composio.protect("acme:main", "B", ["b1"]);
+    h.composio.release("acme:main", "A");
+    expect(JSON.parse(h.store.getState("composio.protected.acme:main")!)).toEqual({ B: ["b1"] });
   });
 });
 

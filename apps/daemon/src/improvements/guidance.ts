@@ -136,7 +136,12 @@ export class Guidance {
       },
     };
 
-    const shown = (title: string, where: string, before: string | undefined, after: string | undefined) => ({ title, where, ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }) });
+    /** A rule limited to some files says so above its text, on both sides when either is limited. */
+    const shown = (title: string, where: string, before: string | undefined, after: string | undefined, was: string[] = [], is: string[] = was) => {
+      const limited = was.length > 0 || is.length > 0;
+      const ruled = (text: string, paths: string[]) => (limited ? `Applies to: ${paths.length > 0 ? paths.join(", ") : "every file"}\n\n${text}` : text);
+      return { title, where, ...(before === undefined ? {} : { before: ruled(before, was) }), ...(after === undefined ? {} : { after: ruled(after, is) }) };
+    };
 
     const save = async (clot: string, scope: Scope, id: string, content: unknown): Promise<Part | Refusal | undefined> => {
       const c = content as { title?: string; text: string; paths?: string[] };
@@ -150,21 +155,21 @@ export class Guidance {
         const version = await adapter.inspect(overlayKey(id, clot));
         if (scope === "clot") {
           const made = step(version, { mode: "replace", base: base.revision, value } satisfies Overlay);
-          return { steps: made ? [made] : [], previews: [shown(`${who}'s own version of guidance`, base.path, mine?.text, value.text)], notes: [`Only ${who} reads this version; every other Clot keeps the shared one.`] };
+          return { steps: made ? [made] : [], previews: [shown(`${who}'s own version of guidance`, base.path, mine?.text, value.text, (mine ?? base).paths, value.paths)], notes: [`Only ${who} reads this version; every other Clot keeps the shared one.`] };
         }
         const imported = d.imported().find((r) => `imported:${r.path}` === id);
         const made = imported
           ? step(await adapter.inspect(overlayKey(id, SHARED_LAYER)), { mode: "replace", base: this.importedEntry(imported).revision, value } satisfies Overlay)
           : step(await adapter.inspect(rowKey(id, SHARED_LAYER)), value);
         const steps = made ? [made] : [];
-        const previews = [shown("Guidance for every Clot", base.path, base.text, value.text)];
+        const previews = [shown("Guidance for every Clot", base.path, base.text, value.text, base.paths, value.paths)];
         const notes = ["Every Clot reads this from its next message."];
         const drop = version.presence === "present" ? step(version, null) : undefined;
         if (drop) {
           steps.push(drop);
           // Leaving a Clot out is its own version too, and ending that gives it something to read, not less.
           const left = (version.value as Overlay).mode === "hide";
-          previews.push(left ? shown(`${who} reads it again`, base.path, undefined, value.text) : shown(`${who}'s own version, replaced`, base.path, mine?.text, undefined));
+          previews.push(left ? shown(`${who} reads it again`, base.path, undefined, value.text, value.paths) : shown(`${who}'s own version, replaced`, base.path, mine?.text, undefined, mine?.paths));
           notes.push(left ? `${who}, which stopped reading it, reads it again.` : `${who}'s own version of it is replaced by the shared one.`);
         }
         return { steps, previews, notes };
@@ -176,7 +181,7 @@ export class Guidance {
       const target = await adapter.inspect(rowKey(name, layerOf(scope, clot)));
       const made = step(target, value);
       const steps = made ? [made] : [];
-      const previews = [shown(scope === "all" ? "Guidance for every Clot" : `${who}'s own guidance`, path, own?.text, value.text)];
+      const previews = [shown(scope === "all" ? "Guidance for every Clot" : `${who}'s own guidance`, path, own?.text, value.text, own?.paths ?? value.paths, value.paths)];
       const notes = [scope === "all" ? "Every Clot reads this from its next message." : `Only ${who} reads it, from its next message.`];
       if (scope === "all" && own) {
         steps.push(step(await adapter.inspect(rowKey(name, clot)), null)!);
@@ -194,19 +199,19 @@ export class Guidance {
         const version = await adapter.inspect(overlayKey(id, clot));
         if (scope === "clot") {
           const made = step(version, { mode: "hide", base: base.revision, value: null } satisfies Overlay);
-          return { steps: made ? [made] : [], previews: [shown(`${who} stops reading it`, base.path, mine?.text, undefined)], notes: [`${who} no longer reads it. Every other Clot keeps it.`] };
+          return { steps: made ? [made] : [], previews: [shown(`${who} stops reading it`, base.path, mine?.text, undefined, mine?.paths)], notes: [`${who} no longer reads it. Every other Clot keeps it.`] };
         }
         const imported = d.imported().find((r) => `imported:${r.path}` === id);
         const made = imported
           ? step(await adapter.inspect(overlayKey(id, SHARED_LAYER)), { mode: "hide", base: this.importedEntry(imported).revision, value: null } satisfies Overlay)
           : step(await adapter.inspect(rowKey(id, SHARED_LAYER)), null);
         const drop = version.presence === "present" ? step(version, null) : undefined;
-        return { steps: [made, drop].filter((s) => s !== undefined), previews: [shown("Removed for every Clot", base.path, base.text, undefined)], notes: ["No Clot reads it any more."] };
+        return { steps: [made, drop].filter((s) => s !== undefined), previews: [shown("Removed for every Clot", base.path, base.text, undefined, base.paths)], notes: ["No Clot reads it any more."] };
       }
       if (scope === "all") return undefined;
       const target = await adapter.inspect(rowKey(id, clot));
       if (target.presence === "absent" || !mine) return { refused: "there is no guidance by that id" };
-      return { steps: [step(target, null)!], previews: [shown(`${who}'s own guidance, removed`, mine.path, mine.text, undefined)], notes: [`${who} no longer reads it.`] };
+      return { steps: [step(target, null)!], previews: [shown(`${who}'s own guidance, removed`, mine.path, mine.text, undefined, mine.paths)], notes: [`${who} no longer reads it.`] };
     };
 
     return { family: "guidance", adapter, save, remove, read: async (clot, id) => this.effective(clot).entries.find((e) => e.id === id)?.text };

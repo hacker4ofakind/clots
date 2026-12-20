@@ -4,7 +4,7 @@ import type { AskView } from "../asks.js";
 import type { Store } from "../store.js";
 import { memoryParts, type Intent, type MemoryEffects } from "./memory.js";
 import { holdsSecret } from "./screen.js";
-import { digest, type Refusal } from "./resources.js";
+import { digest, SHARED_LAYER, type Refusal } from "./resources.js";
 import { MAX_PLAN_BYTES, observationProblem, peerNotes, planIntent, reading, rebase, setupHeading, setupView, signature, strings, variantKeys, where, type SetupSubmission, type SetupSupport } from "./setup-proposals.js";
 import type { Delivery, Proposal, ProposalRef, Scope, ScopePlan, Variant } from "./types.js";
 
@@ -384,6 +384,8 @@ export class Improvements {
     const setup = this.d.setup;
     const plan = p.plans.find((x) => x.scope === p.chosen);
     if (!setup || !plan) return { status: "failed", reason: "that choice cannot be made any more" };
+    // Nothing is judged against a catalog that is not read yet: `resume` takes it up again.
+    if (setup.ready?.(plan) === false) return { status: "waiting", outcome: `Approved “${p.text.title}”. It is made once the connected services are read.` };
     if (!setup.readable(p.clot, plan)) {
       const reason = "a permission rule refuses it now";
       this.recordResult(p, { status: "failed", reason });
@@ -413,7 +415,7 @@ export class Improvements {
   private finalise(p: Proposal, plan: ScopePlan): void {
     this.d.store.inTransaction(() => {
       this.records.applied(p, this.d.now());
-      const mine = plan.steps.filter((s) => s.key.layer === p.clot || s.key.layer === "shared");
+      const mine = plan.steps.filter((s) => s.key.layer === p.clot || s.key.layer === SHARED_LAYER);
       const textOf = (clot: string) => (id: string) => this.d.setup!.guidanceText(clot, id);
       this.tellOrigin(p, `Your proposal #${p.id} (“${p.text.title}”) was approved and is in place ${where(p)}.${reading(mine, textOf(p.clot))}`);
       for (const other of this.d.clots) {
@@ -476,6 +478,8 @@ export class Improvements {
       if (replaces !== undefined) {
         if (!p || p.clot !== clot || p.plans.length === 0) return { refused: `There is no setup proposal #${replaces.id} of yours.` };
         if (p.decision !== "pending") return { refused: `Proposal #${p.id} is not waiting for an answer any more.` };
+        if (p.reverses !== null) return { refused: `Proposal #${p.id} takes a change back: the user can only answer it.` };
+        if (this.d.store.journal.started(p.id)) return { refused: `Part of proposal #${p.id} is made already: its card can only be answered.` };
         if (replaces.revision !== undefined && p.revision !== replaces.revision) return { refused: `Proposal #${p.id} is not the card the user wrote about any more.` };
       }
       const topic = p?.topic ?? s.topic;
@@ -485,6 +489,11 @@ export class Improvements {
       if (this.secret(topic, ...strings([s.title, s.reason, s.evidenceSummary, s.whyScope, s.intent]))) return { refused: SECRET_REFUSAL };
       const sources = p && s.evidence.length === 0 ? p.sources : this.grounds(clot, s.evidence, s.intent);
       if ("refused" in sources) return sources;
+      // What was carried over from the earlier card must still hold for what the new one changes.
+      for (const { id } of p && s.evidence.length === 0 ? p.sources : []) {
+        const problem = id.startsWith(OBSERVATION) ? observationProblem(this.d.store, setup, clot, id, s.intent) : undefined;
+        if (problem !== undefined) return { refused: `Not proposed: ${problem}.` };
+      }
       const made = await planIntent(setup, clot, s.intent);
       const no = this.standing(clot, topic, "refused" in made ? "save" : made.action, sources, p?.id);
       if (no) return { refused: no };

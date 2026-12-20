@@ -134,7 +134,7 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
         configStore: config,
         composio: () => composio,
         recipes: {
-          watches: () => watches.map((w) => ({ name: w.name, every: w.every, recipe: w, file: w.file })),
+          watches: () => watches.map((w) => ({ name: w.name, every: w.every, recipe: { name: w.name, every: w.every }, file: w.file })),
           webhooks: () => [],
           writer: {
             apply: (_clot: string, _scope: string, edit: { op: string; name?: string; recipe?: { every: number; name: string } }) => {

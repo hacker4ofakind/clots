@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { answerRequestSchema, askSnapshotSchema } from "@clots/ui-api-schemas";
 import { describe, expect, it } from "vitest";
 import { MOVES_KEY, MOVING_KEY } from "../src/improvements/journal.js";
+import { SHARED_LAYER } from "../src/improvements/resources.js";
 import { Store } from "../src/store.js";
 import { FakeFolders } from "./helpers/folders.js";
 import { makeDirs, refOf, refusalOf, setupHarness, skill, type SetupHarness } from "./helpers/setup.js";
@@ -165,6 +166,73 @@ describe("recovery", () => {
     expect(h.view(h.latestCard().id).proposal!.choices[0]!.changes!.find((c) => c.where === "quotes.md")!.before).toContain("deadline");
   });
 
+  it("says on the new card that what was already written lacks an edit made to the source since", async () => {
+    const r = restartable();
+    const h = r.start();
+    withMemory(h);
+    await h.propose("home", move);
+    r.folders.failWrite.add("home");
+    await h.choose(h.latestCard().id, "clot");
+    r.folders.failWrite.delete("home");
+    const edited = MEMORY.replace("exception", "exception and the deadline");
+    r.folders.folders.get("home")!.files.set("quotes.md", edited);
+    await h.choose(h.latestCard().id, "clot");
+    const [choice] = h.view(h.latestCard().id).proposal!.choices;
+    expect(choice!.consequence).toBe("Part of this is done already. The skill `quotes` was written before the memory `quotes.md` was edited, and does not have the newer words. Confirming removes the memory `quotes.md` and drops them.");
+    expect(choice!.changes![0]).toMatchObject({ title: "Still to remove, with newer words that skill `quotes` does not have", where: "quotes.md", before: expect.stringContaining("deadline") });
+    expect(memoryOf(h)).toBe(edited);
+  });
+
+  it("refuses to revise a change that is partly made, or one that takes a change back", async () => {
+    const r = restartable();
+    const h = r.start();
+    withMemory(h);
+    await h.propose("home", move);
+    r.folders.failWrite.add("home");
+    await h.choose(h.latestCard().id, "clot");
+    r.folders.failWrite.delete("home");
+    const revise = (id: number) => h.service.submitSetup("home", { topic: "quote-prep", title: "Prepare the quote", reason: "r", evidence: [], evidenceSummary: "e", recommend: "clot", whyScope: "w", intent: move }, undefined, { id });
+    expect(refusalOf(await revise(1))).toContain("made already");
+    await h.choose(h.latestCard().id, "clot");
+    await h.service.undo("home", { proposal: 1, evidence: h.owner("home", "Undo that.") });
+    expect(refusalOf(await revise(2))).toContain("takes a change back");
+  });
+
+  it("repairs the index line when a stop fell between a memory file and its line", async () => {
+    const h = setupHarness();
+    const folders = h.folders as FakeFolders;
+    folders.folders.set("home", { files: new Map(), index: "- [Kept](kept.md) stays\n" });
+    await h.propose("home", { op: "save", to: { family: "memory", id: "tone.md" }, content: { title: "Tone", text: "Be brief." } });
+    const write = folders.write.bind(folders);
+    folders.write = async (clot, change) => {
+      folders.write = write;
+      await write(clot, { put: change.put, remove: change.remove });
+      throw new Error("stopped before the index");
+    };
+    await h.choose(h.latestCard().id, "clot");
+    await h.choose(h.latestCard().id, "clot");
+    expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+    expect(folders.folders.get("home")!.index).toContain("- [Kept](kept.md) stays\n- [Tone](tone.md)");
+  });
+
+  it("marks two writes of one writer for backups too", async () => {
+    const h = setupHarness();
+    h.skills.save("all", "quotes", new Map([["SKILL.md", Buffer.from(skill("quotes", "Shared way."))]]));
+    await h.propose("home", { op: "save", to: { family: "skill", id: "shared:quotes" }, content: { files: { "SKILL.md": skill("quotes", "Home's way.") } } });
+    await h.choose(h.latestCard().id, "clot");
+    expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+    expect(Number(h.store.getState(MOVES_KEY))).toBe(2);
+  });
+
+  it("keeps a Clot named shared apart from what every Clot has", async () => {
+    const h = setupHarness({ clots: ["shared", "home"] });
+    await h.propose("shared", { op: "save", to: { family: "guidance", id: "tone" }, content: { title: "Tone", text: "Be brief." } });
+    await h.choose(h.latestCard("shared").id, "clot");
+    expect(h.store.setup.guidance("shared").map((r) => r.text)).toEqual(["Be brief."]);
+    expect(h.store.setup.guidance(SHARED_LAYER)).toEqual([]);
+    expect(h.setup.guidance.effective("home").entries).toEqual([]);
+  });
+
   it("undoes the whole change on one reviewed card, only against what it made", async () => {
     const h = setupHarness();
     withMemory(h);
@@ -223,13 +291,13 @@ describe("replays", () => {
   it("lets only one of two opposing moves through, and shows the other anew with nothing lost", async () => {
     const h = setupHarness();
     h.skills.save("all", "quotes", new Map([["SKILL.md", Buffer.from(skill("quotes", "As a skill."))]]));
-    h.store.setup.setGuidance("g:quotes", "shared", { title: "Quotes", text: "As a rule.", paths: [] });
+    h.store.setup.setGuidance("g:quotes", SHARED_LAYER, { title: "Quotes", text: "As a rule.", paths: [] });
     await h.propose("home", { op: "move", from: { family: "skill", id: "shared:quotes" }, to: { family: "guidance", id: "g:quotes" }, content: { text: "The skill, as a rule." } }, { topic: "to-rule" });
     await h.propose("graphite", { op: "move", from: { family: "guidance", id: "g:quotes" }, to: { family: "skill", id: "shared:quotes" }, content: { files: { "SKILL.md": skill("quotes", "The rule, as a skill.") } } }, { topic: "to-skill" });
     await h.choose(h.latestCard("home").id, "all");
     await h.choose(h.latestCard("graphite").id, "all");
     expect(h.proposal(1)).toMatchObject({ effect: "applied" });
-    expect(h.store.setup.guidance("shared")[0]!.text).toBe("The skill, as a rule.");
+    expect(h.store.setup.guidance(SHARED_LAYER)[0]!.text).toBe("The skill, as a rule.");
     // The second rested on what the first changed: nothing of it is written.
     expect(h.proposal(2).effect).not.toBe("applied");
     expect(h.skills.has("all", "quotes")).toBe(false);

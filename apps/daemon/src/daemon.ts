@@ -11,7 +11,8 @@ import { improvementCards, improvementKind } from "./asks/improvement.js";
 import { MemoryEffects } from "./improvements/memory.js";
 import { excludedRules } from "./improvements/guidance.js";
 import { createSetup } from "./improvements/setup.js";
-import { dockerProjection, hiddenShared, projectable, Projector } from "./improvements/skills.js";
+import { SHARED_LAYER } from "./improvements/resources.js";
+import { dockerProjection, hiddenShared, projectable, Projector, skillPath } from "./improvements/skills.js";
 import { rulesPrompt } from "./import/rules.js";
 import { Inventory } from "./audit/inventory.js";
 import { memoryPath, permitted, storedFor, takeSnapshot, type AuditSupport } from "./audit/tools.js";
@@ -669,7 +670,7 @@ const teach: Teach = new Teach({
   now: () => Date.now(),
   log: (line) => console.log(line),
 });
-const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)), hidden: (clot) => hiddenShared(store.setup, clot), project: projectable });
+const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)), hidden: (clot) => hiddenShared(store.setup, clot), project: projectable, readable: (clot, name, shared) => permitted(permissionRules.forClot(clot), skillPath(shared ? SHARED_LAYER : clot, name)) });
 /** What was imported from the user's Claude Code setup. */
 const importer = createImporter({
   store,
@@ -898,6 +899,7 @@ const setup = createSetup({
     return hit?.action === "deny" ? denyText(hit.entry) : undefined;
   },
 });
+setup.subscriptions.hold();
 /** Each container's copies of the shipped skills as extended, and of skills' scripts. */
 const projector = new Projector({
   ...setup.skills,
@@ -937,6 +939,7 @@ const audit: AuditSupport = {
   inPlace: setup.inPlace,
   deliverable: setup.deliverable,
   inventory: new Inventory({
+    sharedExists: (entry) => setup.sharedExists(entry),
     store,
     folders: memoryFolders,
     locks: memoryLocks,
@@ -1609,7 +1612,8 @@ configStore.onChange(
 
 // Last, with the live handler for `sources` in place: the webhook, each account and the daily check start as jobs of their own.
 composio?.start();
-void setup.subscriptions.refresh();
+setup.subscriptions.open();
+void setup.subscriptions.refresh().then(() => improvements.resume()).catch((error) => console.error("[setup] finishing a change failed:", error));
 handlers.set("/oauth/callback", oauthCallbackHandler({ store, now: () => Date.now(), finish: (server, code) => mcp.finishLogin(server, code) }));
 /** The Clots' MCP tools exist while there is a server. */
 function syncMcpTools(): void {

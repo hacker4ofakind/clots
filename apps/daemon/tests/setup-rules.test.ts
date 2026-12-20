@@ -34,6 +34,14 @@ describe("startup rules through shared and private layers", () => {
     expect(h.service.pendingDeliveries("home").map((d) => d.text).join()).toContain("Use two spaces");
   });
 
+  it("shows the files a rule is limited to on both sides, when only they change", async () => {
+    const h = setupHarness({ imported: [STYLE] });
+    await h.propose("home", { op: "save", to: { family: "guidance", id: "imported:style.md" }, content: { text: "Use tabs.\n\nNever rename public functions.", paths: [] } });
+    const [change] = h.view(h.latestCard().id).proposal!.choices[0]!.changes!;
+    expect(change!.before).toContain("Applies to: src/**");
+    expect(change!.after).toContain("Applies to: every file");
+  });
+
   it("keeps a Clot's own version when it makes a shared change, names what it displaces and gives it back on undo", async () => {
     const h = setupHarness({ imported: [STYLE] });
     await h.propose("graphite", save("imported:style.md", "Graphite uses spaces."), { topic: "graphite-style" });

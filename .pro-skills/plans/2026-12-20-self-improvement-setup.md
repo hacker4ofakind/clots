@@ -338,3 +338,18 @@ Round one (12 pass, 6 fail) found one behaviour fault and five cases whose trace
 - **Task 6, prose as written (MV-03).** Common ligatures are off for the whole web app: Rethink Sans drew `(1)` as a circled digit. The canvas's `clots.css` and the design system's type guidance say the same.
 - **Task 5, a refusal's punctuation.** "Not proposed: ..." no longer ends in two full stops.
 - **Tests.** `tests/helpers/session.ts` (`inSession`) puts a call through a session's own gates, shared by `permissions-order` and MV-06. MV-06, 07, 08, 12, 15 and 18 trace each expected point; MV-06 seeds a second rule about merging, which is the one a daemon tool fully covers.
+
+## Differences after review rounds
+
+Round one (13 findings, all valid) and one addition the owner asked for.
+
+- **Addition, a source edited during an interrupted move.** `rebase` marks a step that still takes away words edited after they were copied (`ScopePlan.lags`). The card titles it "Still to remove, with newer words that … does not have" and the choice says that confirming drops them.
+- **Task 1, shared layer id.** `SHARED_LAYER` is `*`, which no Clot can be named: a Clot called "shared" had written to every Clot's layer.
+- **Task 1, journal.** The backup marker is held for any change of more than one step, whatever its writers. `Journal.finish` records the outcome, releases the claims and clears the marker in one commit.
+- **Task 1, revision.** `setup_revise` refuses an undo card and a change that is partly made, and checks carried-over observations against the new intent.
+- **Task 1, memory steps.** A private memory step is verified by its file and its line in `MEMORY.md`; a missing line is written on the next attempt.
+- **Task 2.** A guidance card states the path limits ("Applies to: …") on both sides when either has one.
+- **Task 3.** `TaughtSkills` copies only the skills the Clot's permission rules let it read, and takes away a copy that is denied.
+- **Task 4, recipes.** A recipe's `SubscriptionValue` holds the recipe whole and its file: a later edit to the body makes the card stale, and undo puts a removed recipe back. `Rulebook.webhooks()` returns the recipe too.
+- **Task 4, recovery.** A daemon that is starting holds subscription changes (`Subscriptions.hold/open/ready`) until the live `sources` handler is in place and the toolkit's triggers are read. Recovery cuts delivery again before it asks the provider. Predecessors are protected per trigger, and the instance that is wanted is let through again.
+- **Task 5, weekly review.** A shared entry that one Clot does not see is set aside, not retired; only one that is gone is.

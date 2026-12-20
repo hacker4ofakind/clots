@@ -144,6 +144,22 @@ async function twoLayers(h: SetupHarness) {
   await choose(h, "clot");
 }
 
+describe("taught copies and read rules", () => {
+  it("takes away, and does not copy, a skill the Clot may not read", async () => {
+    const h = setupHarness();
+    const taught = taughtFolders();
+    const refused = new Set<string>();
+    const skills = new TaughtSkills({ store: h.skills, scopeOf: (c) => h.skills.scopeOfClot(c), folders: () => taught.port, readable: (_clot, name, shared) => !refused.has(`${shared}:${name}`) });
+    h.skills.save("all", "quotes", toBuffers(files("Shared way.")));
+    h.skills.save("home", "mine", toBuffers({ "SKILL.md": skill("mine", "Mine.") }));
+    await skills.beforeTurn("home");
+    expect([...taught.folders("home").keys()].sort()).toEqual(["taught-all-quotes", "taught-mine"]);
+    refused.add("true:quotes");
+    await skills.beforeTurn("home");
+    expect([...taught.folders("home").keys()]).toEqual(["taught-mine"]);
+  });
+});
+
 describe("extensions of shipped skills", () => {
   it("composes shipped, shared and local, with each layer's references its own, and the shipped file intact", async () => {
     const h = setupHarness();

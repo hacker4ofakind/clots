@@ -142,6 +142,20 @@ describe("what a weekly review looks at", () => {
     expect(names(await inventory.claim(h, 6)).sort()).toEqual(["private:a.md", "shared:global-clot-s.md"]);
   });
 
+  it("retires a shared setup entry only when it is gone, not when one Clot does not see it", async () => {
+    const there = new Set(["guidance:g:x"]);
+    const seen = new Set(["home"]);
+    const it = new Inventory({ store, folders, locks: new FolderLocks(), now: () => clock.now, readable: () => true, setup: (clot) => (seen.has(clot) ? [{ family: "guidance", id: "g:x", shared: true, text: "Rule." }] : []), sharedExists: (entry) => there.has(entry) });
+    const state = () => (store as unknown as { db: import("better-sqlite3").Database }).db.prepare("SELECT state FROM audit_manifest WHERE file = 'guidance:g:x'").pluck().get();
+    const [claimed] = await it.claim(handoff("home"), 6);
+    expect(claimed!.file).toBe("guidance:g:x");
+    expect(await it.claim(handoff("widgets"), 6)).toEqual([]);
+    expect(state()).not.toBe("gone");
+    there.clear();
+    await it.claim(handoff("widgets"), 6);
+    expect(state()).toBe("gone");
+  });
+
   it("gives one Clot a shared revision at a time, and each its own private progress", async () => {
     shared("global-clot-s.md", "s");
     folders.put("home", "a.md", "a");
