@@ -20,6 +20,8 @@ export interface MemoryDestinationDeps {
   clots: string[];
   /** Why a permission rule refuses a write to a Clot's memory file. */
   denied?: (clot: string, file: string) => string | undefined;
+  /** Whether the Clot's sessions may read a memory file: what they may not is, to this, not there. */
+  readable: (clot: string, file: string) => boolean;
 }
 
 export interface MemoryContent {
@@ -102,6 +104,12 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
     return [...files].filter(([name, text]) => name !== file && [...text.matchAll(LINK)].some((m) => m[2] === file)).map(([name]) => name);
   }
 
+  /** Why a file that others link to stays: a file the Clot may not read is not named. */
+  const linked = (clot: string, links: string[], name: string) => {
+    const named = links.filter((file) => d.readable(clot, file));
+    return `${named.length === links.length ? named.join(", ") : "another file"} links to ${name}; change that too`;
+  };
+
   const preview = (title: string, where: string, before: string | null, after: string | null) => ({
     title,
     where,
@@ -121,6 +129,8 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
     const c = content as MemoryContent;
     const name = fileName(id);
     if (!isMemoryName(name) || name === "MEMORY.md") return { refused: "that is not a memory file name" };
+    // Looked at before anything is read, so that a file the rules deny is told apart from a missing one by nothing.
+    if (![name, globalName(name), "MEMORY.md"].every((file) => d.readable(clot, file))) return { refused: "that cannot be saved from here" };
     const who = labelOf(clot);
     const topic = name.slice(0, -3);
     const effective = d.memory.effective(clot);
@@ -161,6 +171,7 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
 
   async function remove(clot: string, scope: Scope, id: string): Promise<Part | Refusal | undefined> {
     const name = fileName(id);
+    if (!isMemoryName(name) || ![name, "MEMORY.md"].every((file) => d.readable(clot, file))) return { refused: "there is no memory by that name" };
     const who = labelOf(clot);
     const layer = layerOf(scope, clot);
     const shared = isGlobalFile(name) ? d.store.approvedMemories().get(name) ?? null : null;
@@ -170,7 +181,7 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
       const version = await adapter.inspect(key(name, clot));
       const drop = version.presence === "absent" ? undefined : step(version, null, "absent");
       const links = await linksTo(SHARED_LAYER, name);
-      if (links.length > 0) return { refused: `${links.join(", ")} links to ${name}; change that too` };
+      if (links.length > 0) return { refused: linked(clot, links, name) };
       return { steps: [made, ...(drop ? [drop] : [])], previews: [preview("Removed for every Clot", name, shared, null)], notes: ["Removed for every Clot, with its line in each MEMORY.md."] };
     }
     const own = await adapter.inspect(key(name, layer));
@@ -181,7 +192,7 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
     }
     if (own.presence !== "present") return { refused: "there is no memory by that name" };
     const links = await linksTo(layer, name);
-    if (links.length > 0) return { refused: `${links.join(", ")} links to ${name}; change that too` };
+    if (links.length > 0) return { refused: linked(clot, links, name) };
     return { steps: [step(own, null)!], previews: [preview(`Removed from ${who}'s own memory`, name, textOf(own.value), null), ...indexPreview(name, textOf(own.value), null)], notes: [`Removed from ${who}'s own memory, with its line in MEMORY.md.`] };
   }
 
@@ -192,6 +203,7 @@ export function memoryDestination(d: MemoryDestinationDeps): Destination {
     remove,
     async read(clot, id) {
       const name = fileName(id);
+      if (!isMemoryName(name) || !d.readable(clot, name)) return undefined;
       if (isGlobalFile(name)) return d.memory.effective(clot).get(name);
       return (await folder(clot))?.files.get(name);
     },

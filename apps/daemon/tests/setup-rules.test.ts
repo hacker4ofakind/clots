@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { rulesPrompt } from "../src/import/rules.js";
 import { coverage } from "../src/improvements/guidance.js";
 import { applyRules, callsOf } from "../src/permissions/gate.js";
+import { FakeFolders } from "./helpers/folders.js";
 import { refusalOf, setupHarness, type SetupHarness } from "./helpers/setup.js";
 
 const STYLE = { path: "style.md", text: "---\npaths:\n  - src/**\n---\nUse tabs.\n\nNever rename public functions.\n" };
@@ -167,5 +168,40 @@ describe("enforcement", () => {
     await choose(h, "clot");
     expect(h.proposal(1)).toMatchObject({ revision: 2, decision: "pending" });
     expect(h.config.current.permissions).toEqual([{ rule: "Bash(npm publish:*)", action: "deny", clot: "home" }]);
+  });
+});
+
+describe("memory a rule denies", () => {
+  const files = new Map([
+    ["secret.md", "SECRET-SENTINEL\n"],
+    ["open.md", "Open. [s](secret.md)\n"],
+    ["plain.md", "Plain.\n"],
+  ]);
+  const denied = () => {
+    const h = setupHarness({ permissions: [{ rule: "Read(//var/lib/clots/memory/secret.md)", action: "deny", clot: "home" }] });
+    (h.folders as FakeFolders).folders.set("home", { files: new Map(files), index: "" });
+    return h;
+  };
+
+  it("is not read by a setup look, nor shown or named by a setup change", async () => {
+    const h = denied();
+    const look = await h.setup.inspector.inspect("home", { what: "read", family: "memory", id: "secret.md" });
+    expect(look).toBe("There is no memory by that id.");
+    expect(await h.setup.inspector.inspect("home", { what: "read", family: "memory", id: "secret" })).toBe(look);
+    expect(await h.setup.inspector.inspect("home", { what: "read", family: "memory", id: "plain.md" })).toContain("Plain.");
+    const moved = await h.propose("home", { op: "move", from: { family: "memory", id: "secret.md" }, to: { family: "skill", id: "s" }, content: { files: { "SKILL.md": "---\nname: s\ndescription: d\n---\nx\n" } } });
+    expect(refusalOf(moved)).toContain("there is no memory by that name");
+    const over = await h.propose("home", { op: "save", to: { family: "memory", id: "secret.md" }, content: { text: "Mine." } });
+    expect(refusalOf(over)).toContain("cannot be saved from here");
+    expect(h.cards("home")).toEqual([]);
+    expect(JSON.stringify([moved, over])).not.toContain("SENTINEL");
+  });
+
+  it("keeps the name of a denied file out of why a linked one stays", async () => {
+    const h = setupHarness({ permissions: [{ rule: "Read(//var/lib/clots/memory/open.md)", action: "deny", clot: "home" }] });
+    (h.folders as FakeFolders).folders.set("home", { files: new Map([["target.md", "T\n"], ["open.md", "[t](target.md)\n"]]), index: "" });
+    const said = refusalOf(await h.propose("home", { op: "remove", from: { family: "memory", id: "target.md" } }));
+    expect(said).toContain("another file links to target.md");
+    expect(said).not.toContain("open.md");
   });
 });

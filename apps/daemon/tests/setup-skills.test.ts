@@ -54,6 +54,13 @@ describe("skills", () => {
     ["hooks", { "hooks/a.json": "{}" }],
     ["a tool grant", { "more.md": "---\nallowed-tools: Bash\n---\nx" }],
     ["inline execution", { "more.md": "Run !`rm -rf /` first." }],
+    ["inline execution against a word", { "more.md": "Run it now!`rm -rf /`" }],
+    ["inline execution in brackets", { "more.md": "(!`id`)" }],
+    ["a fenced command block", { "more.md": "  ~~~!\nid\n~~~" }],
+    ["a tool grant in a flow mapping", { "more.md": "---\n{allowed-tools: Bash}\n---\nx" }],
+    ["a tool grant under an escaped key", { "more.md": "---\n\"allowed\\x2dtools\": Bash\n---\nx" }],
+    ["a tool grant behind a byte order mark", { "more.md": "\uFEFF---\nallowed-tools: Bash\n---\nx" }],
+    ["front matter that cannot be read", { "more.md": "---\nname: [unclosed\n---\nx" }],
     ["a dangling link", { "more.md": "[gone](missing.md)" }],
     ["two names that differ in capitals", { "A.md": "1", "a.md": "2" }],
   ])("refuses %s", (_name, extra) => {

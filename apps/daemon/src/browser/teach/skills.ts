@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { slugOf } from "../../clot-name.js";
 import { frontMatter } from "../../memory-index.js";
 
@@ -37,9 +38,36 @@ export type SkillMode = "teach" | "setup";
 /** How many files a bundle may hold. */
 const MAX_FILES = 40;
 /** Front matter keys that would let a skill run things, add servers or grant itself tools. */
-const REFUSED_FRONT = /^\s*["']?(hooks|mcpServers|permissionMode|allowed-tools|allowedTools|tools)["']?\s*:/m;
-/** A command Claude Code would run when the skill is loaded. */
-const INLINE_RUN = /(^|\s)!`[^`\n]+`|^```!/m;
+const REFUSED_KEYS = ["hooks", "mcpServers", "permissionMode", "allowed-tools", "allowedTools", "tools"];
+/** A front matter block with its marks on lines of their own, and as loosely as one may be read: ending at the first `---`. */
+const FRONT_BLOCKS = [/^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/, /^---\s*\n([\s\S]*?)---/];
+/**
+ * Anything Claude Code might run when the skill is loaded: `!` before a backtick wherever it stands, or a fenced block marked
+ * with `!`. Wider than what is run, so that no way of writing it slips past.
+ */
+const INLINE_RUN = /!`|^[ \t]*(`{3,}|~{3,})[ \t]*!/m;
+
+/**
+ * Why a file's front matter cannot be kept. It is read as YAML, as the loader reads it: quoting, flow mappings and escapes
+ * say the same keys. A block that cannot be read, or is not a mapping, is refused rather than guessed at.
+ */
+function frontProblem(text: string): string | undefined {
+  const normal = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  for (const pattern of FRONT_BLOCKS) {
+    const found = pattern.exec(normal);
+    if (!found) continue;
+    let value: unknown;
+    try {
+      value = parseYaml(found[1] ?? "", { merge: true });
+    } catch {
+      return "has front matter that cannot be read";
+    }
+    if (value === null || value === undefined) continue;
+    if (typeof value !== "object" || Array.isArray(value)) return "has front matter that is not a list of fields";
+    if (REFUSED_KEYS.some((key) => Object.hasOwn(value as object, key))) return "asks for hooks or tools in its front matter";
+  }
+  return undefined;
+}
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** Why a bundle's file may not be kept, beyond what every mode refuses. */
@@ -59,8 +87,8 @@ function setupProblem(files: Map<string, Buffer>): string | undefined {
     }
     if (text.includes("\u0000")) return `${file} is not a text file.`;
     if (!file.endsWith(".md")) continue;
-    const front = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
-    if (front !== undefined && REFUSED_FRONT.test(front)) return `${file} asks for hooks or tools in its front matter.`;
+    const front = frontProblem(text);
+    if (front !== undefined) return `${file} ${front}.`;
     if (INLINE_RUN.test(text)) return `${file} holds a command that would run when it is loaded.`;
   }
   // A link to a file the bundle does not hold would dangle.

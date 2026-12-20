@@ -56,7 +56,7 @@ export function createSetup(p: SetupParts) {
   const coordinator = new Coordinator(p.store.journal);
   const planner = new SetupPlanner(
     [
-      memoryDestination({ store: p.store, folders: p.folders, locks: p.locks, memory: p.memory, clots: p.clots, ...(p.denied ? { denied: p.denied } : {}) }),
+      memoryDestination({ store: p.store, folders: p.folders, locks: p.locks, memory: p.memory, clots: p.clots, ...(p.denied ? { denied: p.denied } : {}), readable: (clot, file) => readable(clot, memoryPath(file)) }),
       guidance.destination(),
       permissionDestination({ edits: p.edits, list: p.permissionList, push: p.push, setup: p.store.setup }),
       skillDestination(skills),
