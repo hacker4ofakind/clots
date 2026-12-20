@@ -74,16 +74,16 @@ Secret Storage is outside this release. Do not collect credential values in chat
 - When the user repeatedly asks to ignore a preference, or dislikes an outcome caused by applying it, propose deleting the memory if the desired behaviour is now the default. Otherwise propose replacing it. Preserve unrelated exceptions.
 - Reassess old skills against current abilities. Retire instructions for now-basic work such as ordinary worktree use. Strip generic steps from mixed skills while retaining unusual steps and personal preferences. Age or one quiet session alone is insufficient evidence.
 - Review rules rarely used in the session for progressive disclosure. Preserve infrequent but essential protections. For a move, show source removal and destination creation together and avoid losing the original on partial failure.
-- Propose supported notifications the user wished had reached the Clot. After repeated feedback that a notification is unnecessary, propose removing the relevant subscription. Preserve unrelated recipients and account connections.
+- Propose supported notifications the user wished had reached the Clot. After repeated feedback that a notification is unnecessary, propose removing the relevant subscription. Preserve unrelated recipients and account connections. A webhook recipe can be removed but not rewritten from chat, and a recipe shadowed by another of the same name cannot be changed there. A polled subscription's interval can change only where the service reports it back.
 - Consolidate duplicates, remove stale information and completed queue entries, keep indexes accurate and check links. Retain durable exceptions and outstanding work. Keep implementation history in its normal records.
 - Remove redundant shouting, stacked emphasis and unnecessary mandatory language. Keep emphasis only where it makes a meaningful difference.
-- Judge restrictions using Clots' four axes. Is it free to undo, visible only to the user, under $5 and free of commitments? For an unnecessary restriction on reversible work propose removing it outright, without replacement wording. For consequential actions prefer an enforceable ask rule, especially for “without asking”. Reserve deny for explicit prohibition or exceptionally emphatic intent. Show actual enforcement coverage and gaps. Preserve existing protections until the approved replacement is effective.
+- Judge restrictions using Clots' four axes. Is it free to undo, visible only to the user, under $5 and free of commitments? For an unnecessary restriction on reversible work propose removing it outright, without replacement wording. For consequential actions prefer an enforceable ask rule, especially for “without asking”. Reserve deny for explicit prohibition or exceptionally emphatic intent. Show actual enforcement coverage and gaps. Preserve existing protections until the approved replacement is effective. Only a rule on a Clot's own daemon tool closes every way to do a thing. Connected-service, MCP and website rules leave other ways open, so the written guidance stays beside them and the card says why.
 
 ## 5. Extending shipped skills
 
 Keep shipped files updateable. Load extensions only when their parent skill is used. From highest to lowest precedence, enforce permissions and security boundaries, then per-Clot extensions, instance-wide extensions and shipped guidance.
 
-Allow both additions and overrides, including workflows, scripts, examples and references. For example, browser-use could gain supplier-specific navigation and Clapboards could gain a preferred design process. Resolve references within their owning layer. Loading instructions does not execute scripts or authorise their effects.
+Allow both additions and overrides, including workflows, scripts, examples and references. For example, browser-use could gain supplier-specific navigation and Clapboards could gain a preferred design process. Resolve references within their owning layer. Loading instructions does not execute scripts or authorise their effects. The loaded skill labels each added section with its layer and says which wins where they disagree.
 
 Keep extensions across updates. Flag missing parents, obsolete overrides, duplicate guidance and newly conflicting instructions for the next audit. Preserve orphaned content for review. Never load it under an unrelated skill.
 
@@ -109,13 +109,15 @@ Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recom
 
 Deny and each scope are rows of one questionnaire, and a separate Confirm, off until a row is picked and set apart at the far right, carries out the pick, a refusal too. What a row does (its effect, its file and, when it differs, its wording) is in the row, never in a line that appears, so picking changes nothing in the card's size. A card has no deadline. The recommended row is the emphasised one (a tint and "Recommended" in the primary ink), picked or not, and nothing is picked for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
 
+A card shows each distinct write once, with the choices that make it, and its text is drawn as written (no ligature may turn `(1)` into another glyph). Path limits show on both sides. A shared change that lifts a Clot's exclusion says that Clot reads it again. Where a move is partly made and its source was edited afterwards, the new card says the destination lacks the newer words and that confirming drops them.
+
 ### Enforcement and recovery
 
 Sessions read memory and cannot write it. Each Clot's memory is a root-owned volume of its own, and only the daemon writes it. Text found there that was never in force is set aside and reported in that chat, never spread. A turn started by an outsider's text cannot propose, revise or undo, and only a chat turn can explain a denial, stop suggestions or resume them.
 
 The daemon mediates audit effects. Permit reading and ordinary non-mutating commands under existing permissions. Prevent unapproved writes, edits, removals and external effects across shell, tools, delegated work and indirect paths. Command-name matching alone is insufficient. Use confined inspection and typed change requests where effects cannot otherwise be guaranteed. Audit bookkeeping and rendering cards are daemon duties.
 
-Bind the owner's decision to the reviewed operation, scope, target, base revision and proposed content. A card grants no general tool permissions. Recheck permissions and current state before applying. If another actor already produced the same result, reconcile without repeating it. If substance changed, show a replacement for approval. Make failures visible and recover partial changes without overwriting intervening work.
+Bind the owner's decision to the reviewed operation, scope, target, base revision and proposed content. A card grants no general tool permissions. Recheck permissions and current state before applying. If another actor already produced the same result, reconcile without repeating it. If substance changed, show a replacement for approval. Make failures visible and recover partial changes without overwriting intervening work. A partly made change keeps its finished steps through later revisions, so undo takes back the whole, and it cannot be rewritten by revision. While the configuration file on disk differs from the one in force, every save is refused, Settings included.
 
 Keep durable records of evidence summaries, originating session, proposal revisions, choices, timestamps, applied revisions, failures and publication outcomes. Distinguish approval from successful application. Deduplicate concurrent equivalent proposals. Recover interrupted operations by checking actual effects before retrying.
 
@@ -123,7 +125,7 @@ A simple denial suppresses equivalent suggestions until meaningful new evidence 
 
 ## 7. Sharing results
 
-After a successful instance-wide change, durably queue a concise note for each other Clot. Include what changed, why it matters and where to find it. Omit private evidence and secrets. Tell the originating session directly.
+After a successful instance-wide change, durably queue a concise note for each other Clot. Include what changed, why it matters and where to find it. A note about guidance states what that recipient's rules hold now, its own version if it has one. Omit private evidence and secrets. Tell the originating session directly.
 
 Bundle notes with the next message, reply, handover, event or digest, without creating a turn. A worker's report and a timed-out choice carry none, and a rewind gives again what the removed turns were told. Coalesce repeated updates to the same target and preserve distinct changes. Preserve delivery through retries, restarts and session replacement, including no-summary closes. A recap alone must not consume these notes. Let already-running sessions learn about startup guidance changes without requiring a restart. Distinguish guidance from permissions enforced live by the daemon.
 
