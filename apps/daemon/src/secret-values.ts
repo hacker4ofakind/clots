@@ -7,9 +7,9 @@ import type { McpServer } from "./config.js";
  */
 
 /** Names that say what the value is. */
-const NAMED = /key|token|secret|pass(word|wd)?|pwd|private|credential|authorization|cookie|dsn|signature/i;
-/** A value that looks drawn at random whatever it is called: long, letters and digits, no spaces, dots or slashes of a path. */
-const RANDOM = /^(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9+=_~-]{16,}$/;
+const NAMED = /key|token|secret|pass(word|wd)?|pwd|private|credential|authorization|auth(?!or)|hmac|salt|cookie|dsn|signature|(^|[^a-z])pat([^a-z]|$)/i;
+/** A value that looks drawn at random whatever it is called: letters and digits together, no spaces, dots or slashes of a path. */
+const RANDOM = /^(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9+=_~-]{8,}$/;
 /** A URL with a password in it. */
 const WITH_PASSWORD = /:\/\/[^\s/:@]+:[^\s/@]+@/;
 
@@ -25,8 +25,28 @@ export function secretValues(entries: Record<string, string>): string[] {
   return [...found];
 }
 
-/** What an MCP server is given: its `env` or its headers. */
-export const serverSettings = (server: McpServer): Record<string, string> => (server.kind === "stdio" ? server.env : server.headers);
+/** The name and value of a command-line argument written `--name=value` or `name=value`; a bare argument has no name. */
+const argument = (arg: string): [string, string] => {
+  const found = /^-{0,2}([A-Za-z][A-Za-z0-9_.-]*)=(.*)$/s.exec(arg);
+  return found ? [found[1]!, found[2]!] : ["", arg];
+};
+
+/**
+ * What an MCP server is given that may be a secret, by the name it goes under: its `env` or headers, the arguments of its command,
+ * and the password and query values of its address.
+ */
+export function serverSettings(server: McpServer): Record<string, string> {
+  if (server.kind === "stdio") return { ...server.env, ...Object.fromEntries(server.args.map((arg, i) => [`arg${i}:${argument(arg)[0]}`, argument(arg)[1]])) };
+  const out: Record<string, string> = { ...server.headers };
+  try {
+    const url = new URL(server.url);
+    if (url.password !== "") out.urlPassword = decodeURIComponent(url.password);
+    for (const [name, value] of url.searchParams) out[`query:${name}`] = value;
+  } catch {
+    // Not an address: the config refuses it before it gets here.
+  }
+  return out;
+}
 
 /** Every secret of `.env` and of what the MCP servers are given. */
 export const daemonSecretValues = (env: Record<string, string>, servers: Record<string, McpServer>): string[] => [...secretValues(env), ...Object.values(servers).flatMap((server) => secretValues(serverSettings(server)))];

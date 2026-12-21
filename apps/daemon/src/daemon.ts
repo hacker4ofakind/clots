@@ -73,7 +73,7 @@ import { ConnectorCalls, connectorKind, mainTurnKey, workerTurnKey } from "./ask
 import { toolKind, type ToolPayload } from "./asks/tool.js";
 import { DAEMON_TOOL_SERVER } from "./agent/command-check.js";
 import { WORKER_TOOL_SERVER } from "./agent/tool-server.js";
-import { maskSecrets } from "./mcp/clean.js";
+import { maskSecrets, serverSecrets } from "./mcp/clean.js";
 import { daemonSecretValues } from "./secret-values.js";
 import { applyRules, callsOf, denyText } from "./permissions/gate.js";
 import { LiveQueries } from "./permissions/live.js";
@@ -619,8 +619,8 @@ const connectorCalls: ConnectorCalls = new ConnectorCalls({
   store,
   ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }),
   askTool: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
-  // The secrets among the values of .env and what the MCP servers are given: a command or an argument can carry one.
-  mask: (args) => maskSecrets(args, daemonSecrets()) as Record<string, unknown>,
+  // Every value of .env, and what the MCP servers are given: a command or an argument can carry one. Masking too much costs a word on a card, so none is left out.
+  mask: (args) => maskSecrets(args, [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)]) as Record<string, unknown>,
   now: () => Date.now(),
 });
 const connectorAsk = connectorKind({
