@@ -97,25 +97,6 @@ function QuestionnaireChoices({
   )
 }
 
-/**
- * The library hands every render a new ref function for a choice's input, and a ref that is a state setter makes React detach the
- * old one and attach the new one on each commit: two state updates a time. With several cards updating at once that passes the
- * limit on nested updates ("Maximum update depth exceeded"). This gives the input one ref for its whole life, which calls whichever
- * the library last handed over.
- */
-function StableRefInput({ ref, ...props }: React.ComponentProps<"input">) {
-  const latest = React.useRef(ref)
-  React.useLayoutEffect(() => {
-    latest.current = ref
-  })
-  const stable = React.useCallback((node: HTMLInputElement | null) => {
-    const current = latest.current
-    if (typeof current === "function") current(node)
-    else if (current) current.current = node
-  }, [])
-  return <input {...props} ref={stable} />
-}
-
 function QuestionnaireChoice({
   children,
   className,
@@ -134,7 +115,6 @@ function QuestionnaireChoice({
       <QuestionnairePrimitive.ChoiceInput
         data-slot="questionnaire-choice-input"
         className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
-        render={(inputProps) => <StableRefInput {...inputProps} />}
       />
       <span
         aria-hidden="true"
