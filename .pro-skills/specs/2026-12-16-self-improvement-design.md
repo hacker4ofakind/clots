@@ -67,7 +67,7 @@ Choose the narrowest useful audience and the least always-loaded content. Explai
 
 Keep personal methods out of contributor files. Label Clots-specific guidance in public material unless all contributors use Clots. A private repository is also exempt. Recheck both assumptions when corrected or visibility changes. Where uncertain, label the guidance. Never publish private evidence with a project change.
 
-Secret Storage is outside this release. Do not collect credential values in chat, proposals, diffs, history, recaps or notes. Existing account connection and sign-in flows retain their own consent.
+Secret Storage is outside this release. Do not collect credential values in chat, proposals, diffs, history, recaps or notes. A value of the daemon's own environment counts as a credential only when its name says what it is, it looks drawn at random or it is an address with a password; an ordinary setting such as a host name does not. Existing account connection and sign-in flows retain their own consent.
 
 ## 4. Maintaining the setup
 
@@ -109,7 +109,7 @@ Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recom
 
 Deny and each scope are rows of one questionnaire, and a separate Confirm, off until a row is picked and set apart at the far right, carries out the pick, a refusal too. What a row does (its effect, its file and, when it differs, its wording) is in the row, never in a line that appears, so picking changes nothing in the card's size. A card has no deadline. The recommended row is the emphasised one (a tint and "Recommended" in the primary ink), picked or not, and nothing is picked for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
 
-A card shows each distinct write once, with the choices that make it, and its text is drawn as written (no ligature may turn `(1)` into another glyph). Path limits show on both sides. A shared change that lifts a Clot's exclusion says that Clot reads it again. Where a move is partly made and its source was edited afterwards, the new card says the destination lacks the newer words and that confirming drops them.
+A card shows each distinct write once, with the choices that make it, and its text is drawn as written (no ligature may turn `(1)` into another glyph). Path limits show on both sides. A shared change that lifts a Clot's exclusion says that Clot reads it again. Where a move is partly made and its source was edited afterwards, the new card says the destination lacks the newer words and that confirming drops them. On a partly made change Deny says that nothing more is saved and what is already written stays. A choice's name for the files it changes ("Home's own skill", "Skill for every Clot") is said once, in its row, and a file lists it only where it differs. Code spans in a diff take the tint of their line.
 
 ### Enforcement and recovery
 
@@ -121,7 +121,7 @@ Bind the owner's decision to the reviewed operation, scope, target, base revisio
 
 Keep durable records of evidence summaries, originating session, proposal revisions, choices, timestamps, applied revisions, failures and publication outcomes. Distinguish approval from successful application. Deduplicate concurrent equivalent proposals. Recover interrupted operations by checking actual effects before retrying.
 
-A simple denial suppresses equivalent suggestions until meaningful new evidence appears. Use explanations to refine future suggestions. Honour “stop suggesting this” until rescinded. Consider undo history to avoid oscillation. Answer history questions in chat and offer checked reversal where feasible. Reversal is itself a reviewed change. Preserve existing memory commands. No dedicated Settings page in v1.
+A simple denial suppresses equivalent suggestions until meaningful new evidence appears. Use explanations to refine future suggestions. Honour “stop suggesting this” until rescinded. Repeating the correction that led to it does not rescind it; only a later word of the owner does. Consider undo history to avoid oscillation. An undo the owner asked for is the owner's own request: it does not count against the Clot's proposal limits, the Clot cannot revise it, and one the owner turned down is not proposed again until they ask again. Answer history questions in chat and offer checked reversal where feasible. Reversal is itself a reviewed change. Preserve existing memory commands. No dedicated Settings page in v1.
 
 ## 7. Sharing results
 
