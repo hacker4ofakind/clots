@@ -47,10 +47,12 @@ describe("which values of the daemon's own configuration are secrets", () => {
     } as never;
     servers.query = { kind: "http", url: "https://mcp.example.test/sse?api_key=q8w7e6r5t4&region=eu-west", headers: {}, oauth: false } as never;
     servers.pass = { kind: "http", url: "https://user:pa55w0rd-x@mcp.example.test/sse", headers: {}, oauth: false } as never;
-    servers.args = { kind: "stdio", command: "npx", args: ["-y", "server", "--access-token=tkn90210abcd", "--verbose", "r4nd0mArg9x"], env: {} } as never;
+    servers.args = { kind: "stdio", command: "npx", args: ["-y", "server", "--access-token=tkn90210abcd", "--verbose", "r4nd0mArg9x", "--api-key", "plainwordsonly", "-t", "alsoplainword"], env: {} } as never;
+    servers.token = { kind: "http", url: "https://ghtoken9x8y7z6@mcp.example.test/sse", headers: {}, oauth: false } as never;
+    servers.encoded = { kind: "http", url: "https://u:p%40ss%ZZw0rd@mcp.example.test/sse?x=1", headers: {}, oauth: false } as never;
     const found = daemonSecretValues({ CLOTS_UI_DEV_HOST: "localhost" }, servers);
-    expect(found).toEqual(expect.arrayContaining(["q8w7e6r5t4", "pa55w0rd-x", "tkn90210abcd", "r4nd0mArg9x"]));
-    for (const plain of ["eu-west", "server", "--verbose"]) expect(found).not.toContain(plain);
+    expect(found).toEqual(expect.arrayContaining(["q8w7e6r5t4", "pa55w0rd-x", "tkn90210abcd", "r4nd0mArg9x", "plainwordsonly", "ghtoken9x8y7z6", "p%40ss%ZZw0rd"]));
+    for (const plain of ["eu-west", "server", "--verbose", "mcp.example.test"]) expect(found).not.toContain(plain);
     expect(found).toEqual(expect.arrayContaining(["Bearer d0cs-t0ken-value", "d0cs-t0ken-value", "mcp-key-12345678"]));
     for (const plain of ["localhost", "application/json", "text/event-stream", "production-debug"]) expect(found).not.toContain(plain);
   });
