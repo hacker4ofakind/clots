@@ -73,7 +73,8 @@ import { ConnectorCalls, connectorKind, mainTurnKey, workerTurnKey } from "./ask
 import { toolKind, type ToolPayload } from "./asks/tool.js";
 import { DAEMON_TOOL_SERVER } from "./agent/command-check.js";
 import { WORKER_TOOL_SERVER } from "./agent/tool-server.js";
-import { maskSecrets, serverSecrets } from "./mcp/clean.js";
+import { maskSecrets } from "./mcp/clean.js";
+import { daemonSecretValues } from "./secret-values.js";
 import { applyRules, callsOf, denyText } from "./permissions/gate.js";
 import { LiveQueries } from "./permissions/live.js";
 import { PermissionRules } from "./permissions/rules.js";
@@ -618,8 +619,8 @@ const connectorCalls: ConnectorCalls = new ConnectorCalls({
   store,
   ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }),
   askTool: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
-  // Every value of .env, and what the MCP servers are given: a command or an argument can carry one.
-  mask: (args) => maskSecrets(args, [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)]) as Record<string, unknown>,
+  // The secrets among the values of .env and what the MCP servers are given: a command or an argument can carry one.
+  mask: (args) => maskSecrets(args, daemonSecrets()) as Record<string, unknown>,
   now: () => Date.now(),
 });
 const connectorAsk = connectorKind({
@@ -855,8 +856,8 @@ const toolDeps: ToolDeps = {
   workers,
 };
 
-/** Every value of `.env` and what the MCP servers are given: none of it is ever kept in memory or passed between Clots. */
-const daemonSecrets = (): string[] => [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)];
+/** The secrets among the values of `.env` and what the MCP servers are given: none of it is ever kept in memory or passed between Clots. */
+const daemonSecrets = (): string[] => daemonSecretValues(readEnvFile(ENV_FILE), config.mcpServers);
 memory = new GlobalMemory({
   store,
   folders: memoryFolders,

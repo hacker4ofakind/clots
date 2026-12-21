@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import type { McpServer } from "../src/config.js";
+import { holdsSecret } from "../src/improvements/screen.js";
+import { daemonSecretValues, secretValues } from "../src/secret-values.js";
+
+// What a developer's .env holds: a good many values that are not secrets, and the ones that are.
+const ENV = {
+  CLOTS_UI_DEV_HOST: "localhost",
+  CLOTS_UI_DEV_OWNER: "owner@example.test",
+  CLOTS_DAEMON_URL: "http://127.0.0.1:8788",
+  SUPABASE_MAIN_URL: "https://project.supabase.example",
+  PUBLIC_PORT: "443443443",
+  COMPOSIO_API_KEY: "ak_live_9d8c7b6a5f4e",
+  EMAIL_HOME_PASSWORD: "correct horse battery",
+  RECIPE_LINEAR_SECOND: "9f8a7b6c5d4e3f2a1b0c",
+  CALLBACK: "x7Kp29QmZr41LsVb83Td",
+  DATABASE: "postgres://app:s3cretpw@db.example.test/app",
+};
+
+describe("which values of the daemon's own configuration are secrets", () => {
+  const secrets = secretValues(ENV);
+
+  it("leaves out hosts, addresses, ports and names, which ordinary text holds", () => {
+    for (const value of [ENV.CLOTS_UI_DEV_HOST, ENV.CLOTS_UI_DEV_OWNER, ENV.CLOTS_DAEMON_URL, ENV.SUPABASE_MAIN_URL, ENV.PUBLIC_PORT]) expect(secrets).not.toContain(value);
+  });
+
+  it("keeps what a name, a random look or a password in an address says is one", () => {
+    for (const value of [ENV.COMPOSIO_API_KEY, ENV.EMAIL_HOME_PASSWORD, ENV.RECIPE_LINEAR_SECOND, ENV.CALLBACK, ENV.DATABASE]) expect(secrets).toContain(value);
+  });
+
+  it("refuses a text that holds a secret and none that holds an ordinary value", () => {
+    expect(holdsSecret("Open http://localhost:3000, or localhost on the dev machine, as owner@example.test.", secrets)).toBe(false);
+    expect(holdsSecret("The daemon answers at http://127.0.0.1:8788 and the project is https://project.supabase.example.", secrets)).toBe(false);
+    for (const value of [ENV.COMPOSIO_API_KEY, ENV.EMAIL_HOME_PASSWORD, ENV.CALLBACK, ENV.DATABASE]) expect(holdsSecret(`Use ${value} for it.`, secrets), value).toBe(true);
+    // Every value as a secret, as before, is what refused a text about localhost.
+    expect(holdsSecret("Browse localhost first.", Object.values(ENV))).toBe(true);
+  });
+
+  it("takes an MCP server's keys and headers, and what follows Bearer, and not its plain settings", () => {
+    const servers: Record<string, McpServer> = {
+      docs: { kind: "http", url: "https://docs.example.test", headers: { Authorization: "Bearer d0cs-t0ken-value", "Content-Type": "application/json", Accept: "text/event-stream" }, oauth: false },
+      local: { kind: "stdio", command: "npx", args: [], env: { LOG_LEVEL: "production-debug", API_KEY: "mcp-key-12345678" } },
+    } as never;
+    const found = daemonSecretValues({ CLOTS_UI_DEV_HOST: "localhost" }, servers);
+    expect(found).toEqual(expect.arrayContaining(["Bearer d0cs-t0ken-value", "d0cs-t0ken-value", "mcp-key-12345678"]));
+    for (const plain of ["localhost", "application/json", "text/event-stream", "production-debug"]) expect(found).not.toContain(plain);
+  });
+});

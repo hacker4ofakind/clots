@@ -41,6 +41,8 @@ export interface SetupOptions<F extends MemoryFolders> {
   permissions?: unknown[];
   api?: FakeComposioApi;
   clots?: string[];
+  /** The daemon's own secrets that no text may hold; one value by default. */
+  secrets?: () => string[];
 }
 
 export function makeDirs(o: { accounts?: unknown[]; permissions?: unknown[]; clots?: string[] } = {}) {
@@ -152,6 +154,7 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
         log: () => undefined,
       },
       now: () => clock.now,
+      ...(o.secrets ? { secrets: o.secrets } : {}),
     });
     return setup.support;
   };
@@ -190,7 +193,7 @@ export function setupHarness<F extends MemoryFolders = FakeFolders>(o: SetupOpti
   const h = harness<F>(store, (o.folders ?? new FakeFolders()) as F, env.clock, env.clots, (parts) => {
     folders = parts.folders;
     return env.make(parts);
-  });
+  }, o.secrets);
   const { setup, composio } = env;
 
   /** Proposes a setup change from the owner's own words, as the tool does. */

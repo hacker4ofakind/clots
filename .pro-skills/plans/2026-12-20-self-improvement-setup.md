@@ -314,3 +314,4 @@ A format is a `Destination` (`improvements/resources.ts`): `save`, `remove` and 
 ## Out of scope
 
 Project files, repository skills and publication (§8 and stage 4), Secret Storage, new service adapters, autonomous credential setup, scheduled model wakes and a new Settings page.
+- **Task 1, what counts as the daemon's own secret (MV-19).** `daemonSecrets` held every value of `.env` and of the MCP servers' settings, so a plan holding the shipped browser skill, which says `localhost`, was refused as a credential whenever `.env` had `CLOTS_UI_DEV_HOST=localhost`. `secret-values.ts` now takes a value only when its name says what it is (key, token, secret, password, private, credential, authorization, cookie, signature), it looks drawn at random (16 or more letters and digits, no dots or slashes) or it is an address with a password. The proposal screens, the deliverable check, global memory and the masking of a connector call's arguments all read it.

@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { hashOf, SkillStore, TaughtSkills, validateSkill, type SkillFolders } from "../src/browser/teach/skills.js";
 import { effectiveSkills, hiddenShared, projectable, Projector, resolveBundle, toBuffers, type ProjectionTarget } from "../src/improvements/skills.js";
+import { secretValues } from "../src/secret-values.js";
 import { refusalOf, setupHarness, skill, type SetupHarness } from "./helpers/setup.js";
 
 const files = (body: string, extra: Record<string, string> = {}) => ({ "SKILL.md": skill("quotes", `${body}\n\nPast clients: [notes](references/client.md).`), "references/client.md": "Keep freight separate.\n", ...extra });
@@ -143,6 +144,37 @@ async function twoLayers(h: SetupHarness) {
   await h.propose("home", extend([{ heading: "Pricing", mode: "add", text: "Check freight before pricing, as `references/sites.md` says." }, { heading: "When to browse", mode: "replace", text: "Browse only for suppliers." }], { "references/sites.md": "home sites\n", "scripts/mark.sh": "echo MARKER\n" }), { topic: "local-ext" });
   await choose(h, "clot");
 }
+
+describe("a proposal and the daemon's own values", () => {
+  // A developer's .env: ordinary values among the secrets. The shipped browser skill says "localhost".
+  const ENV = { CLOTS_UI_DEV_HOST: "localhost", CLOTS_DAEMON_URL: "http://127.0.0.1:8788", CLOTS_UI_DEV_OWNER: "owner@example.test", COMPOSIO_API_KEY: "ak_live_9d8c7b6a5f4e", CALLBACK: "x7Kp29QmZr41LsVb83Td" };
+  const freight = extend([{ heading: "Pricing", mode: "add", text: "Check freight before pricing." }]);
+
+  it("reaches the owner as a card for an extension of the browser skill, whatever else .env holds", async () => {
+    expect(fs.readFileSync(parentFile(setupHarness()), "utf8")).toContain("localhost");
+    const h = setupHarness({ secrets: () => secretValues(ENV) });
+    const made = await h.propose("home", freight, { topic: "freight" });
+    expect(refusalOf(made)).toBe("");
+    expect(h.cards("home")).toHaveLength(1);
+    await choose(h, "clot");
+    expect(resolveBundle(h.setup.skills, "home", "browser").body).toContain("Check freight before pricing.");
+    expect(resolveBundle(h.setup.skills, "graphite", "browser").body).not.toContain("Check freight");
+  });
+
+  it("is refused when every value of .env counts, which is what stopped it before", async () => {
+    const h = setupHarness({ secrets: () => Object.values(ENV) });
+    expect(refusalOf(await h.propose("home", freight, { topic: "freight" }))).toContain("looks like a password, token or key");
+    expect(h.cards("home")).toEqual([]);
+  });
+
+  it("is still refused when it holds a real secret of the daemon's", async () => {
+    const h = setupHarness({ secrets: () => secretValues(ENV) });
+    for (const value of [ENV.COMPOSIO_API_KEY, ENV.CALLBACK]) {
+      expect(refusalOf(await h.propose("home", extend([{ heading: "Pricing", mode: "add", text: `Use ${value} when pricing.` }]), { topic: `leak-${value.length}` })), value).toContain("looks like a password, token or key");
+    }
+    expect(h.cards("home")).toEqual([]);
+  });
+});
 
 describe("taught copies and read rules", () => {
   it("takes away, and does not copy, a skill the Clot may not read", async () => {

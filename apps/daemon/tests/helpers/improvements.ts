@@ -14,7 +14,7 @@ import { FakeFolders } from "./folders.js";
 export const CLOTS = ["home", "graphite", "widgets"];
 
 /** The proposal parts of the daemon, wired as the daemon wires them, over a store and folders that outlive a "restart". */
-export function harness<F extends MemoryFolders = FakeFolders>(store: Store, folders: F = new FakeFolders() as unknown as F, clock = { now: 1_000_000 }, clots: string[] = CLOTS, makeSetup?: (parts: { store: Store; folders: F; locks: FolderLocks; memory: GlobalMemory; clots: string[]; asks: Asks }) => SetupSupport) {
+export function harness<F extends MemoryFolders = FakeFolders>(store: Store, folders: F = new FakeFolders() as unknown as F, clock = { now: 1_000_000 }, clots: string[] = CLOTS, makeSetup?: (parts: { store: Store; folders: F; locks: FolderLocks; memory: GlobalMemory; clots: string[]; asks: Asks }) => SetupSupport, secrets: () => string[] = () => ["daemon-own-secret-value"]) {
   for (const clot of clots) {
     store.upsertClot(clot);
     if (!store.activeSession(clot)) store.createSession({ id: `s-${clot}`, clot, seed: null });
@@ -36,7 +36,6 @@ export function harness<F extends MemoryFolders = FakeFolders>(store: Store, fol
     secret: (text) => memory.holdsSecret(text),
   });
   const asks = new Asks({ store, conv, now: () => clock.now, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind, legacy] });
-  const secrets = () => ["daemon-own-secret-value"];
   memory = new GlobalMemory({ store, folders, locks, clots, say, asks: { withdraw: (id, reason) => asks.withdraw(id, reason) }, secrets, retryMs: 1, now: () => clock.now });
   const effects = new MemoryEffects({ store, folders, locks, memory, clots, denied: (clot, file) => (denied.has(`${clot}/${file}`) ? "Write(memory)" : undefined) });
   const support = makeSetup?.({ store, folders, locks, memory, clots, asks });

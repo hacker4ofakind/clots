@@ -10,6 +10,7 @@ import { pastStartLimit } from "../src/improvements/memory.js";
 import { holdsSecret } from "../src/improvements/screen.js";
 import { memoryTools } from "../src/improvements/tools.js";
 import { BLOCK_END, BLOCK_START, withEntry } from "../src/memory-index.js";
+import { secretValues } from "../src/secret-values.js";
 import { Store } from "../src/store.js";
 import { FakeFolders } from "./helpers/folders.js";
 import { harness } from "./helpers/improvements.js";
@@ -828,6 +829,20 @@ describe("persistence", () => {
   it("screens what it holds against credential shapes without refusing plain talk", () => {
     for (const text of ["ghp_abcdefghij1234567890", "sk-ant-api03-abcdefgh", "-----BEGIN RSA PRIVATE KEY-----", "password: s3cr3t!!", "https://u:p4ss@host/x", "Authorization: Bearer abcdef0123456789"]) expect(holdsSecret(text)).toBe(true);
     for (const text of ["Use the authenticated `gh` CLI for GitHub operations.", "Ask before sharing a password with anyone.", "The task-list is long.", "Token refresh is flaky on Tuesdays."]) expect(holdsSecret(text)).toBe(false);
+  });
+});
+
+describe("a memory and the daemon's own values", () => {
+  const env = { CLOTS_UI_DEV_HOST: "localhost", COMPOSIO_API_KEY: "ak_live_9d8c7b6a5f4e" };
+
+  it("is proposed when it says an ordinary value of .env, and refused when it says a secret one", async () => {
+    const mine = harness(new Store(":memory:"), new FakeFolders(), { now: 1_000_000 }, undefined, undefined, () => secretValues(env));
+    const plain = await mine.propose("home", { topic: "dev-server", title: "Dev server", text: "The dev server is at http://localhost:3000.", description: "where the dev server is" });
+    expect((plain as { refused?: string }).refused).toBeUndefined();
+    expect(mine.cards("home")).toHaveLength(1);
+    const leak = await mine.propose("home", { topic: "key", title: "Key", text: `Composio's key is ${env.COMPOSIO_API_KEY}.`, description: "a key" });
+    expect((leak as { refused?: string }).refused).toContain("password, token or key");
+    expect(mine.cards("home")).toHaveLength(1);
   });
 });
 
