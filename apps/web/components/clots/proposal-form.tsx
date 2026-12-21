@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { AskAnswerBody, AskSnapshot } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Questionnaire, QuestionnaireChoice, QuestionnaireChoiceDescription, QuestionnaireChoices, QuestionnaireItem, QuestionnaireTitle } from "@/components/ui/questionnaire";
@@ -18,6 +18,8 @@ type Pick = "deny" | Choice["scope"];
 
 /** What refusing does, as a scope's consequence says what saving does. */
 export const DENY_CONSEQUENCE = "Nothing is saved, and this is not proposed again unless you ask.";
+/** On a change made halfway, what is written already stays: declining stops the rest, and undo takes the whole back. */
+export const DENY_PARTLY_CONSEQUENCE = "Nothing more is saved, and what is already written stays. This is not proposed again unless you ask.";
 
 /** The words a choice would leave, against those there now when there are any. */
 function Wording({ choice }: { choice: Choice }) {
@@ -53,17 +55,19 @@ function grouped(choices: Choice[]): Group[] {
  * The files, rules and subscriptions a setup change writes, each with its full before and after. Words are read in the page's
  * own face; commands, code and paths in the mono one. Nothing here is rendered as anything but text.
  */
-function Changes({ choices }: { choices: Choice[] }) {
+function Changes({ choices, titles }: { choices: Choice[]; titles: Map<string, string> }) {
   return (
     <ul className="flex flex-col gap-3" data-proposal-changes>
-      {grouped(choices).map(({ change, rows }, i) => {
+      {grouped(choices).map(({ change, rows: all }, i) => {
+        // What a choice calls its files is said once, in its row below; a file names it only where it differs from that.
+        const rows = all.filter((row) => row.title !== titles.get(row.label));
         // One name for it when every choice writes it under the same one; else each choice's own.
         const same = rows.length === choices.length && rows.every((row) => row.title === rows[0]!.title);
         return (
           <li key={i} className="flex min-w-0 flex-col gap-1" data-proposal-change>
             <p className="text-body break-words">
               {change.where !== undefined ? <code className="font-mono text-code break-all">{change.where}</code> : null}
-              {same ? (
+              {rows.length === 0 ? null : same ? (
                 <span className="block font-medium">
                   <InlineCode text={change.title} />
                 </span>
@@ -85,10 +89,27 @@ function Changes({ choices }: { choices: Choice[] }) {
   );
 }
 
+/**
+ * What each choice calls the files it writes: the name most of them carry ("Home's own skill"). Said once, in the choice's row, so a
+ * skill of many files does not repeat it under each. Only a card of a change across formats has any.
+ */
+function commonTitles(choices: Choice[]): Map<string, string> {
+  const common = new Map<string, string>();
+  for (const choice of choices) {
+    const counts = new Map<string, number>();
+    for (const change of choice.changes ?? []) if (change.where !== undefined) counts.set(change.title, (counts.get(change.title) ?? 0) + 1);
+    const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (best !== undefined) common.set(choice.label, best[0]);
+  }
+  return common;
+}
+
 /** One thing to pick, with what it does: a questionnaire row. */
 interface Option {
   pick: Pick;
   label: string;
+  /** What the files it writes are called (most of them), when the card lists many. */
+  title?: string;
   consequence: string;
   file?: string;
   /** Its wording, only when it differs from the one the card shows. */
@@ -111,14 +132,15 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
   const shown = recommended ?? proposal.choices[0]!;
   // A change across formats shows what each file holds, rather than one memory's wording and name.
   const setup = proposal.choices.some((c) => c.changes !== undefined);
+  const titles = useMemo(() => commonTitles(proposal.choices), [proposal.choices]);
   const options: Option[] = [
-    { pick: "deny", label: "Deny", consequence: DENY_CONSEQUENCE },
+    { pick: "deny", label: "Deny", consequence: proposal.partly ? DENY_PARTLY_CONSEQUENCE : DENY_CONSEQUENCE },
     ...proposal.choices.map(
       (c): Option => ({
         pick: c.scope,
         label: c.label,
         consequence: c.consequence,
-        ...(setup ? { coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
+        ...(setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
       }),
     ),
   ];
@@ -132,7 +154,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
       <p className="text-chat break-words">
         <InlineCode text={proposal.reason} />
       </p>
-      {setup ? <Changes choices={proposal.choices} /> : <Wording choice={shown} />}
+      {setup ? <Changes choices={proposal.choices} titles={titles} /> : <Wording choice={shown} />}
       {/* One column of labels and one of values, so the values share a left edge at every width. */}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-label font-normal leading-normal md:text-body md:leading-normal">
         {setup ? null : (
@@ -210,6 +232,11 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
 function Effect({ option }: { option: Option }) {
   return (
     <>
+      {option.title !== undefined ? (
+        <span className="block font-medium text-foreground" data-proposal-title={option.pick}>
+          <InlineCode text={option.title} />
+        </span>
+      ) : null}
       <span data-proposal-consequence={option.pick}>
         <InlineCode text={option.consequence} />
       </span>

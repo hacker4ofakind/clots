@@ -44,6 +44,8 @@ for (const size of WIDTHS) {
     await expect(c.locator("[data-proposal-change]")).toHaveCount(1);
     await expect(c.locator("[data-proposal-change] strong")).toHaveText("metric");
     await expect(c.locator("[data-proposal-change] [data-diff-block]")).toHaveClass(/font-sans/);
+    // A code span in an added line takes the line's green, not the plain code ground.
+    await expect(c.locator('[data-diff-line="added"] code').first()).toHaveClass(/bg-icon-green\/30/);
     const before = await heights(c);
     await radio(c, "All Clots").check({ force: true });
     await radio(c, "Only this Clot").check({ force: true });
@@ -92,6 +94,11 @@ for (const size of WIDTHS) {
     await expect(confirm(c)).toBeDisabled();
     const changes = c.locator("[data-proposal-changes]");
     await expect(changes).toContainText("references/example.md");
+    // What each choice calls its files is said once, in its row, and not again under every file.
+    await expect(c.locator('[data-proposal-title="clot"]')).toHaveCount(1);
+    await expect(c.locator('[data-proposal-title="all"]')).toHaveCount(1);
+    await expect(changes).not.toContainText("Skill for every Clot");
+    await expect(changes).not.toContainText("own skill");
     await expect(changes).toContainText("stops reading it");
     await expect(changes).toContainText("<img src=x onerror=alert(1)> stays words.");
     // The body font's ligatures would draw "(1)" as a circled digit, so what is approved would not look as written.

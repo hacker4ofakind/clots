@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { AskResult } from "@clots/ui-api-schemas";
 import { AskOutcome } from "@/components/clots/ask-card";
-import { DENY_CONSEQUENCE, ProposalForm } from "@/components/clots/proposal-form";
+import { DENY_CONSEQUENCE, DENY_PARTLY_CONSEQUENCE, ProposalForm } from "@/components/clots/proposal-form";
 import { endedOutcomes, type Item } from "@/components/clots/chat-items";
 
 const html = (result?: AskResult) => renderToStaticMarkup(<AskOutcome text="Done." result={result} />);
@@ -73,6 +73,30 @@ describe("a memory proposal's choices", () => {
     expect(out).toContain("Saved for every Clot.");
     expect(out).toContain("Saved to Home&#x27;s own memory.");
     expect(out).toContain(DENY_CONSEQUENCE);
+  });
+
+  it("says on a change made halfway that what is written stays, so Deny is not 'nothing is saved'", () => {
+    const out = renderToStaticMarkup(<ProposalForm proposal={{ ...proposal, partly: true }} off={false} working={false} send={() => undefined} />);
+    expect(out).toContain(DENY_PARTLY_CONSEQUENCE);
+    expect(out).not.toContain(DENY_CONSEQUENCE);
+  });
+
+  it("says what a choice calls its files once, in its row, and names under a file only a title that differs", () => {
+    const files = ["SKILL.md", "references/a.md", "references/b.md"];
+    const setup = {
+      ...proposal,
+      choices: [
+        { scope: "clot" as const, label: "Only this Clot", consequence: "Written.", file: "q", listed: "q", body: "", changes: files.map((where) => ({ title: "Home's own skill", where, after: "x" })).concat([{ title: "Home stops reading it", where: "added/q.md", after: "" }]) },
+        { scope: "all" as const, label: "All Clots", consequence: "Written.", file: "q", listed: "q", body: "", changes: files.map((where) => ({ title: "Skill for every Clot", where, after: "x" })).concat([{ title: "Removed for every Clot", where: "added/q.md", after: "" }]) },
+      ],
+    };
+    const out = renderToStaticMarkup(<ProposalForm proposal={setup} off={false} working={false} send={() => undefined} />);
+    expect(out.match(/Skill for every Clot/g)).toHaveLength(1);
+    expect(out.match(/Home&#x27;s own skill/g)).toHaveLength(1);
+    expect(out).toContain('data-proposal-title="all"');
+    // The odd file keeps its own lines.
+    expect(out).toContain("Home stops reading it");
+    expect(out).toContain("Removed for every Clot");
   });
 
   it("ends a file's line with the file, never a full stop that could wrap onto a line of its own", () => {

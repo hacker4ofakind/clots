@@ -86,6 +86,8 @@ export interface ScopePlan {
   activation?: string;
   /** Keys still to be taken away that were edited after their words were written elsewhere: finishing drops the edit. */
   lags?: string[];
+  /** Some of its steps are already written (a change stopped partway, then rebased): declining leaves them. */
+  partial?: boolean;
 }
 
 export type DecisionStatus = "pending" | "superseded" | "denied" | "approved" | "withdrawn";

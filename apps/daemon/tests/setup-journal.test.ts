@@ -177,6 +177,7 @@ describe("recovery", () => {
     const edited = MEMORY.replace("exception", "exception and the deadline");
     r.folders.folders.get("home")!.files.set("quotes.md", edited);
     await h.choose(h.latestCard().id, "clot");
+    expect(h.view(h.latestCard().id).proposal!.partly).toBe(true);
     const [choice] = h.view(h.latestCard().id).proposal!.choices;
     expect(choice!.consequence).toBe("Part of this is done already. The skill `quotes` was written before the memory `quotes.md` was edited, and does not have the newer words. Confirming removes the memory `quotes.md` and drops them.");
     expect(choice!.changes![0]).toMatchObject({ title: "Still to remove, with newer words that skill `quotes` does not have", where: "quotes.md", before: expect.stringContaining("deadline") });

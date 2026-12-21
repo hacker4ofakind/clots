@@ -113,7 +113,7 @@ export async function rebase(setup: SetupSupport, plan: ScopePlan, done: (index:
     lags.length === 0
       ? "Part of this is done already. Finishing it changes what is shown below, as it stands now."
       : `Part of this is done already. The ${written.join(" and ")} was written before the ${lagging.join(" and ")} was edited, and does not have the newer words. Confirming removes the ${lagging.join(" and ")} and drops them.`;
-  return { ...plan, steps, previews, reads: [], consequence, ...(lags.length === 0 ? { lags: undefined } : { lags }) };
+  return { ...plan, steps, previews, reads: [], consequence, partial: true, ...(lags.length === 0 ? { lags: undefined } : { lags }) };
 }
 
 /** A fault stands in for the owner's words only for upkeep of what has it: never for a preference, a permission or a subscription. */
@@ -144,6 +144,7 @@ export function setupView(p: Proposal, heading: string, withheld = false): AskVi
       reason: p.text.reason,
       recommended: p.recommended,
       recommendedWhy: p.text.recommendedWhy,
+      ...(offered.some((plan) => plan.partial) ? { partly: true } : {}),
       choices: offered.map((plan) => ({
         scope: plan.scope,
         label: plan.label ?? (plan.scope === "clot" ? "Only this Clot" : "All Clots"),

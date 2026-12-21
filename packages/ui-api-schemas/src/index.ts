@@ -229,6 +229,8 @@ export const askViewSchema = z.object({
       reason: z.string(),
       recommended: z.enum(["clot", "all"]),
       recommendedWhy: z.string(),
+      /** Part of the change is already written (a move made halfway): declining leaves that as it is. */
+      partly: z.boolean().optional(),
       /** Which proposal the card is of, and the memory's name, for a message about it. */
       id: z.number().int(),
       title: z.string(),

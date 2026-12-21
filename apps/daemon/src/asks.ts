@@ -63,6 +63,8 @@ export interface AskView {
     reason: string;
     recommended: "clot" | "all";
     recommendedWhy: string;
+    /** Part of the change is already written (a move made halfway): declining leaves that as it is. */
+    partly?: boolean;
     /** Which proposal the card is of, and the memory's name, for a message about it. */
     id: number;
     title: string;
