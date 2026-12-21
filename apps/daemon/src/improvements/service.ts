@@ -216,6 +216,7 @@ export class Improvements {
       const p = this.records.latest(id);
       if (!p || p.clot !== clot) return { refused: `There is no memory proposal #${id} of yours.` };
       if (p.decision !== "pending") return { refused: `Proposal #${id} is not waiting for an answer any more.` };
+      if (p.reverses !== null) return { refused: `Proposal #${id} takes a change back: the user can only answer it.` };
       // A discussion revises the card the owner wrote about, never wording they have not seen.
       if (onlyRevision !== undefined && p.revision !== onlyRevision) return { refused: `Proposal #${id} is not the card the user wrote about any more.` };
       const long = this.tooLong(s);
@@ -706,6 +707,9 @@ export class Improvements {
       if (!m || m.createdAt < (p.appliedAt ?? p.createdAt)) return { refused: "Not proposed: `evidence` must be the id of the user's request to undo it." };
       const waiting = this.records.where({ decision: "pending", clot }).find((x) => x.reverses === p.id);
       if (waiting) return { ref: waiting, message: `Already with the user as proposal #${waiting.id}.` };
+      // An undo the user turned down comes back only when they ask again after that.
+      const turnedDown = this.records.where({ decision: "denied", clot }).filter((x) => x.reverses === p.id).map((x) => x.decidedAt ?? x.createdAt);
+      if (turnedDown.length > 0 && m.createdAt <= Math.max(...turnedDown)) return { refused: "Not proposed: the user turned the undo down. Propose it again only when they ask for it again after that." };
       // The user asked for it, and one waits at most for each change in place: it is not the Clot volunteering another proposal.
       if (p.plans.length > 0) return this.undoSetup(p, m);
       const made = p.variants.find((v) => v.scope === p.chosen)!;

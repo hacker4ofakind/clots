@@ -283,6 +283,18 @@ describe("evidence and admission", () => {
     expect(h.store.improvements.createdSince("home", 0)).toBe(10);
   });
 
+  it("lets an undo the owner turned down come back only when they ask again, and gives a reversal no revision", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "all");
+    const ask = h.owner("home", "Undo the GitHub memory.");
+    const undo = ref(await h.service.undo("home", { proposal: 1, evidence: ask }));
+    const was = h.store.improvements.latest(undo.id)!;
+    expect(refused(await h.service.revise("home", undo.id, { action: "save", title: was.text.title, description: "d", text: "Use gh.", reason: "r", evidenceSummary: "e", recommend: "all", whyScope: "w" }))).toContain("takes a change back");
+    await h.choose(card().id, "deny");
+    expect(refused(await h.service.undo("home", { proposal: 1, evidence: ask }))).toContain("turned the undo down");
+    expect(ref(await h.service.undo("home", { proposal: 1, evidence: h.owner("home", "No, I do want the GitHub memory undone.") })).id).toBeGreaterThan(undo.id);
+  });
+
   it("does not count a revision the daemon made itself", async () => {
     const first = ref(await h.propose("home", { topic: "mine", text: "Note." }));
     const was = h.store.improvements.latest(first.id)!;
