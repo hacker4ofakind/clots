@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, installPlugin, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
+import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
 import { accountRun, ClaudeAccount } from "./agent/claude-account.js";
 import { ClaudeLogin, LOGIN_TIMEOUTS } from "./agent/claude-login.js";
 import { killLoginProcesses, LOGIN_CONTAINER, loginHome, moveAttemptCredentials, removeAttemptFolder, spawnLogin, writeLoginCopy } from "./agent/login-container.js";
@@ -9,6 +9,11 @@ import { slugOf } from "./clot-name.js";
 import { DockerMemoryFolders, FolderLocks, MEMORY_ROOT } from "./agent/memory-folder.js";
 import { improvementCards, improvementKind } from "./asks/improvement.js";
 import { MemoryEffects } from "./improvements/memory.js";
+import { excludedRules } from "./improvements/guidance.js";
+import { createSetup } from "./improvements/setup.js";
+import { SHARED_LAYER } from "./improvements/resources.js";
+import { dockerProjection, hiddenShared, projectable, Projector, skillPath } from "./improvements/skills.js";
+import { rulesPrompt } from "./import/rules.js";
 import { Inventory } from "./audit/inventory.js";
 import { memoryPath, permitted, storedFor, takeSnapshot, type AuditSupport } from "./audit/tools.js";
 import { Improvements } from "./improvements/service.js";
@@ -69,6 +74,7 @@ import { toolKind, type ToolPayload } from "./asks/tool.js";
 import { DAEMON_TOOL_SERVER } from "./agent/command-check.js";
 import { WORKER_TOOL_SERVER } from "./agent/tool-server.js";
 import { maskSecrets, serverSecrets } from "./mcp/clean.js";
+import { daemonSecretValues } from "./secret-values.js";
 import { applyRules, callsOf, denyText } from "./permissions/gate.js";
 import { LiveQueries } from "./permissions/live.js";
 import { PermissionRules } from "./permissions/rules.js";
@@ -189,7 +195,7 @@ const configStore = new ConfigStore({
 });
 let config = configStore.current;
 /** The ask and deny rules as the configuration has them now, and the running sessions a change goes to. */
-const permissionRules = new PermissionRules(() => config.permissions);
+const permissionRules = new PermissionRules(() => config.permissions, (clot) => excludedRules(store.setup, clot));
 const liveQueries = new LiveQueries();
 /** Tries whether a typed address reaches this server, through the intake. */
 const probe = addressProbe();
@@ -613,7 +619,7 @@ const connectorCalls: ConnectorCalls = new ConnectorCalls({
   store,
   ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }),
   askTool: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
-  // Every value of .env, and what the MCP servers are given: a command or an argument can carry one.
+  // Every value of .env, and what the MCP servers are given: a command or an argument can carry one. Masking too much costs a word on a card, so none is left out.
   mask: (args) => maskSecrets(args, [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)]) as Record<string, unknown>,
   now: () => Date.now(),
 });
@@ -665,7 +671,7 @@ const teach: Teach = new Teach({
   now: () => Date.now(),
   log: (line) => console.log(line),
 });
-const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)) });
+const taughtSkills = new TaughtSkills({ store: skillStore, scopeOf: (c) => skillStore.scopeOfClot(c), folders: () => new DockerSkillFolders((clot, args, input) => containerExec(clot, args, input)), hidden: (clot) => hiddenShared(store.setup, clot), project: projectable, readable: (clot, name, shared) => permitted(permissionRules.forClot(clot), skillPath(shared ? SHARED_LAYER : clot, name)) });
 /** What was imported from the user's Claude Code setup. */
 const importer = createImporter({
   store,
@@ -850,8 +856,8 @@ const toolDeps: ToolDeps = {
   workers,
 };
 
-/** Every value of `.env` and what the MCP servers are given: none of it is ever kept in memory or passed between Clots. */
-const daemonSecrets = (): string[] => [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)];
+/** The secrets among the values of `.env` and what the MCP servers are given: none of it is ever kept in memory or passed between Clots. */
+const daemonSecrets = (): string[] => daemonSecretValues(readEnvFile(ENV_FILE), config.mcpServers);
 memory = new GlobalMemory({
   store,
   folders: memoryFolders,
@@ -861,7 +867,53 @@ memory = new GlobalMemory({
   asks: { withdraw: (id, reason) => asks.withdraw(id, reason) },
   secrets: daemonSecrets,
 });
+/** The daemon's plugin (skills for the Clots), shipped in the repository next to src/. */
+const PLUGIN_SOURCE = fileURLToPath(new URL("../plugin", import.meta.url));
+/** What a change may write besides memory: rules, permission rules, skills, extensions and subscriptions. */
+const setup = createSetup({
+  store,
+  folders: memoryFolders,
+  locks: memoryLocks,
+  memory,
+  clots: names,
+  rules: permissionRules,
+  secrets: daemonSecrets,
+  permissionList: () => config.permissions,
+  edits: permissionEdits,
+  push: (which) => liveQueries.push(which, (clot) => permissionRules.native(clot)),
+  skills: skillStore,
+  plugin: PLUGIN_SOURCE,
+  imported: () => store.imports.rules(),
+  subscriptions: {
+    config: () => config,
+    configStore,
+    composio: () => composio,
+    recipes: {
+      watches: () => rulebook.watches().map(({ recipe, file }) => ({ name: recipe.name, every: recipe.every, recipe, file })),
+      webhooks: () => rulebook.webhooks(),
+      shadowed: (name) => rulebook.shadowed(name),
+      writer,
+    },
+    firstClot,
+  },
+  denied: (clot, file) => {
+    const hit = applyRules(permissionRules.forClot(clot), callsOf("Write", { file_path: `${MEMORY_ROOT}/${file}` }, { cwd: "/workspace", own: DAEMON_TOOL_SERVER }));
+    return hit?.action === "deny" ? denyText(hit.entry) : undefined;
+  },
+});
+setup.subscriptions.hold();
+setup.recut();
+/** Each container's copies of the shipped skills as extended, and of skills' scripts. */
+const projector = new Projector({
+  ...setup.skills,
+  target: dockerProjection(),
+  staging: "data/setup/plugin",
+  idle: (clot) => !(clots.get(clot)?.isBusy() || clots.get(clot)?.sideRunning() || store.workersOf(clot).some((w) => w.status === "running")),
+});
+toolDeps.inspector = setup.inspector;
 improvements = new Improvements({
+  setup: setup.support,
+  say,
   store,
   effects: new MemoryEffects({
     store,
@@ -885,15 +937,31 @@ toolDeps.improvements = improvements;
 const audit: AuditSupport = {
   store,
   improvements,
+  inspector: setup.inspector,
+  setupReadable: setup.support.readable,
+  inPlace: setup.inPlace,
+  deliverable: setup.deliverable,
   inventory: new Inventory({
+    sharedExists: (entry) => setup.sharedExists(entry),
     store,
     folders: memoryFolders,
     locks: memoryLocks,
     now: () => Date.now(),
     readable: (clot, file) => permitted(permissionRules.forClot(clot), memoryPath(file)),
+    setup: setup.reviewEntries,
   }),
   rules: (clot) => permissionRules.forClot(clot),
-  snapshot: (clot) => takeSnapshot({ folders: memoryFolders, locks: memoryLocks, memory, userRules: () => importer.userRules() }, clot),
+  snapshot: (clot) =>
+    takeSnapshot(
+      {
+        folders: memoryFolders,
+        locks: memoryLocks,
+        memory,
+        userRules: () => rulesPrompt(setup.guidance.rules(clot)),
+        extra: () => [...setup.guidance.effective(clot).entries.map((e): [string, string] => [`/guidance/${e.path}`, e.file]), ["/guidance/integrations.md", setup.subscriptions.describe()]],
+      },
+      clot,
+    ),
   stored: (clot, file, text) => storedFor({ folders: memoryFolders, locks: memoryLocks }, clot, file, text),
 };
 
@@ -954,7 +1022,7 @@ const onboarding = new OnboardingChat({
 });
 registerClotRoutes(ui, { store, conv, asks, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
 registerOnboardingRoutes(ui, onboarding);
-registerPermissionRoutes(ui, { rules: permissionRules, edits: permissionEdits, clots: () => names });
+registerPermissionRoutes(ui, { rules: permissionRules, edits: permissionEdits, clots: () => names, exclusions: () => store.setup.overlays("permission").map((o) => ({ rule: o.baseId, clot: o.layer })) });
 registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
@@ -1254,8 +1322,6 @@ try {
 
 /** The Clots share one GitHub account; its login is what marks an event as caused by a Clot. */
 const repoToClot = new Map<string, string>();
-/** The daemon's plugin (skills for the Clots), shipped in the repository next to src/. */
-const PLUGIN_SOURCE = fileURLToPath(new URL("../plugin", import.meta.url));
 
 async function startClot(c: (typeof definitions)[number]): Promise<void> {
   console.log(`[${c.name}] preparing container`);
@@ -1268,8 +1334,9 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   } catch (error) {
     console.error(`[${c.name}] moving its memory failed; it is tried again at the next start:`, error instanceof Error ? error.message : error);
   }
-  // The daemon's own skills go into every container at every start, so they change with the daemon. A failed copy is logged: the Clot starts without them.
-  await installPlugin(containerName(c.name), PLUGIN_SOURCE).catch((error) => console.warn(`[${c.name}] could not install the daemon's plugin; the Clot starts without its skills: ${error instanceof Error ? error.message : String(error)}`));
+  // The daemon's own skills, as extended, go into every container at every start, so they change with the daemon. A failed copy
+  // is logged: the Clot starts without them.
+  await projector.project(c.name, true);
   // The imported plugins go in at every start too: the folder is in the container's own layer.
   await importer.atStart(c.name);
   if (c.repoUrl !== undefined) repoToClot.set(repoSlug(c.repoUrl)!, c.name);
@@ -1284,7 +1351,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     env: sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),
     testCommand: c.testCommand,
     pluginDirs: () => importer.pluginDirs(c.name),
-    userRules: () => importer.userRules(),
+    userRules: () => rulesPrompt(setup.guidance.rules(c.name)),
+    revoked: (tool, input) => projector.revoked(c.name, tool, input),
     // A Clot with no repository has no clone to start in, and a system prompt that names no project.
     ...(c.repoUrl === undefined ? { cwd: "/workspace", systemPrompt: NO_REPO_SYSTEM_PROMPT + composioNote(config.sources.composio) } : config.sources.composio.length > 0 ? { systemPrompt: CLOT_SYSTEM_PROMPT + composioNote(config.sources.composio) } : {}),
     onRateLimit: (state) => meter.observe(state),
@@ -1332,6 +1400,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
       await drafts.check(name);
       await memory.beforeTurn(name);
       await taughtSkills.beforeTurn(name);
+      await projector.project(name);
       await importer.beforeTurn(name);
       // The main session cannot pull, so the daemon keeps its clone on the latest default branch. Old code is better than none.
       if (repoOf.get(name)) await refreshMainCheckout(containerName(name), githubToken()).catch((error) => console.warn(`[${name}] refreshing the clone failed; reading the code as it was:`, error));
@@ -1403,10 +1472,15 @@ asks.startTimers();
 const tendMemory = () => {
   void improvements.repair().catch((error) => console.error("[memory] putting proposal cards up again failed:", error));
   void memory.replicate().catch((error) => console.error("[memory] writing memory folders failed:", error));
+  // A change a service has yet to take is looked at again, outside every Clot's start.
+  void improvements.resume().catch((error) => console.error("[setup] finishing a change failed:", error));
 };
 tendMemory();
 setInterval(tendMemory, 60_000);
 setInterval(() => void asks.sweep(false).catch((error) => console.error("[asks] the hourly sweep failed:", error)), 60 * 60_000);
+// What the connected services can send, for a review, which reads only what is cached: once the accounts are up, then hourly.
+setTimeout(() => void setup.subscriptions.refresh(), 60_000).unref();
+setInterval(() => void setup.subscriptions.refresh(), 60 * 60_000);
 
 // Once per distinct problem, kept across restarts; an entry that is fixed or removed is forgotten.
 void announceSkipped(store, configStore.skipped, tellFirst).catch(() => undefined);
@@ -1513,8 +1587,6 @@ if (composio !== undefined) {
     hasAccount: (name) => composio.account(name) !== undefined && name.includes(":"),
     accountNames: () => composio.accounts().map((a) => composio.userOf(a)),
   };
-  // Last: the webhook, each account and the daily check start as jobs of their own, so nothing here holds up the daemon.
-  composio.start();
 }
 // A change to sources.composio from the web app or by hand applies live for a generic toolkit; the built-in ones and the mail accounts
 // keep their startup wiring, and say so (the save's answer names sources as needing a restart).
@@ -1541,6 +1613,10 @@ configStore.onChange(
   }),
 );
 
+// Last, with the live handler for `sources` in place: the webhook, each account and the daily check start as jobs of their own.
+composio?.start();
+setup.subscriptions.open();
+void setup.subscriptions.refresh().then(() => improvements.resume()).catch((error) => console.error("[setup] finishing a change failed:", error));
 handlers.set("/oauth/callback", oauthCallbackHandler({ store, now: () => Date.now(), finish: (server, code) => mcp.finishLogin(server, code) }));
 /** The Clots' MCP tools exist while there is a server. */
 function syncMcpTools(): void {

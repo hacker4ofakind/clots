@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AUDIT_TOOL_SERVER } from "../agent/command-check.js";
+import type { InspectArgs, SetupArgs } from "../improvements/setup-tools.js";
 import type { ProposalArgs } from "../improvements/tools.js";
 import { estimateTokens } from "./budget.js";
 import type { ConfinedTools } from "./tools.js";
@@ -23,6 +24,18 @@ const confinedProposal = {
   why_scope: z.string().max(300),
 };
 
+/** One envelope for create and revise: the daemon checks each format, and describes it on demand. */
+const confinedSetup = {
+  topic: z.string(),
+  title: z.string().max(80),
+  reason: z.string().max(600),
+  evidence: z.array(z.string()).max(10).optional(),
+  evidence_summary: z.string().max(600),
+  recommend: z.enum(["this_clot", "all_clots"]),
+  why_scope: z.string().max(300),
+  intent: z.record(z.string(), z.unknown()).describe("{op, to?, from?, content?}"),
+};
+
 /** The tools of a confined turn: each with its name, what it takes and what it runs. */
 export function confinedToolSpecs(tools: ConfinedTools): { name: string; description: string; shape: z.ZodRawShape; run: (a: never) => Promise<string> }[] {
   const specs: ({ name: string; description: string; shape: z.ZodRawShape; run: (a: never) => Promise<string> } | undefined)[] = [
@@ -42,6 +55,14 @@ export function confinedToolSpecs(tools: ConfinedTools): { name: string; descrip
       shape: { proposal: z.number().int(), message: z.string(), feedback: z.enum(["explain", "stop", "resume"]) },
       run: (a: { proposal: number; message: string; feedback: "explain" | "stop" | "resume" }) => tools.memoryFeedback!(a),
     },
+    tools.setupInspect && {
+      name: "setup_inspect",
+      description: "Rules, permissions, skills, extensions, subscriptions: what=guide|list|read|schema.",
+      shape: { what: z.enum(["list", "read", "schema", "guide"]), family: z.enum(["memory", "guidance", "permission", "skill", "extension", "subscription"]).optional(), id: z.string().max(300).optional(), offset: z.number().int().min(0).optional() },
+      run: (a: InspectArgs) => tools.setupInspect!(a),
+    },
+    tools.setupPropose && { name: "setup_propose", description: "Puts one setup change or move to the user. Get its format from setup_inspect first.", shape: confinedSetup, run: (a: SetupArgs) => tools.setupPropose!(a) },
+    tools.setupRevise && { name: "setup_revise", description: "Replaces a setup proposal that still waits.", shape: { proposal: z.number().int(), ...confinedSetup }, run: (a: SetupArgs & { proposal: number }) => tools.setupRevise!(a) },
   ];
   return specs.filter((spec) => spec !== undefined);
 }

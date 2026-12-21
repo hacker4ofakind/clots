@@ -147,12 +147,15 @@ export function registerIntegrationRoutes(api: UiApi, d: IntegrationRouteDeps): 
   });
 
   api.route("DELETE", "/integrations/tools/:id", async (req) => {
-    const sources = sourcesOf() ?? {};
-    const composio = sources.composio ?? [];
-    const found = composio.find((e) => `${String(e.toolkit)}:${String(e.account)}` === req.params.id);
+    const named = (e: { toolkit?: unknown; account?: unknown }) => `${String(e.toolkit)}:${String(e.account)}` === req.params.id;
+    const found = (sourcesOf()?.composio ?? []).find(named);
     if (!found) throw new ApiError(404, "That tool could not be found.");
-    const result = await d.config.save({ sources: { ...sources, composio: composio.filter((e) => e !== found) } });
-    if (!result.ok) throw new ApiError(400, "The tool could not be removed. Try again.");
+    const done = await d.config.update<never>((raw) => {
+      const sources = (raw.sources ?? {}) as NonNullable<ReturnType<typeof sourcesOf>>;
+      return { patch: { sources: { ...sources, composio: (sources.composio ?? []).filter((e) => !named(e)) } } };
+    });
+    const result = "saved" in done ? done.saved : undefined;
+    if (!result?.ok) throw new ApiError(400, "The tool could not be removed. Try again.");
     for (const key of [found.apiKey, found.apiKeyName].filter((k): k is string => typeof k === "string")) if (d.config.usersOf(key).length === 0) d.config.removeKey(key);
     return { ok: true, needsRestart: result.needsRestart.includes("sources") };
   });
@@ -230,12 +233,14 @@ export function registerIntegrationRoutes(api: UiApi, d: IntegrationRouteDeps): 
   });
 
   api.route("DELETE", "/inboxes/:account", async (req) => {
-    const sources = sourcesOf() ?? {};
-    const email = sources.email ?? [];
-    const found = email.find((e) => e.account === req.params.account);
+    const found = (sourcesOf()?.email ?? []).find((e) => e.account === req.params.account);
     if (!found) throw new ApiError(404, "That inbox could not be found.");
-    const result = await d.config.save({ sources: { ...sources, email: email.filter((e) => e !== found) } });
-    if (!result.ok) throw new ApiError(400, "The inbox could not be removed. Try again.");
+    const done = await d.config.update<never>((raw) => {
+      const sources = (raw.sources ?? {}) as NonNullable<ReturnType<typeof sourcesOf>>;
+      return { patch: { sources: { ...sources, email: (sources.email ?? []).filter((e) => e.account !== req.params.account) } } };
+    });
+    const result = "saved" in done ? done.saved : undefined;
+    if (!result?.ok) throw new ApiError(400, "The inbox could not be removed. Try again.");
     // The password goes with it when nothing else names it.
     if (typeof found.password === "string" && d.config.usersOf(found.password).length === 0) d.config.removeKey(found.password);
     return { ok: true, needsRestart: result.needsRestart.includes("sources") };

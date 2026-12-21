@@ -36,7 +36,11 @@ export const versionOf = (list: unknown[]): string => createHash("sha256").updat
 export class PermissionRules {
   private read?: { list: unknown[]; valid: ValidRule[]; skipped: SkippedRule[] };
 
-  constructor(private list: () => unknown[]) {}
+  /** `excluded`: the shared rules a Clot was exempted from, each with the action it had then; a changed rule binds again. */
+  constructor(
+    private list: () => unknown[],
+    private excluded?: (clot: string) => Map<string, PermissionAction>,
+  ) {}
 
   private current() {
     const list = this.list();
@@ -54,7 +58,8 @@ export class PermissionRules {
 
   /** The shared rules and the Clot's own. */
   forClot(clot: string): ResolvedRules {
-    const mine = this.all().filter((r) => r.clot === undefined || r.clot === clot);
+    const out = this.excluded?.(clot);
+    const mine = this.all().filter((r) => r.clot === clot || (r.clot === undefined && out?.get(r.rule) !== r.action));
     return { deny: mine.filter((r) => r.action === "deny"), ask: mine.filter((r) => r.action === "ask") };
   }
 

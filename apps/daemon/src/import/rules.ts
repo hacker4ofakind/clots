@@ -8,7 +8,7 @@ import { parse } from "yaml";
 const FRONT = /^---[ \t]*\r?\n([\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
 /** A rule's body, and the paths its frontmatter limits it to. */
-function split(text: string): { body: string; paths: string[] } {
+export function splitRule(text: string): { body: string; paths: string[] } {
   const clean = text.replace(/^﻿/, "");
   const match = FRONT.exec(clean);
   if (!match) return { body: clean, paths: [] };
@@ -29,7 +29,7 @@ export function rulesPrompt(rules: { path: string; text: string }[]): string {
   const sections = [...rules]
     .sort((a, b) => order(a.path, b.path))
     .map((rule) => {
-      const { body, paths } = split(rule.text);
+      const { body, paths } = splitRule(rule.text);
       return [`### ${rule.path}`, ...(paths.length > 0 ? [`Only for files matching: ${paths.join(", ")}`] : []), body.replace(/\r\n/g, "\n").trim()].join("\n");
     });
   return ["## The user's rules", "These come from the user's Claude Code setup and apply to all work.", "", sections.join("\n\n")].join("\n");

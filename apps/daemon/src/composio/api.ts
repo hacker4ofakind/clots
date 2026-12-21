@@ -11,7 +11,8 @@ export type FailureReason = "cap" | "auth" | "unreachable" | "refused";
 /** `drift`: the tool answered, but not in the shape the daemon relies on (see `Composio.runChecked`). */
 export type ExecResult = { ok: true; data: unknown } | { ok: false; error: string; reason: FailureReason; timedOut?: true; drift?: true };
 /** A trigger instance Composio holds. */
-export type TriggerInstance = { id: string; slug: string; connectionId: string; config: Record<string, unknown>; disabled: boolean };
+/** `pollMinutes`: how often Composio checks a polled one, when its listing says. */
+export type TriggerInstance = { id: string; slug: string; connectionId: string; config: Record<string, unknown>; disabled: boolean; pollMinutes?: number };
 
 /** A toolkit as the picker lists it: Composio's own list, trimmed. */
 export type ToolkitSummary = { slug: string; name: string; logo?: string; description?: string; auth: "oauth" | "key" | "none" };
@@ -137,7 +138,7 @@ const toSummary = (t: any): ToolkitSummary => {
 const toTool = (t: any): ToolInfo => ({ slug: t.slug, toolkit: String(t.toolkit?.slug ?? "").toLowerCase(), name: t.name ?? t.slug, description: t.description ?? "", inputSchema: t.inputParameters, tags: t.tags ?? [] });
 
 /** Whether an instance's config holds every value the wanted config names (Composio adds defaults of its own). */
-const sameConfig = (have: Record<string, unknown>, want: Record<string, unknown>) => Object.entries(want).every(([k, v]) => JSON.stringify(have?.[k]) === JSON.stringify(v));
+export const sameConfig = (have: Record<string, unknown>, want: Record<string, unknown>) => Object.entries(want).every(([k, v]) => JSON.stringify(have?.[k]) === JSON.stringify(v));
 
 export function sdkComposioApi(apiKey: string): ComposioApi {
   const composio: any = new Composio({ apiKey });
@@ -153,7 +154,10 @@ export function sdkComposioApi(apiKey: string): ComposioApi {
     let cursor: string | undefined;
     do {
       const page: any = await timed("listing triggers", composio.triggers.listActive(cursor ? { cursor } : {}));
-      for (const i of page.items ?? []) out.push({ id: i.id, slug: i.triggerName, connectionId: i.connectedAccountId, config: i.triggerConfig ?? {}, disabled: i.disabledAt != null });
+      for (const i of page.items ?? []) {
+        const every = i.pollingInterval ?? i.triggerData?.pollingInterval;
+        out.push({ id: i.id, slug: i.triggerName, connectionId: i.connectedAccountId, config: i.triggerConfig ?? {}, disabled: i.disabledAt != null, ...(typeof every === "number" ? { pollMinutes: every } : {}) });
+      }
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
     return out;
@@ -233,9 +237,9 @@ export function sdkComposioApi(apiKey: string): ComposioApi {
     },
 
     async upsertTrigger(user, connectionId, slug, config, pollingMinutes) {
-      const same = (await api.listTriggers(connectionId)).filter((i) => i.slug === slug && sameConfig(i.config, config));
-      const [keep, ...extras] = same;
-      for (const extra of extras) await api.deleteTrigger(extra.id);
+      // Only the exact one is taken for it, and nothing that merely looks like it is deleted: it may be another's.
+      const same = (await api.listTriggers(connectionId)).filter((i) => i.slug === slug && sameConfig(i.config, config) && (pollingMinutes === undefined || i.pollMinutes === undefined || i.pollMinutes === pollingMinutes));
+      const keep = same.find((i) => !i.disabled) ?? same[0];
       if (keep && !keep.disabled) return keep.id;
       if (keep) await api.deleteTrigger(keep.id);
       const created: any = await timed("creating a trigger", composio.triggers.create(user, slug, { connectedAccountId: connectionId, triggerConfig: config, ...(pollingMinutes === undefined ? {} : { pollingInterval: pollingMinutes }) }));

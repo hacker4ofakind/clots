@@ -6,6 +6,8 @@ import { ClapboardStore } from "./clapboards/store.js";
 import { ConversationStore } from "./conversation/store.js";
 import { FileStore } from "./files/store.js";
 import { ImportStore } from "./import/store.js";
+import { Journal } from "./improvements/journal.js";
+import { SetupStore } from "./improvements/setup-store.js";
 import { ImprovementStore } from "./improvements/store.js";
 import { AuditStore } from "./audit/store.js";
 import { PushStore } from "./push.js";
@@ -552,6 +554,9 @@ export class Store {
   readonly imports: ImportStore;
   /** The memory proposals, the Clots' own versions of global memories and the notes waiting for their Clots. */
   readonly improvements: ImprovementStore;
+  /** What a change across several writers is in the middle of, and what the daemon keeps of guidance and skill extensions. */
+  readonly journal: Journal;
+  readonly setup: SetupStore;
   /** The handoffs of sessions, and what the weekly review has looked at. */
   readonly audit: AuditStore;
 
@@ -569,6 +574,8 @@ export class Store {
     this.browser = new BrowserStore(this.db);
     this.imports = new ImportStore(this.db, o.importDir ?? (path === ":memory:" ? undefined : "data"));
     this.improvements = new ImprovementStore(this.db);
+    this.journal = new Journal({ db: this.db, getState: (key) => this.getState(key), setState: (key, value) => this.setState(key, value), deleteState: (key) => this.deleteState(key), inTransaction: (step) => this.inTransaction(step) });
+    this.setup = new SetupStore(this.db);
     this.audit = new AuditStore(this.db, this);
     this.files.keepIf((id) => this.conversation.blocksWithFile(id) > 0);
     this.files.keepIf((id) => this.clapboards.usesFile(id));
@@ -583,6 +590,8 @@ export class Store {
     this.addColumn("sessions", "context_tokens", "INTEGER");
     this.addColumn("sessions", "context_window", "INTEGER");
     this.addColumn("improvements", "session_generation", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("improvement_revisions", "plans", "TEXT");
+    this.addColumn("improvement_revisions", "by_daemon", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("improvement_deliveries", "seq", "INTEGER");
     this.addColumn("session_handoffs", "outcomes", "TEXT");
     this.addColumn("clots", "next_effort", "TEXT");

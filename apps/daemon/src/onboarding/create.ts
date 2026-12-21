@@ -229,11 +229,15 @@ export class ClotCreator {
       const log = scrub(error instanceof Error ? error.message : String(error), [this.d.token()]);
       // The name is free again: the entry goes, and a retry writes it anew. The tools bound to it go in the same save, since an entry
       // naming a Clot that is not there would not load; the retry has their entries from the failed build's record.
-      const current = this.d.config.json().clots as { name: string }[];
-      const sources = (this.d.config.json().sources ?? {}) as { composio?: { clot?: string }[] };
-      const kept = (sources.composio ?? []).filter((e) => e.clot !== name);
-      const dropTools = kept.length !== (sources.composio ?? []).length;
-      await this.d.config.save({ clots: current.filter((c) => c.name !== name), ...(dropTools ? { sources: { ...sources, composio: kept } } : {}) }).catch(() => undefined);
+      await this.d.config
+        .update<never>((raw) => {
+          const current = raw.clots as { name: string }[];
+          const sources = (raw.sources ?? {}) as { composio?: { clot?: string }[] };
+          const kept = (sources.composio ?? []).filter((e) => e.clot !== name);
+          const dropTools = kept.length !== (sources.composio ?? []).length;
+          return { patch: { clots: current.filter((c) => c.name !== name), ...(dropTools ? { sources: { ...sources, composio: kept } } : {}) } };
+        })
+        .catch(() => undefined);
       set("failed", log);
     }
   }

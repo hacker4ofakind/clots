@@ -184,3 +184,16 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("a long unbroken system notice and long sign-in links wrap inside the chat at 390 px", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const long = "Composio posthog:shared has failed three times in a row (400 Bad_Request_posthog_shared_trigger_instance_could_not_be_created_with_these_settings_and_will_not_be_retried_until_you_change_them)";
+  const link = "https://www.notion.so/signin?redirect=%2Foauth%2Fauthorize%3Fclient_id%3Dabcdefghijklmnopqrstuvwxyz0123456789%26response_type%3Dcode%26state%3Dabcdefghijklmnopqrstuvwxyz0123456789";
+  await control(request, "/widget", { clot: "home", text: `${long}. Sign in: ${link}`, note: true });
+  await control(request, "/widget", { clot: "home", text: `${long}.`, note: true });
+  await gotoLive(page, "/c/home");
+  await expect(page.getByText("Composio posthog:shared").first()).toBeVisible();
+  const scroller = page.locator("[data-chat-scroller]");
+  expect(await scroller.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+});

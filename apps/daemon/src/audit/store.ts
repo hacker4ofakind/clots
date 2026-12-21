@@ -385,6 +385,11 @@ export class AuditStore {
     return this.db.prepare("SELECT file, revision, state, claimed_at AS claimedAt FROM audit_manifest WHERE owner = ? AND state != 'gone'").all(owner) as { file: string; revision: string; state: string; claimedAt: number | null }[];
   }
 
+  /** Puts one entry into the running cycle's manifest, wherever its discovery stands. */
+  add(owner: string, file: string, revision: string, now: number): void {
+    if (this.db.prepare("INSERT OR IGNORE INTO audit_manifest (owner, file, revision, changed_at) VALUES (?, ?, ?, ?)").run(owner, file, revision, now).changes > 0) this.unfinish(owner);
+  }
+
   retire(owner: string, file: string): void {
     this.db.prepare("UPDATE audit_manifest SET state = 'gone', claim_id = NULL, claimed_by = NULL WHERE owner = ? AND file = ?").run(owner, file);
   }

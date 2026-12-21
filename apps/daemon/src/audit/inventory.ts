@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FolderLocks, FolderState, MemoryFolders } from "../agent/memory-folder.js";
 import { isGlobalFile, LINK } from "../memory-index.js";
+import { digest } from "../improvements/resources.js";
 import type { Store } from "../store.js";
 import type { Handoff } from "./store.js";
 
@@ -20,6 +21,12 @@ export const SHARED = "*";
 export const revisionOf = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 export interface Item {
+  /** Undefined for a memory file; else the format, and `file` is `<family>:<id>`. */
+  family?: string;
+  /** How far a long one was read by earlier reviews. */
+  from?: number;
+  /** Why it needs looking at. */
+  flag?: string;
   scope: "private" | "shared";
   /** The Clot whose memory it is, or `*` for a shared one. */
   owner: string;
@@ -39,7 +46,21 @@ export interface Cycle {
   completedAt: number | null;
 }
 
+/** Guidance, skills and extensions as the review takes them: by format and id, each shared one once and a Clot's own apart. */
+export interface SetupEntry {
+  id: string;
+  family: string;
+  shared: boolean;
+  /** Its content and what is wrong with it: a change to either makes it due again. */
+  text: string;
+  flag?: string;
+}
+
 export interface InventoryDeps {
+  /** What may be read besides memory; without it a review is of memory alone. */
+  setup?: (clot: string) => SetupEntry[];
+  /** Whether a shared one of those is there at all, though this Clot's view does not hold it. */
+  sharedExists?: (entry: string) => boolean;
   store: Store;
   folders: MemoryFolders;
   locks: FolderLocks;
@@ -53,6 +74,7 @@ interface Present {
   own: Map<string, string> | undefined;
   shared: Map<string, string>;
   links: Set<string>;
+  setup: Map<string, SetupEntry>;
 }
 
 export class Inventory {
@@ -72,12 +94,20 @@ export class Inventory {
     // A file named as a shared memory is a copy of one, or something set aside: never the Clot's own.
     const own = read ? new Map([...[...(folder?.files ?? [])].filter(([file]) => !isGlobalFile(file)), ...overrides]) : undefined;
     const links = new Set([...(folder?.index ?? "").matchAll(LINK)].map((match) => match[2]!));
-    return { own, shared: store.approvedMemories(), links };
+    const shared = store.approvedMemories();
+    const setup = new Map((this.d.setup?.(clot) ?? []).map((e) => [`${e.family}:${e.id}`, e]));
+    for (const [file, e] of setup) (e.shared ? shared : own)?.set(file, e.flag === undefined ? e.text : `${e.text}\n${e.flag}`);
+    return { own, shared, links, setup };
   }
 
   private item(present: Present, clot: string, owner: string, file: string): Item | undefined {
     const text = (owner === SHARED ? present.shared : present.own)?.get(file);
-    return text === undefined || !this.d.readable(clot, file) ? undefined : { scope: owner === SHARED ? "shared" : "private", owner, file, revision: revisionOf(text), listed: present.links.has(file) };
+    const entry = present.setup.get(file);
+    if (text === undefined || (!entry && !this.d.readable(clot, file))) return undefined;
+    const item: Item = { scope: owner === SHARED ? "shared" : "private", owner, file, revision: revisionOf(text), listed: present.links.has(file) };
+    if (!entry) return item;
+    const [first] = this.d.store.setup.read(clot, file, this.readRevision(entry.text));
+    return { ...item, family: entry.family, ...(first && first[0] === 0 ? { from: first[1] } : {}), ...(entry.flag === undefined ? {} : { flag: entry.flag }) };
   }
 
   cycle(owner: string): Cycle | undefined {
@@ -90,7 +120,7 @@ export class Inventory {
     const { store } = this.d;
     const now = this.d.now();
     return store.inTransaction(() => {
-      const queues = [SHARED, h.clot].map((owner) => this.queue(owner, h.clot, owner === SHARED ? present.shared : present.own));
+      const queues = [SHARED, h.clot].map((owner) => this.queue(owner, h.clot, owner === SHARED ? present.shared : present.own, present.setup));
       const held = store.improvements.overrides(h.clot);
       const claims: Claim[] = [];
       while (claims.length < limit && queues.some((q) => q.length > 0)) {
@@ -115,7 +145,7 @@ export class Inventory {
   }
 
   /** Brings an owner's cycle up to what is there now, and returns its open entries in the order to take them. */
-  private queue(owner: string, clot: string, files: Map<string, string> | undefined): { owner: string; file: string }[] {
+  private queue(owner: string, clot: string, files: Map<string, string> | undefined, setup: Present["setup"]): { owner: string; file: string }[] {
     const audit = this.d.store.audit;
     const now = this.d.now();
     // What cannot be read is not gone: nothing of it changes until it can.
@@ -130,13 +160,44 @@ export class Inventory {
     }
     for (const entry of audit.manifest(owner)) {
       const text = files.get(entry.file);
-      if (text === undefined) audit.retire(owner, entry.file);
+      const expired = entry.state === "claimed" && entry.claimedAt! + CLAIM_MS <= now;
+      // Hidden from, or replaced for, this Clot: set aside for one that sees it. A claim long over is let go first.
+      if (text === undefined && owner === SHARED && this.d.sharedExists?.(entry.file)) {
+        if (expired) audit.reopen(owner, entry.file);
+        audit.block(owner, entry.file);
+      } else if (text === undefined) audit.retire(owner, entry.file);
       else if (revisionOf(text) !== entry.revision) audit.requeue(owner, entry.file, revisionOf(text), now);
       // A claim of an attempt that is long over, and a read rule that changed, put an entry back.
-      else if ((entry.state === "claimed" && entry.claimedAt! + CLAIM_MS <= now) || (entry.state === "blocked" && this.d.readable(clot, entry.file))) audit.reopen(owner, entry.file);
-      if (text !== undefined && !this.d.readable(clot, entry.file)) audit.block(owner, entry.file);
+      else if (expired || (entry.state === "blocked" && (setup.has(entry.file) || this.d.readable(clot, entry.file)))) audit.reopen(owner, entry.file);
+      if (text !== undefined && !setup.has(entry.file) && !this.d.readable(clot, entry.file)) audit.block(owner, entry.file);
     }
-    return audit.openEntries(owner).map((file) => ({ owner, file }));
+    // Something found wrong is looked at in this cycle, not the next.
+    const flagged = new Set([...setup].filter(([file, e]) => e.flag !== undefined && files.has(file)).map(([file]) => file));
+    for (const file of flagged) audit.add(owner, file, revisionOf(files.get(file)!), now);
+    // Formats take turns, so that many of one do not starve another; flagged ones go first.
+    const groups = new Map<string, string[]>();
+    for (const file of audit.openEntries(owner)) {
+      const family = flagged.has(file) ? "" : (setup.get(file)?.family ?? "memory");
+      groups.set(family, [...(groups.get(family) ?? []), file]);
+    }
+    const open = groups.get("") ?? [];
+    groups.delete("");
+    const rest = [...groups.values()];
+    while (rest.some((group) => group.length > 0)) for (const group of rest) if (group.length > 0) open.push(group.shift()!);
+    return open.map((file) => ({ owner, file }));
+  }
+
+  /** What `setup_inspect` numbers its pages against. */
+  private readRevision(text: string): string {
+    return digest(text);
+  }
+
+  /** Whether everything of an entry was handed over; true for a memory file, which a look returns whole or not at all. */
+  wholeRead(clot: string, file: string): boolean {
+    const entry = this.d.setup?.(clot).find((e) => `${e.family}:${e.id}` === file);
+    if (!entry) return true;
+    const [first] = this.d.store.setup.read(clot, file, this.readRevision(entry.text));
+    return first !== undefined && first[0] === 0 && first[1] >= entry.text.length;
   }
 
   /** Records that an entry was reviewed. False when the claim is not live any more, or is of another revision. */
@@ -164,6 +225,8 @@ export class Inventory {
   async session(h: Handoff): Promise<Item[]> {
     const present = await this.present(h.clot);
     return this.d.store.audit.sessionEncounters(h.sessionId, h.generation).flatMap((file) => {
+      // A shipped skill with nothing added to it is nothing to review.
+      if (file.startsWith("extension:") && !present.setup.has(file)) return [];
       const owner = present.own?.has(file) ? h.clot : SHARED;
       const item = this.item(present, h.clot, owner, file);
       return item ? [item] : [];

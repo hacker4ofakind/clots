@@ -17,7 +17,8 @@ export function improvementKind(service: () => Improvements): AskKind<Improvemen
   /** Closes the card, or opens it again for another try, by what came of the choice. */
   async function settle(io: AskIo<ImprovementPayload>, result: DecideResult): Promise<void> {
     if (result.status === "failed") return io.reopen();
-    const how = result.status === "applied" ? "approved" : result.status === "denied" ? "declined" : "withdrawn";
+    // A change a service has yet to take is answered: what becomes of it is told later, and a failure puts the card up again.
+    const how = result.status === "applied" || result.status === "waiting" ? "approved" : result.status === "denied" ? "declined" : "withdrawn";
     await io.close(how, null, null, undefined, result.outcome);
   }
 

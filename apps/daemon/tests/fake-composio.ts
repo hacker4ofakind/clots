@@ -18,6 +18,8 @@ export class FakeComposioApi implements ComposioApi {
   answers = new Map<string, ExecResult | ((args: Record<string, unknown>) => ExecResult)>();
   /** Methods that throw once, by name: `failNext.set("connectWithKey", new Error("down"))`. */
   failNext = new Map<string, Error>();
+  /** Whether the listing says how often a polled trigger is checked. */
+  reportsInterval = true;
   /** Triggers the next `triggerState` call calls disabled, by ID. */
   disabled = new Set<string>();
   private n = 0;
@@ -111,15 +113,15 @@ export class FakeComposioApi implements ComposioApi {
 
   async listTriggers(connectionId: string): Promise<TriggerInstance[]> {
     this.enter("listTriggers", connectionId);
-    return [...this.triggers.values()].filter((t) => t.connectionId === connectionId);
+    return [...this.triggers.values()].filter((t) => t.connectionId === connectionId).map(({ pollMinutes, ...t }) => (this.reportsInterval && pollMinutes !== undefined ? { ...t, pollMinutes } : t));
   }
 
   async upsertTrigger(user: string, connectionId: string, slug: string, config: Record<string, unknown>, pollingMinutes?: number): Promise<string> {
     this.enter("upsertTrigger", `${user} ${slug} ${JSON.stringify(config)}${pollingMinutes ? ` every ${pollingMinutes}m` : ""}`);
-    const have = [...this.triggers.values()].find((t) => t.connectionId === connectionId && t.slug === slug && JSON.stringify(t.config) === JSON.stringify(config) && !this.disabled.has(t.id));
+    const have = [...this.triggers.values()].find((t) => t.connectionId === connectionId && t.slug === slug && JSON.stringify(t.config) === JSON.stringify(config) && !this.disabled.has(t.id) && (pollingMinutes === undefined || t.pollMinutes === undefined || t.pollMinutes === pollingMinutes));
     if (have) return have.id;
     const id = this.id("ti");
-    this.triggers.set(id, { id, slug, connectionId, config, disabled: false, user });
+    this.triggers.set(id, { id, slug, connectionId, config, disabled: false, user, ...(pollingMinutes === undefined ? {} : { pollMinutes: pollingMinutes }) });
     return id;
   }
 

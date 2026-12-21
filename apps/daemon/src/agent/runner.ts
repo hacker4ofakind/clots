@@ -376,6 +376,8 @@ export interface RunnerOptions {
   userRules?: () => string;
   /** The ask and deny rules. Absent: none apply. */
   permissions?: RunnerPermissions;
+  /** Why a call may not be made whatever the rules say: it runs a version of a skill that was replaced or removed. */
+  revoked?: (toolName: string, toolInput: unknown) => string | undefined;
 }
 
 /** What Claude Code says when the login it has is missing or dead (see tests/fixtures/claude-login/auth-error-*.jsonl). */
@@ -471,6 +473,8 @@ ${rules}`) },
                 if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
                 const answer = workerHookAnswer(hook.tool_name, hook.tool_input, req.guard);
                 if (answer.hookSpecificOutput) return answer;
+                const gone = o.revoked?.(hook.tool_name, hook.tool_input);
+                if (gone) return hookAnswer({ ok: false, reason: gone });
                 const refused = await ruled(hook.tool_name, hook.tool_input, hook.cwd ?? cwd, callId);
                 if (refused) return hookAnswer(refused);
                 const verdict = await mcp(hook.tool_name, hook.tool_input, callId);
@@ -511,6 +515,8 @@ ${rules}`) },
             async (hook, callId) => {
               if (hook.hook_event_name !== "PreToolUse") return {};
               if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
+              const gone = o.revoked?.(hook.tool_name, hook.tool_input);
+              if (gone) return hookAnswer({ ok: false, reason: gone });
               // The lock is a floor: it is looked at before the rules, so that nothing it refuses is ever put to the user. An MCP tool
               // has no lock but what mcpDecision says, which comes after them.
               if (!noTools && (hook.tool_name.startsWith("mcp__") || lockDecision(hook.tool_name, asRecord(hook.tool_input), o.testCommand).ok)) {

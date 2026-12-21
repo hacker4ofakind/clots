@@ -34,7 +34,10 @@ export class ClotPermissions {
 
   /** The rules binding a Clot, for the tool and for `/permissions`. */
   list(clot: string): string {
-    const all = this.d.rules.all();
+    const bound = this.d.rules.forClot(clot);
+    const binds = new Set([...bound.ask, ...bound.deny]);
+    // A shared rule this Clot was exempted from is shown as such, not as binding it.
+    const all = this.d.rules.all().map((r) => (r.clot === undefined && !binds.has(r) ? { ...r, note: ["not for this Clot", r.note].filter(Boolean).join("; ") } : r));
     const section = (title: string, rules: ValidRule[]) => `${title}:\n${rules.length > 0 ? rules.map(line).join("\n") : "- none"}`;
     return [`Permission rules for ${clot}`, section("All Clots", all.filter((r) => r.clot === undefined)), section(`${clot} only`, all.filter((r) => r.clot === clot))].join("\n\n");
   }

@@ -471,9 +471,12 @@ test("with reduced motion the steps do not slide", async ({ page }) => {
 
 for (const scheme of ["light", "dark"] as const) {
   test(`New Clot's steps have no serious accessibility violations (${scheme})`, async ({ page, request }) => {
+    // Long flows read colours with axe: motion is reduced so that nothing is read mid-fade, and each build step lasts long enough for
+    // the check to be made while it is on the screen, however slow the machine is.
+    test.setTimeout(120_000);
     const axe = named(`Axe${scheme}`);
-    await control(request, "/build-ms", { ms: 1500 });
-    await page.emulateMedia({ colorScheme: scheme });
+    await control(request, "/build-ms", { ms: 6000 });
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await page.goto("/new");
     await expect(page.getByLabel("Name")).toBeVisible();
     await calm(page);
@@ -493,7 +496,7 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.locator("[data-build-step]")).toHaveCount(3);
     await calm(page);
     await expectNoSeriousViolations(page);
-    await expect(page).toHaveURL(new RegExp(`/c/${axe}$`), { timeout: 15_000 });
+    await expect(page).toHaveURL(new RegExp(`/c/${axe}$`), { timeout: 40_000 });
     await expect(page.locator("[data-onboarding]")).toBeVisible();
     await expect(page.locator("[data-step]")).toHaveCount(4);
     await calm(page);
@@ -501,9 +504,10 @@ for (const scheme of ["light", "dark"] as const) {
   });
 
   test(`a failed build and the Edit steps have no serious accessibility violations (${scheme})`, async ({ page, request }) => {
+    test.setTimeout(120_000);
     const cracked = named(`Cracked${scheme}`);
     await control(request, "/build-ms", { ms: 100 });
-    await page.emulateMedia({ colorScheme: scheme });
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await page.goto("/new");
     await fill(page, `${cracked}`, "octo/broken-axe");
     await next(page);

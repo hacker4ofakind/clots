@@ -23,6 +23,8 @@
 
 Paths under apps/daemon/src unless qualified. New destination modules live under improvements/.
 
+A format is a `Destination` (`improvements/resources.ts`): `save`, `remove` and `read` prepare a `Part`, and its `ResourceAdapter` has `inspect`, `apply` and optional `observe`, `refusal` and `depends`. `improvements/planner.ts` plans, `improvements/setup.ts` assembles the daemon, tests and fake, and `improvements/setup-proposals.ts` holds the lifecycle additions. The shared layer id is `*`, which no Clot can be named.
+
 - improvements/types.ts, service.ts, store.ts, screen.ts and store.ts at the source root — versioned choices, lifecycle, migrations, visibility and delivery.
 - New journal.ts and resources.ts under improvements/, existing improvements/memory.ts, global-memory.ts and agent/memory-folder.ts — coordination and memory adapter.
 - New improvements/rules.ts, import/index.ts, import/rules.ts, permissions/{rules,edits,live,gate}.ts — effective guidance and enforcement.
@@ -43,7 +45,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 - Trusted IDs and base revisions come from daemon reads. Bind the complete preview, dependencies, scope and ordered effects to the immutable proposal revision. A click supplies only its reference and choice.
 - Cross-store writes cannot share a transaction. Persist intent first, establish and verify the destination before retiring the source, retain both if safe recovery cannot finish. No provider wait in a chat transaction or handoff.
 - A resumed session keeps its prompt and plugin list. Give it effective changes through the next eligible input, with a way to read newly available content immediately. Enforce permissions independently of what the session remembers.
-- Keep the existing five pending and ten per hour limits shared across formats. Budget the whole change, including both sides and undo data. Refuse an oversized or unscreenable proposal before storage, never approve a truncated effect.
+- Keep the existing five pending and ten per hour limits shared across formats. They count the proposals and revisions a Clot makes; an undo the owner asked for, and a card the daemon shows again over a target that moved or narrows for a peer (`by_daemon` on the revision), count for nothing, and an undo can be made at the limit. A refused attempt was never stored and never counted. Budget the whole change, including both sides and undo data. Refuse an oversized or unscreenable proposal before storage, never approve a truncated effect.
 
 ### Recovery and visibility across existing paths
 
@@ -52,6 +54,8 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 - Compare the accepted file version with disk under the config save queue before replacing clots.config.json. Preserve invalid, missing or externally edited files and report conflict. Build competing Settings edits, mail and account removals and rollback inside ConfigStore.update against current sources. Compensate only the exact entry written, never restore an old list.
 - Authorize every constituent for the receiving role before composing rulesPrompt, snapshots, descriptions or projected assets. Apply the same current check to aliases and lookups. Omit inaccessible content from automatic delivery, including metadata. Withhold native projections where role restrictions cannot be enforced.
 - The Stage 1 evidence path requires owner message IDs. Retain that for preferences and notification wishes. For objective maintenance such as a removed parent, accept a daemon-issued observation bound to the inspected revision and fault, never arbitrary text or an invented owner quote. Such evidence cannot authorize a permission change or override suppression.
+- A value of `.env` or of an MCP server's settings is one of the daemon's own secrets (`secret-values.ts`, read by the proposal screens, the deliverable check, global memory and `mask`) only when its name says what it is (key, token, secret, password, private, credential, authorization, cookie, signature), it looks drawn at random (letters and digits together, no dots or slashes) or it is an address with a password, so a plan holding the shipped browser skill, which says `localhost`, is not refused. Flag values and address credentials count too.
+- `memory_feedback` resume is refused when the message cited is the correction the topic's proposals rested on, said again, so repeating a correction cannot lift a stop. An undo the owner turned down is refused again unless the owner asked after that answer, and a reversal cannot be revised by the Clot, so it is one card with one revision.
 
 ## Tasks
 
@@ -63,7 +67,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 - Keep ProposalRef, Scope, Decision and the existing status axes. Add a versioned plan per scope with consequence, ordered steps and read dependencies.
 - ResourceSnapshot carries key, revision, presence and typed value. Step carries before and after snapshots, operation and required permission checks. Families are memory, guidance, permission, skill, extension and subscription.
 - ResourceAdapter exposes inspect(key), prepare(intent, actor), apply(step, operationId) and observe(step). Async observation yields before, after, conflict, waiting or failed with a safe reason. Only the coordinator writes.
-- A prepared improvement has one topic, evidence, recommendation, text and scope plans. Memory-only tools keep their inputs. Public preview data comes from the prepared steps.
+- A prepared improvement has one topic, evidence, recommendation, text and scope plans. Memory-only tools keep their inputs. Public preview data comes from the prepared steps.- A prepared improvement has one topic, evidence, recommendation, text and scope plans. Memory-only tools keep their inputs: their rows keep `variants` with `MemoryEffects` as writer, and `improvement_revisions.plans` (`{v: 1, intent, plans}`) holds only changes across formats. Both claim the same resource keys (`variantKeys`). Public preview data comes from the variants or the prepared steps. `MAX_PLAN_BYTES` is 1,000,000, enough for a full skill bundle before and after under both choices.
 
 **Build**
 - Decode old rows and persisted asks without rewriting historical text. Wrap memory variants including moves, restores, drops and returns. Preserve recovery of already applying memory operations during upgrade.
@@ -71,7 +75,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 - Check every input, derived field, before image, script, provider message and output through screening and current read policy. Recheck on display, discussion, history, recovery, delivery and apply. Store safe error codes. Reject secrets before durable capture.
 - Claim once in SQLite with the decision. Reserve intersecting keys in stable order, include implicit index and parent dependencies, use existing writer locks and compare at the actual mutation. Keep the operation ID stable per proposal, revision, scope and step.
 - On restart inspect reality before retry. Record verified steps separately. Reconcile identical results without a second write. An unrelated change invalidates approval where it affects the plan. Offer a fresh review for a changed diff. On partial failure retain progress, identify both locations and offer checked repair. Undo reverses only effects attributable to this decision against their current bases.
-- Finalise effect, history, origin result and peer outbox atomically once. Preserve prior delivery IDs and rewind semantics. Use one coalescing key per changed resource and recipient, stable revision IDs, and a concise daemon-authored what, why and location without evidence.
+- Finalise effect, history, origin result and peer outbox atomically once. `Journal.finish` records the outcome, releases the claims and clears the backup marker in one commit; the marker is held for any change of more than one step. A change stopped partway whose rest moved is rebased onto a new revision that keeps the verified steps (`Journal.carry`, `opIdOf`), and a step still taking away words edited after they were copied is marked (`ScopePlan.lags`) so the card says confirming drops them. `setup_revise` refuses an undo card and a partly made change, and checks carried-over observations against the new intent. A private memory step is verified by its file and its `MEMORY.md` line. Preserve prior delivery IDs and rewind semantics. Use one coalescing key per changed resource and recipient, stable revision IDs, and a concise daemon-authored what, why and location without evidence.
 
 **Tests**
 - Upgrade pending, superseded, applying and delivered memory records. Replay double clicks, simultaneous proposals, two opposing moves, denial, stop, rescind, feedback, undo and stale discussion.
@@ -79,13 +83,13 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — From apps/daemon run `pnpm exec vitest run setup-journal improvement` with all cases passing.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### 2. Resolve startup rules and enforce consequential restrictions
 
 **Files** — Rule group, daemon.ts, agent/prompts.ts, tests/setup-rules.test.ts.
 
-**Interfaces** — Register guidance and permission adapters from task 1. Supply effectiveRules(clot) to main, worker and snapshot consumers. Return enforcement coverage and uncovered paths in the permission preview.
+**Interfaces** — Register guidance and permission adapters from task 1. Supply effectiveRules(clot) to main, worker and snapshot consumers. Return enforcement coverage and uncovered paths in the permission preview. A private exclusion of a shared permission rule is a `setup_overlays` row (family `permission`) with the action it was made from, so a rule made stricter binds again; Settings, Permissions shows "Not for <Clot>" (`PermissionsView.exclusions`) and `/permissions` says so. Only `Clots(...)` rules count as covering the one way to do a thing; `Composio`, `Mcp` and `Browser` rules report gaps and the guidance stays. Notes carry what each recipient's rules hold now (`SetupSupport.guidanceText`). A guidance card states path limits on both sides, and a shared change over an exclusion says the Clot reads it again.
 
 **Build**
 - Resolve imported path plus revision and managed guidance IDs through shared and local overlays before rulesPrompt. Preserve frontmatter path limits, order, exceptions and unrelated paragraphs. Detect re-import, removal and replacement. Quarantine detached overrides for review.
@@ -98,7 +102,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-rules permission` in apps/daemon passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### 3. Maintain skills and compose shipped extensions
 
@@ -107,7 +111,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 **Interfaces** — Skill and extension adapters accept a named bundle of relative files with exact additions, substitutions and removals. resolveBundle(clot, parentId) yields a revision, ordered guidance, owner-qualified assets and review flags.
 
 **Build**
-- Reuse SkillStore, validateSkill, hashOf and TaughtSkills.beforeTurn. Support definitions, workflows, Teach output, references and scripts. Persist exclusions and project one effective version for an overridden shared skill. Distinguish unrelated same-name skills. Coordinate Teach, share, Settings and proposal writers.
+- Reuse SkillStore, validateSkill, hashOf and TaughtSkills.beforeTurn. `TaughtSkills` copies only skills the Clot's permission rules let it read, and removes gone or denied copies before writing any. Each composed extension section is labelled "Added for this Clot." or "Added for every Clot.", and the skill ends by saying which wins. Support definitions, workflows, Teach output, references and scripts. Persist exclusions and project one effective version for an overridden shared skill. Distinguish unrelated same-name skills. Coordinate Teach, share, Settings and proposal writers.
 - Bind extensions to shipped plugin identity and parent, with a base manifest and explicit overridden sections or assets. Compose shipped then instance then local, replacing only named blocks and preserving additions. Keep references relative to the owning layer even for identical filenames. Higher layers win below security policy.
 - Install a per-Clot derived copy through installPlugin, keeping shipped sources intact. Include only discovery metadata at startup. Resolve the effective body on use. Make a read-only lookup available for resumed sessions. Replace obsolete projections and prevent stale fallback on failed sync.
 - Keep Teach's validation and save mode Markdown-only. Its preview compares SKILL.md. Only a trusted setup path can select the richer mode after reviewing the entire manifest. Test unchanged SKILL.md plus a script in both modes.
@@ -120,7 +124,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-skills teach import` in apps/daemon passes.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### 4. Change supported subscriptions without changing account authority
 
@@ -132,11 +136,11 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 - Derive a screened catalog from existing account and trigger discovery, entry validation and active state. Audit reads a cached snapshot only. Offer existing connection/setup UI for an unavailable service or missing login. Preserve its consent and require fresh review after capability changes.
 - Support add, edit and removal of configurable Composio webhook triggers and already supported polling with interval, cost and budget visible. Reuse existing watch and webhook recipe bindings where the current writer supports a bounded subscription change. No new adapter, endpoint, credential, recipe code or polling mechanism.
 - Bind effects to actual routing. A shared account does not imply broadcast. Show the real recipients and only truthful choices. Refuse ambiguous, builtin-managed, unavailable, skipped or unsupported changes with a reason. Do not disconnect, change audience or drop another recipient.
-- Patch only the reviewed entry under ConfigStore conflict control. Reuse sourcesApplier and component jobs. Preserve sibling settings and unknown entries. Track provider identity and activation through restart and required daemon restart. On uncertain completion query actual instances before retry, pause if unverifiable. Never blindly recreate an external subscription.
-- Restore journal claims before startup writers. Register the live sources handler and load current accounts before component jobs. Resume provider work after readiness outside serial Clot startup. Route startup, Settings, sign-in, daily, disabled-trigger and recovery work through one per-account queue. Fence outgoing changes and responses by desired generation and connection, reconciling late results before success.
+- Patch only the reviewed entry under ConfigStore conflict control. `ConfigStore` refuses every save while the file on disk is not the one in force. The catalog is `improvements/integrations.ts`. `Subscriptions.refresh()` caches reported polling intervals (ordinary turns, a minute after start, then hourly), so a review never calls a service. A provider refusal (4xx other than 429) fails the change; anything else stays waiting. A recipe's `SubscriptionValue` holds the recipe whole and its file, so a later edit makes the card stale and undo restores a removed recipe (`Rulebook.webhooks()` returns it). A shadowed recipe (`Rulebook.shadowed`) cannot be changed from here. Reuse sourcesApplier and component jobs. Preserve sibling settings and unknown entries. Track provider identity and activation through restart and required daemon restart. On uncertain completion query actual instances before retry, pause if unverifiable. Never blindly recreate an external subscription.
+- Restore journal claims before startup writers. A starting daemon holds subscription changes (`Subscriptions.hold`, `open`, `ready`) until the live `sources` handler is in place and triggers are read, without waiting for an account or provider that is gone; recovery cuts delivery again from the saved configuration before asking the provider, protects predecessors per trigger and lets the wanted instance through. A save that throws before reaching the file forgets its protection. Register the live sources handler and load current accounts before component jobs. Resume provider work after readiness outside serial Clot startup. Route startup, Settings, sign-in, daily, disabled-trigger and recovery work through one per-account queue. Fence outgoing changes and responses by desired generation and connection, reconciling late results before success.
 - Match the exact owned instance, slug, canonical settings and polling interval, including in api.ts. The old upsert deletes similar extras. Never delete unreviewed matches. Persist predecessor IDs before patching. Protect the predecessor in every cleanup pass until the replacement verifies. Retain deletion intent and ID through refusal or timeout until verified absent.
 - At signed intake check current connection, accepted instance, generation and route before mapping or retention, including recipe fallback. Cut off removed or narrowed access immediately at local commit even during remote cleanup. Activate new delivery only after verification. Preserve already accepted events and unaffected siblings. Refuse changes whose identity, routing or interval cannot be reliably verified. Show any interruption before approval.
-- Return promptly with a durable waiting result. Surface provider refusal, drift and partial configuration separately. Recheck permissions and account identity on continuation. Emit success and notes only on verified activation or removal.
+- Return promptly with a durable waiting result. Surface provider refusal, drift and partial configuration separately. Recheck permissions and account identity on continuation. Emit success and notes only on verified activation or removal. The notes of a trigger change say "The service lists it now, enabled, as approved." or "The service no longer lists it.", from the provider's own listing (`triggers.listActive`).
 
 **Tests**
 - Use a scripted provider with real config, routing and reconciliation. Cover absent auth, unsupported fields, changed connection, one valid scope, concurrent Settings edit, polling budget, shared recipients, lost acknowledgement, restart-required and removal of one of two triggers.
@@ -145,7 +149,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-integrations integration composio` in apps/daemon passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### 5. Bring the destinations into work, moves and audits
 
@@ -158,7 +162,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 - Teach default deletion versus replacement, preserving exceptions, pruning basic skill steps, keeping useful preferences, progressive disclosure, queue and index hygiene, removing shouting, the four axes, outright removal for unnecessary reversible restrictions and ask before deny. Keep project knowledge for stage 4.
 - Prepare one move from any of memory, guidance or skill content to another, including references and extension content where applicable, plus guidance to enforcement. Show source, destination, dependent links and indexes together. Verify effective access before retirement. For a local move hide only the shared source locally. For promotion show private displacement. Reject audience loss, dangling references and unrelated bundled changes.
 - Reuse the confined snapshot and parsed inspection path. Apply permission checks per resource and operation including aliases, reads and discussion. No live provider calls, raw filesystem, shell, delegation, execution or generic writer in audit. Preserve ordinary explicit commands and block improvement writes through alternate setup tools.
-- Page weekly inventory per owner and family, shared once and overrides privately. Bind claims and completion to exact observed revisions. Include encounters, changed and old resources, age fairly across families, recover abandoned claims and prioritise flagged parents. Keep the existing cause, deadline, budget, discussion, seal and retry state machine.
+- Page weekly inventory per owner and family, shared once and overrides privately. A shared entry one Clot does not see is set aside, not retired, after letting any expired claim go; only a gone entry is retired. Bind claims and completion to exact observed revisions. Include encounters, changed and old resources, age fairly across families, recover abandoned claims and prioritise flagged parents. Keep the existing cause, deadline, budget, discussion, seal and retry state machine.
 - Keep confined definitions compact. Reuse a single bounded intent envelope for create and revise with strict family validation in the daemon and on-demand schemas. Measure the final production definitions, instructions, representative evidence and claim space against AUDIT_CAP 8192, preserving the recap reserve. Prove positive tool use through the local SDK transport.
 - Page large manifests and file contents by revision and range. Persist acknowledged ranges across audits. Never count truncated or unread pages as reviewed. Reset progress on changed content. Keep small resources advancing alongside a large bundle.
 - Route safe results to the running session and §7 inputs. Include actual availability, pending activation and partial failures in recap. Keep needed context until the successor can access it. Never wake idle peers.
@@ -168,7 +172,7 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 
 **Done when** — `pnpm exec vitest run setup-integration audit` in apps/daemon passes.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### 6. Show the exact decision and prove the complete flow
 
@@ -177,16 +181,16 @@ Paths under apps/daemon/src unless qualified. New destination modules live under
 **Interfaces** — Each public row carries scope, label, consequence, ordered change previews and coverage or activation details. Keep historical memory payloads readable. Decisions continue to send only reference and choice.
 
 **Build**
-- Reuse proposal-form and discussion. Show destination, reason, recommendation when available, per-row effects and complete before/after including script and reference changes. Share identical detail once with explicit row associations. Render prose as body text with only bold and code spans. Escape code and paths. Keep controls reachable and row dimensions stable on selection.
+- Reuse proposal-form and discussion. Each distinct write is shown once with the choices that make it, long diffs are focusable, Escape while discussing returns focus to that card's Discuss button, and common ligatures are off for the whole web app (the canvas `clots.css` and the design system's type guidance match). A refusal ends in one full stop. A choice's name for its files is said once in its row (`commonTitles` in `proposal-form.tsx`, `data-proposal-title`), and a file lists a name only where it differs. Code spans in an added or removed prose line take the line's tint (`DiffBlock`). `ScopePlan.partial` becomes `proposal.partly`, and Deny then says "Nothing more is saved, and what is already written stays. This is not proposed again unless you ask." A chat note and an activity line wrap long unbroken text (`max-w-full min-w-0`, overflow-wrap anywhere; `phone.spec.ts` checks 390 px). The canvas rail is capped at the window's 800 px (`.rail` in `clots.css`), and MemoryProposalStates uses the app's red and green. `@shadcn/react` is patched (`patches/@shadcn__react.patch`, `patchedDependencies` in `pnpm-workspace.yaml`) so a lone function ref passes through unchanged: its ref merging gave each choice input a new ref on every render, which looped React's nested updates when several cards changed together. The New Clot axe specs emulate reduced motion and hold each build step for 6 s. Show destination, reason, recommendation when available, per-row effects and complete before/after including script and reference changes. Share identical detail once with explicit row associations. Render prose as body text with only bold and code spans. Escape code and paths. Keep controls reachable and row dimensions stable on selection.
 - Keep Deny selectable, nothing preselected, separate right-aligned Confirm disabled until selection. Preserve keyboard focus and discussion return. Clear selection on replacement. Distinguish pending, approved, applying, applied, denied, failed, stale and deferred activation. Name the subject when folded.
-- Extend fake fixtures and real integration suites with the exact MV IDs below. Print safe state traces, require nonzero assertions and use isolated temporary roots. Update Clots Web UI and the Clots design system if tokens or components changed. Sync README, contributor map, examples, backup coverage, linked docs and applicable project memory.
+- Extend fake fixtures and real integration suites with the exact MV IDs below. `tests/helpers/session.ts` (`inSession`) puts a call through a session's own gates, and MV-06 seeds a second rule about merging, which a daemon tool fully covers. MV-14 runs through `apps/daemon/scripts/mv14.sh`, a disposable Linux container using the host's Docker. Print safe state traces, require nonzero assertions and use isolated temporary roots. Update Clots Web UI and the Clots design system if tokens or components changed. Sync README, contributor map, examples, backup coverage, linked docs and applicable project memory.
 - Run root `pnpm test`, `pnpm run typecheck`, `pnpm run lint`, `pnpm run web:build` and `pnpm run test:e2e --global-timeout=3000000`. Follow CLAUDE.md for timeout changes and unfinished specs. Inspect the final diff and commit the stage once when green.
 
 **Tests** — Exercise desktop and mobile, keyboard, reconnect, malicious markup, long diffs, changed scope and expired discussion. Verify real daemon payloads against the same schemas used by the fake.
 
 **Done when** — All checks pass, the checklist is runnable and documentation matches the implemented behavior.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ## Manual verification checklist
 

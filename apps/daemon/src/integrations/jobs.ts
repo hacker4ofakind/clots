@@ -95,7 +95,7 @@ interface Job {
 }
 
 export interface JobsDeps {
-  config: Pick<ConfigStore, "current" | "json" | "save" | "setKey" | "removeKey" | "usersOf" | "keys" | "skipped">;
+  config: Pick<ConfigStore, "current" | "json" | "save" | "update" | "setKey" | "removeKey" | "usersOf" | "keys" | "skipped">;
   api: Pick<ComposioApi, "listToolkits" | "toolkitTriggers" | "toolkitInfo" | "ensureAuthConfig" | "linkManaged" | "connection" | "deleteConnection" | "findConnection">;
   emit(type: "integration.status", data: IntegrationStatus): void;
   now(): number;
@@ -494,24 +494,41 @@ export class IntegrationJobs {
 
   /** Writes the entry into `sources.composio`, in place of the one it replaces or of the one it wrote before, so never twice. Returns the error. */
   private async commit(job: Job): Promise<string | undefined> {
-    const sources = (this.d.config.json().sources ?? {}) as Record<string, unknown>;
-    const composio = this.composioEntries();
     const id = `${job.toolkit}:${job.account}`;
     const target = job.writtenId ?? job.replaces ?? id;
-    const before = composio.slice();
-    const at = composio.findIndex((e) => idOf(e) === target);
-    if (at >= 0) composio[at] = job.entry!;
-    else composio.push(job.entry!);
-    const result = await this.d.config.save({ sources: { ...sources, composio } });
-    if (!result.ok) {
+    const entry = job.entry!;
+    // Built against the file as it is when its turn comes, so that a change saved meanwhile stays.
+    const listOf = (raw: Record<string, unknown>) => {
+      const sources = (raw.sources ?? {}) as Record<string, unknown>;
+      return { sources, composio: [...((sources.composio ?? []) as typeof entry[])] };
+    };
+    let previous: typeof entry | undefined;
+    const done = await this.d.config.update<never>((raw) => {
+      const { sources, composio } = listOf(raw);
+      const at = composio.findIndex((e) => idOf(e) === target);
+      previous = composio[at];
+      if (at >= 0) composio[at] = entry;
+      else composio.push(entry);
+      return { patch: { sources: { ...sources, composio } } };
+    });
+    const result = "saved" in done ? done.saved : undefined;
+    if (!result || !result.ok) {
       // The key was for this entry: with the entry refused, nothing should keep it.
       this.dropKey(job);
-      return Object.values(result.errors)[0] ?? "The configuration did not accept the entry.";
+      return Object.values(result?.errors ?? {})[0] ?? "The configuration did not accept the entry.";
     }
     // The loader leaves out an entry it cannot use and says why, instead of refusing the file: such an entry is not a tool, so it is taken out again.
     const skipped = this.d.config.skipped.find((s) => s.entry === id);
     if (skipped !== undefined) {
-      await this.d.config.save({ sources: { ...sources, composio: before } });
+      // Only the entry written here is taken back, and only while it is still as written.
+      await this.d.config.update<"moved">((raw) => {
+        const { sources, composio } = listOf(raw);
+        const at = composio.findIndex((e) => idOf(e) === id);
+        if (at < 0 || JSON.stringify(composio[at]) !== JSON.stringify(entry)) return { refuse: "moved" };
+        if (previous === undefined) composio.splice(at, 1);
+        else composio[at] = previous;
+        return { patch: { sources: { ...sources, composio } } };
+      });
       this.dropKey(job);
       return skipped.problem;
     }

@@ -40,6 +40,9 @@ const where = (clot: string | undefined) => (clot === undefined ? "all Clots" : 
 
 /** Every write of the rules, one at a time through the config store, each planned against the list as it then stands. */
 export class PermissionEdits {
+  /** Why one rule is not changed back on its own just now: a change across formats holds it or made it with other things. */
+  coupled?: (clot: string | undefined, rule: string, now: PermissionAction | undefined) => string | undefined;
+
   constructor(private d: { config: Pick<ConfigStore, "update" | "current">; store: Pick<Store, "getState" | "setState" | "deleteState"> }) {}
 
   /**
@@ -75,6 +78,8 @@ export class PermissionEdits {
     const kept = this.d.store.getState(undoKey(clot));
     if (kept === undefined) return { ok: false, error: "There is no permission change to undo." };
     const u = JSON.parse(kept) as Undo;
+    const held = this.coupled?.(u.clot, u.rule, u.after?.action);
+    if (held !== undefined) return { ok: false, error: held };
     const done = await this.swap(u.clot, u.rule, u.after?.action, u.before ? { action: u.before.action, note: u.before.note ?? "" } : undefined, u.after ? { note: u.after.note } : undefined);
     if (!done.ok) return { ok: false, error: done.stale ? "That rule has changed since; nothing was undone." : done.error };
     this.d.store.deleteState(undoKey(clot));

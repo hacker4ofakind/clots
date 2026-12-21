@@ -10,6 +10,7 @@ import { pastStartLimit } from "../src/improvements/memory.js";
 import { holdsSecret } from "../src/improvements/screen.js";
 import { memoryTools } from "../src/improvements/tools.js";
 import { BLOCK_END, BLOCK_START, withEntry } from "../src/memory-index.js";
+import { secretValues } from "../src/secret-values.js";
 import { Store } from "../src/store.js";
 import { FakeFolders } from "./helpers/folders.js";
 import { harness } from "./helpers/improvements.js";
@@ -158,6 +159,21 @@ describe("the owner's earlier answers", () => {
     expect(ref(await h.propose("home", { evidence: [fresh, again] })).id).toBe(2);
   });
 
+  it("keeps the stop when the owner only says the correction again", async () => {
+    const first = h.owner("home", "Use gh for GitHub.");
+    await h.propose("home", { evidence: [first, h.owner("home", "Again, use the gh CLI, not the web.")] });
+    await h.choose(card().id, "deny");
+    h.service.feedback("home", { proposal: 1, message: h.owner("home", "Stop suggesting this."), feedback: "stop" });
+    // The same two corrections, again, as a Clot could cite them to lift the stop.
+    for (const text of ["Use gh for GitHub.", "Please: Use gh for GitHub. I mean it.", "Again, use the gh CLI, not the web."]) {
+      const repeat = h.owner("home", text);
+      expect(h.service.feedback("home", { proposal: 1, message: repeat, feedback: "resume" })).toContain("said again");
+      expect(refused(await h.propose("home", { evidence: [repeat] }))).toContain("stop suggesting");
+    }
+    expect(h.store.improvements.suppression("home", "github-cli")).toBeDefined();
+    expect(h.service.feedback("home", { proposal: 1, message: h.owner("home", "You may suggest GitHub things again."), feedback: "resume" })).toContain("may be suggested again");
+  });
+
   it("keeps why they said no", async () => {
     await h.propose("home");
     await h.choose(card().id, "deny");
@@ -247,6 +263,46 @@ describe("evidence and admission", () => {
     expect(refused(await h.propose("home", { topic: "r-10", text: "x" }))).toContain("in the last hour");
     h.clock.now += 61 * 60_000;
     expect(ref(await h.propose("home", { topic: "r-10", text: "x" })).id).toBe(11);
+  });
+
+  it("counts neither what was refused, nor an undo the owner asked for, nor a card the daemon shows again", async () => {
+    // Refused before anything is stored: none of them is a proposal.
+    for (let n = 0; n < 15; n += 1) expect(refused(await h.propose("home", { topic: `leak-${n}`, text: "token: ghp_abcdefghij1234567890" }))).toContain("password, token or key");
+    expect(h.store.improvements.createdSince("home", 0)).toBe(0);
+    await h.propose("home", { topic: "first", text: "Note." });
+    await h.choose(card().id, "all");
+    // The limit is used up by proposals the Clot made.
+    for (let n = 0; n < 9; n += 1) {
+      await h.propose("home", { topic: `r-${n}`, text: `Note ${n}.` });
+      await h.choose(card().id, "deny");
+    }
+    expect(refused(await h.propose("home", { topic: "over", text: "x" }))).toContain("in the last hour");
+    // An undo is the owner's own request: it is made at the limit, and adds nothing to it.
+    const undo = ref(await h.service.undo("home", { proposal: 1, evidence: h.owner("home", "Undo the GitHub memory.") }));
+    expect(undo.id).toBeGreaterThan(10);
+    expect(h.store.improvements.createdSince("home", 0)).toBe(10);
+  });
+
+  it("lets an undo the owner turned down come back only when they ask again, and gives a reversal no revision", async () => {
+    await h.propose("home");
+    await h.choose(card().id, "all");
+    const ask = h.owner("home", "Undo the GitHub memory.");
+    const undo = ref(await h.service.undo("home", { proposal: 1, evidence: ask }));
+    const was = h.store.improvements.latest(undo.id)!;
+    expect(refused(await h.service.revise("home", undo.id, { action: "save", title: was.text.title, description: "d", text: "Use gh.", reason: "r", evidenceSummary: "e", recommend: "all", whyScope: "w" }))).toContain("takes a change back");
+    await h.choose(card().id, "deny");
+    expect(refused(await h.service.undo("home", { proposal: 1, evidence: ask }))).toContain("turned the undo down");
+    expect(ref(await h.service.undo("home", { proposal: 1, evidence: h.owner("home", "No, I do want the GitHub memory undone.") })).id).toBeGreaterThan(undo.id);
+  });
+
+  it("does not count a revision the daemon made itself", async () => {
+    const first = ref(await h.propose("home", { topic: "mine", text: "Note." }));
+    const was = h.store.improvements.latest(first.id)!;
+    const next = { text: was.text, recommended: was.recommended, sources: was.sources, variants: was.variants, createdAt: h.clock.now };
+    h.store.improvements.supersede(first, { ...next, daemon: true }, "pending");
+    expect(h.store.improvements.createdSince("home", 0)).toBe(1);
+    h.store.improvements.supersede({ id: first.id, revision: 2 }, next, "pending");
+    expect(h.store.improvements.createdSince("home", 0)).toBe(2);
   });
 
   it("puts a card that could not be posted on later, once", async () => {
@@ -828,6 +884,20 @@ describe("persistence", () => {
   it("screens what it holds against credential shapes without refusing plain talk", () => {
     for (const text of ["ghp_abcdefghij1234567890", "sk-ant-api03-abcdefgh", "-----BEGIN RSA PRIVATE KEY-----", "password: s3cr3t!!", "https://u:p4ss@host/x", "Authorization: Bearer abcdef0123456789"]) expect(holdsSecret(text)).toBe(true);
     for (const text of ["Use the authenticated `gh` CLI for GitHub operations.", "Ask before sharing a password with anyone.", "The task-list is long.", "Token refresh is flaky on Tuesdays."]) expect(holdsSecret(text)).toBe(false);
+  });
+});
+
+describe("a memory and the daemon's own values", () => {
+  const env = { CLOTS_UI_DEV_HOST: "localhost", COMPOSIO_API_KEY: "ak_live_9d8c7b6a5f4e" };
+
+  it("is proposed when it says an ordinary value of .env, and refused when it says a secret one", async () => {
+    const mine = harness(new Store(":memory:"), new FakeFolders(), { now: 1_000_000 }, undefined, undefined, () => secretValues(env));
+    const plain = await mine.propose("home", { topic: "dev-server", title: "Dev server", text: "The dev server is at http://localhost:3000.", description: "where the dev server is" });
+    expect((plain as { refused?: string }).refused).toBeUndefined();
+    expect(mine.cards("home")).toHaveLength(1);
+    const leak = await mine.propose("home", { topic: "key", title: "Key", text: `Composio's key is ${env.COMPOSIO_API_KEY}.`, description: "a key" });
+    expect((leak as { refused?: string }).refused).toContain("password, token or key");
+    expect(mine.cards("home")).toHaveLength(1);
   });
 });
 

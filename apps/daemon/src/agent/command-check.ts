@@ -242,6 +242,13 @@ const READS = new Set(["Read", "Grep", "Bash"]);
 
 /** The memory entries a tool call names, when it is one that reads: what the weekly review takes as encountered. */
 export function memoryReads(toolName: string, input: unknown): string[] {
+  // A skill loaded is one the session has met, named as the weekly review names it.
+  if (toolName === "Skill" && typeof input === "object" && input !== null) {
+    const skill = (input as { skill?: unknown }).skill;
+    const found = typeof skill === "string" ? /^(?:clots:([a-z0-9-]+)|taught-all-([a-z0-9-]+)|taught-([a-z0-9-]+))$/.exec(skill) : null;
+    if (!found) return [];
+    return [found[1] !== undefined ? `extension:${found[1]}` : found[2] !== undefined ? `skill:shared:${found[2]}` : `skill:own:${found[3]}`];
+  }
   if (!READS.has(toolName) || typeof input !== "object" || input === null) return [];
   const record = input as Record<string, unknown>;
   const named = [record.file_path, record.path, record.command].filter((value) => typeof value === "string").join(" ");

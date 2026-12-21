@@ -18,6 +18,7 @@ import { toolKind } from "@clots/daemon/asks/tool.js";
 import { PermissionEdits } from "@clots/daemon/permissions/edits.js";
 import { PermissionRules } from "@clots/daemon/permissions/rules.js";
 import { registerPermissionRoutes } from "@clots/daemon/ui-api/routes/permissions.js";
+import { excludedRules } from "@clots/daemon/improvements/guidance.js";
 import { Clot } from "@clots/daemon/clot.js";
 import { handOver, reportHandoff } from "@clots/daemon/hand-over.js";
 import { createChecker } from "@clots/daemon/claritee/check.js";
@@ -43,6 +44,7 @@ import { registerSettingsRoutes } from "@clots/daemon/ui-api/routes/settings.js"
 import { registerFakeIntegrations } from "./fake-integrations.mts";
 import { createFakeAudit } from "./fake-audit.mts";
 import { createFakeMemory } from "./fake-memory.mts";
+import { createFakeSetup } from "./fake-setup.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
 import { reaches, registerFakeOnboarding } from "./fake-onboarding.mts";
@@ -114,9 +116,21 @@ const clots = new Map<string, Clot>();
 // Memory: the real proposals, decisions and delivery over folders held in memory (see fake-memory.mts).
 const fakeMemory = createFakeMemory({ store, conv, names: NAMES, quiet: () => fakeAudit.quiet() });
 // A closing session: the real handoff over that memory, on a clock the tests move (see fake-audit.mts).
-const fakeAudit = createFakeAudit({ store, names: NAMES, memory: fakeMemory });
+const fakeAudit = createFakeAudit({ store, names: NAMES, memory: fakeMemory, setup: () => ({ inspector: fakeSetup.inspector(), setupReadable: (clot, plan) => fakeSetup.support().readable(clot, plan), inPlace: (plan) => fakeSetup.inPlace(plan) }) });
 const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk, fakeMemory.kind], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
-fakeMemory.attach(asks);
+// Setup maintenance: the real destinations and journal over that memory (see fake-setup.mts).
+const fakeSetup = createFakeSetup({ store, conv, names: NAMES, memory: fakeMemory, audit: () => fakeAudit, clots: () => clots });
+fakeMemory.attach(asks, () => ({
+  get planner() {
+    return fakeSetup.support().planner;
+  },
+  get coordinator() {
+    return fakeSetup.support().coordinator;
+  },
+  readable: (clot, plan) => fakeSetup.support().readable(clot, plan),
+  faultRevision: (clot, family, item) => fakeSetup.support().faultRevision!(clot, family, item),
+  guidanceText: (clot, id) => fakeSetup.support().guidanceText(clot, id),
+}));
 
 /**
  * A session that answers by streaming the words of "You said: <message>" a few at a time. A message that says "slowly" keeps
@@ -236,9 +250,9 @@ const configStore = new ConfigStore({
 configStore.onChange(["timeZone", "rolloverPercent", "maxWorkers", "maxProposals", "askTimeoutMinutes", "gates", "sweep", "spend", "hold"], () => undefined);
 configStore.onChange(["permissions"], () => undefined);
 configStore.watch();
-const permissionRules = new PermissionRules(() => configStore.current.permissions);
+const permissionRules = new PermissionRules(() => configStore.current.permissions, (clot) => excludedRules(store.setup, clot));
 const permissionEdits = new PermissionEdits({ config: configStore, store });
-registerPermissionRoutes(api, { rules: permissionRules, edits: permissionEdits, clots: () => NAMES });
+registerPermissionRoutes(api, { rules: permissionRules, edits: permissionEdits, clots: () => NAMES, exclusions: () => store.setup.overlays("permission").map((o) => ({ rule: o.baseId, clot: o.layer })) });
 registerSettingsRoutes(api, {
   config: configStore,
   announce: () => undefined,
@@ -496,6 +510,7 @@ const control = http.createServer(async (req, res) => {
   // Emptying memory empties the closing sessions with it, so no test starts with one still waiting.
   if (url === "/improve/reset") await fakeAudit.reset(() => fakeMemory.reset());
   else if (url.startsWith("/improve/")) out = (await fakeMemory.control(url, data, clots)) ?? { error: "no such control" };
+  else if (url.startsWith("/setup/")) out = (await fakeSetup.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   else if (url.startsWith("/audit/")) out = (await fakeAudit.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   // An event for a Clot, as a source would deliver one: { clot, title }.
   else if (url === "/event") {

@@ -31,11 +31,13 @@ interface Script {
   /** The audit goes on after its card until it is stopped. */
   hold: boolean;
   failRecaps: number;
+  /** A setup case's own review and discussion. */
+  setup?: { audit: (tools: ConfinedTools) => Promise<void>; discuss?: (tools: ConfinedTools, id: number) => Promise<string> };
 }
 
 const PLAIN: Script = { audit: false, propose: "none", hold: false, failRecaps: 0 };
 
-export function createFakeAudit(d: { store: Store; names: string[]; memory: ReturnType<typeof createFakeMemory> }) {
+export function createFakeAudit(d: { store: Store; names: string[]; memory: ReturnType<typeof createFakeMemory>; setup?: () => Pick<AuditSupport, "inspector" | "setupReadable" | "inPlace"> }) {
   let skew = 0;
   let script: Script = { ...PLAIN };
   let failSends = 0;
@@ -47,6 +49,11 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
   const now = () => Date.now() + skew;
 
   const support: AuditSupport = {
+    get inspector() {
+      return d.setup?.().inspector;
+    },
+    setupReadable: (clot, plan) => d.setup!().setupReadable!(clot, plan),
+    inPlace: (plan) => d.setup!().inPlace!(plan),
     store: d.store,
     get improvements() {
       return d.memory.service();
@@ -105,8 +112,9 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
   };
 
   async function discussion(tools: ConfinedTools, req: TurnRequest): Promise<string> {
-    const id = Number(/memory proposal #(\d+)/.exec(req.context ?? "")?.[1]);
+    const id = Number(/(?:memory|setup) proposal #(\d+)/.exec(req.context ?? "")?.[1]);
     const p = d.store.improvements.latest(id)!;
+    if (p.plans.length > 0 && script.setup?.discuss) return script.setup.discuss(tools, id);
     if (!/short/i.test(req.prompt)) return "I'd keep it: it saves you saying it again.";
     await tools.memoryRevise({
       proposal: id,
@@ -122,6 +130,7 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
   }
 
   async function audit(clot: string, tools: ConfinedTools, stopped: () => boolean): Promise<string> {
+    await script.setup?.audit(tools);
     if (script.propose === "preference") {
       const evidence = d.store.conversation
         .fromSeq(clot, 0)
@@ -227,6 +236,12 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
     deps,
     attach,
     act,
+    /** Empties everything and makes every Clot anew, then lets `empty` clear the rest. */
+    fresh: reset,
+    /** The closing session from now on runs the review of a setup case. */
+    async script(setup: NonNullable<Script["setup"]>) {
+      script = { ...PLAIN, audit: true, setup };
+    },
     control,
     reset,
     state,

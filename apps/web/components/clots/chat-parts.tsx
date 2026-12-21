@@ -64,9 +64,9 @@ export function Activity({ message }: { message: MessageView }) {
     );
   }
   return (
-    <p className="flex items-center gap-2 text-label leading-normal font-normal text-muted-foreground">
+    <p className="flex min-w-0 items-center gap-2 text-label leading-normal font-normal text-muted-foreground [overflow-wrap:anywhere]">
       {data?.icon ? <NamedIcon name={data.icon} size={16} className="shrink-0" /> : null}
-      <span><InlineCode text={message.text} /></span>
+      <span className="min-w-0"><InlineCode text={message.text} /></span>
     </p>
   );
 }
@@ -118,9 +118,9 @@ export function Note({ message }: { message: MessageView }) {
     // A note of several lines (an import's summary) keeps them, and reads from the left.
     const lines = message.text.includes("\n");
     return (
-      <div className={cn("flex gap-1.5 self-center py-1 text-caption leading-normal font-normal text-muted-foreground", lines ? "items-start text-left" : "items-center text-center")}>
+      <div className={cn("flex max-w-full min-w-0 gap-1.5 self-center py-1 text-caption [overflow-wrap:anywhere] leading-normal font-normal text-muted-foreground", lines ? "items-start text-left" : "items-center text-center")}>
         <InfoIcon size={16} className={cn("shrink-0", lines && "mt-0.5")} aria-hidden />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           {noteBlocks(message.text).map((block, i) =>
             Array.isArray(block) ? (
               <ul key={i} className="list-disc pl-4">

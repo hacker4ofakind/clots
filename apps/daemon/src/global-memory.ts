@@ -1,6 +1,8 @@
 import { FolderLocks, type MemoryFolders } from "./agent/memory-folder.js";
 import type { MemoryPayload } from "./asks/memory.js";
+import { labelOf } from "./clot-name.js";
 import { holdsSecret } from "./improvements/screen.js";
+import { keyOf, SHARED_LAYER } from "./improvements/resources.js";
 import { frontMatter, indexLine, isGlobalFile, withEntry, withGlobalBlock } from "./memory-index.js";
 import type { MemoryChangeRow, Store } from "./store.js";
 
@@ -244,6 +246,9 @@ export class GlobalMemory {
       return `\`${change.file}\` has a question waiting for your answer. Answer it first, then undo.`;
     }
     if ((store.approvedMemories().get(change.file) ?? null) !== change.newText) return `\`${change.file}\` has changed since, so nothing was undone.`;
+    // Part of a change across formats goes back only with the rest of it, on a card of its own.
+    const coupled = change.proposalId !== null && (store.improvements.latest(change.proposalId)?.plans.length ?? 0) > 0 ? change.proposalId : store.journal.holder(keyOf({ family: "memory", authority: "memory", id: change.file, layer: SHARED_LAYER }));
+    if (coupled !== undefined) return `\`${change.file}\` is part of a larger change (proposal #${coupled}), so it is not undone on its own. Ask ${labelOf(store.improvements.latest(coupled)!.clot)} to undo that change.`;
     store.undoMemoryChange(change);
     if (change.proposalId !== null) this.revertLocal(change.proposalId);
     this.spread(change.file, change.newText, change.oldText);

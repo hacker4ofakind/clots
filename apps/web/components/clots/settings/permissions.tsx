@@ -162,7 +162,12 @@ export function PermissionSettings() {
           )}
           {table(
             undefined,
-            data.rules.filter((r) => r.clot === undefined),
+            data.rules
+              .filter((r) => r.clot === undefined)
+              .map((r) => {
+                const out = (data.exclusions ?? []).filter((x) => x.rule === r.rule).map((x) => labelOfName(x.clot));
+                return out.length === 0 ? r : { ...r, note: [`Not for ${out.join(", ")}`, r.note].filter(Boolean).join(" · ") };
+              }),
           )}
           {data.clots.map((clot) =>
             table(
