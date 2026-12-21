@@ -106,7 +106,7 @@ function toProposal(r: Row): Proposal {
 const SELECT = "SELECT r.*, i.clot, i.session_id, i.topic, i.action, i.reverses, i.reversed_by, i.reversed_at FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id";
 
 /** `action` is given when a revision turns a proposal from saving into removing, or back. */
-export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & Partial<Pick<Proposal, "plans" | "intent">> & { action?: Proposal["action"] };
+export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & Partial<Pick<Proposal, "plans" | "intent">> & { action?: Proposal["action"]; /** Made by the daemon, not asked for by the Clot: it is no part of the Clot's rate. */ daemon?: boolean };
 
 export class ImprovementStore {
   private listeners = new Set<() => void>();
@@ -149,8 +149,8 @@ export class ImprovementStore {
 
   private insertRevision(id: number, revision: number, r: NewRevision): void {
     this.db
-      .prepare("INSERT INTO improvement_revisions (improvement_id, revision, text, recommended, sources, variants, plans, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, revision, JSON.stringify(r.text), r.recommended, JSON.stringify(r.sources), JSON.stringify(r.variants), r.plans === undefined || r.plans.length === 0 ? null : JSON.stringify({ v: 1, intent: r.intent ?? null, plans: r.plans }), r.createdAt);
+      .prepare("INSERT INTO improvement_revisions (improvement_id, revision, text, recommended, sources, variants, plans, created_at, by_daemon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, revision, JSON.stringify(r.text), r.recommended, JSON.stringify(r.sources), JSON.stringify(r.variants), r.plans === undefined || r.plans.length === 0 ? null : JSON.stringify({ v: 1, intent: r.intent ?? null, plans: r.plans }), r.createdAt, r.daemon ? 1 : 0);
   }
 
   /**
@@ -162,7 +162,8 @@ export class ImprovementStore {
       const where = from === "pending" ? "decision = 'pending'" : "decision = 'approved' AND effect = 'applying'";
       const set = from === "pending" ? "decision = 'superseded'" : "effect = 'stale'";
       if (this.db.prepare(`UPDATE improvement_revisions SET ${set} WHERE improvement_id = ? AND revision = ? AND ${where}`).run(ref.id, ref.revision).changes !== 1) return undefined;
-      this.insertRevision(ref.id, ref.revision + 1, next);
+      // A new revision of an approved change whose target moved is the daemon's own.
+      this.insertRevision(ref.id, ref.revision + 1, from === "stale" ? { ...next, daemon: true } : next);
       if (next.action !== undefined) this.db.prepare("UPDATE improvements SET action = ? WHERE id = ?").run(next.action, ref.id);
       this.changed(true);
       return { id: ref.id, revision: ref.revision + 1 };
@@ -201,9 +202,12 @@ export class ImprovementStore {
     return (this.db.prepare(`${SELECT} WHERE ${conditions.join(" AND ")} ORDER BY r.improvement_id, r.revision`).all(...values) as Row[]).map(toProposal);
   }
 
-  /** How many revisions a Clot has made since a time: the creation rate. */
+  /**
+   * How many proposals and revisions a Clot has made since a time: the rate at which it volunteers them. What the user asked for
+   * (an undo) and what the daemon made itself (a card shown again over a target that moved) are not the Clot's.
+   */
   createdSince(clot: string, since: number): number {
-    return this.db.prepare("SELECT COUNT(*) FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id WHERE i.clot = ? AND r.created_at > ?").pluck().get(clot, since) as number;
+    return this.db.prepare("SELECT COUNT(*) FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id WHERE i.clot = ? AND r.created_at > ? AND r.by_daemon = 0 AND i.reverses IS NULL").pluck().get(clot, since) as number;
   }
 
   /** Claims a pending revision for the owner's yes. Only the caller that gets true goes on. */

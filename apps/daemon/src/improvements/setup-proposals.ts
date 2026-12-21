@@ -183,6 +183,8 @@ export function peerNotes(p: Proposal, plan: ScopePlan, textOf: (id: string) => 
  */
 export function reading(steps: ScopePlan["steps"], textOf: (id: string) => string | undefined): string {
   const parts = steps.flatMap((s) => {
+    // Said only of what was seen in the service's own listing: a note is sent when the daemon has checked, never before.
+    if (s.key.family === "subscription" && s.key.id.startsWith("composio:")) return [s.after.presence === "present" ? "The service lists it now, enabled, as approved." : "The service no longer lists it."];
     if (s.key.family !== "guidance") return s.key.family === "skill" || s.key.family === "extension" ? [`Read it again with setup_inspect before relying on it.`] : [];
     const id = s.key.id.slice(2);
     const text = textOf(id);

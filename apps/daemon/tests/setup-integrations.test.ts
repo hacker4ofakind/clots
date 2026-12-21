@@ -77,6 +77,8 @@ describe("a change to one trigger", () => {
     expect(h.service.pendingDeliveries("graphite")).toEqual([]);
     await h.service.resume();
     expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+    // The Clot is told once the provider's own listing holds it, and says so.
+    expect(h.service.pendingDeliveries("graphite").map((d) => d.text).join()).toContain("The service lists it now, enabled, as approved.");
     expect(slugs(h)).toEqual(["ACME_OTHER_DONE", "ACME_THING_CREATED"]);
     expect(entry(h).triggers.map((t) => t.slug)).toEqual(["ACME_THING_CREATED", "ACME_OTHER_DONE"]);
   });
@@ -94,6 +96,7 @@ describe("a change to one trigger", () => {
     expect(entry(h).triggers.map((t) => t.slug)).toEqual(["ACME_OTHER_DONE"]);
     await h.service.resume();
     expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+    expect(h.service.pendingDeliveries("graphite").map((d) => d.text).join()).toContain("The service no longer lists it.");
     expect(slugs(h)).toEqual(["ACME_OTHER_DONE"]);
     expect(h.api.of("deleteTrigger").filter((c) => c.endsWith(gone))).toHaveLength(2);
     expect(entry(h).clot).toBe("graphite");

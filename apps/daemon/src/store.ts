@@ -591,6 +591,7 @@ export class Store {
     this.addColumn("sessions", "context_window", "INTEGER");
     this.addColumn("improvements", "session_generation", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("improvement_revisions", "plans", "TEXT");
+    this.addColumn("improvement_revisions", "by_daemon", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("improvement_deliveries", "seq", "INTEGER");
     this.addColumn("session_handoffs", "outcomes", "TEXT");
     this.addColumn("clots", "next_effort", "TEXT");

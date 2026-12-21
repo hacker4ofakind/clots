@@ -76,7 +76,7 @@ function memoryToolList(tools: DaemonTools) {
     tool("memory_history", "Lists your memory proposals and what became of them, what the user asked you to stop suggesting, and the IDs of their recent messages. Read it before proposing, and to answer what you have changed or improved.", {}, () => reply(() => tools.memoryHistory!()), always),
     tool(
       "memory_feedback",
-      "Records what the user said about a proposal: why they declined it (explain), that they want no more suggestions about it (stop), or that you may suggest it again (resume).",
+      "Records what the user said about a proposal: why they declined it (explain), that they want no more suggestions about it (stop), or that you may suggest it again (resume). Resume only for words that say you may suggest it again, never for the same correction repeated.",
       { proposal: z.number().int(), message: z.string().describe("The ID of the user's message saying so."), feedback: z.enum(["explain", "stop", "resume"]) },
       (a) => reply(() => tools.memoryFeedback!(a)),
       always,

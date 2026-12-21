@@ -596,7 +596,7 @@ export class Improvements {
         if (this.records.withdraw(other)) await this.d.cards.withdraw(other, "it is in place for every Clot already");
         continue;
       }
-      const next = this.records.supersede(other, { text: other.text, recommended: other.recommended, sources: other.sources, variants: left, createdAt: this.d.now() }, "pending");
+      const next = this.records.supersede(other, { text: other.text, recommended: other.recommended, sources: other.sources, variants: left, createdAt: this.d.now(), daemon: true }, "pending");
       if (!next) continue;
       await this.d.cards.withdraw(other, "it is in place for every Clot already, so only your own version is left to choose");
       await this.card(next);
@@ -683,6 +683,15 @@ export class Improvements {
     }
     const stopped = this.records.suppression(clot, p.topic);
     if (!stopped || m.createdAt <= stopped.at) return "Not recorded: the user has to say so after they asked you to stop.";
+    // Saying the correction again is the opposite of lifting the stop: only words about the stop itself can lift it.
+    const mine = normalise(m.text);
+    const repeats = this.records.ofTopic(clot, p.topic).some((x) =>
+      x.sources.some((s) => {
+        const said = normalise(this.d.store.conversation.get(s.id)?.text ?? "");
+        return said !== "" && (mine === said || (said.length >= 12 && mine.includes(said)) || (mine.length >= 12 && said.includes(mine)));
+      }),
+    );
+    if (repeats) return "Not recorded: that is the correction you were told to stop acting on, said again. Only the user saying you may suggest it again lifts the stop.";
     this.records.rescind(clot, p.topic);
     return `Noted: ${p.topic} may be suggested again.`;
   }
@@ -697,8 +706,7 @@ export class Improvements {
       if (!m || m.createdAt < (p.appliedAt ?? p.createdAt)) return { refused: "Not proposed: `evidence` must be the id of the user's request to undo it." };
       const waiting = this.records.where({ decision: "pending", clot }).find((x) => x.reverses === p.id);
       if (waiting) return { ref: waiting, message: `Already with the user as proposal #${waiting.id}.` };
-      const full = this.capacity(clot, false);
-      if (full) return { refused: full };
+      // The user asked for it, and one waits at most for each change in place: it is not the Clot volunteering another proposal.
       if (p.plans.length > 0) return this.undoSetup(p, m);
       const made = p.variants.find((v) => v.scope === p.chosen)!;
       const reverse: Variant = {
