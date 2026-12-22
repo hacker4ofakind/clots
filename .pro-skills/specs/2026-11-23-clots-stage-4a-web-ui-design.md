@@ -504,7 +504,7 @@ or a worker is running). Changing only the icon saves at once.
    (`checkoutCompleted`, a switch, off by default). The daemon, not the
    configurer, writes both into the entry, and Edit settings shows what is
    saved. Finish.
-3. **Configurer**: a throwaway session (Sonnet 5.5, medium effort) runs in the
+3. **Configurer**: a throwaway session (Sonnet 5.6, medium effort) runs in the
    daemon with the integration skill and these tools: read the toolkit's
    metadata and auth schemes, list its trigger types with their config
    schemas, web search and fetch, and `save_integration(entry, instructions?)`.

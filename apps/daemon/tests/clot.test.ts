@@ -809,7 +809,7 @@ describe("Clot", () => {
       await clot.queueEvent(event("d-1", { title: "/close nosummary", body: "/close nosummary" }), "Odd issue.");
       await vi.waitFor(() => expect(runner.calls).toHaveLength(1));
 
-      expect(runner.calls[0]).toMatchObject({ effort: "medium", role: "main", model: "claude-opus-5-5" });
+      expect(runner.calls[0]).toMatchObject({ effort: "medium", role: "main", model: "claude-opus-5-6" });
       expect(store.nextEffort("graphite")).toBe("low");
       expect(store.activeSession("graphite")!.id).toBe("sess-1");
     });
@@ -946,7 +946,7 @@ describe("Clot, stage 2b", () => {
   it("gives a turn the user's message started its tools, as a chat turn under the lock", async () => {
     await rebuild();
     await clot.onMessage(msg("build the page"));
-    expect(runner.calls[0]).toMatchObject({ role: "main", model: "claude-opus-5-5", tools: fakeTools });
+    expect(runner.calls[0]).toMatchObject({ role: "main", model: "claude-opus-5-6", tools: fakeTools });
     expect(contexts[0]).toEqual({ clot: "graphite", kind: "chat", turnId: expect.any(String), outsider: false, userText: "build the page" });
   });
 
@@ -1359,7 +1359,7 @@ describe("Clot, memory updates", () => {
 });
 
 describe("Clot and its workers", () => {
-  const LINE = '- 1a2b3c4d "Fix X": idle, Sonnet 5.5 high, branch clot/fix-x-1a2b, pull request none yet';
+  const LINE = '- 1a2b3c4d "Fix X": idle, Sonnet 5.6 high, branch clot/fix-x-1a2b, pull request none yet';
 
   /** Stores a worker's row as the workers do, and kicks the drain. */
   function fromWorker(row: { id: string; text: string; workerId: string; outsider?: boolean; handoffId?: string }): void {

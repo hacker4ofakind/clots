@@ -14,7 +14,7 @@ export type Result<T = unknown> = ({ ok: true } & T) | { ok: false; reason: stri
 
 /** What the daemon needs of `Workers` to run the Teach worker. */
 export interface TeachWorkers {
-  /** Starts a worker (Sonnet 5.5 at high) with this id; `started` is false when it was refused or could not start. */
+  /** Starts a worker (Sonnet 5.6 at high) with this id; `started` is false when it was refused or could not start. */
   startTeach(clot: string, a: { id: string; title: string; brief: string }): Promise<{ started: boolean; text: string }>;
   /** Stops a worker, as the main session's stop_worker does. */
   stop(clot: string, id: string): Promise<string>;

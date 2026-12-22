@@ -53,7 +53,7 @@ full:
 | Batch | Turns the events of a released group into one event (section 6). Pure. | None |
 | Review reader | Fetches a review's inline comments from GitHub and adds them to the review's event. | The Clots' token |
 | Rulebook | Loads the rule files; answers whether an event is dropped and what triage guidance applies. Read-only in 2a. | Rule files |
-| Triage | One Sonnet 5.5 call at low effort, no tools, fixed output schema. | Rulebook guidance |
+| Triage | One Sonnet 5.6 call at low effort, no tools, fixed output schema. | Rulebook guidance |
 | Explainer | One Haiku 5.5 call at medium effort, no tools. Writes the message for a steering question. | None |
 | Command checker | Decides whether a shell command is read-only, and whether a tool call is allowed under the lock (section 7). Pure. | None |
 | Pipeline | Runs an event through the steps of section 6 and hands it to the Clot. | All of the above |

@@ -170,7 +170,7 @@ export class Workers {
     return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.${made}`;
   }
 
-  /** Teach's writer: Sonnet 5.5 at high, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
+  /** Teach's writer: Sonnet 5.6 at high, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
   async startTeach(clot: string, a: { id: string; title: string; brief: string }): Promise<{ started: boolean; text: string }> {
     const text = await this.start(clot, { title: a.title, brief: a.brief, model: "sonnet", effort: "high", urgent: false, gateOk: true, id: a.id });
     return { started: /^(Started|Queued) worker/.test(text), text };

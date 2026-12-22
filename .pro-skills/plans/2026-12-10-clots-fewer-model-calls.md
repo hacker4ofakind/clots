@@ -10,7 +10,7 @@
 ## Global Constraints
 
 - Models run only in main sessions (side sessions and keep-warm pings included), workers, the sweep and the two Haiku reviewers.
-- Side session: model Opus 5.5, effort `low`, same system prompt, tools, plugins, roster, user rules and cwd as a main turn; `forkSession` + `persistSession: false`; **no `outputFormat`**; every tool call refused in code; nothing posted to chat.
+- Side session: model Opus 5.6, effort `low`, same system prompt, tools, plugins, roster, user rules and cwd as a main turn; `forkSession` + `persistSession: false`; **no `outputFormat`**; every tool call refused in code; nothing posted to chat.
 - One side session per Clot at a time, at most 2 across the daemon, 2 minute limit. Any failure delivers the event: `{ needsAction: true, message: event.title, urgent: false, suspicious: false }`.
 - A pause at the usage limit is not a failure: the event stays `received`, with no notice, and is judged when the pause ends.
 - Main session effort is `medium` unless the user's `/effort` says otherwise.
@@ -46,7 +46,7 @@ Shared and web:
 ## Key Decisions & Gotchas
 
 - **Why a fork and not the session itself:** a dropped event (spam, an injection attempt) would otherwise stay in the conversation the user talks to. Do not "simplify" to a normal turn plus rewind.
-- **The cache is the whole cost model.** Anything that changes the request's prefix makes each judgement cost a full cache write. Build the side request through the same `turnOptions` path as a main turn, including the wait for the account's connectors on the Claude sign-in. Probe results (host, SDK 0.3.296, Opus 5.5): a low-effort fork of a medium session read the whole cache (21,749 tokens read, 255 written), left the transcript byte-identical, and worked while the main session had a tool running.
+- **The cache is the whole cost model.** Anything that changes the request's prefix makes each judgement cost a full cache write. Build the side request through the same `turnOptions` path as a main turn, including the wait for the account's connectors on the Claude sign-in. Probe results (host, SDK 0.3.296, Opus 5.6): a low-effort fork of a medium session read the whole cache (21,749 tokens read, 255 written), left the transcript byte-identical, and worked while the main session had a tool running.
 - **`killSession` is `pkill -f <id>`.** A fork's command line holds the main session's id (`--resume`). Give the fork its own `sessionId` (the SDK allows it with `forkSession`) and have its `stop()` kill that id only; killing by the main id would end the user's running turn. The reverse (a main turn's forced stop taking a fork with it) is accepted: the fork's event is delivered by the fallback.
 - **A fork's `total_cost_usd` includes the parent's.** Probe: parent booked 0.1778, fork reported 0.1851. Book `total >= parentLast ? total - parentLast : total` and never write the parent's `session_costs` row.
 - `startTurn` computes `resume` from `newSessionId` when a transcript exists, with a blocking `docker exec`. A side request for an unstarted session passes a fresh random id, never the Clot's stored one, and skips that check.

@@ -11,7 +11,7 @@
 
 - Open Docker Desktop before any work, and check that `docker info` succeeds.
 - Development environment: the local one (parent section 15). If the user says this session runs in a Claude Code cloud environment, first measure CPU, memory, disk and whether Docker can start a container, compare with what one Clot needs (the daemon, one container running Claude Code, a project build, Chromium), and stop and tell the user if it falls short.
-- Models: sweep and re-grounding are Opus 5.5 (`OPUS` in `src/models.ts`) at `low` effort.
+- Models: sweep and re-grounding are Opus 5.6 (`OPUS` in `src/models.ts`) at `low` effort.
 - Times are in `config.timeZone`. Week starts Monday 00:00 in that zone.
 - No new npm dependencies. Bump `zod` alone to 4.6.6 or later (GHSA-mrhx-c7xc-m3w5) with `npm install zod@^4.6.6`, never a broad update, and let npm regenerate the lockfile.
 - Spec and plan describe the design as built: when the build changes a decision, edit them in place, with no change notes.
@@ -156,7 +156,7 @@
   - Main session: $6.10
   - Re-grounding: $0.30
   - Triage and router: $0.40
-  - Worker 1a2b3c4d "Fix login redirect" (Sonnet 5.5 high): $5.60
+  - Worker 1a2b3c4d "Fix login redirect" (Sonnet 5.6 high): $5.60
   All Clots: $20.15. Daemon: $0.12. Sweep: $1.30.
   Gate: scarce mode until 18:00.            (or: Gate: none.)
   Five-hour window: 54%, resets 16:20 (read 3 minutes ago). Seven-day window: 31%, resets Thu 09:00.
@@ -540,7 +540,7 @@ To force a sweep, use either:
 - **Steps:** send `&spend` in encryptify's channel.
 - **Expected:**
   - the exact layout of the plan;
-  - non-zero `Main session` and `Triage and router` lines, and a `Worker … (Sonnet 5.5 …)` line;
+  - non-zero `Main session` and `Triage and router` lines, and a `Worker … (Sonnet 5.6 …)` line;
   - the `All Clots` line;
   - no model turn starts.
 - **How the executor runs it:** Discord in the built-in browser.

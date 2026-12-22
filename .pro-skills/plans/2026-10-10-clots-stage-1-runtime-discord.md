@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Models: main session `claude-opus-5-5`; router `claude-haiku-5-5` at effort `medium`; subagent default Sonnet 5.5 (`claude-sonnet-5-5`) at effort `medium`.
+- Models: main session `claude-opus-5-6`; router `claude-haiku-5-5` at effort `medium`; subagent default Sonnet 5.6 (`claude-sonnet-5-6`) at effort `medium`.
 - Effort levels used for the main session: `low`, `medium`, `high`. Never higher. The router picks one per prompt; the user can override it for one message with `&effort`.
 - Rollover threshold: 65% context, overridable with `CLOTS_ROLLOVER_PERCENT` for testing.
 - Channel names: `project-DDMM` (for example `graphite-1010`); a second rollover on the same day adds `-2`, then `-3`.
@@ -344,7 +344,7 @@ async function* input(): AsyncGenerator<SDKUserMessage, void> {
 const first = query({
   prompt: input(),
   options: {
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     effort: "low",
     cwd: "/workspace",
     permissionMode: "bypassPermissions",
@@ -395,7 +395,7 @@ let text2 = "";
 for await (const message of query({
   prompt: second(),
   options: {
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     effort: "medium",
     resume: sessionId,
     cwd: "/workspace",
@@ -2128,7 +2128,7 @@ export class SdkRunner implements AgentRunner {
     const session = query({
       prompt: input,
       options: {
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         effort: req.effort,
         ...(resume ? { resume } : { sessionId: req.newSessionId }),
         cwd: CWD,

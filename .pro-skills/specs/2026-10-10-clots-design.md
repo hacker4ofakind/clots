@@ -220,10 +220,10 @@ several times over.
 
 | Role | Model | Effort |
 |---|---|---|
-| Clot main session | Opus 5.5 (`claude-opus-5-5`) | Medium, unless the user chooses low for a message |
-| Workers | Chosen by the main session (below); Sonnet 5.5 (`claude-sonnet-5-5`) at high by default | |
-| Triage (side sessions of the main session) | Opus 5.5 | Low |
-| Sweep | Opus 5.5 | Medium |
+| Clot main session | Opus 5.6 (`claude-opus-5-6`) | Medium, unless the user chooses low for a message |
+| Workers | Chosen by the main session (below); Sonnet 5.6 (`claude-sonnet-5-6`) at high by default | |
+| Triage (side sessions of the main session) | Opus 5.6 | Low |
+| Sweep | Opus 5.6 | Medium |
 
 The main session runs at medium. The user can choose the level for one message with
 the `/effort` command (section 6). It is applied with
@@ -271,14 +271,14 @@ The main session's daemon tools:
 
   | Work | Model and effort |
   |---|---|
-  | Most work | Sonnet 5.5 high |
-  | Complex coding, 7 files or fewer estimated | Opus 5.5 medium |
-  | More than 7 files estimated, or more than 3 decisions to make | Opus 5.5 high |
-  | High has missed after a few rounds of feedback | Opus 5.5 xhigh, sparingly |
+  | Most work | Sonnet 5.6 high |
+  | Complex coding, 7 files or fewer estimated | Opus 5.6 medium |
+  | More than 7 files estimated, or more than 3 decisions to make | Opus 5.6 high |
+  | High has missed after a few rounds of feedback | Opus 5.6 xhigh, sparingly |
   | A known edit with no planning ("rename X to Y in these files") | Haiku 5.5 low or medium |
 
-  Haiku is never run at high: work that would need it goes to Sonnet 5.5 high.
-- **Trust**: Sonnet 5.5 high is reliable, and its work is not redone or checked in
+  Haiku is never run at high: work that would need it goes to Sonnet 5.6 high.
+- **Trust**: Sonnet 5.6 high is reliable, and its work is not redone or checked in
   a scratchpad. The main session reads the report and the summary of changes, and
   reopens the work only when a check failed or the report does not add up.
 - **Overlap**: a task that touches the same area as a running worker goes to that
@@ -962,7 +962,7 @@ passes a configured figure.
   rulebook: how its signature is checked, which payloads are kept and which fields
   give the event. The Clot adds one with its undo (section 5); the user sets up
   the webhook and puts its secret in `.env`.
-- **Sweep**: every 3 hours the daemon starts one fresh Opus 5.5 medium session for
+- **Sweep**: every 3 hours the daemon starts one fresh Opus 5.6 medium session for
   all Clots, in the home Clot's container (or the first Clot's) that has its own
   claude.ai login, with the record
   it returned last time, each Clot's one-line description, and the sources the

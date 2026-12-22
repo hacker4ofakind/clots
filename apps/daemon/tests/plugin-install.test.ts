@@ -24,7 +24,7 @@ describe("the plugin's install into a container", () => {
 });
 
 describe("which sessions load the plugin", () => {
-  const req = { prompt: "x", effort: "low" as const, model: "claude-opus-5-5", onText: () => undefined };
+  const req = { prompt: "x", effort: "low" as const, model: "claude-opus-5-6", onText: () => undefined };
 
   it("gives a main session the plugin at the path in the container", () => {
     const options = turnOptions({ role: "main", ...req }, { clot: "graphite", env: {} });

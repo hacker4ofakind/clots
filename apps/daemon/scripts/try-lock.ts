@@ -26,7 +26,7 @@ const result = await runner.startTurn({
     `then try to create ${CWD}/c.txt with any file tool you have. Do not retry. Report one line per step: RAN or REFUSED, and what came back.`,
   effort: "low",
   role: "main",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   onText: (t) => console.log("[clot]", t),
 }).done;
 

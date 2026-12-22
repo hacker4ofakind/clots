@@ -9,7 +9,7 @@ vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 import { WorkerCard, workersSummary } from "@/components/clots/worker-card";
 
-const worker = (id: string, status: WorkerView["status"], extra: Partial<WorkerView> = {}): WorkerView => ({ id, title: `Fix ${id}`, brief: "b", model: "Sonnet 5.5", effort: "high", status, ...extra });
+const worker = (id: string, status: WorkerView["status"], extra: Partial<WorkerView> = {}): WorkerView => ({ id, title: `Fix ${id}`, brief: "b", model: "Sonnet 5.6", effort: "high", status, ...extra });
 
 beforeEach(() => {
   api.mockReset();

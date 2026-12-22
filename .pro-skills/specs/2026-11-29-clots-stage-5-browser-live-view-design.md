@@ -370,7 +370,7 @@ There is no video: for a browser the events say what a recording would show.
 
 ### 9.2 Writing the skill
 
-- On Stop, the daemon starts a worker (Sonnet 5.5 high) with the recording and
+- On Stop, the daemon starts a worker (Sonnet 5.6 high) with the recording and
   the crops. Finished workers make room (the oldest are stopped, their branches
   and pull requests stay) when a Clot has 20 listed. It writes a skill that captures the intent and the
   parameters (what changes from one run to the next), not a literal replay, and

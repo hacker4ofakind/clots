@@ -181,13 +181,13 @@ beforeEach(async () => {
 });
 
 describe("Workers", () => {
-  it("makes the worktree and starts a turn with the brief, on Sonnet 5.5 high", async () => {
+  it("makes the worktree and starts a turn with the brief, on Sonnet 5.6 high", async () => {
     const reply = await workers.start("graphite", fix);
     expect(reply).toContain("Started worker 00000001 on branch clot/fix-x-1a2b");
     expect(runner.turns).toHaveLength(1);
-    expect(runner.turns[0].req).toMatchObject({ role: "worker", model: "claude-sonnet-5-5", effort: "high", cwd: "/workspace/worktrees/00000001-0000-0000-0000-000000000000", prompt: fix.brief, guard: { branch: "clot/fix-x-1a2b", base: "main", repo: "o/r" }, env: { PORT: "4100" } });
+    expect(runner.turns[0].req).toMatchObject({ role: "worker", model: "claude-sonnet-5-6", effort: "high", cwd: "/workspace/worktrees/00000001-0000-0000-0000-000000000000", prompt: fix.brief, guard: { branch: "clot/fix-x-1a2b", base: "main", repo: "o/r" }, env: { PORT: "4100" } });
     expect(runner.turns[0].req.systemPrompt).toContain("You are a worker for the Clot graphite");
-    expect(workers.lines("graphite")).toEqual(['- 00000001 "Fix X": running, Sonnet 5.5 high, branch clot/fix-x-1a2b, pull request none yet']);
+    expect(workers.lines("graphite")).toEqual(['- 00000001 "Fix X": running, Sonnet 5.6 high, branch clot/fix-x-1a2b, pull request none yet']);
   });
 
   it("groups the workers a turn starts under the turn, and asks for its card with the first", async () => {

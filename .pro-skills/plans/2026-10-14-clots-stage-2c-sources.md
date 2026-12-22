@@ -25,7 +25,7 @@
 - Automated events are held in groups by Clot, `place` and `subject`.
 - A listener that fails is retried after a growing wait (doubling from 30 seconds, at most an hour). After three failures in a row the user is told once, and told again when it works.
 - Mentions are defused only for `github_comment`. `email_reply` refuses an automated email.
-- The models: the routing call is Sonnet 5.5 (`claude-sonnet-5-5`) at low effort, no tools, fixed schema.
+- The models: the routing call is Sonnet 5.6 (`claude-sonnet-5-6`) at low effort, no tools, fixed schema.
 - Before stopping or restarting the daemon, check that no turn is running, and confirm the `node` process is gone before starting another.
 - After a change to `src/agent/prompts.ts` is built, the user must `&close` each Clot before live checks: a resumed session keeps the system prompt it was created with.
 - Edit files with the editor, not with scripts. Existing files are changed by replacing the exact text shown under **Replace** with the text under **With**; "Replace the whole file with" means exactly that.
@@ -2699,7 +2699,7 @@ export class SdkRoutingCall implements RoutingCall {
       const run = query({
         prompt: buildRoutingPrompt(input),
         options: {
-          model: "claude-sonnet-5-5",
+          model: "claude-sonnet-5-6",
           effort: "low",
           cwd: os.tmpdir(),
           systemPrompt: ROUTING_SYSTEM_PROMPT,

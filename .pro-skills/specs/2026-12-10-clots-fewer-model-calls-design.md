@@ -37,12 +37,12 @@ enters the conversation the user talks to.
 
 ### How it runs
 
-- The request is the main session's own: the same model (Opus 5.5), system prompt,
+- The request is the main session's own: the same model (Opus 5.6), system prompt,
   daemon tools, plugins, roster, user rules and working directory, resumed with
   `forkSession` and `persistSession: false`. On the Claude sign-in it waits for the
   account's connectors as a turn does. A difference in any of these loses the cache.
 - No output format is set, since it would change the request's tools.
-- Effort is low. Changing effort keeps the cache on Opus 5.5.
+- Effort is low. Changing effort keeps the cache on Opus 5.6.
 - Every tool call is refused in code, as for a keep-warm ping. Nothing it writes is
   posted or stored in the chat.
 - A Clot whose session has not started has nothing to fork: the question goes to a

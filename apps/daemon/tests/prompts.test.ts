@@ -37,11 +37,11 @@ describe("buildPrompt, stage 2b", () => {
 });
 
 describe("the system prompts", () => {
-  it("tell every Clot it is locked, works through workers, and trusts Sonnet 5.5 high", () => {
+  it("tell every Clot it is locked, works through workers, and trusts Sonnet 5.6 high", () => {
     for (const prompt of [CLOT_SYSTEM_PROMPT, NO_REPO_SYSTEM_PROMPT]) {
       expect(prompt).toContain("start_session");
       expect(prompt).toContain("message_worker");
-      expect(prompt).toContain("Sonnet 5.5 high");
+      expect(prompt).toContain("Sonnet 5.6 high");
       expect(prompt).toContain("you are locked in every turn");
       expect(prompt).toContain("Haiku is never run at high");
       expect(prompt).not.toContain("rainstorm");

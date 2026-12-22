@@ -48,7 +48,7 @@ const result = await runner.startTurn({
     "Report one line per step: what came back, or REFUSED.",
   effort: "low",
   role: "main",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   tools,
   onText: (t) => console.log("[clot]", t),
 }).done;

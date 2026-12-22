@@ -197,7 +197,7 @@ describe("/spend", () => {
         "- Main session: $6.10",
         "- Checking recaps: $0.30",
         "- Sorting events: $0.40",
-        '- Worker 1a2b3c4d "Fix login redirect" (Sonnet 5.5 high): $5.60',
+        '- Worker 1a2b3c4d "Fix login redirect" (Sonnet 5.6 high): $5.60',
         "All Clots: $20.15. Clots itself: $0.12. Sweep: $1.30.",
         "Gate: scarce mode until 18:00.",
         "Five-hour window: 54%, resets 16:20 (read 3 minutes ago). Seven-day window: 31%, resets Thu 09:00.",

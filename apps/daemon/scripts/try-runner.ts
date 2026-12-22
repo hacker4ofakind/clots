@@ -17,7 +17,7 @@ const first = await runner.startTurn({
   prompt: "Use Bash to run `pwd` and tell me the result. Remember the word 'heron'.",
   effort: "low",
   role: "main",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   onText: (t) => console.log("[clot]", t),
 }).done;
 console.log("first:", first);
@@ -27,7 +27,7 @@ const second = await runner.startTurn({
   prompt: "Which word did I ask you to remember?",
   effort: "low",
   role: "main",
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   onText: (t) => console.log("[clot]", t),
 }).done;
 console.log("second:", second);

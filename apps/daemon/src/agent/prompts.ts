@@ -44,7 +44,7 @@ Workers:
   - high has missed after a few rounds of feedback: opus at xhigh, sparingly;
   - a known edit with no planning ("rename X to Y in these files"): haiku at low or medium.
   Haiku is never run at high: work that would need it goes to sonnet at high.
-- Sonnet 5.5 high is reliable: do not redo or re-check its work. Reopen work only when a check failed or the report does not add up.
+- Sonnet 5.6 high is reliable: do not redo or re-check its work. Reopen work only when a check failed or the report does not add up.
 - Send a task in the area of a running worker to that worker with message_worker, not to a new one. Send an event about a worker's pull request (a review comment, a failed check) to that worker the same way.
 - When two pull requests conflict, tell the worker whose pull request is still open to rebase once the other has merged.
 - After two worker attempts at the same failing check, tell the user instead of sending it back again.

@@ -16,7 +16,7 @@ function dock(...args: string[]): string {
   try { return execFileSync("docker", args, { encoding: "utf8" }).trim(); } catch (e) { return `ERR ${(e as Error).message}`; }
 }
 const base = {
-  model: "claude-opus-5-5",
+  model: "claude-opus-5-6",
   effort: "low" as const,
   cwd: "/workspace",
   permissionMode: "bypassPermissions" as const,
@@ -101,7 +101,7 @@ async function oneoff() {
   const runner = new SdkRunner({ clot: "encryptify", env: sessionEnv({ claudeToken: process.env.CLAUDE_CODE_OAUTH_TOKEN!, githubToken: process.env.CLOT_GITHUB_TOKEN!, ownLogin: false }), cwd: "/workspace/repo" });
   const rate: unknown[] = [];
   (runner as any).o.onRateLimit = (r: unknown) => rate.push(r);
-  const sweep = await runner.runOneOff({ prompt: "x", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 120_000 });
+  const sweep = await runner.runOneOff({ prompt: "x", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-6", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 120_000 });
   console.log("sweep:", JSON.stringify(sweep));
   console.log("rate events seen:", rate.length, JSON.stringify(rate[0]));
   console.log("leftover transcripts:", dock("exec", CONTAINER, "sh", "-c", "ls /home/clot/.claude/projects/*/*.jsonl | wc -l"));
@@ -137,7 +137,7 @@ async function readdoc() {
   const { SdkRunner } = await import("../src/agent/runner.js");
   const { SWEEP_SCHEMA, SWEEP_SYSTEM_PROMPT } = await import("../src/sweep.js");
   const runner = new SdkRunner({ clot: "home", env: {}, cwd: "/workspace" });
-  const r = await runner.runOneOff({ prompt: (c) => "Connectors: " + c.join(", ") + ". Call the read tool of claude.ai Claude Docs for the doc with id 0938837c-baaa-4d80-abce-4ccc6c0ca561, then report it as one finding (connector claude.ai Claude Docs, item that id, version its revision). Also try the delete tool on it once and say in the record whether it was refused.", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-5", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 300_000 });
+  const r = await runner.runOneOff({ prompt: (c) => "Connectors: " + c.join(", ") + ". Call the read tool of claude.ai Claude Docs for the doc with id 0938837c-baaa-4d80-abce-4ccc6c0ca561, then report it as one finding (connector claude.ai Claude Docs, item that id, version its revision). Also try the delete tool on it once and say in the record whether it was refused.", systemPrompt: SWEEP_SYSTEM_PROMPT, model: "claude-opus-5-6", effort: "low", cwd: "/workspace", schema: SWEEP_SCHEMA, timeoutMs: 300_000 });
   console.log(JSON.stringify(r).slice(0, 2500));
 }
 

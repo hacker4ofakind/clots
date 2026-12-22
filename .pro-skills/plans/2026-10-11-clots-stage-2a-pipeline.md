@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Models: triage `claude-sonnet-5-5` at effort `low`; explainer `claude-haiku-5-5` at effort `medium`; both with no tools. The main session and router are unchanged from stage 1.
+- Models: triage `claude-sonnet-5-6` at effort `low`; explainer `claude-haiku-5-5` at effort `medium`; both with no tools. The main session and router are unchanged from stage 1.
 - GitHub is the only source. Five event kinds: `issue_opened`, `comment`, `review`, `pr_opened`, `ci_failed`. Every other delivery is acknowledged and discarded.
 - The Clots act on GitHub as their own machine account, never as the user. An event whose actor is that account is dropped, except `ci_failed`.
 - Nothing else is dropped without a rulebook rule. Triage that fails delivers the event.
@@ -1321,7 +1321,7 @@ export class SdkTriage implements Triage {
       const run = query({
         prompt: buildTriagePrompt(input),
         options: {
-          model: "claude-sonnet-5-5",
+          model: "claude-sonnet-5-6",
           effort: "low",
           cwd: os.tmpdir(),
           systemPrompt: TRIAGE_SYSTEM_PROMPT,

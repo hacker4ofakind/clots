@@ -265,7 +265,7 @@ routing:
 
 ### The routing call
 
-One Sonnet 5.5 call at low effort, no tools, with a fixed output schema, like
+One Sonnet 5.6 call at low effort, no tools, with a fixed output schema, like
 triage. It sees the event, the global triage guidance, and the list of Clots: each
 name with its `about` line, and the home Clot described as "anything that belongs
 to no project". It answers with one Clot's name, or none, and whether it is
@@ -1076,7 +1076,7 @@ and names email as the most common carrier of attempts to instruct the agent.
 | Watcher | Runs watch recipes on their timers; diffs; makes events. | MCP client, rulebook, store |
 | Recipe reader | Verifies and reads a webhook recipe's deliveries. Pure. | None |
 | Router | Routing rules, the routing call and the home Clot; `route_correct`. | Rulebook, routing call |
-| Routing call | One Sonnet 5.5 call, low effort, no tools, fixed schema. | None |
+| Routing call | One Sonnet 5.6 call, low effort, no tools, fixed schema. | None |
 | Senders (changed) | One per way of sending: GitHub, email, Linear, Notion, later Sentry. | Each source's credentials |
 | Removals | Puts a calendar removal to the user, as a proposal. | Proposals, calendar writer |
 | Rulebook (changed) | The new fields and lists; validates routing rules against the Clots, and `via` against triggers. | Rule files |

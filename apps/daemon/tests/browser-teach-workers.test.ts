@@ -85,11 +85,11 @@ beforeEach(async () => {
 });
 
 describe("the Teach writer", () => {
-  it("starts with the id its card holds, on Sonnet 5.5 at high, with the brief", async () => {
+  it("starts with the id its card holds, on Sonnet 5.6 at high, with the brief", async () => {
     const r = await workers.startTeach("graphite", { id: TEACH_WORKER, title: "Teach: write a skill from a recording", brief: "Write the skill." });
     expect(r.started).toBe(true);
     expect(store.getWorker(TEACH_WORKER)).toMatchObject({ model: "sonnet", effort: "high", clot: "graphite" });
-    expect(runner.turns[0]!.req).toMatchObject({ model: "claude-sonnet-5-5", effort: "high", prompt: "Write the skill." });
+    expect(runner.turns[0]!.req).toMatchObject({ model: "claude-sonnet-5-6", effort: "high", prompt: "Write the skill." });
   });
 
   it("reports a refusal as not started", async () => {

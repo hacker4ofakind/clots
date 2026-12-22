@@ -65,7 +65,7 @@ async function* input(): AsyncGenerator<SDKUserMessage, void> {
 const first = query({
   prompt: input(),
   options: {
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     effort: "low",
     cwd: "/workspace",
     permissionMode: "bypassPermissions",
@@ -116,7 +116,7 @@ let text2 = "";
 for await (const message of query({
   prompt: second(),
   options: {
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     effort: "medium",
     resume: sessionId,
     cwd: "/workspace",

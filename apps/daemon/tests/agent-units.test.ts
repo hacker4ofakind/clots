@@ -112,7 +112,7 @@ describe("buildPrompt", () => {
   });
 
   it("lists the workers after the notes, and leaves the block out when there are none", () => {
-    const prompt = buildPrompt({ ...base, notes: ["N"], workers: ['- 1a2b3c4d "Fix X": idle, Sonnet 5.5 high, branch clot/fix-x-1a2b, pull request none yet'] });
+    const prompt = buildPrompt({ ...base, notes: ["N"], workers: ['- 1a2b3c4d "Fix X": idle, Sonnet 5.6 high, branch clot/fix-x-1a2b, pull request none yet'] });
     expect(prompt).toContain('[Your workers:\n- 1a2b3c4d "Fix X"');
     expect(prompt.indexOf("Since your last turn")).toBeLessThan(prompt.indexOf("Your workers"));
     expect(buildPrompt({ ...base, workers: [] })).toBe("fix the footer");
@@ -271,10 +271,10 @@ describe("the runner's worker turns", () => {
 
   it("runs a worker without permission prompts, on its own model and effort, in its own directory, with the main session's memory and the daemon's skills", () => {
     const options = turnOptions(
-      { role: "worker", prompt: "x", effort: "xhigh", model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined },
+      { role: "worker", prompt: "x", effort: "xhigh", model: "claude-opus-5-6", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined },
       { clot: "graphite", env: {} },
     );
-    expect(options).toMatchObject({ permissionMode: "bypassPermissions", model: "claude-opus-5-5", effort: "xhigh", cwd: "/workspace/worktrees/w1", disallowedTools: REMOVED_TOOLS });
+    expect(options).toMatchObject({ permissionMode: "bypassPermissions", model: "claude-opus-5-6", effort: "xhigh", cwd: "/workspace/worktrees/w1", disallowedTools: REMOVED_TOOLS });
     expect(options.systemPrompt).toMatchObject({ append: "WORKER" });
     expect(options.settings).toMatchObject({ autoMemoryDirectory: "/var/lib/clots/memory" });
     expect((options.settings as Record<string, unknown>).autoMemoryEnabled).toBeUndefined();
@@ -287,25 +287,25 @@ describe("the runner's worker turns", () => {
   });
 
   it("runs a main session turn under the lock, with the tools no session has and those that write or run commands removed", () => {
-    const options = turnOptions({ role: "main", prompt: "x", effort: "low", model: "claude-opus-5-5", onText: () => undefined }, { clot: "graphite", env: {} });
-    expect(options).toMatchObject({ permissionMode: "default", model: "claude-opus-5-5", cwd: "/workspace/repo", disallowedTools: [...REMOVED_TOOLS, "NotebookEdit", "Monitor"] });
+    const options = turnOptions({ role: "main", prompt: "x", effort: "low", model: "claude-opus-5-6", onText: () => undefined }, { clot: "graphite", env: {} });
+    expect(options).toMatchObject({ permissionMode: "default", model: "claude-opus-5-6", cwd: "/workspace/repo", disallowedTools: [...REMOVED_TOOLS, "NotebookEdit", "Monitor"] });
     expect(options.canUseTool).toBeDefined();
     for (const name of ["AskUserQuestion", "CronCreate", "ScheduleWakeup", "RemoteTrigger", "SendMessage", "Workflow", "EnterWorktree"]) expect(REMOVED_TOOLS).toContain(name);
   });
 
     it("streams partial messages for a main session turn that has somewhere to send them, and never for a worker", () => {
-    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", onText: () => undefined };
+    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", onText: () => undefined };
     expect(turnOptions({ ...main, onTextDelta: () => undefined }, { clot: "graphite", env: {} }).includePartialMessages).toBe(true);
     expect(turnOptions(main, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
-    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined, onTextDelta: () => undefined };
+    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", cwd: "/workspace/worktrees/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined, onTextDelta: () => undefined };
     expect(turnOptions(worker, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
   });
 
   it("gives main sessions and workers the daemon's and the imported plugins, and ends both appended prompts with the user's rules", () => {
     let rules = "";
     const o = { clot: "graphite", env: {}, pluginDirs: () => ["/opt/clots/plugins/pro-skills"], userRules: () => rules };
-    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", roster: " ROSTER", systemPrompt: "MAIN", onText: () => undefined };
-    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-5", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined };
+    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", roster: " ROSTER", systemPrompt: "MAIN", onText: () => undefined };
+    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined };
     expect(turnOptions(main, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
     expect(turnOptions(worker, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
     expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: "MAIN ROSTER" });

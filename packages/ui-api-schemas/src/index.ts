@@ -344,7 +344,7 @@ export const workerViewSchema = z.object({
   id: z.string(),
   title: z.string(),
   brief: z.string(),
-  /** "Sonnet 5.5" */
+  /** "Sonnet 5.6" */
   model: z.string(),
   effort: z.string(),
   status: z.enum(WORKER_STATUSES),

@@ -65,8 +65,8 @@ describe("the workers of a turn", () => {
     const body = (await (await call("/turns/turn-1/workers")).json()) as any;
     expect(body).toMatchObject({ turnId: "turn-1", clot: "graphite" });
     expect(body.workers).toEqual([
-      { id: "a1", title: "Fix a1", brief: "Fix a1 in a.ts.", model: "Sonnet 5.5", effort: "high", status: "queued" },
-      { id: "a2", title: "Fix a2", brief: "Fix a2 in a.ts.", model: "Sonnet 5.5", effort: "high", status: "queued" },
+      { id: "a1", title: "Fix a1", brief: "Fix a1 in a.ts.", model: "Sonnet 5.6", effort: "high", status: "queued" },
+      { id: "a2", title: "Fix a2", brief: "Fix a2 in a.ts.", model: "Sonnet 5.6", effort: "high", status: "queued" },
     ]);
     expect((await call("/turns/nope/workers")).status).toBe(404);
   });
