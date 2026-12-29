@@ -155,6 +155,8 @@ export interface Attempt {
   phase: "frozen" | "branch" | "commit" | "committed" | "pull" | "watching";
   commit: string | null;
   pull: number | null;
+  /** The rules that ask which the owner said yes to for this batch, each as `<proposal>:<rule>`. Any other has to ask first. */
+  allowed: string[];
   /** Fences what an earlier process or a slower callback still thinks it may do. */
   generation: number;
 }
@@ -390,7 +392,7 @@ export class ProjectStore {
   }
 
   /** Writes what the batch does next, unless someone else has taken it over since it was read. */
-  step(a: Attempt, change: Partial<Pick<Attempt, "phase" | "commit" | "pull" | "branch" | "parent">>, now: number): Attempt | undefined {
+  step(a: Attempt, change: Partial<Pick<Attempt, "phase" | "commit" | "pull" | "branch" | "parent" | "allowed">>, now: number): Attempt | undefined {
     const next = { ...a, ...change };
     return this.db.prepare("UPDATE project_attempts SET data = ?, updated_at = ? WHERE id = ? AND generation = ? AND ended = 0").run(JSON.stringify(next), now, a.id, a.generation).changes === 1 ? next : undefined;
   }

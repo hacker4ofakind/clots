@@ -1,4 +1,4 @@
-import type { ProjectFile } from "@clots/ui-api-schemas";
+import { drawUnseen, hasUnseen, type ProjectFile } from "@clots/ui-api-schemas";
 
 /**
  * One file of a project change in words and lines. Whatever differs is said, also what no line of a diff can show: a file
@@ -27,12 +27,8 @@ const linesOf = (text: string) => text.replace(/\r\n/g, "\n").replace(/\n$/, "")
 const flat = (line: string) => line.replace(/\s+/g, " ").trim();
 const numbered = (lines: number[]) => `${lines.length === 1 ? "line" : "lines"} ${lines.slice(0, 8).join(", ")}${lines.length > 8 ? " and more" : ""}`;
 
-/** Characters a reader is not shown: controls, direction marks, zero widths and tags. They are drawn by their number. */
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/gu;
-const seen = (text: string) => text.replace(UNSEEN, (c) => `⟦U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟧`);
-
 /** A line with the spaces and tabs at its end drawn, where the other side has no such line. */
-const drawn = (lines: string[], other: Set<string>) => lines.map((line) => (other.has(line) ? line : line.replace(/[ \t]+$/, (end) => end.replace(/ /g, "·").replace(/\t/g, "→")))).map(seen).join("\n");
+const drawn = (lines: string[], other: Set<string>) => lines.map((line) => (other.has(line) ? line : line.replace(/[ \t]+$/, (end) => end.replace(/ /g, "·").replace(/\t/g, "→")))).map(drawUnseen).join("\n");
 
 export function describeFile(f: ProjectFile): FileChange {
   const link = f.beforeMode === "120000" || f.afterMode === "120000";
@@ -54,7 +50,7 @@ export function describeFile(f: ProjectFile): FileChange {
     else if (had === false && has) facts.push("A newline is added at the end of the file.");
     else if (had === undefined && !has) facts.push("It does not end with a newline.");
   }
-  const unseen = linesOf(f.after ?? f.before ?? "").flatMap((line, i) => (seen(line) === line ? [] : [i + 1]));
+  const unseen = linesOf(f.after ?? f.before ?? "").flatMap((line, i) => (hasUnseen(line) ? [i + 1] : []));
   if (unseen.length > 0) facts.push(`It holds characters that cannot be seen on ${numbered(unseen)}. They are drawn by their number, such as ⟦U+200B⟧.`);
   if (f.before !== null && f.after !== null) {
     const [a, b] = [linesOf(f.before), linesOf(f.after)];

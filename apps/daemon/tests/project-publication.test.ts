@@ -459,8 +459,8 @@ describe("the owner's rules at publication", () => {
   });
 
   it("reads rules written from the project's folder as a session there does", async () => {
-    for (const action of ["deny", "ask"]) {
-      const h = make({ permissions: [{ rule: "Read(docs/setup.md)", action }] });
+    for (const [rule, action] of [["Read(docs/setup.md)", "deny"], ["Read(docs/setup.md)", "ask"], ["Bash(cat /workspace/repo/docs/setup.md)", "deny"], ["Bash(cat docs/setup.md)", "deny"], ["Read(workspace/repo/docs/setup.md)", "deny"]]) {
+      const h = make({ permissions: [{ rule: rule!, action: action! }] });
       const said = await h.propose("home", h.small("home"));
       expect("refused" in said ? said.refused : "").toContain("permission rules");
       expect("ref" in (await h.propose("home", h.small("home", "deploy")))).toBe(true);
@@ -484,6 +484,28 @@ describe("the owner's rules at publication", () => {
       await h.idle();
       expect(looks).toBeGreaterThan(0);
       expect(h.github.writes().some((w) => w.startsWith("commitOn main"))).toBe(false);
+    }
+  });
+
+  it("asks for a rule that was added after everything was checked, before the commit and before the pull request", async () => {
+    for (const phase of ["commit", "pull"]) {
+      const h = make();
+      const head = h.github.head.bind(h.github);
+      h.github.head = async (slug, branch) => {
+        const at = await head(slug, branch);
+        if (h.store.projects.attempts("101", "main").some((a) => a.phase === phase)) h.state.permissions = [ASK];
+        return at;
+      };
+      const ref = await h.approve("home", h.small("home"));
+      await h.idle();
+      expect(count(h, "openPull"), phase).toBe(0);
+      expect(count(h, "commitOn"), phase).toBe(phase === "commit" ? 0 : 1);
+      if (phase === "commit") {
+        expect(h.phase(ref)).toBe("asking");
+        await h.asks.answer(question(h)!.id, { action: "allow" });
+        await h.idle();
+        expect(h.phase(ref)).toBe("pr_open");
+      } else expect(h.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "permission" });
     }
   });
 
@@ -519,6 +541,26 @@ describe("the owner's rules at publication", () => {
 });
 
 describe("a database from a backup", () => {
+  it("sends nothing while GitHub cannot say what went out before it", async () => {
+    const h = make();
+    h.github.fail("commitOn", "before");
+    const ref = await h.approve("home", h.small("home"));
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    h.publisher.stop();
+    expect(h.store.projects.attempt(h.store.projects.get(ref)!.attempt!)!.phase).toBe("commit");
+    h.store.setState("project:restored", "1");
+    const { ProjectStore } = await import("../src/improvements/project/store.js");
+    new ProjectStore((h.store as unknown as { db: never }).db, h.store);
+    const before = count(h, "commitOn");
+    const again = make({ store: h.store, github: h.github, clock: h.clock });
+    // The look back fails; everything after it would answer.
+    for (let i = 0; i < 30; i += 1) again.github.fail("pullsOf");
+    await again.publisher.start();
+    await again.idle();
+    expect(count(again, "commitOn")).toBe(before);
+    expect(again.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "restored" });
+  });
+
   it("sends nothing it finds queued, takes up what went out, and shows the rest again", async () => {
     const h = make();
     h.github.open({ branch: "feature" });

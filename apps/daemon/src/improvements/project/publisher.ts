@@ -169,7 +169,8 @@ export class Publisher {
   /** One look at a branch: what is under way first, then what waits, a batch at a time. */
   async drain(repoId: string, target: string): Promise<void> {
     if (Number(this.store.getState(THROTTLED) ?? "0") > this.now()) return;
-    await this.restored(repoId, target);
+    // Until that look is whole, nothing at all is sent for the branch.
+    if (!(await this.restored(repoId, target))) return;
     // A batch that was let go of leaves its changes to the next one, so this goes on until a round starts nothing.
     for (let round = 0; round < 20; round += 1) {
       // What may have a commit on its way first: the pull request it is on is judged by what is known of it.
@@ -457,6 +458,7 @@ export class Publisher {
         phase: "frozen",
         commit: null,
         pull: o.pull,
+        allowed: [],
         generation: 1,
       },
       this.now(),
@@ -470,6 +472,7 @@ export class Publisher {
     let a = start;
     let release: (() => void) | undefined;
     try {
+      if (a.members.some((m) => this.queue.get(m)?.reason === "restored")) return;
       for (let step = 0; step < 12; step += 1) {
         const phase = a.phase;
         if (phase === "frozen") a = await this.clear(a);
@@ -520,9 +523,23 @@ export class Publisher {
     return next;
   }
 
-  /** The rules in force for each member, looked at again right before every write. A deny always wins over a yes given before. */
-  private denied(a: Attempt, opensPull: boolean): Item | undefined {
-    return a.members.flatMap((m) => this.item(m) ?? []).find((item) => "deny" in this.verdict(a, item, opensPull));
+  /**
+   * The rules in force for each member, looked at again right before every write. A deny always wins over a yes given before, and a
+   * rule that asks and had no yes for this batch is not passed over because the batch was checked before it was there.
+   */
+  private unruly(a: Attempt): { item: Item; reason: "denied" | "permission" } | undefined {
+    for (const item of a.members.flatMap((m) => this.item(m) ?? [])) {
+      const verdict = this.verdict(a, item, a.createsBranch);
+      if ("deny" in verdict) return { item, reason: "denied" };
+      if (verdict.ask.some((r) => !a.allowed.includes(`${item.at.id}:${r.rule}`))) return { item, reason: "permission" };
+    }
+    return undefined;
+  }
+
+  /** Lets go of a batch the rules stop: a deny holds its member back, and a rule that asks gets to ask in the next one. */
+  private dropUnruly(a: Attempt): void {
+    const found = this.unruly(a);
+    if (found) this.drop(a, found.reason === "denied" ? { ref: found.item.at, change: { phase: "blocked", reason: "denied" } } : undefined);
   }
 
   private verdict(a: Attempt, item: Item, opensPull: boolean) {
@@ -554,6 +571,7 @@ export class Publisher {
     }
 
     const keys: string[] = [];
+    const allowed: string[] = [];
     let waits = false;
     for (const item of items) {
       const verdict = this.verdict(a, item, a.createsBranch);
@@ -565,6 +583,7 @@ export class Publisher {
       const state = this.queue.grant(key);
       if (state === "granted") {
         keys.push(key);
+        allowed.push(...rules.map((rule) => `${item.at.id}:${rule}`));
         continue;
       }
       if (state === "declined" || state === "expired" || state === "used") this.drop(a, { ref: item.at, change: { phase: state === "expired" ? "expired" : "declined", reason: null } });
@@ -579,7 +598,7 @@ export class Publisher {
     if (waits) throw new Hold();
     return this.store.inTransaction(() => {
       if (!this.queue.use(keys)) throw new Hold();
-      const next = this.step(a, { phase: a.createsBranch ? "branch" : "commit" });
+      const next = this.step(a, { phase: a.createsBranch ? "branch" : "commit", allowed });
       for (const m of a.members) this.queue.move(m, { phase: "claimed", reason: null, retryAt: null, retries: 0 }, this.now());
       return next;
     });
@@ -589,8 +608,7 @@ export class Publisher {
   private async makeBranch(a: Attempt): Promise<Attempt> {
     const at = await this.remote.head(a.slug, a.branch);
     if (at === null) {
-      const denied = this.denied(a, true);
-      if (denied) this.drop(a, { ref: denied.at, change: { phase: "blocked", reason: "denied" } });
+      this.dropUnruly(a);
       if ((await this.remote.head(a.slug, a.target)) !== a.parent) this.drop(a);
       // Its name was taken in between: it is not ours, and is left alone.
       if ((await this.remote.createBranch(a.slug, a.branch, a.parent)) === "exists" && (await this.remote.head(a.slug, a.branch)) !== a.parent) this.drop(a);
@@ -624,7 +642,7 @@ export class Publisher {
       this.unlessRefused(a);
       for (const m of a.members) {
         const item = this.item(m)!;
-        const problem = this.localProblem(item) ?? (this.denied(a, a.createsBranch) ? "denied" : undefined);
+        const problem = this.localProblem(item);
         // The branch may be there by now, empty; nothing of the change is.
         if (problem !== undefined) this.drop(a, { ref: m, change: { phase: "blocked", reason: problem } });
       }
@@ -656,7 +674,8 @@ export class Publisher {
     const direct = a.route !== "direct" || (await this.remote.direct(a.slug, a.target)).state === "allowed";
     // The daemon's own answers last, so that nothing is awaited between them and the commit.
     const small = a.route !== "direct" || (items.every((i) => this.directly(i)) && policyProblem(this.d.policy(a.repoId, a.target), items.flatMap((i) => i.project.patch.files)) === undefined);
-    if (!direct || !small || items.some((i) => this.bindingProblem(i.project, facts) !== undefined || this.localProblem(i) !== undefined) || this.denied(a, a.createsBranch)) this.drop(a);
+    if (!direct || !small || items.some((i) => this.bindingProblem(i.project, facts) !== undefined || this.localProblem(i) !== undefined)) this.drop(a);
+    this.dropUnruly(a);
   }
 
   /** GitHub turned it down: the same request is not made again before the owner says to try. */
@@ -703,8 +722,8 @@ export class Publisher {
     if (head === null) return this.orphaned(a, "gone", "its branch was deleted before a pull request was open");
     if (head !== a.commit) return this.orphaned(a, "conflict", UNEXPECTED);
     this.unlessRefused(a);
-    const denied = this.denied(a, true);
-    if (denied) return this.stuck(a, "denied");
+    const stopped = this.unruly(a);
+    if (stopped) return this.stuck(a, stopped.reason);
     if (a.members.some((m) => this.localProblem(this.item(m)!) !== undefined)) return this.stuck(a, this.localProblem(this.item(a.members[0]!)!) ?? "unreadable");
     return this.adopt(a, await this.remote.openPull(a.slug, { branch: a.branch, base: a.target, title: a.headline, body: this.body(a) }));
   }
@@ -785,11 +804,11 @@ export class Publisher {
   /**
    * What a restored backup left unfinished, looked at without sending anything: what turns out to be published is taken up
    * from there, and everything else needs a new card. Why nothing goes on by itself: the copy cannot say what was cancelled
-   * after it was made.
+   * after it was made. False while that look is not finished.
    */
-  private async restored(repoId: string, target: string): Promise<void> {
+  private async restored(repoId: string, target: string): Promise<boolean> {
     const held = this.queue.open(repoId, target).filter((p) => p.reason === "restored");
-    if (held.length === 0) return;
+    if (held.length === 0) return true;
     try {
       for (const a of this.queue.attempts(repoId, target)) {
         const mine = held.filter((p) => p.attempt === a.id);
@@ -803,20 +822,22 @@ export class Publisher {
         for (const m of mine) this.queue.move(m, { phase: "committed", reason: null, branch: a.branch, commit: found.commit, pull: found.pull, owned: true }, this.now());
       }
       const rest = this.queue.open(repoId, target).filter((p) => p.reason === "restored");
-      if (rest.length === 0) return;
+      if (rest.length === 0) return true;
       const first = this.item(rest[0]!)!;
       const tip = await this.remote.head(first.project.binding.slug, target);
-      if (tip === null) return;
+      if (tip === null) return false;
       const tree = await this.treeAt(first.project.binding.slug, tip);
       for (const at of rest) {
         if (standing(tree, this.item(at)!.project.patch) === "done") this.arrived(at, false);
         else await this.review(at, "restored", "Clots was restored from a backup, which cannot say what you decided after it was made");
       }
+      return true;
     } catch (error) {
-      if (error instanceof Hold) return;
+      if (error instanceof Hold) return false;
       if (!(error instanceof RemoteError)) throw error;
       // Still held, as nothing is known: looked at again with the next refresh.
       if (error.kind === "throttled") this.failed(error, []);
+      return false;
     }
   }
 

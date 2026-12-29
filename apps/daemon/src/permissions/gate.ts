@@ -95,7 +95,7 @@ export const PUBLICATION_TOOLS = { related: "project_publish_related", housekeep
 /** Reading a repository's file, in each way the rules know. */
 export const repoReadCalls = (file: string): DaemonCall[] => {
   const at = `${REPO_ROOT}/${file}`;
-  return [...callsOf("Read", { file_path: at }, { cwd: REPO_ROOT }), ...callsOf("Grep", { path: at }, { cwd: REPO_ROOT }), ...callsOf("Bash", { command: `cat '${at}'` }, { cwd: REPO_ROOT })];
+  return [...callsOf("Read", { file_path: at }, { cwd: REPO_ROOT }), ...callsOf("Grep", { path: at }, { cwd: REPO_ROOT }), ...[`'${at}'`, at, file].flatMap((name) => callsOf("Bash", { command: `cat ${name}` }, { cwd: REPO_ROOT }))];
 };
 
 /**
@@ -107,7 +107,7 @@ export function publicationCalls(o: { route: keyof typeof PUBLICATION_TOOLS; bra
   return [
     ...o.files.flatMap(({ path, removed }) => {
       const at = `${REPO_ROOT}/${path}`;
-      return removed ? shell(`rm '${at}'`) : [...callsOf("Edit", { file_path: at }, { cwd: REPO_ROOT }), ...callsOf("Write", { file_path: at }, { cwd: REPO_ROOT })];
+      return removed ? [`'${at}'`, at, path].flatMap((name) => shell(`rm ${name}`)) : [...callsOf("Edit", { file_path: at }, { cwd: REPO_ROOT }), ...callsOf("Write", { file_path: at }, { cwd: REPO_ROOT })];
     }),
     { kind: "clots", tool: PUBLICATION_TOOLS[o.route] },
     ...shell("git commit"),

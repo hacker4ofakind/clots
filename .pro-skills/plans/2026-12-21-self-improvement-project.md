@@ -326,3 +326,7 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 - **New files outside the file map:** `project/{proposals,status,inspector,receipts}.ts`, `asks/publication.ts`, `apps/web/components/clots/project-change.tsx`, `apps/web/lib/project-file.ts`, `apps/web/e2e/fake-project.mts`, `tests/project-github.test.ts` and `tests/helpers/{fake-github,project}.ts`.
 - **Invisible characters (task 1, 5).** New text with controls, direction marks, zero widths or tags is refused. Any that were there already are drawn by their number on the card.
 - **Last look before a commit (task 3).** The binding, audience, rules and, for a direct commit, the setting and the branch's protection are read again right before it is sent. A restored change takes no retry before GitHub was looked at.
+- **One definition of what cannot be seen** (`packages/ui-api-schemas/src/unseen.ts`), used by the daemon and the card. It covers joiners and variation selectors outside an emoji too.
+- **Rules added late (task 3).** A batch keeps the asking rules it had a yes for (`Attempt.allowed`). Any other asks first; after the commit it stops before the pull request (`permission`).
+- **After a restore (task 3).** Nothing is sent for a branch until the look back at GitHub was whole.
+- **Chat stream (task 5).** `use-chat-stream.ts` keeps an update that arrives while an older page is on its way, which the folded card's status line depends on.

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path/posix";
+import { hasUnseen } from "@clots/ui-api-schemas";
 import { parse } from "yaml";
 import { z } from "zod";
 import { digest } from "../resources.js";
@@ -207,12 +208,10 @@ export const patchIdentity = (binding: { repoId: string; target: string }, patch
 
 export const patchBytes = (files: Pick<PatchFile, "before" | "after">[]) => files.reduce((sum, f) => sum + Buffer.byteLength(f.before ?? "") + Buffer.byteLength(f.after ?? ""), 0);
 
-/** Characters a reader is not shown: controls, direction marks, zero widths and tags. A joiner inside an emoji is no such thing. */
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/u;
-/** Whether a text brings in a line with one, that the text before it did not have. */
+/** Whether a text brings in a line with characters a reader is not shown, that the text before it did not have. */
 const hides = (before: string | null, after: string): boolean => {
   const had = new Set(before === null ? [] : linesOf(before));
-  return linesOf(after).some((line) => UNSEEN.test(line) && !had.has(line));
+  return linesOf(after).some((line) => hasUnseen(line) && !had.has(line));
 };
 
 const refuse = (refused: string): Refusal => ({ refused });

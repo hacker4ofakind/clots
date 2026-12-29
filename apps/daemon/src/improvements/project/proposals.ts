@@ -1,6 +1,7 @@
 import type { PublicationPolicy } from "../../config.js";
 import type { AskView } from "../../asks.js";
-import { applyRules, publicationCalls, publicationVerdict, repoReadCalls } from "../../permissions/gate.js";
+import { permitted } from "../../audit/tools.js";
+import { applyRules, publicationCalls, publicationVerdict, REPO_ROOT, repoReadCalls } from "../../permissions/gate.js";
 import type { ResolvedRules } from "../../permissions/rules.js";
 import type { Store, WorkerRow } from "../../store.js";
 import { holdsSecret } from "../screen.js";
@@ -51,7 +52,9 @@ export class Projects {
   /** Whether a file of the project may be read by the Clot now, in every way the rules know. */
   pathReadable(clot: string, path: string): boolean {
     // From the repository's folder, where a session's own calls are made: a rule can be written relative to it. An ask counts as a no.
-    return applyRules(this.d.rules(clot), repoReadCalls(path)) === undefined;
+    // One written from the root, as for the rest of the container, holds too.
+    const rules = this.d.rules(clot);
+    return permitted(rules, `${REPO_ROOT}/${path}`) && applyRules(rules, repoReadCalls(path)) === undefined;
   }
 
   /** Whether the Clot may be told of a revision: it is attached to that repository, and may read all of it. */

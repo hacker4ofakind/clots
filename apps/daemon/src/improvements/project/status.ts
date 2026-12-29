@@ -40,7 +40,7 @@ const REASONS: Record<string, string> = {
   route: "the pull request it was for closed, or goes somewhere else now",
   orphaned: "the branch was rewritten and its commit is gone",
   overlap: "an earlier change to the same file goes first",
-  permission: "a yes is needed for what it does now",
+  permission: "a permission rule added since asks before the pull request is opened. Change the rule, or open the pull request from its branch yourself",
   gone: "its branch was deleted before it was merged",
 };
 
