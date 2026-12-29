@@ -301,7 +301,7 @@ describe("project changes, end to end", () => {
     raced.github.close(1);
     await raced.idle();
     expect(raced.phase(one)).toBe("pr_open");
-    await raced.answer("home");
+    expect((await raced.answer("home")) as { outcome?: string | null }).toMatchObject({ outcome: "Not cancelled: Clots had already started publishing “Say how it is done” when you confirmed. A new card shows what you can do now." });
     show(raced, "MV-13 the batch was claimed first: the cancellation became another card");
     expect(raced.view(raced.cards("home").at(-1)!.id)).toMatchObject({ heading: "Add a commit that undoes “Say how it is done”?" });
     expect(raced.store.improvements.get(one)!.reversedBy).toBeNull();
@@ -477,7 +477,7 @@ describe("project changes, end to end", () => {
       ["a redirect", (h) => h.github.fail("repo", "before", "moved"), (h, ref) => expect(h.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "moved" })],
       ["a new secret", (h) => void h.state.secrets.push("install` twice"), (h, ref) => expect(h.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "secret" })],
       ["a commit by someone else as the pull request opened", (h) => void (h.github.beforeOpen = (branch) => void h.github.push(branch, { "src/theirs.ts": "1\n" })), (h, ref) => (expect(h.store.projects.get(ref)).toMatchObject({ phase: "review", reason: "conflict" }), expect(h.store.improvements.latest(ref.id)!.decision).toBe("pending"), expect(commits(h)).toHaveLength(1))],
-      ["a second page that fails", (h) => { for (let i = 0; i < 30; i += 1) h.github.fail("openPulls", "before", "incomplete"); }, (h, ref) => expect(h.store.projects.get(ref)).toMatchObject({ phase: "deferred" })],
+      ["a second page that fails", (h) => { for (let i = 0; i < 30; i += 1) h.github.fail("openPulls", "before", "incomplete"); }, (h, ref) => expect(h.store.projects.get(ref)).toMatchObject({ phase: "deferred", reason: "unknown" })],
     ];
     for (const [name, change, check] of cases) {
       const h = make();
@@ -490,6 +490,17 @@ describe("project changes, end to end", () => {
       show(h, `MV-22 ${name}`);
       check(h, ref);
       if (!name.startsWith("a commit by someone else")) expect(h.github.writes()).toEqual([]);
+      if (name === "a second page that fails") {
+        const line = () => h.projects.status(h.store.improvements.get(ref)!)!;
+        expect(line().label).toBe("Waiting, GitHub could not be read");
+        expect(h.notes().join()).not.toContain("could not be read");
+        await h.advance(60_000);
+        show(h, `MV-22 ${name}, a minute later`);
+        expect(h.notes().filter((n) => n.includes("GitHub could not be read"))).toHaveLength(1);
+        await h.advance(2 * 60_000);
+        expect(h.notes().filter((n) => n.includes("GitHub could not be read"))).toHaveLength(1);
+        expect(h.github.writes()).toEqual([]);
+      }
       if (name === "a new secret") expect(h.notes().join()).not.toContain("twice");
     }
     const h = make();

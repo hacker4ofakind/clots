@@ -215,11 +215,16 @@ export class Publisher {
     this.queue.move(at, { phase: "blocked", reason, retries: 0, retryAt: null }, this.now());
   }
 
-  /** Looks again later, where it stands. One answer that did not come is not worth telling anyone. */
+  /**
+   * Looks again later, where it stands. That GitHub could not be read shows on the change's own line at once, and is a message
+   * in the chat only when it happens again. A refusal stays the reason: it holds the request back until the owner says to try.
+   */
   private retry(at: ProposalRef, reason: string): void {
     const p = this.queue.get(at)!;
     const retries = p.retries + 1;
-    this.queue.move(at, { retries, retryAt: this.now() + BACKOFF[Math.min(retries - 1, BACKOFF.length - 1)]!, ...(retries > 1 || reason !== "unknown" ? { reason } : {}) }, this.now());
+    const first = retries === 1 && reason === "unknown";
+    const keep = p.reason === "refused" || (first && p.reason !== null);
+    this.queue.move(at, { retries, retryAt: this.now() + BACKOFF[Math.min(retries - 1, BACKOFF.length - 1)]!, ...(keep ? {} : { reason }) }, this.now(), keep || reason !== "unknown" || retries > 2 ? undefined : !first);
   }
 
   /** Shows a change again as it would be now, for another yes. Nothing of it goes on before that. */

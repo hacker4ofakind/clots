@@ -386,7 +386,7 @@ export class Improvements {
         return { status: "applied", outcome: projectOutcome(p) };
       }
       // It went out first: what can be done now is another change, for another yes.
-      return this.replaceProject(ref, "it was published before you confirmed", { wait: true });
+      return this.replaceProject(ref, "its publication had already started when the user confirmed", { wait: true, late: true });
     }
     const queued = this.d.store.inTransaction(() => {
       if (!this.records.approve(ref, "project", now)) return false;
@@ -403,20 +403,21 @@ export class Improvements {
    * An approved change that cannot go out as it was approved: it is prepared again on what is there now, for another yes on
    * a new card. Called by the coordinator, and never while anything of it may be on its way.
    */
-  async replaceProject(ref: ProposalRef, why: string, o: { wait?: boolean } = {}): Promise<DecideResult> {
+  async replaceProject(ref: ProposalRef, why: string, o: { wait?: boolean; /** A cancellation that lost to the publication. */ late?: boolean } = {}): Promise<DecideResult> {
     const p = this.records.get(ref);
     if (!p?.project || p.decision !== "approved" || p.effect !== "applying") return { status: "gone", outcome: "This proposal was replaced already." };
     const next = p.project.inverse ? await this.inverseOf(p.clot, p.project.inverse.of, o.wait === true) : await this.d.projects!.plan(p.clot, p.project.intent, { refresh: true });
     const stored = "refused" in next ? undefined : this.storeProjectAgain(p, next, "stale");
+    const not = o.late ? `Not cancelled: Clots had already started publishing “${p.text.title}” when you confirmed.` : `Not published: “${p.text.title}”: ${why}.`;
     if (!stored) {
       this.d.store.inTransaction(() => {
         this.records.ended(p, why);
-        this.tellOrigin(p, `Your project proposal #${p.id} (“${p.text.title}”) was approved, but is not published: ${why}${"refused" in next ? `, and it could not be prepared again (${next.refused})` : ""}. Look at the project as it is now before proposing it again.`);
+        this.tellOrigin(p, `${o.late ? `The user confirmed cancelling “${p.text.title}” (proposal #${p.id}), but it was not cancelled` : `Your project proposal #${p.id} (“${p.text.title}”) was approved, but is not published`}: ${why}${"refused" in next ? `, and it could not be prepared again (${next.refused})` : ""}. Look at the project as it is now before proposing it again.`);
       });
-      return { status: "stale", outcome: `Not published: “${p.text.title}”: ${why}.` };
+      return { status: "stale", outcome: o.late ? `${not} Ask the Clot if you still want it undone.` : not };
     }
     await this.card(stored);
-    return { status: "stale", outcome: `Not published: “${p.text.title}”: ${why}. A new card shows it as it is now.` };
+    return { status: "stale", outcome: `${not} ${o.late ? "A new card shows what you can do now." : "A new card shows it as it is now."}` };
   }
 
   /** What takes a change back as things stand. `wait`: one being published this moment is waited for, which the coordinator itself never does. */

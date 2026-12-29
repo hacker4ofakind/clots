@@ -211,7 +211,7 @@ export class ProjectStore {
     this.db.transaction(() => {
       this.db.prepare(`UPDATE project_publications SET phase = 'blocked', reason = 'restored', retry_at = NULL WHERE phase NOT IN (${list(TERMINAL)})`).run();
       this.db.prepare("DELETE FROM project_grants").run();
-      this.db.prepare("UPDATE project_attempts SET generation = generation + 1").run();
+      this.db.prepare("UPDATE project_attempts SET generation = generation + 1, data = json_set(data, '$.allowed', json('[]'))").run();
       this.s.deleteState(RESTORED_KEY);
     })();
   }
@@ -296,9 +296,10 @@ export class ProjectStore {
 
   /**
    * Moves a publication on, with the message its chat gets for it in the same commit. Nothing is said of a change that
-   * is none. False when it was over already.
+   * is none; `say` overrules that for a reason the line has already, or is to have without a message. False when it was over
+   * already.
    */
-  move(ref: ProposalRef, change: Change, now: number): boolean {
+  move(ref: ProposalRef, change: Change, now: number, say?: boolean): boolean {
     return this.db.transaction(() => {
       const was = this.get(ref);
       if (!was || TERMINAL.includes(was.phase)) return false;
@@ -311,7 +312,7 @@ export class ProjectStore {
       const said = phase !== was.phase || (change.reason !== undefined && change.reason !== was.reason);
       // Being taken into a batch, or put back in the queue, is the daemon's own business; so is a reason that went away.
       const silent = phase === "claimed" || (change.reason == null && (phase === "queued" || phase === was.phase));
-      if (said && !silent) this.db.prepare("INSERT INTO project_messages (id, improvement_id, revision, phase, clot) VALUES (?, ?, ?, ?, ?)").run(`project:${ref.id}:${ref.revision}:${this.s.nextCounter("project-message")}`, ref.id, ref.revision, phase, was.clot);
+      if ((say ?? said) && !silent) this.db.prepare("INSERT INTO project_messages (id, improvement_id, revision, phase, clot) VALUES (?, ?, ?, ?, ?)").run(`project:${ref.id}:${ref.revision}:${this.s.nextCounter("project-message")}`, ref.id, ref.revision, phase, was.clot);
       if (said) this.told(ref);
       return true;
     })();

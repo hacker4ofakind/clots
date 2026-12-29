@@ -38,6 +38,8 @@ describe("one file of a project change", () => {
     expect(hidden.after).toBe("a\nsafe⟦U+202E⟧txt⟦U+E0041⟧");
     expect(hidden.facts.join(" ")).toContain("characters that cannot be seen on line 2");
     expect(describeFile(file({ op: "remove", before: "x\u200b\n", after: null, afterMode: null })).before).toBe("x⟦U+200B⟧");
+    // By what Unicode says of them, not by a list; a sign that does draw, such as an Arabic end of verse, stays as it is.
+    expect(describeFile(file({ op: "remove", before: "a\u{1d173}b\u{1bca0}c\ufff0d\u06dd\n", after: null, afterMode: null })).before).toBe("a⟦U+1D173⟧b⟦U+1BCA0⟧c⟦U+FFF0⟧d\u06dd");
   });
 
   it("names both ends of a move, and a link for what it is", () => {

@@ -171,8 +171,8 @@ describe("a project change", () => {
     const was = "# Setup\n\nOld\u200bword.\n";
     const gh = new FakeGithub({ ...FILES, "docs/setup.md": was });
     const add = (text: string): ProjectIntent => ({ kind: "document", edits: [{ op: "replace", path: "docs/setup.md", revision: rev(was), replace: [{ old: "# Setup", new: `# Setup\n\n${text}` }] }] });
-    for (const hidden of ["a\u202eb", "a\u200bb", "a\u{e0041}b", "a\u0007b", "a\u2066b", "a\rb", "a\u00adb", "a\u200cb", "a\u200db", "a\ufe0fb", "a\u180bb", "\u{1f469}\ufe0f\ufe0f", "\u{1f469}\u200d\u200d\u{1f4bb}"]) expect(await refusedOf(gh, add(hidden)), JSON.stringify(hidden)).toContain("cannot be seen");
-    expect(await refusedOf(gh, add("Plain \u{1f469}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f 1\ufe0f\u20e3 é."))).toBe("");
+    for (const hidden of ["a\u202eb", "a\u200bb", "a\u{e0041}b", "a\u0007b", "a\u2066b", "a\rb", "a\u00adb", "a\u200cb", "a\u200db", "a\ufe0fb", "a\u180bb", "a\u{1d173}b", "a\u{1bca0}b", "a\ufff0b", "a\u{13430}b", "\u{1f469}\ufe0f\ufe0f", "\u{1f469}\u200d\u200d\u{1f4bb}"]) expect(await refusedOf(gh, add(hidden)), JSON.stringify(hidden)).toContain("cannot be seen");
+    expect(await refusedOf(gh, add("Plain \u{1f469}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f 1\ufe0f\u20e3 é \u06dd."))).toBe("");
   });
 
   it("finds an approved replacement in newer words, and not a whole file's", async () => {

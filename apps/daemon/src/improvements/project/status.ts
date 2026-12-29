@@ -40,7 +40,7 @@ const REASONS: Record<string, string> = {
   route: "the pull request it was for closed, or goes somewhere else now",
   orphaned: "the branch was rewritten and its commit is gone",
   overlap: "an earlier change to the same file goes first",
-  permission: "a permission rule added since asks before the pull request is opened. Change the rule, or open the pull request from its branch yourself",
+  permission: "a permission rule asks before the pull request is opened. Change the rule, or open the pull request from its branch yourself",
   gone: "its branch was deleted before it was merged",
 };
 
@@ -52,11 +52,14 @@ export function statusOf(p: Publication, at: { slug: string; target: string }): 
   const why = p.reason === null ? undefined : (REASONS[p.reason] ?? "something it needs is missing");
   const because = why ? `: ${why}` : "";
   const make = (tone: ProjectStatus["tone"], label: string, text: string, action?: string): ProjectStatus => ({ phase: p.phase, label, text, tone, ...(pull ? { pull } : {}), ...(action ? { action } : {}) });
+  // Until GitHub can be read, no time it goes out by can be promised.
+  const unread = p.reason === "unknown" ? "Waiting, GitHub could not be read" : undefined;
   switch (p.phase) {
     case "queued":
     case "claimed":
-      return make("waiting", "Approved, queued", `Approved and queued for \`${at.target}\`. Nothing is published yet.${why ? ` Waiting${because}.` : ""}`);
+      return make("waiting", unread ?? "Approved, queued", `Approved and queued for \`${at.target}\`. Nothing is published yet.${why ? ` Waiting${because}.` : ""}`);
     case "deferred":
+      if (why) return make("waiting", unread ?? "Approved, waiting", `Approved, and not published yet${because}. Clots keeps looking.`);
       return make("waiting", `Waiting, until ${utc(p.dueAt!)} at most`, `Approved, and waiting for other work into \`${at.target}\` to finish. It goes out on its own at ${utc(p.dueAt!)} at the latest.`);
     case "asking":
       return make("attention", "Waiting for your permission", "Approved, and waiting for your answer on its permission card. Nothing is published yet.", "Answer the permission card in this chat.");

@@ -335,6 +335,14 @@ describe("publishing an approved change", () => {
     await h.advance(HOUR);
     expect(h.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "refused" });
     expect(count(h, "openPull")).toBe(1);
+    // GitHub that cannot be read meanwhile does not wipe the refusal out.
+    h.github.fail("pullsOf");
+    h.github.fail("pullsOf");
+    await h.advance(HOUR);
+    await h.advance(HOUR);
+    await h.advance(HOUR);
+    expect(h.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "refused" });
+    expect(count(h, "openPull")).toBe(1);
     expect(h.service.feedback("home", { proposal: ref.id, message: h.owner("home", "Try publishing it again."), feedback: "retry" })).toContain("tried again");
     await h.idle();
     expect(h.phase(ref)).toBe("pr_open");
@@ -541,6 +549,9 @@ describe("the owner's rules at publication", () => {
 });
 
 describe("a database from a backup", () => {
+  const ASK = { rule: "Clots(project_publish_*)", action: "ask" };
+  const question = (h: H, clot = "home") => h.store.openAsks(clot).find((a) => a.kind === "publication");
+
   it("sends nothing while GitHub cannot say what went out before it", async () => {
     const h = make();
     h.github.fail("commitOn", "before");
@@ -559,6 +570,32 @@ describe("a database from a backup", () => {
     await again.idle();
     expect(count(again, "commitOn")).toBe(before);
     expect(again.store.projects.get(ref)).toMatchObject({ phase: "blocked", reason: "restored" });
+  });
+
+  it("opens no pull request on a yes from before it, and does where no rule asks", async () => {
+    for (const asks of [true, false]) {
+      const h = make({ permissions: asks ? [ASK] : [] });
+      h.github.fail("openPull", "before");
+      const ref = await h.approve("home", h.small("home"));
+      // One look only without a rule: another would open the pull request this is about.
+      if (asks) await h.publisher.settled("101", "main");
+      if (asks) await h.asks.answer(question(h)!.id, { action: "allow" });
+      for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      h.publisher.stop();
+      const attempt = () => h.store.projects.attempt(h.store.projects.get(ref)!.attempt!)!;
+      expect(attempt().phase).toBe("pull");
+      expect(attempt().allowed.length > 0).toBe(asks);
+      expect(h.github.pulls).toHaveLength(0);
+      h.store.setState("project:restored", "1");
+      const { ProjectStore } = await import("../src/improvements/project/store.js");
+      new ProjectStore((h.store as unknown as { db: never }).db, h.store);
+      const again = make({ store: h.store, github: h.github, clock: h.clock, permissions: asks ? [ASK] : [] });
+      await again.publisher.start();
+      await again.idle();
+      expect(count(again, "commitOn")).toBe(1);
+      expect(h.github.pulls).toHaveLength(asks ? 0 : 1);
+      expect(again.store.projects.get(ref)).toMatchObject(asks ? { phase: "blocked", reason: "permission" } : { phase: "pr_open" });
+    }
   });
 
   it("sends nothing it finds queued, takes up what went out, and shows the rest again", async () => {

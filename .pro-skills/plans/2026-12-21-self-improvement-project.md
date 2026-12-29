@@ -330,3 +330,12 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 - **Rules added late (task 3).** A batch keeps the asking rules it had a yes for (`Attempt.allowed`). Any other asks first; after the commit it stops before the pull request (`permission`).
 - **After a restore (task 3).** Nothing is sent for a branch until the look back at GitHub was whole.
 - **Chat stream (task 5).** `use-chat-stream.ts` keeps an update that arrives while an older page is on its way, which the folded card's status line depends on.
+
+## Differences after verification
+
+- **A failed read is shown (MV-22).** That GitHub could not be read is recorded as `unknown` at the first failure and shows on the change's folded line ("Waiting, GitHub could not be read"). The chat gets a message only when a second look fails too. While it lasts, a deferred change names no latest time. `ProjectStore.move` takes an optional `say` for this.
+- **A refusal is kept (task 3).** Failed reads after GitHub turned a request down no longer replace the reason `refused`, which holds the request back until the owner says to try again.
+- **A lost cancellation (MV-18)** says "Not cancelled: Clots had already started publishing ... when you confirmed." and points to the new card.
+- **Effects of a declined or expired permission (task 2).** `effect: applying` stays as designed: the change is approved and can be tried again, which `replaceProject` and the check for equal proposals rest on. The phase says that it is unpublished.
+- **Invisible characters (task 1, 5).** `unseen.ts` goes by the Unicode properties `Default_Ignorable_Code_Point` and `Cf`, without the few format characters that draw a sign.
+- **A yes does not outlive a restore (task 3).** `quarantine()` empties `Attempt.allowed` too. A restored batch whose commit is out goes on to its pull request where no rule asks. Where one does, it stops (`permission`), and the owner changes the rule or opens the pull request. The README says both.

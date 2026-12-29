@@ -273,7 +273,7 @@ for (const size of WIDTHS) {
     await control(request, "/project/clear");
     await expect(receipt(page)).toHaveAttribute("data-publication", "pr_open", { timeout: 20_000 });
     await confirm(c).click();
-    await expect(outcome(page, "it was published before you confirmed")).toBeVisible({ timeout: 20_000 });
+    await expect(outcome(page, "Not cancelled: Clots had already started publishing")).toBeVisible({ timeout: 20_000 });
     const next = card(page);
     await expect(next.getByRole("heading", { name: "Add a commit that undoes “Say that setup runs twice”?" })).toBeVisible({ timeout: 20_000 });
     await expect(radio(next, "Apply to this project")).not.toBeChecked();
