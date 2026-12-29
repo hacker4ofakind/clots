@@ -1,0 +1,85 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { ProjectCard, ProjectFile, PublicationView } from "@clots/ui-api-schemas";
+import { AskOutcome } from "@/components/clots/ask-card";
+import { Note } from "@/components/clots/chat-parts";
+import { ProjectChange } from "@/components/clots/project-change";
+import { ProposalForm } from "@/components/clots/proposal-form";
+import { describeFile } from "@/lib/project-file";
+
+vi.mock("@/components/clots/app-state", () => ({ useAppState: () => ({ connection: "up" }) }));
+
+const file = (over: Partial<ProjectFile>): ProjectFile => ({ op: "edit", path: "docs/a.md", beforeMode: "100644", afterMode: "100644", before: "a\n", after: "b\n", ...over });
+const facts = (over: Partial<ProjectFile>) => describeFile(file(over)).facts.join(" ");
+
+describe("one file of a project change", () => {
+  it("tells a file that is not there from one that is empty", () => {
+    expect(describeFile(file({ op: "add", before: null, beforeMode: null, after: "" }))).toMatchObject({ label: "New file", facts: ["There is no such file now. The new one is empty."] });
+    expect(describeFile(file({ op: "remove", before: "", after: null, afterMode: null }))).toMatchObject({ label: "Removed", facts: ["The file is empty, and it goes."] });
+    expect(facts({ before: "a\n", after: "" })).toContain("The file stays, and is empty.");
+    expect(facts({ before: "", after: "a\n" })).toContain("The file is there now, and is empty.");
+  });
+
+  it("says what a line diff cannot show: endings, the last newline and spaces", () => {
+    expect(facts({ before: "a\r\nb\r\n", after: "a\nb\n" })).toBe("The line endings change from Windows (CRLF) to Unix (LF), on every line.");
+    expect(facts({ before: "a\r\nb\n", after: "a\nb\n" })).toContain("from mixed to Unix (LF)");
+    expect(facts({ before: "a\n", after: "a" })).toBe("The newline at the end of the file goes.");
+    expect(facts({ before: "a", after: "a\n" })).toBe("A newline is added at the end of the file.");
+    expect(facts({ op: "add", before: null, beforeMode: null, after: "a" })).toContain("It does not end with a newline.");
+    const spaces = describeFile(file({ before: "keep\nend  \n", after: "keep\nend\n" }));
+    expect(spaces.facts).toEqual(["Only the spaces at the end change on line 2. They are drawn as dots, tabs as arrows."]);
+    expect([spaces.before, spaces.after]).toEqual(["keep\nend··", "keep\nend"]);
+    expect(facts({ before: "a b\n", after: "a  b\n" })).toBe("Only the spacing changes on line 1.");
+    expect(facts({})).toBe("");
+  });
+
+  it("names both ends of a move, and a link for what it is", () => {
+    expect(describeFile(file({ op: "remove", after: null, afterMode: null, movedTo: "docs/b.md" }))).toMatchObject({ label: "Moved away", other: { label: "to", path: "docs/b.md" } });
+    expect(describeFile(file({ op: "add", before: null, beforeMode: null, movedFrom: "docs/b.md" }))).toMatchObject({ label: "Moved here", other: { label: "from", path: "docs/b.md" } });
+    expect(describeFile(file({ op: "link", before: null, beforeMode: null, after: "../../x", afterMode: "120000" }))).toMatchObject({ label: "New link", code: true });
+    expect(facts({ afterMode: "120000" })).toContain("An ordinary file becomes a link.");
+  });
+});
+
+const card = (over: Partial<ProjectCard> = {}): ProjectCard => ({ repository: "octo/widgets", target: "main", conditions: ["While clear: one pull request into `main`."], timing: "Right after you confirm.", gates: [], files: [file({})], labels: [], audience: "Nothing in it is only for Clots.", notes: [], ...over });
+
+describe("the card of a project change", () => {
+  it("shows a real change of whitespace alone, never an empty preview", () => {
+    const html = renderToStaticMarkup(<ProjectChange project={card({ files: [file({ before: "a\r\n", after: "a\n" }), file({ path: "docs/b.md", before: "a\n", after: "a" })] })} />);
+    expect(html).toContain("The line endings change");
+    expect(html).toContain("The newline at the end of the file goes.");
+    expect(html).not.toContain("data-diff-block");
+  });
+
+  it("shows no file that holds a secret, and renders nothing of a file as markup", () => {
+    expect(renderToStaticMarkup(<ProjectChange project={card({ files: [], withheld: true })} />)).toContain("The files are not shown");
+    expect(renderToStaticMarkup(<ProjectChange project={card({ files: [file({ after: "<img src=x>\n" })] })} />)).toContain("&lt;img src=x&gt;");
+  });
+
+  it("offers Deny and the project, warns in the row of a rule that asks again, and picks nothing", () => {
+    const proposal = { id: 1, revision: 2, title: "T", reason: "R", recommended: "project" as const, recommendedWhy: "W", deny: "The published change stays as it is.", choices: [{ scope: "project" as const, label: "Apply to this project", consequence: "Publishes exactly the files shown.", file: "docs/a.md", listed: "T", body: "" }], project: card({ gates: ["Your rule `Clots(x)` asks once more, right before it is published."] }) };
+    const html = renderToStaticMarkup(<ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} />);
+    expect(html.match(/data-option="[a-z]+"/g)).toEqual(['data-option="deny"', 'data-option="project"']);
+    expect(html).toContain("The published change stays as it is.");
+    expect(html).toMatch(/data-proposal-gate="true"[^>]*>Your rule/);
+    expect(html).not.toMatch(/<input[^>]* checked/);
+    expect(html).not.toContain("Listed as");
+  });
+});
+
+describe("where a published change stands", () => {
+  const publication: PublicationView = { proposal: 1, revision: 1, title: "T", phase: "pr_open", label: "In pull request #4", text: "It is in pull request #4.", tone: "waiting", pull: { number: 4, url: "https://github.com/octo/widgets/pull/4" } };
+
+  it("follows the folded card, with a link that has a name of its own", () => {
+    const html = renderToStaticMarkup(<AskOutcome text="Approved “T”." result="approved" publication={publication} />);
+    expect(html).toContain('role="status"');
+    expect(html).toContain("In pull request #4");
+    expect(html).toMatch(/<a href="https:\/\/github\.com\/octo\/widgets\/pull\/4" target="_blank" rel="noopener noreferrer"[^>]*>Pull request #4<\/a>/);
+    expect(renderToStaticMarkup(<AskOutcome text="Approved." result="approved" />)).not.toContain("data-publication");
+  });
+
+  it("is linked from the message about it", () => {
+    const message = { id: "m", clot: "home", kind: "note", text: "“T”: It is in pull request #4.", createdAt: 1, data: { publication } } as never;
+    expect(renderToStaticMarkup(<Note message={message} />)).toContain('data-pull="4"');
+  });
+});

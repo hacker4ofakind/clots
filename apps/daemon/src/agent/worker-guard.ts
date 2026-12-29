@@ -7,6 +7,8 @@ export interface GuardContext {
   base: string | null;
   /** owner/name, or null for a worker of a Clot with no repository, whose repository the daemon does not know. */
   repo?: string | null;
+  /** What to refuse a push with while the branch has a commit of the daemon's that the checkout lacks; undefined when it has it. */
+  behind?: () => Promise<string | undefined>;
 }
 
 const OK: Verdict = { ok: true };
@@ -54,6 +56,16 @@ export function guardCommand(line: string, w: GuardContext): Verdict {
   return OK;
 }
 
+/** Whether a line may push: read generously, as what it leads to is only one more look at the branch. */
+export const mayPush = (line: string): boolean => /\bgit\b[\s\S]*\bpush\b/.test(line.replace(/["'\\]/g, ""));
+
+/** Refuses a push, a leased rewrite too, that would leave out a commit the daemon put on the branch. */
+export async function pushVerdict(line: string, w: GuardContext): Promise<Verdict> {
+  if (w.behind === undefined || !mayPush(line)) return OK;
+  const note = await w.behind();
+  return note === undefined ? OK : { ok: false, reason: `Refused: this push would leave out a commit of your branch. ${note}` };
+}
+
 function checkCommand(raw: string[], w: GuardContext): Verdict {
   const words = unwrap(raw);
   if (!Array.isArray(words)) return words;
@@ -95,9 +107,9 @@ function unwrap(words: string[]): string[] | Verdict {
 function expand(args: string[]): string[] {
   return args.flatMap((arg) => {
     if (arg.startsWith("--force-with-lease")) return ["--force-with-lease"];
-    const long = /^(--[^=]+)=(.*)$/s.exec(arg);
+    const long = /^(--[^=]+)=([\s\S]*)$/.exec(arg);
     if (long) return [long[1], long[2]];
-    const short = /^(-[A-Za-z])(.+)$/s.exec(arg);
+    const short = /^(-[A-Za-z])([\s\S]+)$/.exec(arg);
     return short ? [short[1], short[2]] : [arg];
   });
 }

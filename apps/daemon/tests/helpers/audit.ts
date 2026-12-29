@@ -135,6 +135,8 @@ export function auditHarness(
     setup?: Parameters<typeof harness<FakeFolders>>[4];
     review?: () => Partial<AuditSupport>;
     reviewEntries?: (clot: string) => SetupEntry[];
+    /** Project changes, over a scripted GitHub. */
+    project?: { extra: Parameters<typeof harness<FakeFolders>>[6]; kinds: Parameters<typeof harness<FakeFolders>>[7]; secrets: () => string[]; whole: (clot: string, path: string, revision: string) => boolean };
   } = {},
 ) {
   const store = o.store ?? new Store(":memory:");
@@ -158,8 +160,8 @@ export function auditHarness(
       ...o.deps?.(),
     }),
   });
-  memory = harness(store, o.folders ?? new FakeFolders(), h.clock, ["graphite", "widgets"], o.setup);
-  inventory = new Inventory({ store, folders: memory.folders, locks: memory.locks, now: () => h.clock.now, readable: (_clot, file) => permitted(rules, memoryPath(file)), ...(o.reviewEntries ? { setup: o.reviewEntries } : {}) });
+  memory = harness(store, o.folders ?? new FakeFolders(), h.clock, ["graphite", "widgets"], o.setup, o.project?.secrets, o.project?.extra, o.project?.kinds);
+  inventory = new Inventory({ store, folders: memory.folders, locks: memory.locks, now: () => h.clock.now, readable: (_clot, file) => permitted(rules, memoryPath(file)), ...(o.reviewEntries ? { setup: o.reviewEntries } : {}), ...(o.project ? { projectWhole: o.project.whole } : {}) });
   h.conv.onSetData = (id, data) => store.conversation.setData(id, data);
   /** A message the owner typed earlier, as evidence. */
   const owner = (text: string): string => memory.owner("graphite", text);

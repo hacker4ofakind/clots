@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { Delivery, DecisionStatus, EffectStatus, Proposal, ProposalRef, Scope } from "./types.js";
+import type { DecisionScope, Delivery, DecisionStatus, EffectStatus, Proposal, ProposalRef } from "./types.js";
 
 /**
  * The durable record of memory proposals: every revision with its choices and outcome, the owner's suppressions, the
@@ -89,6 +89,7 @@ function toProposal(r: Row): Proposal {
     variants: JSON.parse(r.variants),
     plans: r.plans ? JSON.parse(r.plans).plans : [],
     intent: r.plans ? JSON.parse(r.plans).intent : null,
+    project: r.project ? JSON.parse(r.project) : null,
     decision: r.decision,
     effect: r.effect,
     chosen: r.chosen,
@@ -106,7 +107,7 @@ function toProposal(r: Row): Proposal {
 const SELECT = "SELECT r.*, i.clot, i.session_id, i.topic, i.action, i.reverses, i.reversed_by, i.reversed_at FROM improvement_revisions r JOIN improvements i ON i.id = r.improvement_id";
 
 /** `action` is given when a revision turns a proposal from saving into removing, or back. */
-export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & Partial<Pick<Proposal, "plans" | "intent">> & { action?: Proposal["action"]; /** Made by the daemon, not asked for by the Clot: it is no part of the Clot's rate. */ daemon?: boolean };
+export type NewRevision = Pick<Proposal, "text" | "recommended" | "sources" | "variants" | "createdAt"> & Partial<Pick<Proposal, "plans" | "intent" | "project">> & { action?: Proposal["action"]; /** Made by the daemon, not asked for by the Clot: it is no part of the Clot's rate. */ daemon?: boolean };
 
 export class ImprovementStore {
   private listeners = new Set<() => void>();
@@ -149,8 +150,8 @@ export class ImprovementStore {
 
   private insertRevision(id: number, revision: number, r: NewRevision): void {
     this.db
-      .prepare("INSERT INTO improvement_revisions (improvement_id, revision, text, recommended, sources, variants, plans, created_at, by_daemon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, revision, JSON.stringify(r.text), r.recommended, JSON.stringify(r.sources), JSON.stringify(r.variants), r.plans === undefined || r.plans.length === 0 ? null : JSON.stringify({ v: 1, intent: r.intent ?? null, plans: r.plans }), r.createdAt, r.daemon ? 1 : 0);
+      .prepare("INSERT INTO improvement_revisions (improvement_id, revision, text, recommended, sources, variants, plans, project, created_at, by_daemon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, revision, JSON.stringify(r.text), r.recommended, JSON.stringify(r.sources), JSON.stringify(r.variants), r.plans === undefined || r.plans.length === 0 ? null : JSON.stringify({ v: 1, intent: r.intent ?? null, plans: r.plans }), r.project ? JSON.stringify(r.project) : null, r.createdAt, r.daemon ? 1 : 0);
   }
 
   /**
@@ -211,7 +212,7 @@ export class ImprovementStore {
   }
 
   /** Claims a pending revision for the owner's yes. Only the caller that gets true goes on. */
-  approve(ref: ProposalRef, scope: Scope, at: number): boolean {
+  approve(ref: ProposalRef, scope: DecisionScope, at: number): boolean {
     return this.changed(this.db.prepare("UPDATE improvement_revisions SET decision = 'approved', chosen = ?, decided_at = ?, effect = 'applying', failure = NULL WHERE improvement_id = ? AND revision = ? AND decision = 'pending'").run(scope, at, ref.id, ref.revision).changes === 1);
   }
 
@@ -233,6 +234,11 @@ export class ImprovementStore {
   /** An application that failed: the revision is pending again, for the same scope only, with why. */
   failed(ref: ProposalRef, failure: string): void {
     this.changed(this.db.prepare("UPDATE improvement_revisions SET decision = 'pending', effect = 'failed', failure = ? WHERE improvement_id = ? AND revision = ? AND decision = 'approved'").run(failure, ref.id, ref.revision).changes === 1);
+  }
+
+  /** An approved project change that will not come about: its yes stands as what was said, and no card opens again for it. */
+  ended(ref: ProposalRef, failure: string): void {
+    this.changed(this.db.prepare("UPDATE improvement_revisions SET effect = 'failed', failure = ? WHERE improvement_id = ? AND revision = ? AND decision = 'approved' AND effect = 'applying'").run(failure, ref.id, ref.revision).changes === 1);
   }
 
   /** `/memory undo` reverted the change this proposal made; 0 stands for the command, which is no proposal. */

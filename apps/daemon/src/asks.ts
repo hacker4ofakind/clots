@@ -1,12 +1,12 @@
 import type { Conversation } from "./conversation/conversation.js";
 import type { AskRow, InboxInsert, Store } from "./store.js";
-import type { AskResult } from "@clots/ui-api-schemas";
+import type { AskResult, ProjectCard } from "@clots/ui-api-schemas";
 import type { UiEventType } from "./ui-api/events.js";
 
 export type { AskRow } from "./store.js";
 export type { AskResult } from "@clots/ui-api-schemas";
 
-export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector" | "tool" | "permission" | "improvement";
+export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector" | "tool" | "permission" | "improvement" | "publication";
 
 /** The inbox row an ask's close hands to its Clot, stored in the same transaction as the close. */
 export interface HandOver {
@@ -25,7 +25,7 @@ export type AskAnswer =
   | { action: "block" }
   | { action: "edit"; body: string }
   | { action: "pick"; picks: number[][] }
-  | { action: "apply"; scope: "clot" | "all"; revision: number }
+  | { action: "apply"; scope: "clot" | "all" | "project"; revision: number }
   | { action: "deny"; revision: number };
 
 export type AskTimer = "calm" | "calling" | "urgent";
@@ -61,15 +61,19 @@ export interface AskView {
   proposal?: {
     revision: number;
     reason: string;
-    recommended: "clot" | "all";
+    recommended: "clot" | "all" | "project";
     recommendedWhy: string;
     /** Part of the change is already written (a move made halfway): declining leaves that as it is. */
     partly?: boolean;
     /** Which proposal the card is of, and the memory's name, for a message about it. */
     id: number;
     title: string;
+    /** What declining leaves, where that is not what the card says otherwise. */
+    deny?: string;
+    /** A change to a repository: where it goes, how and when, and every file as it is on both sides. */
+    project?: ProjectCard;
     choices: {
-      scope: "clot" | "all";
+      scope: "clot" | "all" | "project";
       label: string;
       consequence: string;
       file: string;

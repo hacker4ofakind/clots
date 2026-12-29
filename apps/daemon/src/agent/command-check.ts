@@ -246,14 +246,16 @@ export function memoryReads(toolName: string, input: unknown): string[] {
   if (toolName === "Skill" && typeof input === "object" && input !== null) {
     const skill = (input as { skill?: unknown }).skill;
     const found = typeof skill === "string" ? /^(?:clots:([a-z0-9-]+)|taught-all-([a-z0-9-]+)|taught-([a-z0-9-]+))$/.exec(skill) : null;
-    if (!found) return [];
+    // Any other name can be a skill of the project's own; the review drops one that is not there.
+    if (!found) return typeof skill === "string" && /^[a-z0-9][a-z0-9-]*$/.test(skill) ? [`project:.claude/skills/${skill}/SKILL.md`] : [];
     return [found[1] !== undefined ? `extension:${found[1]}` : found[2] !== undefined ? `skill:shared:${found[2]}` : `skill:own:${found[3]}`];
   }
   if (!READS.has(toolName) || typeof input !== "object" || input === null) return [];
   const record = input as Record<string, unknown>;
   const named = [record.file_path, record.path, record.command].filter((value) => typeof value === "string").join(" ");
   const found = [...named.matchAll(/\/var\/lib\/clots\/memory\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md)/g)].map((match) => match[1]!);
-  return [...new Set(found)].filter((file) => file.toLowerCase() !== "memory.md");
+  const project = [...named.matchAll(/\/workspace\/repo\/((?:[A-Za-z0-9._+@-]+\/)*(?:CLAUDE|AGENTS)\.md|(?:docs|\.claude\/skills)\/(?:[A-Za-z0-9._+@-]+\/)*[A-Za-z0-9._+@-]+\.md)/g)].map((match) => `project:${match[1]!}`);
+  return [...new Set([...found, ...project])].filter((file) => file.toLowerCase() !== "memory.md");
 }
 
 export const MEMORY_REFUSAL = "Refused: memory is read-only. A lasting change is a proposal the user reviews: the main session makes it with memory_propose.";

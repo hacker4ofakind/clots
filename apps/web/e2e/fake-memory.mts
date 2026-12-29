@@ -9,6 +9,8 @@
  *   What did you improve recently?                     says what became of each suggestion
  *   undo that                                          proposes the reverse of the latest change in place
  *   stop suggesting that                               stops suggestions about the latest proposal's topic
+ *   you may suggest that again                         lifts it
+ *   try publishing it again                            another try for an approved project change that was stopped
  */
 import { randomUUID } from "node:crypto";
 import { FolderLocks, type FolderChange, type FolderState, type MemoryFolders } from "@clots/daemon/agent/memory-folder.js";
@@ -19,7 +21,7 @@ import type { Clot } from "@clots/daemon/clot.js";
 import type { ConversationService } from "@clots/daemon/conversation/conversation.js";
 import { GlobalMemory } from "@clots/daemon/global-memory.js";
 import { MemoryEffects } from "@clots/daemon/improvements/memory.js";
-import { Improvements } from "@clots/daemon/improvements/service.js";
+import { Improvements, type ImprovementsDeps } from "@clots/daemon/improvements/service.js";
 import type { SetupSupport } from "@clots/daemon/improvements/setup-proposals.js";
 import { memoryTools } from "@clots/daemon/improvements/tools.js";
 import type { Store } from "@clots/daemon/store.js";
@@ -72,21 +74,24 @@ const GITHUB_PREFERENCE = {
   why_scope: "This preference appears independent of the project.",
 };
 
-export function createFakeMemory(d: { store: Store; conv: ConversationService; names: string[]; /** Ordinary turns propose nothing for the `gh` corrections: an audit is to find them. */ quiet?: () => boolean }) {
+export function createFakeMemory(d: { store: Store; conv: ConversationService; names: string[]; /** Ordinary turns propose nothing for the `gh` corrections: an audit is to find them. */ quiet?: () => boolean; /** The clock, where a test moves it. */ now?: () => number }) {
   const folders = new Folders();
   const locks = new FolderLocks();
   /** What each Clot's sessions were given, newest last: the context and the prompt of every turn. */
   const inputs = new Map<string, string[]>();
   let asks: Asks;
   let improvements: Improvements;
+  let projects: ImprovementsDeps["projects"];
+  const now = () => d.now?.() ?? Date.now();
   const say = async (clot: string, text: string) => void (await d.conv.post(clot, text, { kind: "note" }));
   const memory = new GlobalMemory({ store: d.store, folders, locks, clots: d.names, say, asks: { withdraw: (id, reason) => asks.withdraw(id, reason) }, retryMs: 50 });
   const kind = improvementKind(() => improvements);
 
   /** Called once the asks component exists, with the kind above among its kinds. */
-  function attach(component: Asks, setup?: () => SetupSupport): void {
+  function attach(component: Asks, setup?: () => SetupSupport, extra: Partial<ImprovementsDeps> = {}): void {
     asks = component;
-    improvements = new Improvements({ ...(setup ? { setup: setup() } : {}), store: d.store, effects: new MemoryEffects({ store: d.store, folders, locks, memory, clots: d.names }), clots: d.names, now: () => Date.now(), cards: improvementCards(() => asks, kind, () => d.store.openAsks()) });
+    improvements = new Improvements({ ...(setup ? { setup: setup() } : {}), store: d.store, effects: new MemoryEffects({ store: d.store, folders, locks, memory, clots: d.names }), clots: d.names, now, cards: improvementCards(() => asks, kind, () => d.store.openAsks()), ...extra });
+    projects = extra.projects;
   }
 
   /** What a Clot says after a memory tool: the tool's result is for the session, never for the chat. */
@@ -96,6 +101,10 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
     if (result.includes("turned this down")) return "You turned this down before, so I'll leave it unless you tell me something new.";
     if (result.includes("stop suggesting")) return "You asked me to stop suggesting that, so I'll leave it.";
     if (result.includes("already wait")) return "Several of my memory suggestions are waiting for you. Try again once one is answered.";
+    if (result.startsWith("Noted: no Clot suggests")) return "Okay, no more suggestions about that part of the project until you say so.";
+    if (result.startsWith("Noted: it may be suggested again")) return "Okay, I may suggest changes there again when there is something new.";
+    if (result.startsWith("Noted: it is tried again")) return "Okay, I'm having it published again, under the same approval.";
+    if (result.includes("not ours to undo") || result.includes("would write over")) return result.replace(/^Not proposed: /, "I can't undo that: ");
     if (result.startsWith("Noted: nothing more about")) return result.replace("Noted:", "Okay,").replace("will be suggested until the user says otherwise", "from me until you say so");
     return "I couldn't suggest that.";
   };
@@ -105,7 +114,8 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
     const lines = d.store.improvements.recent(clot, 20).map((p) => {
       const where = p.chosen === "all" ? "every Clot" : "me only";
       const became = p.decision === "pending" ? "waiting for you" : p.decision === "denied" ? "you declined it" : p.decision === "approved" ? `${p.action === "remove" ? "removed for" : "saved for"} ${where}${p.reversedBy !== null ? ", undone since" : ""}` : "withdrawn";
-      return `- ${p.text.title}: ${became}`;
+      const published = p.decision === "approved" && p.project ? projects?.status(p)?.text : undefined;
+      return `- ${p.text.title}: ${published ?? became}`;
     });
     return lines.length === 0 ? "I haven't suggested anything yet." : `Here's what I've suggested:\n\n${lines.join("\n")}`;
   };
@@ -136,8 +146,12 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
     }
     if (/what did you (improve|change)/i.test(line)) return account(clot);
     if (/^undo that/i.test(line)) {
-      const applied = d.store.improvements.recent(clot, 20).find((p) => p.effect === "applied" && p.reversedBy === null);
+      const applied = d.store.improvements.recent(clot, 20).find((p) => (p.project ? p.decision === "approved" && !p.project.inverse : p.effect === "applied") && p.reversedBy === null);
       return applied ? spoken(await tools.memoryUndo!({ proposal: applied.id, evidence: current.id })) : "I have nothing to undo.";
+    }
+    if (/\b(may|can) suggest/i.test(line) || /try (publishing|it|that) .*again/i.test(line)) {
+      const p = latest();
+      return p ? spoken(await tools.memoryFeedback!({ proposal: p.id, message: current.id, feedback: /suggest/i.test(line) ? "resume" : "retry" })) : "I have suggested nothing.";
     }
     if (/stop suggesting/i.test(line)) {
       const p = latest();
@@ -183,7 +197,7 @@ export function createFakeMemory(d: { store: Store; conv: ConversationService; n
   /** A message as the user types it, handled by the Clot as the send route handles one: the turn is not waited for. */
   async function type(clot: Clot, name: string, text: string): Promise<void> {
     const id = randomUUID();
-    d.conv.addUser(name, { id, text, at: Date.now() });
+    d.conv.addUser(name, { id, text, at: now() });
     void clot.onMessage({ id, text, at: new Date() }).catch((error) => console.error(`[${name}] handling a message failed:`, error));
     // Long enough for the message to be queued and its turn to start.
     await new Promise((resolve) => setTimeout(resolve, 100));

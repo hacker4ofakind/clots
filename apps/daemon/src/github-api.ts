@@ -19,7 +19,7 @@ export class GithubUnreachable extends Error {}
  * and a 15-second timeout. Answers with the status, the response's headers and the JSON body; throws
  * GithubUnreachable when there is no answer.
  */
-export async function githubRequest(token: string, path: string, init: { method?: string; body?: unknown } = {}, fetchFn: typeof fetch = fetch): Promise<{ status: number; headers: Headers; body: any }> {
+export async function githubRequest(token: string, path: string, init: { method?: string; body?: unknown; /** "manual": a redirect is the answer, and the token never follows it. */ redirect?: "manual"; signal?: AbortSignal } = {}, fetchFn: typeof fetch = fetch): Promise<{ status: number; headers: Headers; body: any }> {
   let response: Response;
   try {
     response = await fetchFn(`https://api.github.com${path}`, {
@@ -32,7 +32,8 @@ export async function githubRequest(token: string, path: string, init: { method?
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      ...(init.redirect === undefined ? {} : { redirect: init.redirect }),
+      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (error) {
     const reason = error instanceof Error ? (error.name === "TimeoutError" ? "no answer within 15 seconds" : error.message) : String(error);
@@ -98,22 +99,18 @@ export interface CheckCounts {
 
 const PASSED = ["success", "neutral", "skipped"];
 
+/** How one check run, or one commit status, counts. */
+export const runState = (run: { status?: unknown; conclusion?: unknown }): "passed" | "failed" | "pending" => (run.status !== "completed" ? "pending" : PASSED.includes(String(run.conclusion ?? "")) ? "passed" : "failed");
+export const statusState = (s: { state?: unknown }): "passed" | "failed" | "pending" => (s.state === "success" ? "passed" : s.state === "pending" ? "pending" : "failed");
+
 /** The check runs and commit statuses of a commit, counted; undefined when they cannot be read. */
 export async function checkSummary(token: string, repo: string, sha: string, fetchFn: typeof fetch = fetch): Promise<CheckCounts | undefined> {
   try {
     const [runs, statuses] = await Promise.all([githubRequest(token, `/repos/${repo}/commits/${sha}/check-runs?per_page=100`, {}, fetchFn), githubRequest(token, `/repos/${repo}/commits/${sha}/status`, {}, fetchFn)]);
     if (runs.status !== 200 || statuses.status !== 200) return undefined;
     const counts: CheckCounts = { passed: 0, failed: 0, pending: 0, more: Number(runs.body.total_count ?? 0) > 100 };
-    for (const run of (runs.body.check_runs ?? []) as { status?: string; conclusion?: string }[]) {
-      if (run.status !== "completed") counts.pending += 1;
-      else if (PASSED.includes(run.conclusion ?? "")) counts.passed += 1;
-      else counts.failed += 1;
-    }
-    for (const s of (statuses.body.statuses ?? []) as { state?: string }[]) {
-      if (s.state === "success") counts.passed += 1;
-      else if (s.state === "pending") counts.pending += 1;
-      else counts.failed += 1;
-    }
+    for (const run of (runs.body.check_runs ?? []) as { status?: string; conclusion?: string }[]) counts[runState(run)] += 1;
+    for (const s of (statuses.body.statuses ?? []) as { state?: string }[]) counts[statusState(s)] += 1;
     return counts;
   } catch {
     return undefined;

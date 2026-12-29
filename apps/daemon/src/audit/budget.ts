@@ -18,6 +18,10 @@ export const MAX_REQUESTS = 8;
 /** The requests the CLI may make on its own after a reply: three after one cut off, one after an empty one. */
 export const CHAIN = 4;
 export const AUDIT_MS = 90_000;
+/** Of that, how long a project may take to be read before the review goes on without it. */
+export const DISCOVERY_MS = 20_000;
+/** With less than this left, a review is not started. */
+export const MIN_AUDIT_MS = 15_000;
 /** Kept for the recap, and spare, as parts of the window. */
 const RECAP_PART = 0.1;
 const SPARE_PART = 0.02;

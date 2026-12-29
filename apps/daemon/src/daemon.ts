@@ -17,6 +17,12 @@ import { rulesPrompt } from "./import/rules.js";
 import { Inventory } from "./audit/inventory.js";
 import { memoryPath, permitted, storedFor, takeSnapshot, type AuditSupport } from "./audit/tools.js";
 import { Improvements } from "./improvements/service.js";
+import { askPublication, publicationKind } from "./asks/publication.js";
+import { GithubRemote } from "./improvements/project/github.js";
+import { ProjectInspector } from "./improvements/project/inspector.js";
+import { Projects } from "./improvements/project/proposals.js";
+import { Publisher, type PublicationAsk } from "./improvements/project/publisher.js";
+import { Receipts } from "./improvements/project/receipts.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
 import { SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
@@ -111,7 +117,7 @@ import { diffClots, diffServers, registerLiveConfig } from "./live-config.js";
 import { Asks } from "./asks.js";
 import { askEmail, emailKind, type SendRequest } from "./asks/email.js";
 import { askChoice, choiceKind } from "./asks/choice.js";
-import { askMerge, mergeKind, withdrawMerges } from "./asks/merge.js";
+import { askMerge, mergeKind, withdrawMerges, type MergePayload } from "./asks/merge.js";
 import { memoryKind } from "./asks/memory.js";
 import { askRule, ruleKind } from "./asks/rule.js";
 import { CalendarUndo } from "./calendar-undo.js";
@@ -231,8 +237,13 @@ const deliver = (event: ClotEvent, dropped?: string): void => {
 let onPullRequest: (a: PullRequestChange) => Promise<void> = async () => undefined;
 /** The Clots share one GitHub account; its login is what marks an event as caused by a Clot. Read when the first container starts; set before the intake takes deliveries so a push handled earlier finds it. */
 let clotLogin = "";
+/** A repository moved: approved project changes for it are looked at again. A delivery only wakes, and is never believed. */
+let onProjectChange: (repo: string) => void = () => undefined;
 const handlers = new Map<string, Handler>([
-  ["/webhooks/github", githubHandler({ secret: config.webhookSecret, insertEvent: (event) => store.insertEvent(event), now: () => Date.now(), onPullRequest: (a) => onPullRequest(a), onPing: (repo) => markWebhook(store, repo), onPush: (repo, sender) => void markPush(store, repo, sender, clotLogin) })],
+  ["/webhooks/github", githubHandler({ secret: config.webhookSecret, insertEvent: (event) => store.insertEvent(event), now: () => Date.now(), onPullRequest: (a) => onPullRequest(a), onPing: (repo) => markWebhook(store, repo), onPush: (repo, sender) => {
+    markPush(store, repo, sender, clotLogin);
+    onProjectChange(repo);
+  } })],
 ]);
 /**
  * Composio's path answers from the start: 503 until the daemon has set it up, which tells Composio to deliver
@@ -549,7 +560,14 @@ const workers = new Workers({
     removeWorktree: (clot, path) => removeWorktree(containerName(clot), path),
     worktreeExists: (clot, path) => worktreeExists(containerName(clot), path),
     sessionExists: (clot, id) => sessionExistsAsync(containerName(clot), id),
+    // Asked of the worker's own checkout, which is only read.
+    holdsCommit: async (clot, path, sha) => containerExec(clot, ["git", "-C", path, "merge-base", "--is-ancestor", sha, "HEAD"]).then(() => true, () => false),
   },
+  advance: (slug, branch) => {
+    const repoId = store.projects.repoId(slug);
+    return repoId === undefined ? undefined : store.projects.advanced(repoId, branch);
+  },
+  yielded: (slug) => onProjectChange(slug),
   prsForBranch: (clot, branch, repo) => prsForBranch(containerName(clot), { branch, repo, githubToken: githubToken() }),
   knows: (clot) => runners.has(clot),
   repoOf: (clot) => repoOf.get(clot) ?? null,
@@ -597,6 +615,7 @@ const memoryFolders = new DockerMemoryFolders();
 const memoryLocks = new FolderLocks();
 let improvements: Improvements;
 const improvementAsk = improvementKind(() => improvements);
+const publicationAsk = publicationKind({ projects: () => store.projects, now: () => Date.now(), answered: () => void publisher.wakeAll() });
 const mergeAsk = mergeKind(githubAccount);
 const choiceAsk = choiceKind();
 /** Tells a worker that waited on the user how it ended. Its turn's number is only of use to a connector's yes. */
@@ -763,7 +782,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, improvementAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, improvementAsk, publicationAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -799,6 +818,7 @@ if (composio !== undefined && composioAsk !== undefined) {
 onPullRequest = async (a) => {
   await workers.onPullRequest(a);
   await withdrawMerges(asks, a);
+  onProjectChange(a.repo);
 };
 
 /** Every Clot's tools for the configuration and for restarting. */
@@ -869,6 +889,40 @@ memory = new GlobalMemory({
 });
 /** The daemon's plugin (skills for the Clots), shipped in the repository next to src/. */
 const PLUGIN_SOURCE = fileURLToPath(new URL("../plugin", import.meta.url));
+/** Changes to the projects' own guidance: prepared from GitHub, decided on their cards, and published by one coordinator. */
+const projects = new Projects({
+  store,
+  remote: new GithubRemote({ token: githubToken }),
+  now: () => Date.now(),
+  repoOf: (clot) => (names.includes(clot) ? (repoOf.get(clot) ?? null) : null),
+  workers: () => names.flatMap((clot) => store.listedWorkers(clot)),
+  policy: (repositoryId, target) => config.projectPublication.find((p) => p.repositoryId === repositoryId && p.target === target),
+  rules: (clot) => permissionRules.forClot(clot),
+  secrets: daemonSecrets,
+});
+const projectInspector = new ProjectInspector(projects);
+toolDeps.projects = projectInspector;
+const receipts = new Receipts({ store, projects, conv });
+const publisher: Publisher = new Publisher({
+  projects,
+  policy: projects.d.policy,
+  clots: () => names,
+  service: { get: (ref) => improvements.get(ref), replaceProject: (ref, why) => improvements.replaceProject(ref, why) },
+  ask: (clot, ask) => askPublication(asks, publicationAsk, clot, ask),
+  withdrawAsks: (attempt, reason) => asks.withdrawWhere<PublicationAsk>("publication", (p) => p.attempt === attempt, reason),
+  post: (clot, id, text, ref) => receipts.post(clot, id, text, ref),
+  holdBranch: (slug, branch) => workers.holdBranch(slug, branch),
+  // A yes that is being carried out is let finish; an open question is about a commit that is about to be another.
+  merging: async (slug, number) => {
+    const same = (p: MergePayload) => p.repo === slug && p.number === number;
+    if (store.openAsks().some((a) => a.kind === "merge" && a.state === "busy" && same(a.payload as MergePayload))) return true;
+    await asks.withdrawWhere<MergePayload>("merge", same, "an approved change is being added to the pull request");
+    return false;
+  },
+  after,
+  newId: randomUUID,
+  log: (text) => console.error(`[projects] ${text}`),
+});
 /** What a change may write besides memory: rules, permission rules, skills, extensions and subscriptions. */
 const setup = createSetup({
   store,
@@ -878,6 +932,7 @@ const setup = createSetup({
   clots: names,
   rules: permissionRules,
   secrets: daemonSecrets,
+  projectReadable: (clot, project) => projects.visible(clot, project),
   permissionList: () => config.permissions,
   edits: permissionEdits,
   push: (which) => liveQueries.push(which, (clot) => permissionRules.native(clot)),
@@ -913,6 +968,10 @@ const projector = new Projector({
 toolDeps.inspector = setup.inspector;
 improvements = new Improvements({
   setup: setup.support,
+  projects,
+  wake: (repoId, target) => void publisher.wake(repoId, target),
+  settled: (repoId, target) => publisher.settled(repoId, target),
+  receipt: (ref, askId) => receipts.follow(ref, askId),
   say,
   store,
   effects: new MemoryEffects({
@@ -940,8 +999,12 @@ const audit: AuditSupport = {
   inspector: setup.inspector,
   setupReadable: setup.support.readable,
   inPlace: setup.inPlace,
+  projects: projectInspector,
+  projectReadable: (clot, project) => projects.visible(clot, project),
+  projectStatus: (p) => projects.status(p)?.text,
   deliverable: setup.deliverable,
   inventory: new Inventory({
+    projectWhole: (clot, path, revision) => projectInspector.whole(clot, path, revision),
     sharedExists: (entry) => setup.sharedExists(entry),
     store,
     folders: memoryFolders,
@@ -1261,6 +1324,11 @@ configStore.onChange(["clots"], async (next, prev) => {
 // What a change reaches at once; the rest of the keys are read at startup and the store reports them as waiting for a restart. Registered here,
 // before the parts built later exist: a part that does not exist yet is built from the configuration as it is then, so nothing is missed.
 registerLiveConfig(configStore, {
+  // What was offered under the old setting is shown again; what is approved is held to the new one at its next look.
+  projectPublication: () => {
+    void improvements.refreshProjects().catch((error) => console.error("[projects] refreshing project cards failed:", error instanceof Error ? error.name : error));
+    void publisher.wakeAll();
+  },
   maxWorkers: (limit) => workers.setLimit(limit),
   maxBrowsers: () => browsers.limitChanged(),
   rolloverPercent: (rolloverPercent) => {
@@ -1299,6 +1367,7 @@ registerLiveConfig(configStore, {
   permissions: () => {
     void liveQueries.push("all", (clot) => permissionRules.native(clot));
     void tellSkippedRules();
+    void publisher.wakeAll();
   },
 });
 registerPushRoutes(ui, { push, subscriptions: store.push, publicKey: () => liveEnv.get("VAPID_PUBLIC_KEY") ?? "", now: () => Date.now() });
@@ -1477,6 +1546,9 @@ const tendMemory = () => {
 };
 tendMemory();
 setInterval(tendMemory, 60_000);
+// Approved project changes go on from what GitHub says now, whatever a stop cut off. No Clot's start waits for it.
+onProjectChange = (repo) => void publisher.wakeAll(repo);
+void publisher.start().catch(() => console.error("[projects] taking up what was being published failed"));
 setInterval(() => void asks.sweep(false).catch((error) => console.error("[asks] the hourly sweep failed:", error)), 60 * 60_000);
 // What the connected services can send, for a review, which reads only what is cached: once the accounts are up, then hourly.
 setTimeout(() => void setup.subscriptions.refresh(), 60_000).unref();

@@ -1,7 +1,11 @@
+import type { ProjectRevision } from "./project/types.js";
+
 /** What a proposal is, between the store, the service, the writers and the chat card. */
 
 /** Whom a choice reaches: the Clot that proposed it, or every Clot on this instance. */
 export type Scope = "clot" | "all";
+/** What a card's yes can choose: a scope of this setup, or the one project a change is for. Only decisions know the third. */
+export type DecisionScope = Scope | "project";
 
 /**
  * One exact change a choice makes. `local`: a file of the Clot's own memory. `override`: the Clot's own version of a global
@@ -113,17 +117,19 @@ export interface Proposal extends ProposalRef {
   topic: string;
   action: "save" | "remove";
   text: ProposalText;
-  recommended: Scope;
+  recommended: DecisionScope;
   /** The owner's messages this rests on: their ids, and a hash of each one's words so a repeat counts once. */
   sources: { id: string; hash: string }[];
   variants: Variant[];
   /** The changes each choice makes, for a proposal that is not only memory; empty for a memory proposal. */
   plans: ScopePlan[];
+  /** The change to a project's repository, for a proposal that is one; it is looked at before the two above. */
+  project: ProjectRevision | null;
   /** What a setup proposal asked for, from which it is prepared again when what it rested on changed. */
   intent: unknown;
   decision: DecisionStatus;
   effect: EffectStatus;
-  chosen: Scope | null;
+  chosen: DecisionScope | null;
   /** Why the last application failed, in words safe to show. */
   failure: string | null;
   /** The applied proposal this one reverses. */

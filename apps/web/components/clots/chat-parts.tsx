@@ -15,6 +15,7 @@ import type { Item } from "./chat-items";
 import { ClotIcon, NamedIcon } from "./clot-icon";
 import { InlineCode } from "./inline-code";
 import { Markdown } from "./markdown";
+import { PublicationLink, publicationOf } from "./project-change";
 
 /** Copies a reply as the Clot wrote it, Claritee widget fences included, and shows a tick for two seconds. */
 export function CopyReply({ text }: { text: string }) {
@@ -117,6 +118,7 @@ export function Note({ message }: { message: MessageView }) {
   if (!recap) {
     // A note of several lines (an import's summary) keeps them, and reads from the left.
     const lines = message.text.includes("\n");
+    const publication = publicationOf(message.data);
     return (
       <div className={cn("flex max-w-full min-w-0 gap-1.5 self-center py-1 text-caption [overflow-wrap:anywhere] leading-normal font-normal text-muted-foreground", lines ? "items-start text-left" : "items-center text-center")}>
         <InfoIcon size={16} className={cn("shrink-0", lines && "mt-0.5")} aria-hidden />
@@ -136,6 +138,7 @@ export function Note({ message }: { message: MessageView }) {
               </p>
             ),
           )}
+          {publication ? <PublicationLink publication={publication} /> : null}
         </div>
       </div>
     );

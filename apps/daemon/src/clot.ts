@@ -17,9 +17,10 @@ import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
 import { MAIN_EFFORT, OPUS } from "./models.js";
 import type { Handoff } from "./pipeline.js";
-import { AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
+import { AUDIT_MS, DISCOVERY_MS, MIN_AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
 import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
 import type { Handoff as SessionHandoff, HandoffCause } from "./audit/store.js";
+import type { ProjectScan } from "./audit/inventory.js";
 import { confinedTools, proposalReadable, type AuditSupport, type ConfinedContext } from "./audit/tools.js";
 import { confinedToolTokens } from "./audit/tool-specs.js";
 import { SessionRoster, type RosterEntry } from "./roster.js";
@@ -1465,12 +1466,33 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     if (this.d.memoryReady !== undefined && !(await this.d.memoryReady(name))) throw new Error("its memory could not be brought up to date");
   }
 
+  /** The project's guidance for the weekly review; nothing when GitHub does not answer in time, and the rest of the review goes on. */
+  private async discover(support: AuditSupport): Promise<ProjectScan | undefined> {
+    if (!support.projects) return undefined;
+    const { name } = this.d;
+    const stop = new AbortController();
+    const late = new Promise<undefined>((resolve) => {
+      this.d.schedule(DISCOVERY_MS, () => {
+        stop.abort();
+        resolve(undefined);
+      });
+    });
+    const scan = support.projects.scan(name, stop.signal).catch((error) => {
+      if (!stop.signal.aborted) console.error(`[${name}] reading the project for the review failed:`, error instanceof Error ? error.name : "unknown");
+      return undefined;
+    });
+    // Whatever arrives after that is dropped, answered or not.
+    return Promise.race([scan, late]);
+  }
+
   /** The audit of a handoff as a turn ready to run, or undefined when its budget cannot be kept. */
   private async planAudit(support: AuditSupport, h: SessionHandoff, attempt: string): Promise<AuditTurn | undefined> {
     const { store, name } = this.d;
     const session = store.activeSession(name)!;
     const budget = planBudget({ tokens: session.contextTokens, window: session.contextWindow, summary: h.summary });
     if (!budget) return undefined;
+    // Counted from here: what is read before the turn takes from the turn's own time, and never holds the handoff up.
+    const deadline = this.d.now().getTime() + AUDIT_MS;
     this.stopRequested = false;
     this.auditing = true;
     await this.upToDate();
@@ -1479,14 +1501,16 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       const now = store.audit.get(h.sessionId);
       return !timedOut && !this.stopRequested && now?.phase === "auditing" && now.attempt === attempt;
     };
-    const context: ConfinedContext = { clot: name, mode: "audit", outsider: h.outsider, snapshot: await support.snapshot(name), claims: await support.inventory.claim(h, WEEKLY_ITEMS), active };
+    const project = await this.discover(support);
+    if (deadline - this.d.now().getTime() < MIN_AUDIT_MS || this.stopRequested) return undefined;
+    const context: ConfinedContext = { clot: name, mode: "audit", outsider: h.outsider, snapshot: await support.snapshot(name), claims: await support.inventory.claim(h, WEEKLY_ITEMS, project), active, ...(project ? { project: { sha: project.sha } } : {}) };
     const tools = confinedTools(support, context);
     const guard = new TurnGuard(budget);
     const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
     const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
     const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
     const room = budget.usable - overhead - (1 + CHAIN) * (budget.maxOutput + 200);
-    const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h), weekly: context.claims, evidence: messages.slice(-10), decisions }, support.inspector !== undefined);
+    const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h, project), weekly: context.claims, evidence: messages.slice(-10), decisions }, support.inspector !== undefined);
     if (!guard.admits(estimateTokens(prompt) + overhead)) return undefined;
     return {
       run: async () => {
@@ -1505,7 +1529,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         this.live = turn;
         this.liveKind = "audit";
         this.d.conv.setState(name, "working");
-        this.d.schedule(AUDIT_MS, () => {
+        this.d.schedule(Math.max(0, deadline - this.d.now().getTime()), () => {
           if (this.live !== turn) return;
           timedOut = true;
           turn.stop();
@@ -1562,9 +1586,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0];
       // A file the rules deny now is not read to the model, though the owner still sees the card.
       const visible = proposalReadable(support, name, p);
-      // A change across formats is revised from what was asked for, so the model is given that.
-      const setup = p.plans.length > 0;
-      const wording = !visible ? "(withheld: a file of this proposal cannot be read now)" : setup ? JSON.stringify(p.intent) : memoryParts(shown!.after ?? shown!.before ?? "").body;
+      // A change across formats, or to a project, is revised from what was asked for, so the model is given that.
+      const setup = p.plans.length > 0 || p.project !== null;
+      const wording = !visible ? "(withheld: a file of this proposal cannot be read now)" : p.project ? JSON.stringify({ project: p.project.intent }) : setup ? JSON.stringify(p.intent) : memoryParts(shown!.after ?? shown!.before ?? "").body;
       const note = discussionNote({ id: p.id, title: visible ? p.text.title : "a memory the rules now hide", wording, messageId: row.id, setup });
       if (!guard.admits(estimateTokens(`${note}\n\n${row.text}`) + confinedToolTokens(tools) + CLI_REMINDERS) || this.d.now().getTime() >= h.deadline!) return this.queueDiscussion(row.id);
       const turn = this.d.runner.startTurn({
@@ -1634,6 +1658,13 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const lines: OutcomeLine[] = [];
     for (const item of sealed.items) {
       const p = store.improvements.get(item);
+      if (p?.project) {
+        const readable = proposalReadable(support, name, p);
+        const open = item.state === "applying" || (p.decision === "approved" && item.state === "failed");
+        const stands = open && readable ? support.projectStatus?.(p) : undefined;
+        lines.push({ id: item.id, title: readable ? item.title : "a change to the project the rules now hide", state: open ? "publishing" : item.state === "applied" ? (p.project.inverse?.mode === "cancel" ? "removed" : "published") : item.state, forAll: false, ...(stands === undefined ? {} : { stands }) });
+        continue;
+      }
       if (p && p.plans.length > 0) {
         const plan = p.plans.find((x) => x.scope === (item.scope ?? p.recommended)) ?? p.plans[0]!;
         const readable = proposalReadable(support, name, p);

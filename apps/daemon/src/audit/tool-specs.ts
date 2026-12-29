@@ -31,9 +31,10 @@ const confinedSetup = {
   reason: z.string().max(600),
   evidence: z.array(z.string()).max(10).optional(),
   evidence_summary: z.string().max(600),
-  recommend: z.enum(["this_clot", "all_clots"]),
+  recommend: z.enum(["this_clot", "all_clots", "this_project"]),
   why_scope: z.string().max(300),
-  intent: z.record(z.string(), z.unknown()).describe("{op, to?, from?, content?}"),
+  intent: z.record(z.string(), z.unknown()).optional().describe("{op, to?, from?, content?}"),
+  project: z.record(z.string(), z.unknown()).optional().describe("With this_project, instead of intent."),
 };
 
 /** The tools of a confined turn: each with its name, what it takes and what it runs. */
@@ -57,8 +58,8 @@ export function confinedToolSpecs(tools: ConfinedTools): { name: string; descrip
     },
     tools.setupInspect && {
       name: "setup_inspect",
-      description: "Rules, permissions, skills, extensions, subscriptions: what=guide|list|read|schema.",
-      shape: { what: z.enum(["list", "read", "schema", "guide"]), family: z.enum(["memory", "guidance", "permission", "skill", "extension", "subscription"]).optional(), id: z.string().max(300).optional(), offset: z.number().int().min(0).optional() },
+      description: "Rules, permissions, skills, extensions, subscriptions, the project's guidance: what=guide|list|read|schema.",
+      shape: { what: z.enum(["list", "read", "schema", "guide"]), family: z.enum(["memory", "guidance", "permission", "skill", "extension", "subscription", "project"]).optional(), id: z.string().max(300).optional(), offset: z.number().int().min(0).optional(), pull: z.number().int().positive().optional() },
       run: (a: InspectArgs) => tools.setupInspect!(a),
     },
     tools.setupPropose && { name: "setup_propose", description: "Puts one setup change or move to the user. Get its format from setup_inspect first.", shape: confinedSetup, run: (a: SetupArgs) => tools.setupPropose!(a) },

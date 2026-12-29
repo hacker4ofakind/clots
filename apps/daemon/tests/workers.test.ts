@@ -3,6 +3,7 @@ import type { AgentRunner, TurnHandle, TurnRequest, TurnResult, WorkerTurnReques
 import { Store, type InboxInsert } from "../src/store.js";
 import { makeSharedTools, makeTools, type ToolDeps, type TurnContext } from "../src/tools.js";
 import type { TurnActivity } from "../src/types.js";
+import { pushVerdict } from "../src/agent/worker-guard.js";
 import { PEER_MESSAGES_PER_DAY, Workers, type WorkersDeps } from "../src/workers.js";
 
 /** A live worker turn the test ends by hand. */
@@ -918,5 +919,52 @@ describe("a worker's report with a widget", () => {
     expect(text).toContain("```claritee-source\nText { hi }\n```");
     expect(text).not.toMatch(/```claritee\n/);
     expect(text).toContain("widgets are for the user");
+  });
+});
+
+describe("a commit the daemon adds to a worker's branch", () => {
+  const ID = "00000001-0000-0000-0000-000000000000";
+  const BRANCH = "clot/fix-x-1a2b";
+  const SHA = "c".repeat(40);
+
+  it("waits for the turn on that branch, and keeps the next one back until it is made", async () => {
+    let yielded: string[] = [];
+    await rebuild({ yielded: (slug) => void yielded.push(slug) });
+    await workers.start("graphite", fix);
+    expect(workers.holdBranch("o/r", BRANCH)).toBeUndefined();
+    expect(workers.holdBranch("o/shop", BRANCH)).toBeDefined();
+    finishTurn(runner.turns.at(-1)!);
+    await settle();
+    expect(yielded).toEqual(["o/r"]);
+    const release = workers.holdBranch("o/r", BRANCH)!;
+    const turns = runner.turns.length;
+    await workers.message("graphite", ID, "Go on.");
+    await settle();
+    expect(runner.turns).toHaveLength(turns);
+    yielded = [];
+    release();
+    release();
+    await settle();
+    expect(runner.turns).toHaveLength(turns + 1);
+  });
+
+  it("is told to the next turn, and no push goes out before the checkout has it", async () => {
+    let has = false;
+    await rebuild({ advance: (slug, branch) => (slug === "o/r" && branch === BRANCH ? SHA : undefined) });
+    deps.container.holdsCommit = async () => has;
+    await workers.start("graphite", fix);
+    const { req } = runner.turns.at(-1)!;
+    expect(req.prompt).toContain(`git rebase origin/${BRANCH}`);
+    for (const line of [`git push -u origin ${BRANCH}`, `git push --force-with-lease origin ${BRANCH}`, `npm test && git push origin HEAD:${BRANCH}`]) {
+      const verdict = await pushVerdict(line, req.guard);
+      expect(verdict.ok ? "" : verdict.reason).toContain("would leave out a commit of your branch");
+    }
+    expect(await pushVerdict("git status", req.guard)).toEqual({ ok: true });
+    has = true;
+    expect(await pushVerdict(`git push -u origin ${BRANCH}`, req.guard)).toEqual({ ok: true });
+    deps.container.holdsCommit = async () => {
+      throw new Error("the container is down");
+    };
+    expect((await pushVerdict(`git push -u origin ${BRANCH}`, req.guard)).ok).toBe(false);
   });
 });

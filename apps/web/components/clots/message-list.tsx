@@ -6,6 +6,7 @@ import { isBrowserActivity, PhoneThumbnail, useLatestFrame } from "@/components/
 import { TeachCard } from "@/components/browser/teach-card";
 import { cn } from "@/lib/utils";
 import { AskCard, AskOutcome, forgetAnswerFocus } from "./ask-card";
+import { publicationOf } from "./project-change";
 import { endedOutcomes, stampedIds, time, type Ended, type Item } from "./chat-items";
 import { Activity, CopyReply, Note, UserBubble } from "./chat-parts";
 import { Markdown } from "./markdown";
@@ -88,7 +89,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
             const open = openAsks.find((a) => a.id === id);
             if (open) return <AskCard key={message.id} card={{ id, state: open.state, snapshot: open }} focus={focusAsk === id} />;
             const done = ended.get(id);
-            return done !== undefined ? <AskOutcome key={message.id} askId={id} text={done.text} result={done.result} /> : null;
+            return done !== undefined ? <AskOutcome key={message.id} askId={id} text={done.text} result={done.result} publication={publicationOf(message.data)} /> : null;
           }
         }
       })}

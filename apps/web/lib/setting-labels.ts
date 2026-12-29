@@ -17,6 +17,7 @@ const LABELS: Record<string, string> = {
   rulebookDir: "The rulebook folder",
   hold: "The wait for events",
   sweep: "Looking through the connectors",
+  projectPublication: "Publishing small project changes",
   spend: "The spending warning",
   gates: "The schedule",
   clots: "The Clots list",

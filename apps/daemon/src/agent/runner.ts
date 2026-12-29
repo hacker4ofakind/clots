@@ -22,7 +22,7 @@ import { InputQueue } from "./input-queue.js";
 import { isSuccessfulResult, isTurnActivity, TurnTracker } from "./turn-tracker.js";
 import { parseRateLimit, type RateLimitState } from "./usage.js";
 import type { Reading, UsageSnapshot } from "../gates.js";
-import { guardCommand, type GuardContext } from "./worker-guard.js";
+import { guardCommand, pushVerdict, type GuardContext } from "./worker-guard.js";
 
 interface TurnBase {
   /** Set to continue an existing session. */
@@ -473,6 +473,9 @@ ${rules}`) },
                 if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
                 const answer = workerHookAnswer(hook.tool_name, hook.tool_input, req.guard);
                 if (answer.hookSpecificOutput) return answer;
+                const { command } = asRecord(hook.tool_input);
+                const push = typeof command === "string" ? await pushVerdict(command, req.guard) : undefined;
+                if (push && !push.ok) return hookAnswer(push);
                 const gone = o.revoked?.(hook.tool_name, hook.tool_input);
                 if (gone) return hookAnswer({ ok: false, reason: gone });
                 const refused = await ruled(hook.tool_name, hook.tool_input, hook.cwd ?? cwd, callId);

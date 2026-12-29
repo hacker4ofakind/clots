@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
 import { InlineCode, ProseText } from "./inline-code";
+import { ProjectChange } from "./project-change";
 
 type Proposal = NonNullable<AskSnapshot["view"]["proposal"]>;
 type Choice = Proposal["choices"][number];
@@ -108,6 +109,8 @@ function commonTitles(choices: Choice[]): Map<string, string> {
 interface Option {
   pick: Pick;
   label: string;
+  /** Rules of the user's own that ask or refuse once more before it takes effect. */
+  gates?: string[];
   /** What the files it writes are called (most of them), when the card lists many. */
   title?: string;
   consequence: string;
@@ -131,16 +134,17 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
   // The card shows one wording, the recommended scope's, whatever is picked.
   const shown = recommended ?? proposal.choices[0]!;
   // A change across formats shows what each file holds, rather than one memory's wording and name.
+  const { project } = proposal;
   const setup = proposal.choices.some((c) => c.changes !== undefined);
   const titles = useMemo(() => commonTitles(proposal.choices), [proposal.choices]);
   const options: Option[] = [
-    { pick: "deny", label: "Deny", consequence: proposal.partly ? DENY_PARTLY_CONSEQUENCE : DENY_CONSEQUENCE },
+    { pick: "deny", label: "Deny", consequence: proposal.deny ?? (proposal.partly ? DENY_PARTLY_CONSEQUENCE : DENY_CONSEQUENCE) },
     ...proposal.choices.map(
       (c): Option => ({
         pick: c.scope,
         label: c.label,
         consequence: c.consequence,
-        ...(setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
+        ...(project ? { gates: project.gates } : setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
       }),
     ),
   ];
@@ -154,10 +158,10 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
       <p className="text-chat break-words">
         <InlineCode text={proposal.reason} />
       </p>
-      {setup ? <Changes choices={proposal.choices} titles={titles} /> : <Wording choice={shown} />}
+      {project ? <ProjectChange project={project} /> : setup ? <Changes choices={proposal.choices} titles={titles} /> : <Wording choice={shown} />}
       {/* One column of labels and one of values, so the values share a left edge at every width. */}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-label font-normal leading-normal md:text-body md:leading-normal">
-        {setup ? null : (
+        {setup || project ? null : (
           <>
             <dt className="text-muted-foreground">Listed as</dt>
             <dd className="break-words">
@@ -240,6 +244,11 @@ function Effect({ option }: { option: Option }) {
       <span data-proposal-consequence={option.pick}>
         <InlineCode text={option.consequence} />
       </span>
+      {option.gates?.map((gate) => (
+        <span key={gate} className="block break-words text-foreground" data-proposal-gate>
+          <InlineCode text={gate} />
+        </span>
+      ))}
       {option.coverage !== undefined ? (
         <span className="block break-words" data-proposal-coverage={option.pick}>
           Covers {option.coverage.covered.join("; ")}.{option.coverage.uncovered.length > 0 ? ` Not covered: ${option.coverage.uncovered.join("; ")}.` : ""}

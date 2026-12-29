@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import type { Phase } from "../improvements/project/types.js";
 import type { Store } from "../store.js";
 import type { SeedReason } from "../types.js";
 
@@ -54,7 +55,9 @@ export interface Outcome {
   revision: number;
   title: string;
   state: "applied" | "denied" | "pending" | "failed" | "applying" | "reversed" | "withdrawn";
-  scope: "clot" | "all" | null;
+  scope: "clot" | "all" | "project" | null;
+  /** How far an approved project change had come at the cut. */
+  phase?: Phase;
 }
 
 export interface Outcomes {
@@ -295,7 +298,8 @@ export class AuditStore {
                   ? "failed"
                   : "pending"
                 : "withdrawn";
-        return { id: p.id, revision: p.revision, title: p.text.title, state, scope: p.chosen };
+        const phase = p.project && p.decision === "approved" ? this.store.projects.get(p)?.phase : undefined;
+        return { id: p.id, revision: p.revision, title: p.text.title, state, scope: p.chosen, ...(phase === undefined ? {} : { phase }) };
       });
       const watermark = Number(this.store.getState("proposal-transition") ?? "0");
       this.db.prepare("UPDATE session_handoffs SET outcomes = ? WHERE session_id = ?").run(JSON.stringify({ watermark, items }), oldId);
@@ -420,7 +424,7 @@ export class AuditStore {
         `SELECT m.file FROM audit_manifest m LEFT JOIN audit_reviews r ON r.owner = m.owner AND r.file = m.file
          WHERE m.owner = @owner AND m.state = 'open'
          ORDER BY r.reviewed_at ASC NULLS FIRST,
-           (SELECT COUNT(*) FROM audit_encounters e WHERE e.file = m.file AND (@owner = '*' OR e.clot = @owner)) DESC,
+           (SELECT COUNT(*) FROM audit_encounters e WHERE e.file = m.file AND (@owner = '*' OR @owner LIKE 'project:%' OR e.clot = @owner)) DESC,
            m.changed_at DESC, m.file ASC`,
       )
       .pluck()
@@ -438,6 +442,11 @@ export class AuditStore {
     this.db.prepare("UPDATE audit_manifest SET state = 'done', claim_id = NULL, claimed_by = NULL WHERE owner = ? AND file = ?").run(r.owner, r.file);
     this.db.prepare("INSERT INTO audit_reviews (owner, file, reviewed_at) VALUES (?, ?, ?) ON CONFLICT(owner, file) DO UPDATE SET reviewed_at = excluded.reviewed_at").run(r.owner, r.file, now);
     return r.owner;
+  }
+
+  /** When an entry was last reviewed. */
+  reviewedAt(owner: string, file: string): number | undefined {
+    return this.db.prepare("SELECT reviewed_at FROM audit_reviews WHERE owner = ? AND file = ?").pluck().get(owner, file) as number | undefined;
   }
 
   /** A cycle is done once all of it was found and nothing of it is open or claimed. */

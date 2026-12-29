@@ -76,8 +76,8 @@ function memoryToolList(tools: DaemonTools) {
     tool("memory_history", "Lists your memory proposals and what became of them, what the user asked you to stop suggesting, and the IDs of their recent messages. Read it before proposing, and to answer what you have changed or improved.", {}, () => reply(() => tools.memoryHistory!()), always),
     tool(
       "memory_feedback",
-      "Records what the user said about a proposal: why they declined it (explain), that they want no more suggestions about it (stop), or that you may suggest it again (resume). Resume only for words that say you may suggest it again, never for the same correction repeated.",
-      { proposal: z.number().int(), message: z.string().describe("The ID of the user's message saying so."), feedback: z.enum(["explain", "stop", "resume"]) },
+      "Records what the user said about a proposal: why they declined it (explain), that they want no more suggestions about it (stop), or that you may suggest it again (resume). Resume only for words that say you may suggest it again, never for the same correction repeated. For a change to the project: to try publishing it again after it was stopped (retry), or whether every contributor of the project uses Clots (everyone_uses_clots, not_everyone_uses_clots).",
+      { proposal: z.number().int(), message: z.string().describe("The ID of the user's message saying so."), feedback: z.enum(["explain", "stop", "resume", "retry", "everyone_uses_clots", "not_everyone_uses_clots"]) },
       (a) => reply(() => tools.memoryFeedback!(a)),
       always,
     ),
@@ -92,9 +92,10 @@ const setupChange = {
   reason: z.string().max(600).describe("Why, in the user's terms."),
   evidence: z.array(z.string()).max(10).optional().describe("IDs of the user's own messages (memory_history), or of an observation from setup_inspect for upkeep."),
   evidence_summary: z.string().max(600),
-  recommend: z.enum(["this_clot", "all_clots"]),
+  recommend: z.enum(["this_clot", "all_clots", "this_project"]).describe("this_project, always, for a change to the project's own guidance."),
   why_scope: z.string().max(300),
-  intent: z.record(z.string(), z.unknown()).describe("{op: save|remove|move, to?: {family, id}, from?: {family, id}, content?}. setup_inspect what=schema gives a family's."),
+  project: z.record(z.string(), z.unknown()).optional().describe("Instead of intent, for the project's own guidance: {kind, edits, related?}. setup_inspect what=guide and what=schema with family=project say how."),
+  intent: z.record(z.string(), z.unknown()).optional().describe("{op: save|remove|move, to?: {family, id}, from?: {family, id}, content?}. setup_inspect what=schema gives a family's."),
 };
 
 /** The setup tools: the main session's alone. */
@@ -103,8 +104,8 @@ function setupToolList(tools: DaemonTools) {
   return [
     tool(
       "setup_inspect",
-      "Looks at what can be changed besides memory: rules, permission rules, skills, additions to shipped skills and subscriptions. what=guide says how to choose, list and read show what is there, schema gives a format's fields.",
-      { what: z.enum(["list", "read", "schema", "guide"]), family: z.enum(["memory", "guidance", "permission", "skill", "extension", "subscription"]).optional(), id: z.string().max(300).optional(), offset: z.number().int().min(0).optional() },
+      "Looks at what can be changed besides memory: rules, permission rules, skills, additions to shipped skills, subscriptions, and the project's own guidance on GitHub (family project). what=guide says how to choose, list and read show what is there, schema gives a format's fields.",
+      { what: z.enum(["list", "read", "schema", "guide"]), family: z.enum(["memory", "guidance", "permission", "skill", "extension", "subscription", "project"]).optional(), id: z.string().max(300).optional(), offset: z.number().int().min(0).optional(), pull: z.number().int().positive().optional().describe("For family project: one of your workers' open pull requests.") },
       (a) => reply(() => tools.setupInspect!(a)),
       always,
     ),

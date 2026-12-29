@@ -56,7 +56,27 @@ export interface SetupEntry {
   flag?: string;
 }
 
+/** One file of a project's guidance: named by its path, at Git's own revision of it. */
+export interface ProjectEntry {
+  path: string;
+  revision: string;
+  /** Whether the Clot that looked may read it. One it may not is there, and is left for another. */
+  readable: boolean;
+}
+
+/** A project's guidance as one whole look at one commit found it. Never part of it: what is missing would seem to be gone. */
+export interface ProjectScan {
+  /** The cycle's owner: the repository and branch, so that the Clots of one project share the work. */
+  owner: string;
+  sha: string;
+  entries: Map<string, ProjectEntry>;
+  /** Everything there is due for a look, since then and why. */
+  flag?: { since: number; why: string };
+}
+
 export interface InventoryDeps {
+  /** Whether all of a project file's revision was handed to the Clot, and it may still read it. */
+  projectWhole?: (clot: string, path: string, revision: string) => boolean;
   /** What may be read besides memory; without it a review is of memory alone. */
   setup?: (clot: string) => SetupEntry[];
   /** Whether a shared one of those is there at all, though this Clot's view does not hold it. */
@@ -115,12 +135,13 @@ export class Inventory {
   }
 
   /** Claims up to `limit` entries for this attempt, shared and private in turn. */
-  async claim(h: Handoff, limit: number): Promise<Claim[]> {
+  async claim(h: Handoff, limit: number, project?: ProjectScan): Promise<Claim[]> {
     const present = await this.present(h.clot);
     const { store } = this.d;
     const now = this.d.now();
     return store.inTransaction(() => {
       const queues = [SHARED, h.clot].map((owner) => this.queue(owner, h.clot, owner === SHARED ? present.shared : present.own, present.setup));
+      if (project) queues.push(this.projectQueue(project));
       const held = store.improvements.overrides(h.clot);
       const claims: Claim[] = [];
       while (claims.length < limit && queues.some((q) => q.length > 0)) {
@@ -136,12 +157,47 @@ export class Inventory {
           }
           const claimId = randomUUID();
           store.audit.claim(next.owner, next.file, claimId, h.sessionId, now);
+          if (project && next.owner === project.owner) {
+            claims.push({ ...this.projectItem(project, next.file), claimId });
+            continue;
+          }
           claims.push({ ...this.item(present, h.clot, next.owner, next.file)!, claimId });
         }
       }
-      for (const owner of [SHARED, h.clot]) store.audit.settleCycle(owner, now);
+      for (const owner of [SHARED, h.clot, ...(project ? [project.owner] : [])]) store.audit.settleCycle(owner, now);
       return claims;
     });
+  }
+
+  private projectItem(project: ProjectScan, file: string): Item {
+    const entry = project.entries.get(file)!;
+    const reviewed = this.d.store.audit.reviewedAt(project.owner, file);
+    return { family: "project", scope: "shared", owner: project.owner, file, revision: entry.revision, listed: true, ...(project.flag && (reviewed === undefined || reviewed < project.flag.since) ? { flag: project.flag.why } : {}) };
+  }
+
+  /** The same for a project, from a look that was whole: what a Clot may not read waits for one that may. */
+  private projectQueue(project: ProjectScan): { owner: string; file: string }[] {
+    const { audit } = this.d.store;
+    const now = this.d.now();
+    const { owner, entries, flag } = project;
+    let cycle = audit.cycle(owner);
+    if (!cycle || (cycle.completedAt !== null && now >= cycle.completedAt + WEEK_MS)) cycle = audit.startCycle(owner);
+    if (!cycle.sealed) {
+      const after = audit.cursor(owner);
+      const rest = [...entries.keys()].sort().filter((file) => file > after);
+      audit.discover(owner, rest.slice(0, PAGE).map((file) => ({ file, revision: entries.get(file)!.revision })), rest.length <= PAGE, now);
+    }
+    for (const known of audit.manifest(owner)) {
+      const entry = entries.get(known.file);
+      const expired = known.state === "claimed" && known.claimedAt! + CLAIM_MS <= now;
+      if (!entry) audit.retire(owner, known.file);
+      else if (entry.revision !== known.revision) audit.requeue(owner, known.file, entry.revision, now);
+      else if (expired || (known.state === "blocked" && entry.readable)) audit.reopen(owner, known.file);
+      // Who may read it changed: it is due again, whatever was concluded before.
+      else if (flag && known.state === "done" && (audit.reviewedAt(owner, known.file) ?? 0) < flag.since) audit.reopen(owner, known.file);
+      if (entry && !entry.readable) audit.block(owner, known.file);
+    }
+    return audit.openEntries(owner).map((file) => ({ owner, file }));
   }
 
   /** Brings an owner's cycle up to what is there now, and returns its open entries in the order to take them. */
@@ -193,7 +249,8 @@ export class Inventory {
   }
 
   /** Whether everything of an entry was handed over; true for a memory file, which a look returns whole or not at all. */
-  wholeRead(clot: string, file: string): boolean {
+  wholeRead(clot: string, file: string, revision: string): boolean {
+    if (file.startsWith("project:")) return this.d.projectWhole?.(clot, file.slice("project:".length), revision) ?? false;
     const entry = this.d.setup?.(clot).find((e) => `${e.family}:${e.id}` === file);
     if (!entry) return true;
     const [first] = this.d.store.setup.read(clot, file, this.readRevision(entry.text));
@@ -222,9 +279,10 @@ export class Inventory {
   }
 
   /** What the session of a handoff read, as each entry is now. */
-  async session(h: Handoff): Promise<Item[]> {
+  async session(h: Handoff, project?: ProjectScan): Promise<Item[]> {
     const present = await this.present(h.clot);
     return this.d.store.audit.sessionEncounters(h.sessionId, h.generation).flatMap((file) => {
+      if (file.startsWith("project:")) return project?.entries.get(file)?.readable ? [this.projectItem(project, file)] : [];
       // A shipped skill with nothing added to it is nothing to review.
       if (file.startsWith("extension:") && !present.setup.has(file)) return [];
       const owner = present.own?.has(file) ? h.clot : SHARED;
