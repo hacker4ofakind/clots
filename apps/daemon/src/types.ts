@@ -1,6 +1,5 @@
 export type Effort = "low" | "medium" | "high" | "xhigh";
 /** The main session only ever runs at these. */
-export type MainEffort = "low" | "medium";
 export type WorkerModel = "opus" | "sonnet" | "haiku";
 
 /** Why a session was started: the previous one filled its context, the user asked for a fresh one, or the Clot moved onto a repository. */

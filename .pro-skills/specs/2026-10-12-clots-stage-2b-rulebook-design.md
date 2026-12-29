@@ -291,7 +291,7 @@ comment; later sources add theirs without changing rules that already exist.
 
 ## 8. The `&rules` command
 
-Both forms are handled by the daemon at once, as `&effort` is, and never reach
+Both forms are handled by the daemon at once, and never reach
 the model. They work while a turn is running.
 
 | Command | Effect |

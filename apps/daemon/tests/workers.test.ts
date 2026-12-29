@@ -31,7 +31,7 @@ class FakeRunner implements AgentRunner {
     };
     this.turns.push(live);
     return {
-      push: (text, _effort, _images, _promptId, typed) => {
+      push: (text, _images, _promptId, typed) => {
         if (typed) live.typed = true;
         if (live.acceptPushes) live.pushes.push(text);
         return live.acceptPushes;
@@ -151,7 +151,7 @@ async function rebuild(overrides: Partial<WorkersDeps>): Promise<void> {
   await workers.startUp();
 }
 
-const fix = { title: "Fix X", brief: "Fix X in a.ts. Done when npm test passes.", model: "sonnet" as const, effort: "high" as const, urgent: false, gateOk: true };
+const fix = { title: "Fix X", brief: "Fix X in a.ts. Done when npm test passes.", model: "sonnet" as const, effort: "medium" as const, urgent: false, gateOk: true };
 
 beforeEach(async () => {
   store = new Store(":memory:");
@@ -181,13 +181,13 @@ beforeEach(async () => {
 });
 
 describe("Workers", () => {
-  it("makes the worktree and starts a turn with the brief, on Sonnet 5.6 high", async () => {
+  it("makes the worktree and starts a turn with the brief, on Sonnet 5.6 medium", async () => {
     const reply = await workers.start("graphite", fix);
     expect(reply).toContain("Started worker 00000001 on branch clot/fix-x-1a2b");
     expect(runner.turns).toHaveLength(1);
-    expect(runner.turns[0].req).toMatchObject({ role: "worker", model: "claude-sonnet-5-6", effort: "high", cwd: "/workspace/worktrees/00000001-0000-0000-0000-000000000000", prompt: fix.brief, guard: { branch: "clot/fix-x-1a2b", base: "main", repo: "o/r" }, env: { PORT: "4100" } });
+    expect(runner.turns[0].req).toMatchObject({ role: "worker", model: "claude-sonnet-5-6", effort: "medium", cwd: "/workspace/worktrees/00000001-0000-0000-0000-000000000000", prompt: fix.brief, guard: { branch: "clot/fix-x-1a2b", base: "main", repo: "o/r" }, env: { PORT: "4100" } });
     expect(runner.turns[0].req.systemPrompt).toContain("You are a worker for the Clot graphite");
-    expect(workers.lines("graphite")).toEqual(['- 00000001 "Fix X": running, Sonnet 5.6 high, branch clot/fix-x-1a2b, pull request none yet']);
+    expect(workers.lines("graphite")).toEqual(['- 00000001 "Fix X": running, Sonnet 5.6 medium, branch clot/fix-x-1a2b, pull request none yet']);
   });
 
   it("groups the workers a turn starts under the turn, and asks for its card with the first", async () => {
@@ -451,8 +451,8 @@ describe("Workers", () => {
     expect(store.listedWorkers("graphite")).toHaveLength(20);
   });
 
-  it("refuses Haiku at high, a bad title and a twenty-first listed worker", async () => {
-    expect(await workers.start("graphite", { ...fix, model: "haiku", effort: "high" })).toBe("Refused: Haiku is not run at high. Use sonnet at high.");
+  it("refuses an effort above medium, a bad title and a twenty-first listed worker", async () => {
+    for (const effort of ["high", "xhigh"] as const) expect(await workers.start("graphite", { ...fix, effort })).toContain("the effort low or medium");
     expect(await workers.start("graphite", { ...fix, title: "X" })).toContain("Refused");
     for (let i = 0; i < 20; i += 1) await workers.start("graphite", { ...fix, title: `Task ${i}` });
     expect(await workers.start("graphite", { ...fix, title: "One more" })).toBe("Refused: graphite already has 20 workers listed, all busy or waiting. Stop one first.");
@@ -700,15 +700,15 @@ describe("the main session's worker tools", () => {
     store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
     store.recordTriage("e1", "x", true, true);
     const spy = vi.spyOn(workers, "start");
-    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
-    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "high" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "medium" });
     expect(spy.mock.calls.map((c) => c[1].urgent)).toEqual([true, false]);
   });
 
   it("marks a worker an outsider's turn started, and its report's turn puts a rule edit to the user", async () => {
     const opened: string[] = [];
     const deps: ToolDeps = { ...toolDeps(), asks: { rule: async (_clot, _scope, edit) => (opened.push(edit.op), "FILED") } };
-    await makeTools(deps, { clot: "graphite", kind: "event", outsider: true }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
+    await makeTools(deps, { clot: "graphite", kind: "event", outsider: true }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
     const id = "00000001-0000-0000-0000-000000000000";
     expect(store.getWorker(id)!.outsider).toBe(true);
     const t = runner.turns.at(-1)!;
@@ -723,7 +723,7 @@ describe("the main session's worker tools", () => {
   });
 
   it("ties a worker a hand-over's turn started to that hand-over, so its report row carries it", async () => {
-    await makeTools(toolDeps(), { clot: "graphite", kind: "worker", outsider: false, handoff: "h1", fromHandover: true }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "worker", outsider: false, handoff: "h1", fromHandover: true }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
     const id = "00000001-0000-0000-0000-000000000000";
     expect(store.getWorker(id)!.handoffId).toBe("h1");
     const t = runner.turns.at(-1)!;
@@ -734,7 +734,7 @@ describe("the main session's worker tools", () => {
   });
 
   it("marks a worker an outsider's turn messages, for good", async () => {
-    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
     const id = "00000001-0000-0000-0000-000000000000";
     expect(store.getWorker(id)!.outsider).toBe(false);
     await makeTools(toolDeps(), { clot: "graphite", kind: "event", outsider: true }).messageWorker({ id: id.slice(0, 8), text: "also this" });
@@ -745,8 +745,8 @@ describe("the main session's worker tools", () => {
     const contexts: TurnContext[] = [];
     await rebuild({ tools: (ctx) => (contexts.push(ctx), makeSharedTools(toolDeps(), ctx)) });
     store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
-    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "high" });
-    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "high" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "medium" });
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.origin).toEqual({ kind: "event", events: ["e1"] });
     expect(store.getWorker("00000002-0000-0000-0000-000000000000")!.origin).toEqual({ kind: "chat", events: [] });
     expect(contexts.map((c) => [c.kind, c.event?.id, c.worker?.id.slice(0, 8)])).toEqual([["event", "e1", "00000001"], ["chat", undefined, "00000002"]]);
@@ -828,7 +828,7 @@ describe("workers under a gate", () => {
     return makeTools(
       { rulebook: { file: () => ({}) as never, standingFor: () => [] }, writer: { apply: () => ({ ok: true }) as never, wasUndone: () => false }, asks: { rule: async () => "" }, store, senders: {}, say: async () => undefined, handOver: async () => "", workers },
       { clot: "graphite", kind, ...(o.urgent ? { event: store.getEvent("u1")! } : {}), outsider: false },
-    ).startSession({ title: `Fix ${String.fromCharCode(65 + titles++)}`, brief: "b", model: "sonnet", effort: "high" });
+    ).startSession({ title: `Fix ${String.fromCharCode(65 + titles++)}`, brief: "b", model: "sonnet", effort: "medium" });
   };
 
   beforeEach(async () => {

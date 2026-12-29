@@ -46,11 +46,11 @@ describe("GET /commands", () => {
   it("lists every command in plain English, and each one parses as the command it names", async () => {
     const list = (await (await call("/commands")).json()) as { name: string; options: string; required: boolean; description: string }[];
     expect(list).toEqual(COMMAND_LIST);
-    expect(list.map((c) => c.name)).toEqual(["effort", "close", "rules", "permissions", "memory", "spend", "calendar undo", "composio undo", "composio reconnect"]);
+    expect(list.map((c) => c.name)).toEqual(["close", "rules", "permissions", "memory", "spend", "calendar undo", "composio undo", "composio reconnect"]);
     for (const c of list) {
       expect(c.description.length).toBeGreaterThan(10);
       expect(c.description).not.toContain("—");
-      const sample = c.name === "effort" ? "/effort low" : c.name === "composio reconnect" ? "/composio reconnect slack:work" : `/${c.name}`;
+      const sample = c.name === "composio reconnect" ? "/composio reconnect slack:work" : `/${c.name}`;
       expect(parseCommand(sample).kind, c.name).not.toBe("invalid");
       expect(parseCommand(sample).kind, c.name).not.toBe("none");
     }

@@ -66,9 +66,9 @@ test("the slash menu is the top of the composer: it grows out of the box without
 test("a command is in mono and the rest in sans", async ({ page }) => {
   await gotoLive(page, "/c/Truecast");
   const box = page.getByLabel("Message Truecast");
-  await box.fill("/effort medium fix the footer");
+  await box.fill("/composio undo fix the footer");
   const command = box.locator("[data-command]");
-  await expect(command).toHaveText("/effort medium");
+  await expect(command).toHaveText("/composio undo");
   await expect(command).toHaveCSS("font-family", /Mono/);
   await expect(box).toHaveCSS("font-family", /Rethink Sans/);
   await box.fill("");
@@ -79,12 +79,12 @@ test("a command typed in front of formatted text opens the menu and keeps the te
   const box = page.getByLabel("Message Truecast");
   await box.pressSequentially("**Hello**");
   await box.press("Home");
-  await box.pressSequentially("/eff");
-  await expect(box.locator("[data-command]")).toHaveText("/eff");
+  await box.pressSequentially("/rul");
+  await expect(box.locator("[data-command]")).toHaveText("/rul");
   await box.press("Enter");
-  await box.pressSequentially("low ");
-  await expect(box.locator("[data-command]")).toHaveText("/effort low");
-  await expect(box).toHaveText("/effort low Hello");
+  await box.pressSequentially("undo ");
+  await expect(box.locator("[data-command]")).toHaveText("/rules undo");
+  await expect(box).toHaveText("/rules undo Hello");
   await expect(box.locator("strong")).toHaveText("Hello");
   await box.fill("");
 });

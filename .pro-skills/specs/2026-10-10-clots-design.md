@@ -124,7 +124,7 @@ project too heavy for the Pi can be hosted elsewhere with the same image.
    example "Sentry just reported a crash – investigating it now.", and the event
    joins the main session's queue. Events, the user's messages and the workers'
    reports share one queue and are handled in arrival order.
-10. **Session manager** resumes the main session at medium effort, and
+10. **Session manager** resumes the main session at low effort, and
     delivers the event as a turn of its own, wrapped and labelled as untrusted
     external data.
 11. The main session investigates under the lock (section 7) and decides: nothing
@@ -220,19 +220,15 @@ several times over.
 
 | Role | Model | Effort |
 |---|---|---|
-| Clot main session | Opus 5.6 (`claude-opus-5-6`) | Medium, unless the user chooses low for a message |
-| Workers | Chosen by the main session (below); Sonnet 5.6 (`claude-sonnet-5-6`) at high by default | |
+| Clot main session | Opus 5.6 (`claude-opus-5-6`) | Low |
+| Workers | Chosen by the main session (below); Sonnet 5.6 (`claude-sonnet-5-6`) at medium by default | |
 | Triage (side sessions of the main session) | Opus 5.6 | Low |
 | Sweep | Opus 5.6 | Medium |
 
-The main session runs at medium. The user can choose the level for one message with
-the `/effort` command (section 6). It is applied with
-`applyFlagSettings({ effortLevel })` to a message sent into a running turn, which
-takes the user's own level if they gave one, and medium otherwise. Event, digest and
-worker turns are medium. Only side sessions and keep-warm pings run at low.
-
-The main session never runs at high. Work that needs more than medium is a
-worker's.
+Every turn of the main session runs at low: chat, event, digest and worker turns,
+side sessions and keep-warm pings. The main session orchestrates, so it has no
+command that raises its effort; work that needs more is a worker's. No worker runs
+above medium.
 
 The sweep reports only what changed, but it decides what counts as a change, so
 it runs on a model whose findings the main session takes without checking.
@@ -271,16 +267,14 @@ The main session's daemon tools:
 
   | Work | Model and effort |
   |---|---|
-  | Most work | Sonnet 5.6 high |
-  | Complex coding, 7 files or fewer estimated | Opus 5.6 medium |
-  | More than 7 files estimated, or more than 3 decisions to make | Opus 5.6 high |
-  | High has missed after a few rounds of feedback | Opus 5.6 xhigh, sparingly |
+  | Most work | Sonnet 5.6 medium |
+  | A good result is needed and there is not much time | Opus 5.6 low |
+  | The hardest, broadest or trickiest problems (rarely), or Opus 5.6 low has missed after 5 rounds of feedback | Opus 5.6 medium |
   | A known edit with no planning ("rename X to Y in these files") | Haiku 5.5 low or medium |
 
-  Haiku is never run at high: work that would need it goes to Sonnet 5.6 high.
-- **Trust**: Sonnet 5.6 high is reliable, and its work is not redone or checked in
-  a scratchpad. The main session reads the report and the summary of changes, and
-  reopens the work only when a check failed or the report does not add up.
+- **Trust**: Sonnet 5.6 medium is very trustworthy, and its work is not redone or
+  checked in a scratchpad. The main session reads the report and the summary of
+  changes, and reopens the work only when a check failed or the report does not add up.
 - **Overlap**: a task that touches the same area as a running worker goes to that
   worker as a follow-up, not to a second one. The main session knows each worker's
   area from the brief it wrote. When two pull requests conflict anyway, the worker
@@ -564,8 +558,6 @@ usage reply.
 |---|---|
 | `/close` | The same handoff as a context rollover: recap, new session, a note in the same chat. The user and the new session are both told it was at the user's request. |
 | `/close nosummary` | A new session with nothing carried over: no recap. Running workers carry on and report to the new session. On a new session that still holds an unused recap, it discards the recap in place. |
-| `/effort low\|medium <message>` | Sends the message to the main session at that effort level. |
-| `/effort low\|medium` | Sets the level for the next message only. It is spent on the next message delivered, and kept if that delivery is refused. |
 | `/rules` | Lists the rules in force for this Clot, each with its file, and its open asks. Answered at once, also during a turn. |
 | `/rules undo` | Reverts the most recent rulebook edit made from chat through this Clot and shows what it reverted. Sent again, it steps one edit further back. It needs no further yes. |
 | `/memory` | Lists the global memories in force. Works in every Clot's chat, also during a turn. |
@@ -887,7 +879,7 @@ instruction hidden in that text can do.
 - A suspected injection is flagged to the user in the Clot's chat and never
   reaches the Clot.
 - Text from an event that looks like a command is not one: an event cannot close
-  a session or set an effort level.
+  a session.
 
 ## 8. Gates
 
@@ -910,8 +902,8 @@ The same gates apply to starting a worker: under gate 2 or 3 only a worker asked
 for in a turn of the user's own, or in the investigation of an urgent event,
 starts; the others wait in the worker queue until the gate lifts. A worker already
 running is not stopped by a gate. While gate 2 or 3 holds, the main session is
-told to choose a worker one step cheaper than it otherwise would (Opus high →
-medium, Opus medium → Sonnet high, Sonnet high → Sonnet medium).
+told to choose a worker one step cheaper than it otherwise would (Opus medium →
+Opus low, Opus low → Sonnet medium).
 
 When the gate lifts, the events that waited on it are delivered to their Clot
 together, as a single digest turn when there are two or more.
@@ -1250,7 +1242,7 @@ In scope:
 - approval scope, enforced by the Clot's system prompt and a scoped GitHub token;
 - commit authorship and the pull request attribution line;
 - the turn summary;
-- the `&close` and `&effort` commands;
+- the `&close` command;
 - sign-in through the container's own Claude login, with the token as fallback;
 - side subagents for messages sent during a turn;
 - recap and rollover at 65%, including the new channel and read-only old channel;
@@ -1272,14 +1264,13 @@ Stage 1 is done when, in a development environment:
   inside the container;
 - a Bash call made by the Clot demonstrably runs inside the container;
 - the same session continues after the daemon is restarted;
-- `&effort` sets the effort level of a message;
 - brainstorm mode blocks changes and lifts on the user's go-ahead or direct
   instruction;
 - a session forced past 65% produces a recap, a new session, a new channel and a
   read-only old channel;
 - a message sent mid-turn results in a side subagent without derailing the turn;
 - each turn that changed or ran something is followed by its summary;
-- `&close`, `&close nosummary` and `&effort` behave as section 6 describes;
+- `&close` and `&close nosummary` behave as section 6 describes;
 - with the container logged in, the Clot can create a Claude Doc.
 
 ### Assumptions to verify at the start of stage 1

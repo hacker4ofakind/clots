@@ -51,7 +51,7 @@ const options: RunnerOptions = {
   testCommand: SLOW,
   pluginDirs: () => imported,
 };
-const request = (over: Partial<MainTurnRequest>): MainTurnRequest => ({ role: "main", prompt: "", effort: "medium", model: OPUS, tools: stub as DaemonTools, onText: () => undefined, ...over });
+const request = (over: Partial<MainTurnRequest>): MainTurnRequest => ({ role: "main", prompt: "", effort: "low", model: OPUS, tools: stub as DaemonTools, onText: () => undefined, ...over });
 
 interface Run {
   text: string;

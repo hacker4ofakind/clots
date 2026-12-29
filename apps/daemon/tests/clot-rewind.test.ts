@@ -42,7 +42,7 @@ class RewindRunner implements AgentRunner {
       return { sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 10, ok, responded: true };
     })();
     return {
-      push: (text, _effort, _images, promptId) => {
+      push: (text, _images, promptId) => {
         this.pushes.push({ text, promptId });
         return true;
       },

@@ -50,24 +50,6 @@ describe("Store", () => {
     expect(store.activeSession("graphite")!.seedReason).toBe("user");
   });
 
-  it("hands out a one-off effort override exactly once", () => {
-    expect(store.takeNextEffort("graphite")).toBeNull();
-    store.setNextEffort("graphite", "medium");
-    expect(store.takeNextEffort("graphite")).toBe("medium");
-    expect(store.takeNextEffort("graphite")).toBeNull();
-  });
-
-  it("reads a stored one-off effort that is no longer allowed as none", () => {
-    store.setNextEffort("graphite", "high" as never);
-    expect(store.nextEffort("graphite")).toBeNull();
-  });
-
-  it("shows a one-off effort override without using it up", () => {
-    store.setNextEffort("graphite", "low");
-    expect(store.nextEffort("graphite")).toBe("low");
-    expect(store.nextEffort("graphite")).toBe("low");
-  });
-
   it("drops a session's seed", () => {
     store.createSession({ id: "s1", clot: "graphite", seed: "recap" });
     store.clearSeed("s1");

@@ -12,7 +12,7 @@ import { ImprovementStore } from "./improvements/store.js";
 import { AuditStore } from "./audit/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
-import type { Effort, MainEffort, SeedReason, WorkerModel } from "./types.js";
+import type { Effort, SeedReason, WorkerModel } from "./types.js";
 
 export interface ClotRow {
   name: string;
@@ -594,7 +594,6 @@ export class Store {
     this.addColumn("improvement_revisions", "by_daemon", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("improvement_deliveries", "seq", "INTEGER");
     this.addColumn("session_handoffs", "outcomes", "TEXT");
-    this.addColumn("clots", "next_effort", "TEXT");
     this.addColumn("inbox", "kind", "TEXT NOT NULL DEFAULT 'message'");
     this.addColumn("sessions", "interrupted_kind", "TEXT NOT NULL DEFAULT 'message'");
     this.addColumn("events", "enriched", "INTEGER NOT NULL DEFAULT 0");
@@ -833,24 +832,6 @@ export class Store {
   private addColumn(table: string, column: string, definition: string): void {
     const columns = this.db.pragma(`table_info(${table})`) as { name: string }[];
     if (!columns.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
-
-  /** Sets the effort for the next message only. */
-  setNextEffort(name: string, effort: MainEffort | null): void {
-    this.db.prepare("UPDATE clots SET next_effort = ? WHERE name = ?").run(effort, name);
-  }
-
-  /** The one-off effort, if any, left in place. One an earlier version stored that is no longer allowed reads as none. */
-  nextEffort(name: string): MainEffort | null {
-    const r: any = this.db.prepare("SELECT next_effort FROM clots WHERE name = ?").get(name);
-    return r?.next_effort === "low" || r?.next_effort === "medium" ? r.next_effort : null;
-  }
-
-  /** Returns the one-off effort, if any, and clears it. */
-  takeNextEffort(name: string): MainEffort | null {
-    const effort = this.nextEffort(name);
-    if (effort !== null) this.setNextEffort(name, null);
-    return effort;
   }
 
   clearSeed(id: string): void {

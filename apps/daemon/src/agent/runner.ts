@@ -176,10 +176,10 @@ export interface TurnResult {
 export interface TurnHandle {
   /**
    * Feeds a message into the running turn. Returns false when the turn no longer accepts input; the message was then not delivered.
-   * An effort, when given, applies from the model's next step. `promptId` is the UUID the message is sent under (`promptIdOf` of its chat message).
+   * `promptId` is the UUID the message is sent under (`promptIdOf` of its chat message).
    * `typed` says the text is a chat message the user typed (see `TurnRequest.typed`).
    */
-  push(text: string, effort?: Effort, images?: ImageInput[], promptId?: string, typed?: boolean): boolean;
+  push(text: string, images?: ImageInput[], promptId?: string, typed?: boolean): boolean;
   /** Ends the turn: closes its input and interrupts the session. `done` still resolves. */
   stop(): void;
   done: Promise<TurnResult>;
@@ -865,10 +865,9 @@ export class SdkRunner implements AgentRunner {
     void done.finally(unregister);
 
     return {
-      push: (text, effort, images, promptId, typed) => {
+      push: (text, images, promptId, typed) => {
         if (!input.push(userMessage(text, images, promptId, typed))) return false;
         tracker.onPush();
-        if (effort) void session.applyFlagSettings({ effortLevel: effort }).catch(() => undefined);
         return true;
       },
       stop: () => {

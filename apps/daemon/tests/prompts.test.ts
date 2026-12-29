@@ -37,13 +37,13 @@ describe("buildPrompt, stage 2b", () => {
 });
 
 describe("the system prompts", () => {
-  it("tell every Clot it is locked, works through workers, and trusts Sonnet 5.6 high", () => {
+  it("tell every Clot it is locked, works through workers, and trusts Sonnet 5.6 medium", () => {
     for (const prompt of [CLOT_SYSTEM_PROMPT, NO_REPO_SYSTEM_PROMPT]) {
       expect(prompt).toContain("start_session");
       expect(prompt).toContain("message_worker");
-      expect(prompt).toContain("Sonnet 5.6 high");
+      expect(prompt).toContain("Sonnet 5.6 medium");
       expect(prompt).toContain("you are locked in every turn");
-      expect(prompt).toContain("Haiku is never run at high");
+      expect(prompt).toContain("No worker runs above medium");
       expect(prompt).not.toContain("rainstorm");
     }
     expect(NO_REPO_SYSTEM_PROMPT).toContain("give anything that needs a clone to a worker");
@@ -119,7 +119,7 @@ describe("the system prompts", () => {
 describe("stage 2d", () => {
   it("opens a turn with the line about cheaper workers while usage is tight, before everything else", () => {
     const prompt = buildPrompt({ ...base, seed: "RECAP", notes: ["N"], tight: "scarce mode until 18:00" });
-    expect(prompt.startsWith("[Usage is tight right now (scarce mode until 18:00). When you start a worker, choose one step cheaper than you otherwise would: Opus xhigh → Opus high, Opus high → Opus medium, Opus medium → Sonnet high, Sonnet high → Sonnet medium. Haiku stays as it is.]")).toBe(true);
+    expect(prompt.startsWith("[Usage is tight right now (scarce mode until 18:00). When you start a worker, choose one step cheaper than you otherwise would: Opus medium → Opus low, Opus low → Sonnet medium. Sonnet medium and Haiku stay as they are.]")).toBe(true);
     expect(prompt.indexOf("Usage is tight")).toBeLessThan(prompt.indexOf("RECAP"));
     expect(buildPrompt(base)).toBe("hello");
   });

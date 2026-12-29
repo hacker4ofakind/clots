@@ -66,7 +66,7 @@ describe("a turn's prompt and pushes", () => {
   it("go as they are when the user typed them, images included", async () => {
     const images = [{ mediaType: "image/png", data: "aGk=" }];
     const turn = runner().startTurn(main({ typed: true, images }));
-    turn.push("and @README.md", undefined, images, "id-2", true);
+    turn.push("and @README.md", images, "id-2", true);
     for (const message of await sent(2)) expect(message).not.toHaveProperty("client_composed");
     turn.stop();
     await turn.done;
@@ -83,7 +83,7 @@ describe("a turn's prompt and pushes", () => {
 
   it("decide it message by message: a daemon push into a typed turn is verbatim", async () => {
     const turn = runner().startTurn(main({ typed: true }));
-    turn.push(canary, undefined, [{ mediaType: "image/png", data: "aGk=" }]);
+    turn.push(canary, [{ mediaType: "image/png", data: "aGk=" }]);
     expect((await sent(2)).map((m) => m.client_composed)).toEqual([undefined, true]);
     turn.stop();
     await turn.done;

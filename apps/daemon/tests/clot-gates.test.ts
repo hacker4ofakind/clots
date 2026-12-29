@@ -140,7 +140,7 @@ describe("a gate holding", () => {
     expect(prompt.indexOf("id 1.")).toBeLessThan(prompt.indexOf("id 2."));
     expect(prompt).toContain("Triage said: Triage line for 2.");
     expect(prompt).toContain("arrived 12:00");
-    expect(runner.calls[0]!.effort).toBe("medium");
+    expect(runner.calls[0]!.effort).toBe("low");
     expect(contexts[0]).toMatchObject({ kind: "event", outsider: false });
     expect(contexts[0].digest?.map((e) => e.id)).toEqual(["1", "2"]);
   });
@@ -332,7 +332,7 @@ describe("a gate holding", () => {
 });
 
 describe("the line about cheaper workers", () => {
-  const TIGHT = "[Usage is tight right now (scarce mode until 18:00). When you start a worker, choose one step cheaper than you otherwise would: Opus xhigh → Opus high, Opus high → Opus medium, Opus medium → Sonnet high, Sonnet high → Sonnet medium. Haiku stays as it is.]";
+  const TIGHT = "[Usage is tight right now (scarce mode until 18:00). When you start a worker, choose one step cheaper than you otherwise would: Opus medium → Opus low, Opus low → Sonnet medium. Sonnet medium and Haiku stay as they are.]";
 
   it("opens every main session turn kind while a gate holds, and none outside it", async () => {
     gate = SCARCE;

@@ -85,11 +85,11 @@ beforeEach(async () => {
 });
 
 describe("the Teach writer", () => {
-  it("starts with the id its card holds, on Sonnet 5.6 at high, with the brief", async () => {
+  it("starts with the id its card holds, on Sonnet 5.6 at medium, with the brief", async () => {
     const r = await workers.startTeach("graphite", { id: TEACH_WORKER, title: "Teach: write a skill from a recording", brief: "Write the skill." });
     expect(r.started).toBe(true);
-    expect(store.getWorker(TEACH_WORKER)).toMatchObject({ model: "sonnet", effort: "high", clot: "graphite" });
-    expect(runner.turns[0]!.req).toMatchObject({ model: "claude-sonnet-5-6", effort: "high", prompt: "Write the skill." });
+    expect(store.getWorker(TEACH_WORKER)).toMatchObject({ model: "sonnet", effort: "medium", clot: "graphite" });
+    expect(runner.turns[0]!.req).toMatchObject({ model: "claude-sonnet-5-6", effort: "medium", prompt: "Write the skill." });
   });
 
   it("reports a refusal as not started", async () => {
@@ -99,7 +99,7 @@ describe("the Teach writer", () => {
 
   it("its browser tools run in dry run, and another worker's do not", async () => {
     await workers.startTeach("graphite", { id: TEACH_WORKER, title: "Teach: write a skill from a recording", brief: "x" });
-    await workers.start("graphite", { title: "Fix X", brief: "Fix it", model: "sonnet", effort: "high", urgent: false, gateOk: true });
+    await workers.start("graphite", { title: "Fix X", brief: "Fix it", model: "sonnet", effort: "medium", urgent: false, gateOk: true });
     expect(toolTurns.map((t) => t.turn.dryRun)).toEqual([true, false]);
   });
 
@@ -132,7 +132,7 @@ describe("the Teach writer", () => {
   });
 
   it("an ordinary worker's report still reaches the main session", async () => {
-    await workers.start("graphite", { title: "Fix X", brief: "Fix it", model: "sonnet", effort: "high", urgent: false, gateOk: true });
+    await workers.start("graphite", { title: "Fix X", brief: "Fix it", model: "sonnet", effort: "medium", urgent: false, gateOk: true });
     runner.turns[0]!.req.onText("All done.");
     runner.turns[0]!.end();
     await settle();

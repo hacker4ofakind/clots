@@ -11,8 +11,6 @@ describe("the part of a message that is a command", () => {
     ["/close nosummary", "/close nosummary"],
     ["/close without summary", "/close without summary"],
     ["/CLOSE Without   Summary", "/CLOSE Without   Summary"],
-    ["/effort low", "/effort low"],
-    ["/effort medium", "/effort medium"],
     ["/rules undo", "/rules undo"],
     ["/permissions undo", "/permissions undo"],
     ["/memory undo", "/memory undo"],
@@ -26,10 +24,6 @@ describe("the part of a message that is a command", () => {
   });
 
   it.each([
-    ["/effort low fix the footer", "/effort low"],
-    ["/effort low\nfix the footer", "/effort low"],
-    ["/effort medium low", "/effort medium"],
-    ["/effort high please", "/effort"],
     ["/close this issue", "/close"],
     ["/close without a doubt", "/close without"],
     ["/rules are strict", "/rules"],
@@ -41,7 +35,7 @@ describe("the part of a message that is a command", () => {
     expect(mono(text)).toBe(expected);
   });
 
-  it.each(["/", "/c", "/clo", "/close no", "/close without sum", "/effort me", "/composio re"])("takes %j, still being typed, whole", (text) => {
+  it.each(["/", "/c", "/clo", "/close no", "/close without sum", "/composio re"])("takes %j, still being typed, whole", (text) => {
     expect(mono(text)).toBe(text === "/" ? "" : text);
   });
 

@@ -271,11 +271,11 @@ cannot show.
 - Slash menu on `/`: every command with its options and description in plain
   English, fuzzy filtered, matched prefix in bold, as wide as the composer. On a
   phone it has no descriptions. The list, in this order, as on the canvas's
-  `Slash` artboard: `/effort` (low or medium), `/close` (optionally without
+  `Slash` artboard: `/close` (optionally without
   summary), `/rules` (optionally undo), `/memory` (optionally undo), `/spend`,
   `/calendar undo`, `/composio undo`, `/composio reconnect` (tool:account); the
   daemon supplies the text, and each command says whether it needs an argument
-  (`required`: `/effort` and `/composio reconnect`). A command with no required
+  (`required`: `/composio reconnect`). A command with no required
   argument runs on a single Enter; one that needs one is completed in the box
   and waits for it.
 - Scrolling up loads older messages, across rollovers.

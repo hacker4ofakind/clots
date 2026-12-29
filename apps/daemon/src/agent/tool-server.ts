@@ -358,7 +358,7 @@ export function toolServer(tools: DaemonTools) {
           title: z.string().describe("3 to 80 characters. It names the branch, and the user sees it in the progress lines."),
           brief: z.string().describe("The worker's instructions, at most 20,000 characters."),
           model: z.enum(["opus", "sonnet", "haiku"]),
-          effort: z.enum(["low", "medium", "high", "xhigh"]),
+          effort: z.enum(["low", "medium"]),
         },
         (a) => reply(() => tools.startSession(a)),
         always,

@@ -316,7 +316,6 @@ Type `/` in a chat to see them all.
 | Command | What it does |
 |---|---|
 | `/close` | Reviews the session for memory changes, then starts a fresh session from a recap. `/close nosummary` or `/close without summary` starts with no recap. |
-| `/effort low` or `/effort medium` | Sets the effort for your next message. Messages run at medium otherwise. |
 | `/rules`, `/rules undo` | Lists the rules in force, or reverts the last edit from chat. |
 | `/permissions`, `/permissions undo` | Lists the [permission rules](#permission-rules), or reverts the Clot's last change to them. |
 | `/memory`, `/memory undo` | Lists global memories, or reverts the last change. |

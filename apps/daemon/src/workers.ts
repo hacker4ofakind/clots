@@ -21,7 +21,7 @@ const PAUSE_KEY = "workers-paused-until";
 const MAX_BRIEF = 20_000;
 /** How many messages a worker may send to other workers in a day. */
 export const PEER_MESSAGES_PER_DAY = 20;
-const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
+const EFFORTS: Effort[] = ["low", "medium"];
 
 export interface WorkersDeps {
   /** The daemon's tools a worker shares with its main session, made for one of its turns. Absent in tests that need none. */
@@ -134,8 +134,7 @@ export class Workers {
     const title = a.title.trim();
     if (title.length < 3 || title.length > 80) return "Refused: the title must be 3 to 80 characters.";
     if (a.brief.trim() === "" || a.brief.length > MAX_BRIEF) return `Refused: the brief must be given, and at most ${MAX_BRIEF} characters.`;
-    if (!(a.model in WORKER_MODELS) || !EFFORTS.includes(a.effort)) return "Refused: the model is opus, sonnet or haiku, and the effort low, medium, high or xhigh.";
-    if (a.model === "haiku" && (a.effort === "high" || a.effort === "xhigh")) return "Refused: Haiku is not run at high. Use sonnet at high.";
+    if (!(a.model in WORKER_MODELS) || !EFFORTS.includes(a.effort)) return "Refused: the model is opus, sonnet or haiku, and the effort low or medium.";
     // Finished workers (idle, nothing waiting for them) pile up in the list: at the limit the oldest are stopped to make room, as
     // stop_worker would (the branch and pull request stay). Only a full list of workers that are busy or waited on refuses.
     const retired: string[] = [];
@@ -170,9 +169,9 @@ export class Workers {
     return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.${made}`;
   }
 
-  /** Teach's writer: Sonnet 5.6 at high, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
+  /** Teach's writer: Sonnet 5.6 at medium, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
   async startTeach(clot: string, a: { id: string; title: string; brief: string }): Promise<{ started: boolean; text: string }> {
-    const text = await this.start(clot, { title: a.title, brief: a.brief, model: "sonnet", effort: "high", urgent: false, gateOk: true, id: a.id });
+    const text = await this.start(clot, { title: a.title, brief: a.brief, model: "sonnet", effort: "medium", urgent: false, gateOk: true, id: a.id });
     return { started: /^(Started|Queued) worker/.test(text), text };
   }
 

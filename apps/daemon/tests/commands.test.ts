@@ -26,17 +26,6 @@ describe("parseCommand", () => {
     expect(parseCommand("/close now please")).toEqual({ kind: "invalid", name: "close" });
   });
 
-  it("reads /effort alone and with a message", () => {
-    expect(parseCommand("/effort medium")).toEqual({ kind: "effort", effort: "medium", rest: "" });
-    expect(parseCommand("/effort low check the link\nand the footer")).toEqual({ kind: "effort", effort: "low", rest: "check the link\nand the footer" });
-  });
-
-  it("rejects an effort level that is not low or medium", () => {
-    expect(parseCommand("/effort high fix it")).toEqual({ kind: "invalid", name: "effort" });
-    expect(parseCommand("/effort max do it")).toEqual({ kind: "invalid", name: "effort" });
-    expect(parseCommand("/effort")).toEqual({ kind: "invalid", name: "effort" });
-  });
-
   it("reports an unknown command instead of passing it on", () => {
     expect(parseCommand("/clsoe")).toEqual({ kind: "invalid", name: "clsoe" });
   });
@@ -132,7 +121,6 @@ it("reads /close without summary as /close nosummary", () => {
 describe("COMMAND_LIST, as the design draws the slash menu", () => {
   it("has the commands in the design's order with its option hints and descriptions", () => {
     expect(COMMAND_LIST.map((c) => [c.name, c.options, c.description])).toEqual([
-      ["effort", "low or medium", "Sets the effort for your next message"],
       ["close", "optionally without summary", "Sums up this session and starts a new one"],
       ["rules", "optionally undo", "Shows the rules in force, or reverts the last edit"],
       ["permissions", "optionally undo", "Shows the permission rules, or reverts the last change"],
@@ -145,9 +133,8 @@ describe("COMMAND_LIST, as the design draws the slash menu", () => {
   });
 
   it("says which commands need their option, and the ones that do not parse without it", () => {
-    expect(COMMAND_LIST.filter((c) => c.required).map((c) => c.name)).toEqual(["effort", "composio reconnect"]);
+    expect(COMMAND_LIST.filter((c) => c.required).map((c) => c.name)).toEqual(["composio reconnect"]);
     for (const c of COMMAND_LIST.filter((c) => !c.required)) expect(parseCommand(`/${c.name}`).kind, c.name).not.toBe("invalid");
-    expect(parseCommand("/effort").kind).toBe("invalid");
     expect(parseCommand("/composio reconnect").kind).toBe("invalid");
   });
 

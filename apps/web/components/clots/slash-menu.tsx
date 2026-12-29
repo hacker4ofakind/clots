@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ComponentType, type Ref } from "react";
-import { ArrowCounterClockwiseIcon, ArrowsClockwiseIcon, CalendarBlankIcon, CreditCardIcon, FolderSimpleIcon, LightningIcon, ListChecksIcon, ShieldCheckIcon, TerminalWindowIcon, XIcon, type IconProps } from "@phosphor-icons/react";
+import { ArrowCounterClockwiseIcon, ArrowsClockwiseIcon, CalendarBlankIcon, CreditCardIcon, FolderSimpleIcon, ListChecksIcon, ShieldCheckIcon, TerminalWindowIcon, XIcon, type IconProps } from "@phosphor-icons/react";
 import type { CommandInfo } from "@clots/ui-api-schemas";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion, type MotionValue, type Transition } from "motion/react";
 import { Command, CommandItem, CommandList } from "@/components/ui/command";
@@ -31,7 +31,6 @@ export interface Match {
 
 /** The icon each command shows; the first word of its name decides. */
 const ICONS: Record<string, ComponentType<IconProps>> = {
-  effort: LightningIcon,
   close: XIcon,
   rules: ListChecksIcon,
   permissions: ShieldCheckIcon,

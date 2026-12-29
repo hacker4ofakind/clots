@@ -17,7 +17,7 @@ permission reviewers, and nowhere else.
 |---|---|
 | Whether an event needs action | A side session forked from the Clot's main session (section 2) |
 | Which Clot an unplaced event belongs to | The first Clot's side session (section 4) |
-| The main session's effort | Medium, unless the user says `/effort low` (section 5) |
+| The main session's effort | Low (section 5) |
 | Checking a recap | The new session itself, in its first turn (section 6) |
 | Setting up a connector from the dialog | Daemon code, from Composio's metadata (section 7) |
 | Judging a write or a browser press | The two Haiku reviewers (permissions section 3) |
@@ -100,7 +100,7 @@ cache restarts the keep-warm clock.
 
 ## 3. The action turn
 
-An event's own turn starts at medium effort with the note every event carries. For a
+An event's own turn starts at low effort with the note every event carries. For a
 judged event it adds one line: the daemon already asked, in a side session this
 conversation does not remember, whether the event needs action; the answer was yes;
 the one-line message is given as a summary written while reading the event's text,
@@ -132,11 +132,8 @@ The user corrects a wrong choice with `hand_over`.
 
 ## 5. Effort
 
-The main session runs at medium. `/effort low|medium` sets the level of one message,
-with or without text, as parent section 6 says. A message sent into a running turn
-takes the user's own level if they gave one, and medium otherwise. Event, digest
-and worker turns are medium. Only the side sessions of section 2 and keep-warm pings
-run at low.
+Every turn of the main session runs at low: chat, event, digest and worker turns,
+the side sessions of section 2 and keep-warm pings. No command changes it.
 
 ## 6. After a new session starts
 
@@ -261,7 +258,7 @@ Unit tests, with fakes for the models and Composio:
   limit of two;
 - unplaced events: kept, moved, filtered, never moved twice;
 - cost booking with and without a restored total;
-- effort for chat, mid-turn, event, digest and worker turns;
+- low effort for chat, event, digest and worker turns;
 - the recap block;
 - the setup answer, the entry builder, validation of every part of the request,
   editing, and the key steps.

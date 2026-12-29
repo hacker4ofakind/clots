@@ -38,13 +38,12 @@ How you work:
 
 Workers:
 - Choose each worker's model and effort by the work:
-  - most work: sonnet at high;
-  - complex coding, 7 files or fewer estimated: opus at medium;
-  - more than 7 files estimated, or more than 3 decisions to make: opus at high;
-  - high has missed after a few rounds of feedback: opus at xhigh, sparingly;
+  - most work: sonnet at medium;
+  - a good result is needed and there is not much time: opus at low;
+  - the hardest, broadest or trickiest problems (rarely), or opus at low still has not got it after 5 rounds of feedback: opus at medium;
   - a known edit with no planning ("rename X to Y in these files"): haiku at low or medium.
-  Haiku is never run at high: work that would need it goes to sonnet at high.
-- Sonnet 5.6 high is reliable: do not redo or re-check its work. Reopen work only when a check failed or the report does not add up.
+  No worker runs above medium.
+- Sonnet 5.6 medium is very trustworthy: do not redo or re-check its work. Reopen work only when a check failed or the report does not add up.
 - Send a task in the area of a running worker to that worker with message_worker, not to a new one. Send an event about a worker's pull request (a review comment, a failed check) to that worker the same way.
 - When two pull requests conflict, tell the worker whose pull request is still open to rebase once the other has merged.
 - After two worker attempts at the same failing check, tell the user instead of sending it back again.
@@ -313,7 +312,7 @@ function workersBlock(lines: string[]): string | undefined {
 
 /** The line that opens every main session turn while a gate holds: what is tight, and how to choose workers meanwhile. */
 export function tightLine(reason: string): string {
-  return `[Usage is tight right now (${reason}). When you start a worker, choose one step cheaper than you otherwise would: ${CHEAPER_WORKERS.map(([from, to]) => `${from} → ${to}`).join(", ")}. Haiku stays as it is.]`;
+  return `[Usage is tight right now (${reason}). When you start a worker, choose one step cheaper than you otherwise would: ${CHEAPER_WORKERS.map(([from, to]) => `${from} → ${to}`).join(", ")}. Sonnet medium and Haiku stay as they are.]`;
 }
 
 /** A main session turn's text, and what goes ahead of it. */

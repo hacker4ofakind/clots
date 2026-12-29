@@ -42,9 +42,9 @@ const show = async (onSend: (draft: { text: string }) => void = () => undefined)
 describe("a command in the box", () => {
   it("is set apart from what follows it, which stays as typed", async () => {
     await show();
-    type("/effort low fix the footer");
-    expect(mono()).toBe("/effort low");
-    expect(value()).toBe("/effort low fix the footer");
+    type("/composio undo fix the footer");
+    expect(mono()).toBe("/composio undo");
+    expect(value()).toBe("/composio undo fix the footer");
   });
 
   it("is a first word the menu still finds, and nothing once it finds none", async () => {
@@ -92,13 +92,13 @@ describe("a command typed in front of a message", () => {
 
   it("is not formatted like the text after it, and the menu completes it without losing that text", async () => {
     await front();
-    keys("/eff");
+    keys("/rul");
     expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
-    expect(mono()).toBe("/eff");
+    expect(mono()).toBe("/rul");
     press("Enter");
-    expect(value()).toBe("/effort **Hello**");
-    keys("low ");
-    expect(value()).toBe("/effort low **Hello**");
+    expect(value()).toBe("/rules **Hello**");
+    keys("undo ");
+    expect(value()).toBe("/rules undo **Hello**");
   });
 
   it("is completed rather than sent when it needs nothing more, so the message stays", async () => {
@@ -112,7 +112,7 @@ describe("a command typed in front of a message", () => {
 
   it("does not open the menu for a caret moved into a command that is there", async () => {
     await show();
-    type("/effort low fix");
+    type("/rules undo fix");
     act(() => void editor().commands.setTextSelection(4));
     expect(screen.queryByRole("option")).toBeNull();
   });

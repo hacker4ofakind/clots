@@ -1,13 +1,10 @@
-import type { MainEffort } from "./types.js";
-
 /**
  * Commands start with "/" and are handled by the daemon. They never reach the
- * model: at most the text after `/effort <level>` is passed on.
+ * model.
  */
 export type Command =
   | { kind: "none" }
   | { kind: "close"; summary: boolean }
-  | { kind: "effort"; effort: MainEffort; rest: string }
   | { kind: "rules"; undo: boolean }
   | { kind: "permissions"; undo: boolean }
   | { kind: "memory"; undo: boolean }
@@ -23,7 +20,6 @@ export type Command =
  * also take `undo`, which is the "optionally undo" of their hint.
  */
 export const COMMAND_LIST: { name: string; options: string; required: boolean; description: string }[] = [
-  { name: "effort", options: "low or medium", required: true, description: "Sets the effort for your next message" },
   { name: "close", options: "optionally without summary", required: false, description: "Sums up this session and starts a new one" },
   { name: "rules", options: "optionally undo", required: false, description: "Shows the rules in force, or reverts the last edit" },
   { name: "permissions", options: "optionally undo", required: false, description: "Shows the permission rules, or reverts the last change" },
@@ -34,9 +30,7 @@ export const COMMAND_LIST: { name: string; options: string; required: boolean; d
   { name: "composio reconnect", options: "tool:account", required: true, description: "Signs a tool in again" },
 ];
 
-export const COMMAND_USAGE = "Commands: `/close`, `/close nosummary`, `/effort low|medium [message]`, `/rules`, `/rules undo`, `/permissions`, `/permissions undo`, `/memory`, `/memory undo`, `/calendar undo`, `/composio undo`, `/composio reconnect <toolkit>:<account>`, `/spend`.";
-
-const EFFORTS: MainEffort[] = ["low", "medium"];
+export const COMMAND_USAGE = "Commands: `/close`, `/close nosummary`, `/rules`, `/rules undo`, `/permissions`, `/permissions undo`, `/memory`, `/memory undo`, `/calendar undo`, `/composio undo`, `/composio reconnect <toolkit>:<account>`, `/spend`.";
 
 export function parseCommand(text: string): Command {
   const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trim());
@@ -48,13 +42,6 @@ export function parseCommand(text: string): Command {
     if (args === "") return { kind: "close", summary: true };
     if (["nosummary", "without summary"].includes(args.toLowerCase().replace(/[ \t]+/g, " "))) return { kind: "close", summary: false };
     return { kind: "invalid", name };
-  }
-
-  if (name === "effort") {
-    const [level, ...rest] = args.split(/\s+/);
-    const effort = EFFORTS.find((e) => e === level?.toLowerCase());
-    if (!effort) return { kind: "invalid", name };
-    return { kind: "effort", effort, rest: args.slice(level.length).trim() };
   }
 
   if (name === "spend") return args === "" ? { kind: "spend" } : { kind: "invalid", name };

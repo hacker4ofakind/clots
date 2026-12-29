@@ -15,7 +15,7 @@ import { formatEvent, linkTo } from "./events/format.js";
 import { handoffData, handoverText, replyText } from "./handoff-note.js";
 import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
-import { OPUS } from "./models.js";
+import { MAIN_EFFORT, OPUS } from "./models.js";
 import type { Handoff } from "./pipeline.js";
 import { AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
 import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
@@ -96,11 +96,11 @@ export interface ClotDeps {
 }
 
 /** A command the daemon answers at once, without a turn and without the session. */
-type InstantCommand = Extract<Command, { kind: "invalid" | "effort" | "rules" | "permissions" | "memory" | "calendar" | "composio" | "spend" }>;
+type InstantCommand = Extract<Command, { kind: "invalid" | "rules" | "permissions" | "memory" | "calendar" | "composio" | "spend" }>;
 
-/** Returns the command when it is one answered at once; an `/effort` that carries a message is not. */
+/** Returns the command when it is one answered at once. */
 function instantCommand(command: Command): InstantCommand | undefined {
-  return command.kind === "invalid" || command.kind === "rules" || command.kind === "permissions" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" || (command.kind === "effort" && command.rest === "") ? command : undefined;
+  return command.kind === "invalid" || command.kind === "rules" || command.kind === "permissions" || command.kind === "memory" || command.kind === "calendar" || command.kind === "composio" || command.kind === "spend" ? command : undefined;
 }
 
 /** What the model is told in place of a message that holds only an image. */
@@ -278,18 +278,13 @@ export class Clot {
       // A turn's authority is fixed when it starts. A message that arrives during an event's or a
       // worker's turn stays pending and gets a chat turn of its own, so it keeps the user's.
       if (this.liveKind !== "chat") return;
-      const sent = command.kind === "effort" ? command.rest : text;
-      const oneOff = store.nextEffort(name);
-      const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
       // A follow-up pushed into the running turn would pass by the memory updates waiting, or run before its memory is up to
       // date: it waits for a turn of its own instead.
       if (store.improvements.waiting(name) || store.memoryRestores(name).length > 0) return;
-      // Refused once the turn's input has closed; the message then stays pending for the next turn,
-      // and a one-off effort is kept for it.
+      // Refused once the turn's input has closed; the message then stays pending for the next turn.
       const images = this.imagesOf(m.id);
-      if (!this.live.push(`${MIDTURN_PREFIX}\n${sent}`, effort, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
-      if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${sent}`.trim();
-      if (oneOff !== null) store.setNextEffort(name, null);
+      if (!this.live.push(`${MIDTURN_PREFIX}\n${text}`, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
+      if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${text}`.trim();
       store.setInboxStatus(m.id, "running");
       return;
     }
@@ -661,7 +656,7 @@ export class Clot {
       this.live = this.d.runner.startTurn({
         resume: session.id,
         prompt: KEEP_WARM_PROMPT,
-        effort: "low",
+        effort: MAIN_EFFORT,
         role: "main",
         model: OPUS,
         tools: this.d.makeTools?.({ clot: name, kind: "chat", outsider: true }),
@@ -734,7 +729,7 @@ export class Clot {
         ...(session.started ? { resume: session.id } : { newSessionId: id }),
         prompt,
         ...(!session.started && session.seed !== null ? { context: `[Recap of your previous session, for context:]\n\n${session.seed}` } : {}),
-        effort: "low",
+        effort: MAIN_EFFORT,
         role: "main",
         model: OPUS,
         // The same tools and prompt as a main turn's, or the fork reads none of the session's cache.
@@ -948,10 +943,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       return;
     }
     store.setInboxStatus(id, "done");
-    if (command.kind === "effort") {
-      store.setNextEffort(name, command.effort);
-      await say(`Effort for your next message: ${command.effort}.`);
-    } else if (command.kind === "rules") {
+    if (command.kind === "rules") {
       const rules = this.d.rules;
       await say(rules === undefined ? "The rulebook is not available." : command.undo ? rules.undo(name) : rules.list(name));
     } else if (command.kind === "permissions") {
@@ -1192,8 +1184,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   }
 
   /**
-   * Runs an event as a turn of its own. An event does not use up a one-off effort: that
-   * belongs to the user's own messages.
+   * Runs an event as a turn of its own.
    */
   private async runEventTurn(row: InboxRow, session: SessionRow): Promise<TurnResult> {
     const { store, name } = this.d;
@@ -1213,7 +1204,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         // Not for a task handed over, which another Clot judged, nor for a turn that picks up one already told of it.
         ...(event?.judged && event.triageMessage !== null && row.handoffId === null && !row.id.startsWith("resume-") ? { judged: event.triageMessage } : {}),
       }),
-      effort: "medium",
+      effort: MAIN_EFFORT,
       role: "main",
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), event, outsider: row.outsider, ...this.handoffContext(row) }),
@@ -1239,7 +1230,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       // Told to carry on only in the session that was cut off. A session that never ran (a `/close` came in between) gets the events in full.
       prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session, row), event: true, outsider: row.outsider }),
-      effort: "medium",
+      effort: MAIN_EFFORT,
       role: "main",
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), digest: events, outsider: row.outsider }),
@@ -1251,7 +1242,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   }
 
   /**
-   * Runs a worker's report, question or failure as a turn of its own, at medium effort. It carries none of the user's authority: a report can quote outside text. A choice the
+   * Runs a worker's report, question or failure as a turn of its own. It carries none of the user's authority: a report can quote outside text. A choice the
    * user did not answer in time runs the same way.
    */
   private runWorkerTurn(row: InboxRow, session: SessionRow): Promise<TurnResult> {
@@ -1261,7 +1252,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({ text: row.text, ...this.shared(session, row) }),
-      effort: "medium",
+      effort: MAIN_EFFORT,
       role: "main",
       model: OPUS,
       tools: this.d.makeTools?.({ clot: name, kind: "worker", turnId: randomUUID(), outsider: row.outsider, ...(row.kind === "choice" ? { fromTimeout: true } : {}), ...this.handoffContext(row) }),
@@ -1358,11 +1349,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   /** Runs a turn for the user's message to its end. */
   private async runTurn(row: InboxRow, session: SessionRow, command: Command): Promise<TurnResult> {
     const { store, name } = this.d;
-    const text = command.kind === "effort" ? command.rest : row.text;
-    // Medium unless the user chose: with this message, or for it beforehand. A one-off effort is spent on this message either way.
-    const oneOff = store.takeNextEffort(name);
-    const effort = (command.kind === "effort" ? command.effort : oneOff) ?? "medium";
-
+    const text = row.text;
     store.setInboxStatus(row.id, "running");
     // A message about a card of the session before, taken up now, says which card it meant.
     const about = this.discussionOfRow(row.id);
@@ -1382,7 +1369,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       promptId: promptIdOf(row.id),
       typed: this.typed(row.id),
       ...(images.length === 0 ? {} : { images }),
-      effort,
+      effort: MAIN_EFFORT,
       role: "main",
       model: OPUS,
       tools: this.d.makeTools?.(context),
@@ -1508,7 +1495,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
           resume: h.sessionId,
           prompt,
           // Low: thinking counts against the short replies this turn is held to.
-          effort: "low",
+          effort: MAIN_EFFORT,
           role: "main",
           model: OPUS,
           roster: this.rosterPrompt(session),
@@ -1585,7 +1572,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         // Verbatim, as every confined prompt is: no mention in it is read.
         prompt: row.text,
         context: note,
-        effort: "low",
+        effort: MAIN_EFFORT,
         role: "main",
         model: OPUS,
         roster: this.rosterPrompt(session),
@@ -1680,7 +1667,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const turn = this.d.runner.startTurn({
       resume: old.id,
       prompt: recapPrompt(reason, this.workerLines(), recapNotes, extra),
-      effort: "medium",
+      effort: MAIN_EFFORT,
       role: "main",
       model: OPUS,
       roster: this.rosterPrompt(old),

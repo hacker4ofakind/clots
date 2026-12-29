@@ -58,9 +58,9 @@ test("Enter on /sp runs /spend in one press; a command that needs an argument is
   const chat = page.locator("[data-chat-scroller]");
   await expect(chat).toContainText(/spend/i);
   await expect(chat.getByText("I don't know '/sp'")).toHaveCount(0);
-  await box.fill("/eff");
+  await box.fill("/reco");
   await box.press("Enter");
-  await expect(box).toHaveText("/effort ", { useInnerText: true });
+  await expect(box).toHaveText("/composio reconnect ", { useInnerText: true });
 });
 
 test("the Wide chat has the same space at its sides as above and below; Medium keeps its page padding", async ({ page }) => {
