@@ -216,6 +216,9 @@ describe("a project decision", () => {
     const again = new ProjectStore((h.store as unknown as { db: Database.Database }).db, h.store);
     expect(again.get(ref)).toMatchObject({ phase: "blocked", reason: "restored" });
     expect(again.grant("k")).toBeUndefined();
+    // Not the owner's words either let it go on before it was looked at.
+    expect(h.service.feedback("home", { proposal: ref.id, message: h.owner("home", "Try publishing it again."), feedback: "retry" })).toContain("still being checked");
+    expect(again.get(ref)).toMatchObject({ phase: "blocked", reason: "restored" });
     expect(h.store.getState("project:restored")).toBeUndefined();
     expect(UNSENT).toContain("blocked");
   });

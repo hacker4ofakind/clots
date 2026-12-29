@@ -628,6 +628,7 @@ export class Publisher {
         // The branch may be there by now, empty; nothing of the change is.
         if (problem !== undefined) this.drop(a, { ref: m, change: { phase: "blocked", reason: problem } });
       }
+      await this.stillAllowed(a);
       try {
         sha = await this.remote.commitOn(a.slug, { branch: a.branch, expected: a.parent, headline: a.headline, body: this.body(a), files: a.files });
       } catch (error) {
@@ -646,6 +647,16 @@ export class Publisher {
     for (const m of a.members) this.queue.move(m, { phase: "committed", reason: null, branch: a.branch, commit: sha, owned: true, ...(a.pull === null ? {} : { pull: a.pull }) }, this.now());
     if (a.route === "related") this.queue.advance(a.repoId, a.branch, sha);
     return next;
+  }
+
+  /** Who publishes, who can read it and, for a direct commit, the owner's setting: as they are at the moment it is sent. */
+  private async stillAllowed(a: Attempt): Promise<void> {
+    const items = a.members.map((m) => this.item(m)!);
+    const facts = await this.facts(items[0]!.project);
+    const direct = a.route !== "direct" || (await this.remote.direct(a.slug, a.target)).state === "allowed";
+    // The daemon's own answers last, so that nothing is awaited between them and the commit.
+    const small = a.route !== "direct" || (items.every((i) => this.directly(i)) && policyProblem(this.d.policy(a.repoId, a.target), items.flatMap((i) => i.project.patch.files)) === undefined);
+    if (!direct || !small || items.some((i) => this.bindingProblem(i.project, facts) !== undefined || this.localProblem(i) !== undefined) || this.denied(a, a.createsBranch)) this.drop(a);
   }
 
   /** GitHub turned it down: the same request is not made again before the owner says to try. */

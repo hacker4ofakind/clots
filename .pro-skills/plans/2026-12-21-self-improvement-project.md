@@ -324,3 +324,5 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 - **Prepared again (task 2).** An approved change is prepared again only from `replace` edits. One that wrote a whole existing file has to be read and proposed afresh.
 - **Policy changes (task 2).** A changed direct setting refreshes waiting cards. An approved change takes the pull request its card gave as the fallback.
 - **New files outside the file map:** `project/{proposals,status,inspector,receipts}.ts`, `asks/publication.ts`, `apps/web/components/clots/project-change.tsx`, `apps/web/lib/project-file.ts`, `apps/web/e2e/fake-project.mts`, `tests/project-github.test.ts` and `tests/helpers/{fake-github,project}.ts`.
+- **Invisible characters (task 1, 5).** New text with controls, direction marks, zero widths or tags is refused. Any that were there already are drawn by their number on the card.
+- **Last look before a commit (task 3).** The binding, audience, rules and, for a direct commit, the setting and the branch's protection are read again right before it is sent. A restored change takes no retry before GitHub was looked at.

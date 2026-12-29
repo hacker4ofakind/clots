@@ -33,6 +33,13 @@ describe("one file of a project change", () => {
     expect(facts({})).toBe("");
   });
 
+  it("draws characters nobody can see, and names their lines", () => {
+    const hidden = describeFile(file({ before: "a\n", after: "a\nsafe\u202etxt\u{e0041}\n" }));
+    expect(hidden.after).toBe("a\nsafe⟦U+202E⟧txt⟦U+E0041⟧");
+    expect(hidden.facts.join(" ")).toContain("characters that cannot be seen on line 2");
+    expect(describeFile(file({ op: "remove", before: "x\u200b\n", after: null, afterMode: null })).before).toBe("x⟦U+200B⟧");
+  });
+
   it("names both ends of a move, and a link for what it is", () => {
     expect(describeFile(file({ op: "remove", after: null, afterMode: null, movedTo: "docs/b.md" }))).toMatchObject({ label: "Moved away", other: { label: "to", path: "docs/b.md" } });
     expect(describeFile(file({ op: "add", before: null, beforeMode: null, movedFrom: "docs/b.md" }))).toMatchObject({ label: "Moved here", other: { label: "from", path: "docs/b.md" } });

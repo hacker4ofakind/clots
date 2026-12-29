@@ -458,6 +458,35 @@ describe("the owner's rules at publication", () => {
     }
   });
 
+  it("reads rules written from the project's folder as a session there does", async () => {
+    for (const action of ["deny", "ask"]) {
+      const h = make({ permissions: [{ rule: "Read(docs/setup.md)", action }] });
+      const said = await h.propose("home", h.small("home"));
+      expect("refused" in said ? said.refused : "").toContain("permission rules");
+      expect("ref" in (await h.propose("home", h.small("home", "deploy")))).toBe(true);
+    }
+  });
+
+  it("holds a direct commit to the setting, the protection and the account as they are when it is sent", async () => {
+    const cases: ((h: H) => void)[] = [(h) => void (h.state.policies = []), (h) => void (h.github.directState = { state: "blocked", why: "" }), (h) => void (h.github.facts.actor = { id: "8", login: "someone" })];
+    for (const change of cases) {
+      const h = make({ policies: [POLICY] });
+      // The last look at the branch before the commit: everything was checked, and then it changes.
+      const head = h.github.head.bind(h.github);
+      let looks = 0;
+      h.github.head = async (slug, branch) => {
+        const at = await head(slug, branch);
+        const frozen = h.store.projects.attempts("101", "main").some((a) => a.phase === "commit");
+        if (frozen && (looks += 1) === 1) change(h);
+        return at;
+      };
+      await h.approve("home", h.small("home"));
+      await h.idle();
+      expect(looks).toBeGreaterThan(0);
+      expect(h.github.writes().some((w) => w.startsWith("commitOn main"))).toBe(false);
+    }
+  });
+
   it("stops for a secret, a hidden file, another repository or another account, and does not hold others up", async () => {
     const cases: [string, (h: H) => void][] = [
       ["secret", (h) => void h.state.secrets.push("pnpm install` twice")],

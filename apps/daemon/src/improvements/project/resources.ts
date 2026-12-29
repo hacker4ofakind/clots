@@ -207,6 +207,14 @@ export const patchIdentity = (binding: { repoId: string; target: string }, patch
 
 export const patchBytes = (files: Pick<PatchFile, "before" | "after">[]) => files.reduce((sum, f) => sum + Buffer.byteLength(f.before ?? "") + Buffer.byteLength(f.after ?? ""), 0);
 
+/** Characters a reader is not shown: controls, direction marks, zero widths and tags. A joiner inside an emoji is no such thing. */
+const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e0fff}]/u;
+/** Whether a text brings in a line with one, that the text before it did not have. */
+const hides = (before: string | null, after: string): boolean => {
+  const had = new Set(before === null ? [] : linesOf(before));
+  return linesOf(after).some((line) => UNSEEN.test(line) && !had.has(line));
+};
+
 const refuse = (refused: string): Refusal => ({ refused });
 
 function headlineOf(kind: ResourceKind, files: PatchFile[], resource: string): string {
@@ -356,6 +364,9 @@ export async function prepare(ctx: ProjectContext, intent: ProjectIntent, o: { r
 
   for (const [key, one] of files) if (one.before === one.after && one.beforeMode === one.afterMode) files.delete(key);
   const made = [...files.values()];
+  // What the owner approves has to be what they saw. A moved file is held to the text it had.
+  const hidden = made.find((f) => f.after !== null && hides(f.before ?? files.get(f.movedFrom ?? "")?.before ?? null, f.after));
+  if (hidden) return refuse(`\`${hidden.path}\` would get characters that cannot be seen`);
   if (made.length === 0) return refuse("it is already like that");
   if (made.length > MAX_WRITES) return refuse(`it changes more than ${MAX_WRITES} files: propose smaller changes`);
   if (made.some((f) => Buffer.byteLength(f.before ?? "") > MAX_TEXT_BYTES || Buffer.byteLength(f.after ?? "") > MAX_TEXT_BYTES)) return refuse("one of the files is over 32 KiB");

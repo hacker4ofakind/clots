@@ -167,6 +167,14 @@ describe("a project change", () => {
     expect(linksOf("src/CLAUDE.md", "[a](../docs/x.md#y) `[b](c.md)` [c](https://x.y) @../AGENTS.md")).toEqual(["docs/x.md", "AGENTS.md"]);
   });
 
+  it("refuses new text with characters nobody can see, and leaves those that were there", async () => {
+    const was = "# Setup\n\nOld\u200bword.\n";
+    const gh = new FakeGithub({ ...FILES, "docs/setup.md": was });
+    const add = (text: string): ProjectIntent => ({ kind: "document", edits: [{ op: "replace", path: "docs/setup.md", revision: rev(was), replace: [{ old: "# Setup", new: `# Setup\n\n${text}` }] }] });
+    for (const hidden of ["a\u202eb", "a\u200bb", "a\u{e0041}b", "a\u0007b", "a\u2066b", "a\rb", "a\u00adb"]) expect(await refusedOf(gh, add(hidden)), JSON.stringify(hidden)).toContain("cannot be seen");
+    expect(await refusedOf(gh, add("Plain \u{1f469}\u200d\u{1f4bb} é."))).toBe("");
+  });
+
   it("finds an approved replacement in newer words, and not a whole file's", async () => {
     const gh = new FakeGithub(FILES);
     const replace: ProjectIntent = { kind: "map", edits: [{ op: "replace", path: "CLAUDE.md", revision: rev(FILES["CLAUDE.md"]), replace: [{ old: "`tests/`.", new: "`test/`." }] }] };

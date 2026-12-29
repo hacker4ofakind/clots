@@ -479,6 +479,8 @@ export class Improvements {
       if (!at || m.createdAt < at.updatedAt) return "Not recorded: only what the user says after it stopped asks for another try.";
       if (TERMINAL.includes(at.phase)) return "It is over, so there is nothing to try again. Read the project as it is now and propose the change again, with this message as evidence.";
       if (!["declined", "expired", "blocked"].includes(at.phase)) return "It is on its way already.";
+      // A copy from a backup cannot say what was decided since: GitHub is looked at first, and then a new card asks.
+      if (at.reason === "restored") return "It is still being checked against GitHub, since Clots was restored from a backup. A new card comes if it is not published.";
       projects.forgetAnswers(at);
       projects.move(at, { phase: "queued", reason: null, retryAt: null, retries: 0 }, now);
       this.d.wake?.(binding.repoId, binding.target);
