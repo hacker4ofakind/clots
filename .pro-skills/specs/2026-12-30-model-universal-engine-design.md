@@ -70,26 +70,28 @@ once per Clot.
 
 ### Files and commands
 
-- The engine mounts every Clot's workspace and memory at the same path that Clot's own
-  container uses for them, so a path means one thing to every tool. A path names its Clot:
-  `/clots/<name>/workspace`, `/clots/<name>/memory`. Memory is mounted read-only.
-- Each Clot's container mounts only its own folders.
-- Read, search, edit and patch tools work on the files directly in the engine.
-- **Every shell command runs in the Clot's own container**, never in the engine. The
-  plugin's shell hook replaces the command with a call to a small relay, which asks the
-  daemon to run the original in that container with its working directory and time limit.
-  Output, exit code, stop and background commands behave as they do for a local command.
-- The engine has no Docker socket. The daemon runs the commands.
-- A relay request names its session. The daemon looks up which Clot the session belongs
-  to and ignores any Clot the request claims.
-- A path outside the session's own Clot is refused, after links are resolved.
+**The engine holds no Clot's files.** Everything a session reads, writes or runs happens in
+that Clot's own container, where its workspace, home and memory already are.
+
+- The plugin keeps OpenCode's built-in tools as the model sees them (name, description,
+  input) and replaces how they run. Read, write, edit, patch, glob, grep and web fetch go
+  to the daemon, which has them done by a small helper in the Clot's container.
+- A shell command runs in the engine only as a relay that carries a one-use ticket. The
+  daemon runs the command the ticket stands for in the Clot's container and passes back the
+  output and exit code. Stop, time limits and background commands stay OpenCode's.
+- A link inside a Clot's folder can therefore only lead somewhere in that Clot's own
+  container, never to a login, whenever it is made or changed.
+- The engine has no Docker socket and no way to the daemon but one channel, which the
+  daemon opens. Each request on it names its session, and the daemon looks up the Clot.
+- In the engine each Clot has a folder with nothing in it but what the daemon writes: its
+  configuration, skills, agents and commands. A repository's own OpenCode plugin or
+  configuration is never in the engine, so it cannot run there.
+- The instructions a repository carries (`CLAUDE.md`, `AGENTS.md`), its skills, agents and
+  commands, and the Clot's memory index are read from the container and given to the
+  session by the daemon.
 
 ### What is switched off
 
-- Configuration, plugins, commands and agents found inside a repository
-  (`OPENCODE_DISABLE_PROJECT_CONFIG`). By default OpenCode runs a repository's own plugin
-  in the server, where the logins are. `AGENTS.md` and `CLAUDE.md` still reach the session,
-  given by the daemon as instructions.
 - Formatters, language servers, free hosted models, session sharing and self-update.
 - `execute`, the code-running tool. Its `fetch` reaches the network without a tool call of
   its own to judge.
@@ -111,7 +113,8 @@ its full input, and the daemon answers run, refuse with a reason, or ask the per
    ratings in code, then the quick-check model. A refusal rejects the call.
 3. A call the daemon lets run is noted under its session and call ID. When OpenCode then
    evaluates its own permission, the plugin's `permission.evaluate` hook turns `ask` into
-   `allow` for a noted call and for nothing else.
+   `allow` for a noted call and for nothing else. The replaced tools and the relay also run
+   only a noted call, so they do not depend on OpenCode's answer.
 4. An `ask` that is still an `ask` has no one to answer it. The daemon rejects it.
 
 A configured `deny` is final in OpenCode: no plugin can lift it. That is why only the
@@ -149,7 +152,7 @@ execute in the daemon, so a server's keys stay there.
 | Checks before a reply is shown (Claritee) | The plugin's `idle` hook, which can add a message and carry on |
 | Stop | Session interrupt; a command still running in the Clot's container is killed |
 | Rewind | Revert to the message without touching files, then commit. The daemon still withdraws asks and deletes chat rows itself |
-| Close: audit, decision window, recap | The same stages. The audit is a turn in a restricted agent with only the audit's tools |
+| Close: audit, decision window, recap | The same stages. During the audit every tool but the audit's own is refused when it is called, and none is hidden, so the cached prompt still matches |
 | Context rollover | The daemon still closes a session before it is full. OpenCode's automatic compaction is off |
 | Skills, commands and agents from imports | The same allow-list copies, given to the engine per Clot |
 
@@ -160,15 +163,18 @@ execute in the daemon, so a server's keys stay there.
 
 ### Moving existing Clots
 
-Chats stay as they are on screen. A Clot's Claude Code session is closed through the
-existing recap, and the recap starts its first engine session. Workspaces and memory are
-copied to the new folders, checked, and only then used. The old volumes are kept until the
-owner deletes them. A Clot whose move fails stays on the old engine and says so.
+Chats stay as they are on screen, and workspaces, memory and home folders stay where they
+are. Every Clot's Claude Code session is closed with the existing recap, and the recap
+starts its first engine session. The Claude sign-in is kept.
+
+The two engines never run at once, since both would renew the same sign-in. The switch
+waits until every Clot has its recap; a usage limit makes it wait, and Clots work on the
+old engine meanwhile. A Clot whose recap fails three times gets one made by the daemon from
+its last messages, and its chat says so.
 
 The old engine stays selectable with `engine: "claude-code"` in the configuration until
-stage 2 is finished, for Claude only. Then it is removed. A moved Clot's container has the
-same new folders under either engine, so going back loses no files; the session starts
-again from a recap, as in the other direction.
+stage 2 is finished, for Claude only. Going back works the same way in reverse. Then the
+old engine is removed.
 
 ## 6. Models, roles and plans
 
@@ -267,7 +273,7 @@ only after the lock tests pass against it.
   names. With the real engine image it checks, on every pull request: refusals for single
   and parallel calls, subagents and patches; the switched-off tools; a missing, broken and
   silent plugin; a repository that brings its own plugin and configuration; paths and
-  links out of the Clot's folder; the relay's output, exit codes and stop; side questions
+  links that lead out of the workspace; the relay's output, exit codes and stop; side questions
   leaving no trace; and rewind after a change of model.
 - **Unit tests** keep covering the daemon's decisions, which do not depend on the engine.
 - **End-to-end tests** cover the picker, the dialog at its limit, Settings, setup with each
@@ -287,17 +293,20 @@ A throwaway prototype of OpenCode 2.7.0 on Windows, on 2026-12-30, showed:
 - `generate` left the session unchanged and read Claude's prompt cache.
 - Rewind and a change of provider in mid-session worked in both directions.
 - The shell hook could replace a command, and its exit code came back.
-- A repository's plugin ran in the server, and `OPENCODE_DISABLE_PROJECT_CONFIG` stopped
-  it.
+- A repository's plugin runs in the server when the session's folder is that repository.
 
-From OpenCode's documentation and source, not yet run: a hook may turn `ask` into `allow`,
-and a configured `deny` is final.
+From OpenCode's documentation and source, not yet run: a hook may turn `ask` into `allow`;
+a configured `deny` is final; a plugin can replace how a built-in tool runs. OpenCode can
+also run its tools in another environment by itself, but its Claude provider switches off
+there, so that is not used.
 
 Stage 1 begins by proving these, and stops for a decision if one fails:
 
 1. `ask` turned into `allow` for one call only, and nothing running without the plugin.
 2. The engine image on Linux and on the Pi's ARM processor, with its memory use under
    several sessions.
-3. A command run through the relay in another container, with stop and background commands.
+3. Replaced file tools and a relayed command working in another container, with stop and
+   background commands.
 4. Claude plan usage reaching the daemon, for quiet hours.
-5. Instructions, skills and agents kept to one Clot's sessions.
+5. Instructions, skills and agents kept to one Clot's sessions,
+   and Claude working in the Clot's paths although its own process runs in the engine.
