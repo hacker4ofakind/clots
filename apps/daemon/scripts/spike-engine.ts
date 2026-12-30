@@ -370,6 +370,8 @@ const loaded = (e: Engine, directory: string) => until(() => e.rpc("hello", { hi
 /** The Claude provider lists its models once it is connected, which stores nothing but that. */
 const connect = (e: Engine) => loaded(e, A).then(() => until(() => e.api("POST", "/api/integration/claude-agent/connect/external", { methodID: "claude-login" }, A).then(() => true), 20_000, "Claude's connection"));
 const hasModel = (e: Engine, model: { providerID: string; id: string }) => (model === CLAUDE ? connect(e) : Promise.resolve()).then(() => until(async () => (await e.api("GET", "/api/model", undefined, A)).data.some((m: any) => m.providerID === model.providerID && m.id === model.id), 60_000, `the model ${model.id}`));
+/** The command lines of a container's processes, read without a tool the image may lack. */
+const commandLines = (container: string) => docker("exec", container, "sh", "-c", "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done").split("\n").map((line) => line.trim());
 const inWork = (command: string) => quiet("exec", WORK, "bash", "-c", command);
 
 const PARTS: Record<string, (model: ScriptedModel) => Promise<void>> = {
@@ -423,9 +425,9 @@ const PARTS: Record<string, (model: ScriptedModel) => Promise<void>> = {
     check("edit is offered to Claude and is replaced", inWork("cat /workspace/f.txt").includes("deux"));
 
     await e.prompt(s, `x ${calls(shell("sleep 611 & sleep 612"))}`);
-    await until(() => inWork("pgrep -f 'sleep 61'"), 15_000, "the command");
+    await until(() => ["sleep 611", "sleep 612"].every((line) => commandLines(WORK).includes(line)), 15_000, "the command");
     await e.api("POST", `/api/session/${s}/interrupt`);
-    check("a stop ends the command and what it left running", await until(() => inWork("pgrep -fx 'sleep 61[12]' || echo none") === "none", 10_000).then(() => true, () => false));
+    check("a stop ends the command and what it left running", await until(() => !commandLines(WORK).some((line) => /^sleep 61[12]$/.test(line)), 10_000).then(() => true, () => false));
 
     const from = e.asked.length;
     const start = Date.now();
@@ -577,7 +579,7 @@ const PARTS: Record<string, (model: ScriptedModel) => Promise<void>> = {
       let most = 0;
       const watch = setInterval(() => {
         peak = Math.max(peak, used());
-        most = Math.max(most, Number(quiet("exec", ENGINE, "sh", "-c", "pgrep -c claude || true")));
+        most = Math.max(most, commandLines(ENGINE).filter((line) => line.startsWith("/usr/local/bin/claude")).length);
       }, 1_000);
       try {
         await Promise.all(ended.map((id) => e.turn(id, "a short turn", 120_000)));

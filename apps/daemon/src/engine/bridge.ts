@@ -33,6 +33,8 @@ interface Kept {
   first: number;
   bytes: number;
   room?: () => void;
+  /** Its turn is over: nothing of it is kept or sent any more. */
+  dropped?: boolean;
 }
 
 const JUDGE_MS = 10 * 60_000;
@@ -55,7 +57,7 @@ export class Bridge {
   private asked = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   /** Everything but output goes first. */
   private urgent: string[] = [];
-  private bulk: string[] = [];
+  private bulk: { id: string; line: string }[] = [];
   private blocked = false;
 
   constructor(private o: BridgeOptions) {}
@@ -133,9 +135,19 @@ export class Bridge {
     });
   }
 
-  /** The turn these requests belong to is over: their answers are not needed again. */
+  /** The turn these requests belong to is over: their answers are not needed again, and a command among them that still runs is ended. */
   forget(ids: Iterable<string>): void {
-    for (const id of ids) this.kept.delete(id);
+    const gone = new Set(ids);
+    for (const id of gone) {
+      const entry = this.kept.get(id);
+      if (!entry) continue;
+      this.kept.delete(id);
+      entry.dropped = true;
+      entry.pieces = [];
+      entry.bytes = 0;
+      entry.room?.();
+    }
+    this.bulk = this.bulk.filter(({ id }) => !gone.has(id));
   }
 
   private log(line: string): void {
@@ -179,7 +191,11 @@ export class Bridge {
     try {
       if (kind === "exec") {
         if (!this.onExec) throw new Error("nothing runs commands yet");
-        for await (const chunk of this.onExec(parsed.data as Requests["exec"]["in"], { folder })) await this.piece(id, entry, chunk);
+        for await (const chunk of this.onExec(parsed.data as Requests["exec"]["in"], { folder })) {
+          await this.piece(id, entry, chunk);
+          // Leaving the loop runs the command's own end, which kills it.
+          if (entry.dropped) return;
+        }
         answer = { t: "res", id };
       } else {
         const handler = this.handlers[kind] as Handler<typeof kind> | undefined;
@@ -189,6 +205,7 @@ export class Bridge {
     } catch (error) {
       answer = { t: "res", id, error: error instanceof Error ? error.message : String(error) };
     }
+    if (entry.dropped) return;
     entry.answer = answer;
     this.send(answer);
   }
@@ -209,11 +226,12 @@ export class Bridge {
   }
 
   private async piece(id: string, entry: Kept, value: ExecChunk): Promise<void> {
+    if (entry.dropped) return;
     const bytes = "out" in value ? value.out.length : "err" in value ? value.err.length : 0;
     entry.pieces.push({ value, bytes });
     entry.bytes += bytes;
     this.send({ t: "piece", id, n: entry.first + entry.pieces.length - 1, value });
-    while (entry.bytes >= (this.o.windowBytes ?? 1024 * 1024) && this.kept.get(id) === entry) await new Promise<void>((resolve) => (entry.room = resolve));
+    while (entry.bytes >= (this.o.windowBytes ?? 1024 * 1024) && !entry.dropped) await new Promise<void>((resolve) => (entry.room = resolve));
   }
 
   private arrived(id: string, count: number): void {
@@ -241,13 +259,14 @@ export class Bridge {
     const line = `${JSON.stringify(message)}\n`;
     // A command's end must not overtake its output.
     const behind = message.t === "piece" || (message.t === "res" && (this.kept.get(message.id)?.pieces.length ?? 0) > 0);
-    (behind ? this.bulk : this.urgent).push(line);
+    if (behind) this.bulk.push({ id: message.id, line });
+    else this.urgent.push(line);
     this.flush();
   }
 
   private flush(): void {
     while (this.wire && !this.blocked) {
-      const line = this.urgent.shift() ?? this.bulk.shift();
+      const line = this.urgent.shift() ?? this.bulk.shift()?.line;
       if (line === undefined) return;
       this.blocked = !this.wire.input.write(line);
     }

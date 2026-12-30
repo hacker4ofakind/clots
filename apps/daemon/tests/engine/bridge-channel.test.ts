@@ -180,4 +180,24 @@ describe("output", () => {
     expect(plugin.got.filter((m) => m.t === "piece").map((m) => m.n)).toEqual(Array.from({ length: 51 }, (_, n) => n));
     expect(plugin.got.at(-1)).toMatchObject({ t: "res", id: "1" });
   });
+
+  it("ends a command whose turn is over, waiting or not, and keeps and sends nothing more of it", async () => {
+    const { plugin } = open({ windowBytes: 1000 });
+    let made = 0;
+    let ended = false;
+    bridge.exec(async function* (): AsyncGenerator<ExecChunk> {
+      try {
+        for (; made < 100_000; made += 1) yield { out: "x".repeat(400) };
+      } finally {
+        ended = true;
+      }
+    });
+    plugin.request("1", "exec", { ticket: "t" });
+    await until(() => plugin.got.length === 3);
+    bridge.forget(["1"]);
+    await until(() => ended);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(made).toBeLessThan(5);
+    expect(plugin.got).toHaveLength(3);
+  });
 });
