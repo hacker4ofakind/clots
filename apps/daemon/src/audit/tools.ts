@@ -110,6 +110,8 @@ export interface ConfinedDeps {
   projectReadable?: (clot: string, project: ProjectRevision) => boolean;
   /** Where an approved project change stands, in words. */
   projectStatus?: (p: Proposal) => string | undefined;
+  /** Whether a project change takes an earlier one out of the project again. */
+  projectUndoes?: (p: Proposal) => boolean;
   /** Whether a waiting note may still be given to the Clot. */
   deliverable?: (clot: string, note: { target: string; text: string }) => boolean;
   /** Whether everything a choice writes holds what it wrote. */

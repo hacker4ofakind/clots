@@ -52,10 +52,13 @@ export const routeFingerprint = (ctx: Pick<ProjectContext, "binding" | "audience
 
 const and = (parts: string[]) => (parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
+/** How much of the other work a card names; it says how much more there is. */
+const NAMED = 10;
+
 /** What the card offers for a patch: one route, what it falls back to, and what happens in each case. */
 export function quote(ctx: ProjectContext, patch: ProjectPatch, activity: Activity, o: { policy?: PublicationPolicy; direct: "allowed" | "blocked" | "unknown"; group?: { dueAt: number } }): RouteOffer {
   const { target } = ctx.binding;
-  const busy = { state: activity.state, what: activity.what.slice(0, 5) };
+  const busy = { state: activity.state, what: activity.what.length > NAMED ? [...activity.what.slice(0, NAMED), `${activity.what.length - NAMED} more`] : activity.what };
   if (ctx.pull) {
     const allowed: RouteKind[] = ["related"];
     return {

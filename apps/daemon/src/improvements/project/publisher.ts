@@ -28,6 +28,8 @@ export interface PublicationAsk {
   branch: string;
   target: string;
   title: string;
+  /** What the card calls it, where that is not its title alone: an undo has the title of what it takes back. */
+  subject?: string;
   paths: string[];
   rules: string[];
   approvedAt: number;
@@ -621,7 +623,7 @@ export class Publisher {
         this.queue.move(item.at, { phase: "asking", reason: null }, this.now());
       }
       // Asked again only where the question never reached the chat: it is the same one, by its key.
-      await this.d.ask(item.at.clot, { key, proposal: item.at.id, revision: item.at.revision, attempt: a.id, operation: a.route, repository: a.slug, branch: a.branch, target: a.target, title: item.p.text.title, paths: item.project.patch.files.map((f) => f.path), rules, approvedAt: item.at.approvedAt });
+      await this.d.ask(item.at.clot, { key, proposal: item.at.id, revision: item.at.revision, attempt: a.id, operation: a.route, repository: a.slug, branch: a.branch, target: a.target, title: item.p.text.title, ...(item.project.inverse ? { subject: this.d.projects.named(item.p) } : {}), paths: item.project.patch.files.map((f) => f.path), rules, approvedAt: item.at.approvedAt });
     }
     this.stillHeld(a);
     if (waits) throw new Hold();
@@ -913,7 +915,7 @@ export class Publisher {
         // The chat keeps one message by this id, so a stop between the two says nothing twice.
         await this.d.post(m.clot, m.id, text, m.ref);
         this.store.inTransaction(() => {
-          this.store.improvements.queueOrigin(m.clot, p.id, p.revision, this.store.nextCounter("proposal-transition"), `Your project proposal #${p.id}${shown ? ` (“${p.text.title}”)` : ""}: ${status.text}`);
+          this.store.improvements.queueOrigin(m.clot, p.id, p.revision, this.store.nextCounter("proposal-transition"), `Your project proposal #${p.id}${shown ? ` (${this.d.projects.named(p)})` : ""}: ${status.text}`);
           this.queue.said(m.id);
         });
       } else this.queue.said(m.id);

@@ -1661,8 +1661,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       if (p?.project) {
         const readable = proposalReadable(support, name, p);
         const open = item.state === "applying" || (p.decision === "approved" && item.state === "failed");
-        const stands = open && readable ? support.projectStatus?.(p) : undefined;
-        lines.push({ id: item.id, title: readable ? item.title : "a change to the project the rules now hide", state: open ? "publishing" : item.state === "applied" ? (p.project.inverse?.mode === "cancel" ? "removed" : "published") : item.state, forAll: false, ...(stands === undefined ? {} : { stands }) });
+        const undoes = support.projectUndoes?.(p) ?? false;
+        const cancelled = item.phase === "cancelled" || (item.state === "applied" && p.project.inverse?.mode === "cancel");
+        const state: OutcomeLine["state"] = cancelled ? "cancelled" : open ? (undoes ? "undoing" : "publishing") : item.state === "applied" ? (undoes ? "undone" : "published") : item.state;
+        const stands = open && !cancelled && readable ? support.projectStatus?.(p) : undefined;
+        lines.push({ id: item.id, title: readable ? item.title : "a change to the project the rules now hide", state, forAll: false, ...(stands === undefined ? {} : { stands }) });
         continue;
       }
       if (p && p.plans.length > 0) {

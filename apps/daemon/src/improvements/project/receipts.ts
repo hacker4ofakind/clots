@@ -33,6 +33,20 @@ export class Receipts {
   }
 
   private update(p: Publication): void {
+    this.redraw(p);
+    // Once a reversal is there, the lines of what it takes back, and of what that took back, say something else.
+    if (p.phase !== "available") return;
+    for (let of = this.original(p); of; of = this.original(of)) {
+      const at = this.d.store.projects.get(of);
+      if (at) this.redraw(at);
+    }
+  }
+
+  private original(ref: ProposalRef): ProposalRef | undefined {
+    return this.d.store.improvements.get(ref)?.project?.inverse?.of;
+  }
+
+  private redraw(p: Publication): void {
     const ask = this.d.store.getState(this.key(p));
     const message = ask === undefined ? undefined : this.d.store.conversation.askMessage(Number(ask));
     const publication = this.view(p);

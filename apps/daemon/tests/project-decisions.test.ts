@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { statusOf } from "../src/improvements/project/status.js";
+import type { Publication } from "../src/improvements/project/store.js";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -53,6 +55,36 @@ describe("a project decision", () => {
     expect(await busy((h) => worker(h.store, "graphite", "w1", { status: "queued" }))).toEqual({ state: "busy", what: ["the worker “Worker w1”"] });
     expect(await busy((h) => worker(h.store, "graphite", "w1", { status: "idle" }))).toEqual({ state: "clear", what: [] });
     expect(await busy((h) => h.github.fail("openPulls"))).toEqual({ state: "unknown", what: [] });
+  });
+
+  it("names all the other work on the card, and past ten says how much more there is", async () => {
+    for (const open of [6, 10, 11, 13]) {
+      const h = projectHarness();
+      for (let i = 0; i < open; i += 1) h.github.open({ branch: `feature-${i}` });
+      const { offer } = h.store.improvements.get(refIn(await h.propose("home", h.small("home"))))!.project!;
+      const said = offer.busy.what;
+      expect(said).toHaveLength(Math.min(open, 11));
+      const words = `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
+      expect(offer.timing).toContain(`Waits for ${words}, at most`);
+      expect(offer.conditions.join()).toContain(`(now: ${words})`);
+      expect(new Set([...words.matchAll(/#(\d+)/g)].map((m) => m[1])).size).toBe(Math.min(open, 10));
+      if (open > 10) expect(said.at(-1)).toBe(`${open - 10} more`);
+    }
+  });
+
+  it("never words an undo as the change itself, whatever became of it", () => {
+    const at = { slug: "octo/widgets", target: "main" };
+    for (const phase of ["queued", "claimed", "deferred", "asking", "declined", "expired", "blocked", "committed", "pr_open", "merged", "available", "closed", "cancelled", "review"] as const) {
+      for (const [pull, owned, reason] of [[7, true, null], [null, false, null], [7, true, "unknown"], [7, true, "undone"]] as const) {
+        for (const inPull of [true, false]) {
+          const p = { id: 2, revision: 1, phase, reason, pull, owned, dueAt: 0, branch: "clots/housekeeping-1" } as unknown as Publication;
+          const said = statusOf(p, at, { depth: 1, inPull, undone: false });
+          expect(said.text, phase).toMatch(/undo|gone from/i);
+          expect(said.label, phase).toMatch(/^(Und|Gone|Taken back)/);
+          expect(said.text, phase).not.toMatch(/holds it now|holds this/);
+        }
+      }
+    }
   });
 
   it("queues a yes once in one commit, and the card says approved and not published", async () => {

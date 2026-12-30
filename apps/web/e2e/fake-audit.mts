@@ -37,7 +37,7 @@ interface Script {
 
 const PLAIN: Script = { audit: false, propose: "none", hold: false, failRecaps: 0 };
 
-export function createFakeAudit(d: { store: Store; names: string[]; memory: ReturnType<typeof createFakeMemory>; setup?: () => Pick<AuditSupport, "inspector" | "setupReadable" | "inPlace" | "projects" | "projectReadable" | "projectStatus"> }) {
+export function createFakeAudit(d: { store: Store; names: string[]; memory: ReturnType<typeof createFakeMemory>; setup?: () => Pick<AuditSupport, "inspector" | "setupReadable" | "inPlace" | "projects" | "projectReadable" | "projectStatus" | "projectUndoes"> }) {
   let skew = 0;
   let script: Script = { ...PLAIN };
   let failSends = 0;
@@ -57,6 +57,7 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
     },
     projectReadable: (clot, project) => d.setup!().projectReadable!(clot, project),
     projectStatus: (p) => d.setup!().projectStatus!(p),
+    projectUndoes: (p) => d.setup!().projectUndoes!(p),
     setupReadable: (clot, plan) => d.setup!().setupReadable!(clot, plan),
     inPlace: (plan) => d.setup!().inPlace!(plan),
     store: d.store,

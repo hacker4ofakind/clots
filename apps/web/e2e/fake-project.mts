@@ -279,5 +279,5 @@ export function createFakeProject(d: { store: Store; conv: ConversationService; 
     return { ok: true };
   }
 
-  return { control, deps, kind, reset, now: () => (active ? now() : Date.now()), audit: { projects: inspector, projectReadable: (clot: string, project: Parameters<Projects["visible"]>[1]) => projects.visible(clot, project), projectStatus: (p: Parameters<Projects["status"]>[0]) => projects.status(p)?.text } };
+  return { control, deps, kind, reset, now: () => (active ? now() : Date.now()), audit: { projects: inspector, projectReadable: (clot: string, project: Parameters<Projects["visible"]>[1]) => projects.visible(clot, project), projectStatus: (p: Parameters<Projects["status"]>[0]) => projects.status(p)?.text, projectUndoes: (p: Parameters<Projects["status"]>[0]) => projects.depth(p) % 2 === 1 } };
 }

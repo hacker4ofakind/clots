@@ -51,14 +51,14 @@ export function improvementKind(service: () => Improvements): AskKind<Improvemen
       const p = service().get(ref);
       // A project's yes is in the queue from the moment it is one: only the card is left to close.
       if (p?.project && p.decision === "approved" && p.effect !== "stale") {
-        await io.close("approved", null, null, undefined, projectOutcome(p));
+        await io.close("approved", null, null, undefined, projectOutcome(p, service().named(p)));
         return service().receipt(ref, ask.id);
       }
       if (p?.decision === "approved" && p.effect === "applying") return settle(io, await service().carryOut(ref));
       // A stop between the choice and its change: still to be answered.
       if (p?.decision === "pending") return io.reopen();
       if (p?.decision === "approved" && p.effect === "applied") return void (await io.close("approved", null, null, undefined, appliedOutcome(p)));
-      if (p?.decision === "denied") return void (await io.close("declined", null, null, undefined, deniedOutcome(p)));
+      if (p?.decision === "denied") return void (await io.close("declined", null, null, undefined, deniedOutcome(p, p.project ? service().named(p) : undefined)));
       await io.close("withdrawn", null, null, undefined, p?.effect === "stale" ? staleOutcome(p, ". A newer card shows it.") : "This proposal is no longer open.");
     },
 

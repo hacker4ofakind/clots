@@ -97,9 +97,11 @@ export const scopeLabel = (scope: DecisionScope) => (scope === "clot" ? "Only th
 
 /** The line a card folds into once answered. It names the memory, since a chat may hold several. */
 export const appliedOutcome = (p: Proposal) => (p.project ? projectOutcome(p) : p.plans.length > 0 ? `${p.reverses !== null ? "Undone:" : p.action === "remove" ? "Removed" : "Changed"} “${p.text.title}” ${where(p)}.` : `${p.action === "remove" ? "Removed" : "Saved"} “${p.text.title}” for ${p.chosen === "all" ? "every Clot" : `${labelOf(p.clot)} only`}.`);
+/** What a line calls a project's change; `Projects.named` knows more, where the one it takes back is an undo itself. */
+const nameOf = (p: Proposal) => (p.project?.inverse && p.project.inverse.mode !== "cancel" ? `the undo of “${p.text.title}”` : `“${p.text.title}”`);
 /** The same for a project: the yes is given, and what comes of it is told apart. */
-export const projectOutcome = (p: Proposal) => (p.project!.inverse?.mode === "cancel" ? `Cancelled “${p.text.title}” before it was published.` : `Approved “${p.text.title}” for ${p.project!.binding.slug}, and queued it.`);
-export const deniedOutcome = (p: Proposal) => (p.project?.inverse ? `Declined “${p.text.title}”. The change stays as it was.` : `Declined “${p.text.title}”. Nothing changed.`);
+export const projectOutcome = (p: Proposal, name = nameOf(p)) => (p.project!.inverse?.mode === "cancel" ? `Cancelled ${name} before it was published.` : `Approved ${name} for ${p.project!.binding.slug}, and queued it.`);
+export const deniedOutcome = (p: Proposal, name = nameOf(p)) => (p.project?.inverse ? `Declined ${p.project.inverse.mode === "cancel" ? "cancelling " : ""}${name}. The change stays as it was.` : `Declined “${p.text.title}”. Nothing changed.`);
 /** The same for a yes that came too late, saying what became of it since. */
 export const staleOutcome = (p: Proposal, then: string) => `${p.action === "remove" ? "Not removed" : "Not saved"}: “${p.text.title}” changed since you saw this${then}`;
 
@@ -286,8 +288,16 @@ export class Improvements {
     return this.records.get(ref);
   }
 
+  /** What a sentence calls a proposal. */
+  named(p: Proposal): string {
+    return this.d.projects?.named(p) ?? nameOf(p);
+  }
+
   private heading(p: Proposal): string {
-    if (p.project) return projectHeading(p);
+    if (p.project) {
+      const of = this.d.projects?.original(p);
+      return projectHeading(p, of && this.named(of));
+    }
     if (p.plans.length > 0) return setupHeading(p);
     const v = p.variants[0];
     const verb = p.reverses !== null ? "Undo" : p.action === "remove" ? "Forget" : v?.before === null ? "Remember" : "Change what is remembered about";
@@ -351,10 +361,10 @@ export class Improvements {
       const done = this.d.store.inTransaction(() => {
         if (!this.records.deny(ref, this.d.now())) return false;
         this.d.store.journal.release(p.id);
-        this.tellOrigin(p, p.project ? `The user declined your project proposal #${p.id} (“${p.text.title}”). Nothing was published. Do not suggest it again unless they say something new about it.` : `The user declined your memory proposal #${p.id} (“${p.text.title}”). Nothing changed. Do not suggest it again unless they say something new about it.`);
+        this.tellOrigin(p, p.project?.inverse ? `The user declined ${p.project.inverse.mode === "cancel" ? "cancelling " : ""}${this.named(p)} (proposal #${p.id}). The change stays as it was. Do not suggest it again unless they ask.` : p.project ? `The user declined your project proposal #${p.id} (“${p.text.title}”). Nothing was published. Do not suggest it again unless they say something new about it.` : `The user declined your memory proposal #${p.id} (“${p.text.title}”). Nothing changed. Do not suggest it again unless they say something new about it.`);
         return true;
       });
-      return done ? { status: "denied", outcome: deniedOutcome(p) } : { status: "gone", outcome: "This proposal was answered already." };
+      return done ? { status: "denied", outcome: deniedOutcome(p, p.project ? this.named(p) : undefined) } : { status: "gone", outcome: "This proposal was answered already." };
     }
     if (p.project) return this.approveProject(ref, this.d.now());
     if (!this.records.approve(ref, d.scope, this.d.now())) return { status: "gone", outcome: "This proposal was answered already." };
@@ -377,13 +387,13 @@ export class Improvements {
         if (!projects.cancel(project.inverse!.of, now)) return "late";
         this.records.ended(project.inverse!.of, "cancelled");
         this.records.applied(ref, now);
-        this.tellOrigin(p, `The user confirmed cancelling “${p.text.title}” (proposal #${original?.id ?? p.reverses}). Nothing of it was published.`);
+        this.tellOrigin(p, `The user confirmed cancelling ${this.named(p)} (proposal #${original?.id ?? p.reverses}). Nothing of it was published.`);
         return "done";
       });
       if (done === "gone") return gone;
       if (done === "done") {
         this.d.wake?.(project.binding.repoId, project.binding.target);
-        return { status: "applied", outcome: projectOutcome(p) };
+        return { status: "applied", outcome: projectOutcome(p, this.named(p)) };
       }
       // It went out first: what can be done now is another change, for another yes.
       return this.replaceProject(ref, "its publication had already started when the user confirmed", { wait: true, late: true });
@@ -391,12 +401,12 @@ export class Improvements {
     const queued = this.d.store.inTransaction(() => {
       if (!this.records.approve(ref, "project", now)) return false;
       projects.enqueue(ref, project, p.clot, now);
-      this.tellOrigin(p, `Your project proposal #${p.id} (“${p.text.title}”) was approved and is queued. Nothing is published yet: you are told when it is.`);
+      this.tellOrigin(p, `Your project proposal #${p.id} (${this.named(p)}) was approved and is queued. ${project.inverse ? "Nothing of the undo" : "Nothing"} is published yet: you are told when it is.`);
       return true;
     });
     if (!queued) return gone;
     this.d.wake?.(project.binding.repoId, project.binding.target);
-    return { status: "waiting", outcome: projectOutcome(p) };
+    return { status: "waiting", outcome: projectOutcome(p, this.named(p)) };
   }
 
   /**
@@ -408,11 +418,11 @@ export class Improvements {
     if (!p?.project || p.decision !== "approved" || p.effect !== "applying") return { status: "gone", outcome: "This proposal was replaced already." };
     const next = p.project.inverse ? await this.inverseOf(p.clot, p.project.inverse.of, o.wait === true) : await this.d.projects!.plan(p.clot, p.project.intent, { refresh: true });
     const stored = "refused" in next ? undefined : this.storeProjectAgain(p, next, "stale");
-    const not = o.late ? `Not cancelled: Clots had already started publishing “${p.text.title}” when you confirmed.` : `Not published: “${p.text.title}”: ${why}.`;
+    const not = o.late ? `Not cancelled: Clots had already started publishing ${this.named(p)} when you confirmed.` : `Not published: ${this.named(p)}: ${why}.`;
     if (!stored) {
       this.d.store.inTransaction(() => {
         this.records.ended(p, why);
-        this.tellOrigin(p, `${o.late ? `The user confirmed cancelling “${p.text.title}” (proposal #${p.id}), but it was not cancelled` : `Your project proposal #${p.id} (“${p.text.title}”) was approved, but is not published`}: ${why}${"refused" in next ? `, and it could not be prepared again (${next.refused})` : ""}. Look at the project as it is now before proposing it again.`);
+        this.tellOrigin(p, `${o.late ? `The user confirmed cancelling ${this.named(p)} (proposal #${p.id}), but it was not cancelled` : `Your project proposal #${p.id} (${this.named(p)}) was approved, but is not published`}: ${why}${"refused" in next ? `, and it could not be prepared again (${next.refused})` : ""}. Look at the project as it is now before proposing it again.`);
       });
       return { status: "stale", outcome: o.late ? `${not} Ask the Clot if you still want it undone.` : not };
     }
@@ -931,7 +941,7 @@ export class Improvements {
           : p.decision === "denied"
             ? `declined${p.feedback ? `, because: ${p.feedback}` : ""}`
             : published
-              ? `${published.text}${published.pull ? ` (${published.pull.url})` : ""}${p.reversedBy !== null ? " Undone since." : ""}`
+              ? `${published.text}${published.pull ? ` (${published.pull.url})` : ""}`
               : p.decision === "approved"
                 ? p.effect === "applied"
                   ? `applied ${where}${p.reversedBy !== null ? ", undone since" : ""}${behind.length > 0 ? `, not yet copied into ${behind.map(labelOf).join(" and ")}` : ""}`

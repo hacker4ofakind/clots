@@ -233,7 +233,35 @@ export class Projects {
   /** What became of an approved change, in words that hold none of what may not be shown. */
   status(p: Proposal, publication?: Publication) {
     const at = publication ?? this.d.store.projects.latest(p.id);
-    return at && p.project ? statusOf(at, { slug: p.project.binding.slug, target: p.project.binding.target }) : undefined;
+    if (!at || !p.project) return undefined;
+    return statusOf(at, { slug: p.project.binding.slug, target: p.project.binding.target }, { depth: this.depth(p), inPull: p.project.inverse?.mode === "compensate", undone: this.undone(p) });
+  }
+
+  /** The change a reversal takes back. */
+  original(p: Proposal): Proposal | undefined {
+    return p.project?.inverse && this.d.store.improvements.get(p.project.inverse.of);
+  }
+
+  /** How often a change turns an earlier one round: once for an undo, twice for the undo of an undo. */
+  depth(p: Proposal): number {
+    const { inverse } = p.project!;
+    if (!inverse || inverse.mode === "cancel") return 0;
+    const of = this.original(p);
+    return 1 + (of?.project ? this.depth(of) : 0);
+  }
+
+  /** Whether a change was taken back since, and that was not taken back in its turn. */
+  private undone(p: Proposal): boolean {
+    const by = p.reversedBy ? this.d.store.improvements.latest(p.reversedBy) : undefined;
+    return by !== undefined && !this.undone(by);
+  }
+
+  /** What a sentence calls a change: an undo is never called by the title alone, which is that of what it takes back. */
+  named(p: Proposal): string {
+    const of = this.original(p);
+    if (!p.project?.inverse) return `“${p.text.title}”`;
+    const name = of ? this.named(of) : `“${p.text.title}”`;
+    return p.project.inverse.mode === "cancel" ? name : `the undo of ${name}`;
   }
 }
 
@@ -242,9 +270,10 @@ export const BRANCH_PREFIX = "clots/housekeeping-";
 
 const VERB: Record<"cancel" | "compensate" | "revert", string> = { cancel: "Cancel", compensate: "Add a commit that undoes", revert: "Undo" };
 
-export function projectHeading(p: Proposal): string {
+/** `of`: what a reversal takes back, as `Projects.named` calls it. */
+export function projectHeading(p: Proposal, of = `“${p.text.title}”`): string {
   const { inverse } = p.project!;
-  if (inverse) return `${VERB[inverse.mode]} “${p.text.title}”?`;
+  if (inverse) return `${VERB[inverse.mode]} ${of}?`;
   return `${p.action === "remove" ? "Remove" : "Change"} “${p.text.title}” in the project?`;
 }
 

@@ -276,6 +276,11 @@ ambiguous create, external identical patch, mixed overlap and partial success. V
 - Undo through a fresh inverse patch and route on the actual owned effect, preserving batch neighbours. Refuse changed inputs or
   an unowned effect. For an open PR use a reviewed compensating commit only on the verified branch. Never close others' work.
   For queued work offer reviewed cancellation serialized against claiming. If publication won the race, refresh the proposed reversal.
+- An undo has the title of what it takes back, so every line about it says that it is one: messages, folded line, permission card,
+  history, notes to the Clot and recap ("Undo: in pull request #4", then "Undone in main"). status.ts words it by
+  Projects.depth, which also covers the undo of an undo, and Projects.named names it in a sentence. Once the undo is on the
+  target, the line and history of the change it took back say "Undone".
+- The card names all the other work a change waits for, and past ten says how much more there is (NAMED in routes.ts).
 
 **Tests** — Session rollover mid-queue, no-summary close, interrupted inventory, two readers, outsider and worker attempts,
 expired generation, late decisions, duplicate notifications, owner-only reversal before and after merge and changed checkout binding.

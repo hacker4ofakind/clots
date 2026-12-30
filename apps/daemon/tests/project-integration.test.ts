@@ -589,6 +589,97 @@ describe("a project change across sessions", () => {
     expect(h.memory.service.history("graphite")).toMatch(/#1 “Run it twice”.*Published: `main` holds it now/);
   });
 
+  it("says of an undo that it is one, in the chat, on the folded lines, in the history and to the Clot", async () => {
+    const h = make();
+    const lines = () => h.store.conversation.fromSeq("home", 0).flatMap((m) => (m.data?.publication as { proposal: number; label: string } | undefined) && m.kind !== "note" ? [m.data!.publication as { proposal: number; label: string }] : []);
+    const line = (ref: { id: number }) => lines().filter((l) => l.proposal === ref.id).at(-1)?.label;
+    const told = () => h.store.improvements.pending("home").map((d) => d.text);
+    const closed = async () => ((await h.answer("home")) as { outcome?: string | null }).outcome;
+    const ref = await h.approve("home", h.small("home"));
+    await h.idle();
+    h.github.merge(ours(h)[0]!.number);
+    await h.idle();
+    expect(line(ref)).toBe("In main");
+
+    h.state.permissions = [{ rule: "Clots(project_publish_*)", action: "ask" }];
+    const back = refIn(await undo(h, ref));
+    const before = h.notes().length;
+    expect(await closed()).toBe("Approved the undo of “Say how it is done” for octo/widgets, and queued it.");
+    await h.idle();
+    const asked = h.store.openAsks("home").find((a) => a.kind === "publication")!;
+    expect(asked.summary).toBe("Publish the undo of “Say how it is done”");
+    await h.asks.answer(asked.id, { action: "allow" });
+    await h.idle();
+    const pull = ours(h).at(-1)!.number;
+    expect(line(back)).toBe(`Undo: in pull request #${pull}`);
+    expect(line(ref)).toBe("In main");
+    expect(h.service.history("home")).toMatch(new RegExp(`#${back.id} “Say how it is done”.*The undo is in pull request #${pull}`));
+    h.github.merge(pull);
+    await h.idle();
+    expect(line(back)).toBe("Undone in main");
+    expect(line(ref)).toBe("Undone");
+    const notes = h.notes().slice(before);
+    expect(notes.at(-1)).toBe("“Say how it is done”: Undone: `main` does not hold the change any more. A checkout that is already open still has it until its next update.");
+    for (const note of notes) expect(note).toMatch(/undo/i);
+    for (const text of told().filter((t) => t.includes(`#${back.id} `))) expect(text).toContain("the undo of “Say how it is done”");
+    expect(h.service.history("home")).toContain("Published, and undone since: `main` does not hold it any more.");
+    expect(h.service.history("home")).not.toContain("holds it now");
+
+    // An undo can be undone too: then the project has the change again.
+    h.state.permissions = [];
+    const again = refIn(await undo(h, back));
+    expect(h.view(h.cards("home").at(-1)!.id).heading).toBe("Undo the undo of “Say how it is done”?");
+    await h.answer("home");
+    await h.idle();
+    h.github.merge(ours(h).at(-1)!.number);
+    await h.idle();
+    expect(h.github.text("main", "docs/setup.md")).toBe(TWICE);
+    expect([line(ref), line(back), line(again)]).toEqual(["In main", "Taken back", "Back in main"]);
+    expect(h.notes().at(-1)).toContain("`main` holds the change again");
+  });
+
+  it("says the same of an undo that is turned down, and of one in the pull request the change is still in", async () => {
+    const h = make();
+    const ref = await h.approve("home", h.small("home"));
+    await h.idle();
+    refIn(await undo(h, ref));
+    expect(((await h.answer("home", false)) as { outcome?: string | null }).outcome).toBe("Declined the undo of “Say how it is done”. The change stays as it was.");
+    expect(h.store.improvements.pending("home").at(-1)!.text).toContain("The user declined the undo of “Say how it is done”");
+    const back = refIn(await undo(h, ref));
+    await h.answer("home");
+    await h.idle();
+    h.github.merge(ours(h)[0]!.number);
+    await h.idle();
+    expect(h.projects.status(h.store.improvements.get(back)!)!.text).toBe("Undone: the change was taken back in its pull request, so `main` does not hold it.");
+    expect(h.projects.status(h.store.improvements.get(ref)!)!.label).toBe("Undone");
+    expect(h.notes().join()).not.toContain("holds it now");
+  });
+
+  it("tells the recap that a change was undone, and never that it is in the project", async () => {
+    for (const merged of [true, false]) {
+      const h = projectAudit();
+      const clot = h.build();
+      await clot.init();
+      await clot.onMessage(h.msg("hello"));
+      await h.settled(() => expect(h.kinds()).toEqual(["turn"]));
+      const ref = await h.approve("graphite", h.small("graphite"));
+      await h.idle();
+      h.github.merge(ours(h)[0]!.number);
+      await h.idle();
+      const back = refIn(await h.memory.service.undo("graphite", { proposal: ref.id, evidence: h.memory.owner("graphite", "Take that back.") }));
+      await h.answer("graphite");
+      await h.idle();
+      if (merged) h.github.merge(ours(h)[1]!.number);
+      await h.idle();
+      void clot.onMessage(h.msg("/close"));
+      await h.settled(() => expect(h.kinds()).toContain("recap"));
+      const recap = h.runner.calls.find((c) => /Write a recap/.test(c.prompt))!.prompt;
+      const mine = recap.split("\n").find((l) => l.startsWith(`- #${back.id} `))!;
+      expect(mine).toContain(merged ? "do not hold it any more" : "an undo the user approved, and not carried out yet");
+      if (!merged) expect(mine).toContain("The undo is in pull request #2");
+    }
+  });
+
   it("leaves a card of a closed session to answer, without a summary too", async () => {
     const h = make();
     const ref = refIn(await h.propose("home", h.small("home")));

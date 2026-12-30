@@ -263,6 +263,28 @@ for (const size of WIDTHS) {
     await expect(ask).toBeVisible({ timeout: 20_000 });
   });
 
+  test(`an undo (${size.name}): its lines and messages say that the change is taken back`, async ({ page, request }) => {
+    await page.setViewportSize(size);
+    await open(page, request, "MV-01");
+    await approve(card(page));
+    await expect(receipt(page)).toHaveAttribute("data-publication", "deferred", { timeout: 20_000 });
+    await control(request, "/project/clear");
+    await expect(receipt(page)).toHaveAttribute("data-publication", "pr_open", { timeout: 20_000 });
+    await control(request, "/project/merge");
+    await expect(receipt(page)).toHaveAttribute("data-publication", "available", { timeout: 20_000 });
+    await say(page, "undo that");
+    await expect(card(page).getByRole("heading", { name: "Undo “Say how tests and Clots work here”?" })).toBeVisible({ timeout: 20_000 });
+    await approve(card(page));
+    await expect(outcome(page, "Approved the undo of “Say how tests and Clots work here” for octo/widgets, and queued it.")).toBeVisible({ timeout: 20_000 });
+    const lines = page.locator("[data-publication]");
+    await expect(lines.filter({ hasText: /Undo: in pull request #\d+/ })).toHaveCount(1, { timeout: 20_000 });
+    await control(request, "/project/merge");
+    await expect(lines.filter({ hasText: "Undone in main" })).toHaveCount(1, { timeout: 20_000 });
+    // The first change's own line follows too.
+    await expect(receipt(page)).toHaveText(/^Undone\s*Pull request #\d+$/);
+    await expect(page.getByText("does not hold the change any more")).toBeVisible();
+  });
+
   test(`MV-18 a late cancellation (${size.name}): the claim wins, and undoing it is another card with nothing picked`, async ({ page, request }) => {
     await page.setViewportSize(size);
     await open(page, request, "MV-18");

@@ -262,7 +262,7 @@ export function auditPrompt(cause: "context" | "user", budget: { usable: number;
 export interface OutcomeLine {
   id: number;
   title: string;
-  state: "saved" | "unconfirmed" | "removed" | "denied" | "pending" | "failed" | "applying" | "reversed" | "withdrawn" | "active" | "partial" | "publishing" | "published";
+  state: "saved" | "unconfirmed" | "removed" | "denied" | "pending" | "failed" | "applying" | "reversed" | "withdrawn" | "active" | "partial" | "publishing" | "published" | "undoing" | "undone" | "cancelled";
   /** How far a project change has come, in words. */
   stands?: string;
   forAll: boolean;
@@ -282,6 +282,9 @@ const OUTCOME: Record<OutcomeLine["state"], (where: string) => string> = {
   active: (where) => `in place for ${where}: your successor has it, so leave it out of the recap.`,
   publishing: () => "approved for the project, and not in it yet. Never say that it is: your successor is told when that changes.",
   published: () => "in the project's own files: leave it out of the recap. A checkout that was open before may still lack it.",
+  undoing: () => "an undo the user approved, and not carried out yet. Never say that the change is gone: your successor is told when it is.",
+  undone: () => "undone, as the user asked: the project's own files do not hold it any more. Do not carry over what it says. A checkout that was open before may still have it.",
+  cancelled: () => "taken back before it was in the project, as the user asked: do not carry it over.",
   partial: (where) => `approved for ${where} and only partly in place; the rest waits for the user. Keep what it says as context, and which part is done.`,
 };
 

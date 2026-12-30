@@ -1002,6 +1002,7 @@ const audit: AuditSupport = {
   projects: projectInspector,
   projectReadable: (clot, project) => projects.visible(clot, project),
   projectStatus: (p) => projects.status(p)?.text,
+  projectUndoes: (p) => projects.depth(p) % 2 === 1,
   deliverable: setup.deliverable,
   inventory: new Inventory({
     projectWhole: (clot, path, revision) => projectInspector.whole(clot, path, revision),

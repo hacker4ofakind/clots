@@ -138,7 +138,7 @@ export function projectAudit(o: ProjectOptions & { rolloverPercent?: number } = 
     clock,
     ...(o.rolloverPercent === undefined ? {} : { rolloverPercent: o.rolloverPercent }),
     project: { extra: wired.extra, kinds: wired.kinds, secrets: () => parts.state.secrets, whole: (clot, path, revision) => inspector.whole(clot, path, revision) },
-    review: () => ({ projects: inspector, inspector: NO_SETUP, projectReadable: (clot, p) => parts.projects.visible(clot, p), projectStatus: (p) => parts.projects.status(p)?.text }),
+    review: () => ({ projects: inspector, inspector: NO_SETUP, projectReadable: (clot, p) => parts.projects.visible(clot, p), projectStatus: (p) => parts.projects.status(p)?.text, projectUndoes: (p) => parts.projects.depth(p) % 2 === 1 }),
   });
   const { extra: _extra, kinds: _kinds, coordinator, ...rest } = wired;
   /** One clock: the Clot's own timers first, then the coordinator's. */
