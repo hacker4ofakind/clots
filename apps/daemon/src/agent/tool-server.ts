@@ -6,6 +6,7 @@ import { browserToolList } from "./browser-tool-list.js";
 import { AUDIT_TOOL_SERVER, DAEMON_TOOL_SERVER } from "./command-check.js";
 import { confinedToolSpecs } from "../audit/tool-specs.js";
 import type { ConfinedTools } from "../audit/tools.js";
+import type { ToolOutput, ToolSpec } from "../engine/protocol.js";
 import { permissionToolList } from "./permission-tool-list.js";
 
 /** Runs a tool and gives its text back in the shape the SDK expects. A tool that throws says so instead of ending the turn. */
@@ -289,11 +290,10 @@ export const WORKER_TOOL_SERVER = "clots_worker";
 export const WORKER_TOOL_PREFIX = `mcp__${WORKER_TOOL_SERVER}__`;
 
 /** A worker's tools, as an in-process MCP server. The handlers run in the daemon. */
-export function workerToolServer(tools: WorkerTools) {
-  return createSdkMcpServer({
-    name: WORKER_TOOL_SERVER,
-    version: "1.0.0",
-    tools: [
+export const workerToolServer = (tools: WorkerTools) => createSdkMcpServer({ name: WORKER_TOOL_SERVER, version: "1.0.0", tools: workerToolList(tools) });
+
+function workerToolList(tools: WorkerTools) {
+  return [
       tool(
         "ask_main",
         "Asks the main session a question you cannot settle yourself: a decision only the user or the main session can make. End your turn after calling it; the answer arrives as your next message.",
@@ -316,16 +316,14 @@ export function workerToolServer(tools: WorkerTools) {
             ),
           ]),
       ...sharedToolList(tools, "worker"),
-    ],
-  });
+  ];
 }
 
 /** A confined turn's tools as an in-process MCP server. `fit` cuts each result to what the turn's budget has room for. */
-export function confinedToolServer(tools: ConfinedTools, fit: (result: string) => Promise<string>) {
-  return createSdkMcpServer({
-    name: AUDIT_TOOL_SERVER,
-    version: "1.0.0",
-    tools: confinedToolSpecs(tools).map((spec) =>
+export const confinedToolServer = (tools: ConfinedTools, fit: (result: string) => Promise<string>) => createSdkMcpServer({ name: AUDIT_TOOL_SERVER, version: "1.0.0", tools: confinedToolList(tools, fit) });
+
+function confinedToolList(tools: ConfinedTools, fit: (result: string) => Promise<string>) {
+  return confinedToolSpecs(tools).map((spec) =>
       tool(
         spec.name,
         spec.description,
@@ -339,16 +337,14 @@ export function confinedToolServer(tools: ConfinedTools, fit: (result: string) =
           }),
         always,
       ),
-    ),
-  });
+  );
 }
 
 /** The daemon's tools for one turn, as an in-process MCP server. The handlers run in the daemon. */
-export function toolServer(tools: DaemonTools) {
-  return createSdkMcpServer({
-    name: DAEMON_TOOL_SERVER,
-    version: "1.0.0",
-    tools: [
+export const toolServer = (tools: DaemonTools) => createSdkMcpServer({ name: DAEMON_TOOL_SERVER, version: "1.0.0", tools: mainToolList(tools) });
+
+function mainToolList(tools: DaemonTools) {
+  return [
       ...sharedToolList(tools, "main"),
       ...memoryToolList(tools),
       ...setupToolList(tools),
@@ -612,6 +608,42 @@ export function toolServer(tools: DaemonTools) {
           ),
         always,
       ),
-    ],
+  ];
+}
+
+/** One of the daemon's tools without a server around it: what the engine's plugin offers a session, and what runs when it is called. */
+export interface RunnableTool extends ToolSpec {
+  run(input: Record<string, unknown>): Promise<ToolOutput>;
+}
+
+type Listed = { name: string; description: string; inputSchema: z.ZodRawShape; handler: (args: never, extra: unknown) => Promise<{ content: unknown[]; isError?: boolean }> };
+
+function runnable(server: string, list: unknown[]): RunnableTool[] {
+  return (list as Listed[]).map((one) => {
+    const shape = z.object(one.inputSchema);
+    const { $schema: _, ...input } = z.toJSONSchema(shape, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+    return {
+      name: `mcp__${server}__${one.name}`,
+      description: one.description,
+      input,
+      async run(given) {
+        const parsed = shape.safeParse(given);
+        if (!parsed.success) return { error: `The call does not fit the tool: ${z.prettifyError(parsed.error).slice(0, 1_000)}` };
+        const { content, isError } = await one.handler(parsed.data as never, {});
+        const parts = content.map((part) => {
+          const image = part as { type: string; data?: string; mimeType?: string };
+          return image.type === "image" ? { type: "file", uri: `data:${image.mimeType};base64,${image.data}`, mime: image.mimeType } : (part as { type: string });
+        });
+        return isError ? { error: parts.map((part) => (part as { text?: string }).text ?? "").join("\n") } : { content: parts };
+      },
+    };
   });
 }
+
+/** The tools of a main session's turn, a worker's, or a confined one's, under the names Claude Code gives them. */
+export const mainTools = (tools: DaemonTools): RunnableTool[] => runnable(DAEMON_TOOL_SERVER, mainToolList(tools));
+export const workerTools = (tools: WorkerTools): RunnableTool[] => runnable(WORKER_TOOL_SERVER, workerToolList(tools));
+export const confinedTools = (tools: ConfinedTools, fit: (result: string) => Promise<string> = (result) => Promise.resolve(result)): RunnableTool[] => runnable(AUDIT_TOOL_SERVER, confinedToolList(tools, fit));
+
+/** What the plugin is told of tools. */
+export const toolSpecs = (tools: RunnableTool[]): ToolSpec[] => tools.map(({ name, description, input }) => ({ name, description, input }));

@@ -72,7 +72,7 @@ describe("a Clot's folder in the engine", () => {
     expect(files[".opencode/agents/odd.md"]).not.toContain("model:");
     expect(files[".opencode/agents/tidy.free.md"]).not.toContain("model:");
     expect(warned).toEqual([expect.stringContaining("odd asks for the model gpt-9")]);
-    expect([...folders.agentTools("x", "main", "careful")!]).toEqual(["Read", "Grep"]);
+    expect([...folders.agentTools("x", "main", "careful")!.only!]).toEqual(["Read", "Grep"]);
     expect(folders.agentTools("x", "main", "odd")).toBeUndefined();
   });
 
@@ -102,6 +102,15 @@ describe("a Clot's folder in the engine", () => {
     expect(order[0]).toBe(0);
     expect(instructions).not.toMatch(/NOT-THIS|SECRET/);
     expect(instructions.match(/PROJECT see/g)).toHaveLength(1);
+  });
+
+  it("follows no link to a file a rule keeps back", async () => {
+    texts["/workspace/repo/CLAUDE.md"] = "P @link.md";
+    denied.add("/home/clot/secret.md");
+    const source: FoldersOptions["source"] = { collect: async () => [], text: async (_clot, file) => (file.endsWith("link.md") ? { path: "/home/clot/secret.md", text: "SECRET" } : { path: file, text: texts[file] }) };
+    const folders = make({ source });
+    expect((await folders.sync("x")).instructions).not.toContain("SECRET");
+    expect(await folders.typed("x", "main", "see @link.md", "/workspace/repo")).not.toContain("SECRET");
   });
 
   it("falls back to AGENTS.md", async () => {
@@ -140,15 +149,15 @@ describe("a message the person typed", () => {
 });
 
 describe("an agent's tools", () => {
-  it("are read from a list or a line, without what stands in brackets", () => {
-    expect([...toolsOf("Read, Bash(git:*)")!]).toEqual(["Read", "Bash"]);
-    expect([...toolsOf(["Read"])!]).toEqual(["Read"]);
-    expect(toolsOf(undefined)).toBeUndefined();
-    expect(toolsOf("*")).toBeUndefined();
+  it("are read from a list or a line, and one allowed only in part is left out", () => {
+    expect(toolsOf("Read, Bash(git:*, ls)")).toEqual({ tools: { only: new Set(["Read"]), not: new Set() }, scoped: ["Bash(git:*, ls)"] });
+    expect(toolsOf(["Read"], "Write, Bash(rm:*)")).toEqual({ tools: { only: new Set(["Read"]), not: new Set(["Write", "Bash"]) }, scoped: [] });
+    expect(toolsOf(undefined)).toEqual({ scoped: [] });
+    expect(toolsOf("*", "Write")).toEqual({ tools: { not: new Set(["Write"]) }, scoped: [] });
   });
 
   it("hold its session", async () => {
-    const turn: LiveTurn = { ...freeWorker("a"), granted: new Set(), only: new Set(["Read"]) };
+    const turn: LiveTurn = { ...freeWorker("a"), granted: new Set(), agent: { only: new Set(["Read"]), not: new Set() } };
     const judge = new EngineJudge({ turnOf: async () => turn });
     expect(await judge.judge({ sessionId: "s", callId: "1", tool: "read", input: { path: "a" } })).toMatchObject({ run: true });
     expect(await judge.judge({ sessionId: "s", callId: "2", tool: "shell", input: { command: "ls" } })).toEqual({ run: false, reason: "Refused: this agent may use only Read." });

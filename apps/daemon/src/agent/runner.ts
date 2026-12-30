@@ -47,6 +47,8 @@ interface TurnBase {
   onStep?: (step: string) => void;
   /** Images that go with the prompt, as base64. */
   images?: ImageInput[];
+  /** The inbox row the turn runs. A runner that keeps a record of its own knows by it what became of an earlier run of the same row. */
+  rowId?: string;
   /** The UUID the first prompt is sent under (`promptIdOf` of its chat message), which the transcript keeps. */
   promptId?: string;
   /**
@@ -171,6 +173,16 @@ export interface TurnResult {
   totalCostUsd?: number;
   /** The session's context after the turn, in tokens, and the model's window. Undefined when it could not be read. */
   context?: { tokens: number; window: number };
+  /** What this call alone cost, for a side question whose runner knows it; `totalCostUsd` is then not set. */
+  ownCostUsd?: number;
+  /** An outage of the runner's cut the turn off, or kept it from starting: it is run again and is no failure. */
+  interrupted?: boolean;
+  /** The runner has no such session any more: it has to begin again. */
+  missing?: boolean;
+  /** How often the session's context was compacted during the turn. */
+  compactions?: number;
+  /** The prompt IDs of messages `push` took that never reached the session. */
+  undelivered?: string[];
 }
 
 export interface TurnHandle {
@@ -196,6 +208,8 @@ export interface RewindResult {
 }
 
 export interface AgentRunner {
+  /** The keys `onText` and `onTextDelta` are called with mean the same text for good, across restarts too. */
+  readonly stableKeys?: boolean;
   startTurn(req: TurnRequest): TurnHandle;
   /**
    * Cuts the session's transcript to what it held before the message sent under `promptId`, with no model call.

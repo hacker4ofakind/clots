@@ -4,6 +4,7 @@ import type { WorkerModel } from "../types.js";
 export interface EngineModel {
   providerID: string;
   id: string;
+  /** "" for a model that has no such choice. */
   variant: string;
   /** How it is shown: "Astra high". */
   label: string;

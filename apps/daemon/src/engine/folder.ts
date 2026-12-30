@@ -26,7 +26,7 @@ export interface FoldersOptions {
   pluginDirs(clot: string): string[];
   /** The person's rules, as one block; "" when there are none. */
   userRules(clot: string): string;
-  /** Whether a file may be read into the instructions or a typed message: a verdict as on a `Read` call. */
+  /** Whether a file may be read into the instructions, a skill or a typed message: a verdict as on a `Read` call. */
   mayRead(clot: string, file: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   models: EngineModels;
   /** A lower window for the models of workers, to try compaction by hand. */
@@ -47,7 +47,7 @@ interface Loaded {
   digest: string;
   skills: Map<string, SkillEntry>;
   /** The calls an agent is held to, by Claude Code's names; undefined for one without a limit. */
-  agents: Map<string, Set<string> | undefined>;
+  agents: Map<string, AgentTools | undefined>;
   commands: Map<string, string>;
 }
 
@@ -119,7 +119,9 @@ export class EngineFolders {
         if (next.agents.has(id)) continue;
         const model = this.agentModel(front.model);
         if (model === null) warnings.push(`The agent ${name} asks for the model ${line(front.model, 60)}, which is not known here: it runs on the session's.`);
-        next.agents.set(id, toolsOf(front.tools));
+        const { tools, scoped } = toolsOf(front.tools, front.disallowedTools);
+        if (scoped.length > 0) warnings.push(`The agent ${name} may use ${scoped.join(", ")} only in part, which cannot be held to here: it does not get ${scoped.length === 1 ? "it" : "them"}.`);
+        next.agents.set(id, tools);
         files[`.opencode/agents/${id}.md`] = markdown({ name: id, description: line(front.description) ?? name, mode: "subagent", ...(model ? { model: { providerID: model.providerID, model: model.id, variant: model.variant } } : {}) }, bodyOf(item.text));
       } else if (!next.commands.has(name)) next.commands.set(name, bodyOf(item.text));
     }
@@ -155,8 +157,8 @@ export class EngineFolders {
   /** In today's order: the Clot's prompt with the roster, the person's rules, the repository's instructions, the memory index, where files are. */
   private async instructions(clot: string, cwd: string, prompt: string): Promise<string> {
     const project = (await this.project(clot, `${cwd}/CLAUDE.md`)) ?? (await this.project(clot, `${cwd}/AGENTS.md`));
-    const index = await this.o.source.text(clot, `${MEMORY_ROOT}/MEMORY.md`).catch(() => undefined);
-    const memory = index?.text?.trim() ? index.text.trim().split("\n").slice(0, 200).join("\n").slice(0, 25_000) : "It is empty.";
+    const index = await this.read(clot, `${MEMORY_ROOT}/MEMORY.md`);
+    const memory = "text" in index && index.text.trim() ? index.text.trim().split("\n").slice(0, 200).join("\n").slice(0, 25_000) : "It is empty.";
     return [
       prompt.trim(),
       this.o.userRules(clot).trim(),
@@ -168,6 +170,16 @@ export class EngineFolders {
       .join("\n\n");
   }
 
+  /** A file's text when its rules allow it, by its name and by where its links lead. */
+  private async read(clot: string, file: string): Promise<{ text: string; path: string } | { refused: string } | { missing: true }> {
+    const named = await this.o.mayRead(clot, file);
+    if (!named.ok) return { refused: named.reason };
+    const { text, path: real } = await this.o.source.text(clot, file).catch(() => ({ text: undefined, path: file }));
+    if (text === undefined) return { missing: true };
+    const there = real === file ? named : await this.o.mayRead(clot, real);
+    return there.ok ? { text, path: real } : { refused: there.reason };
+  }
+
   private async project(clot: string, file: string): Promise<{ file: string; text: string } | undefined> {
     const text = await this.withImports(clot, file, new Set(), 0);
     return text === undefined || text.trim() === "" ? undefined : { file, text: text.trim() };
@@ -177,10 +189,10 @@ export class EngineFolders {
   private async withImports(clot: string, file: string, seen: Set<string>, depth: number): Promise<string | undefined> {
     if (seen.has(file)) return undefined;
     seen.add(file);
-    const verdict = await this.o.mayRead(clot, file);
-    if (!verdict.ok) return undefined;
-    const { text, path: real } = await this.o.source.text(clot, file);
-    if (text === undefined || seen.has(`real:${real}`)) return undefined;
+    const held = await this.read(clot, file);
+    if (!("text" in held)) return undefined;
+    const { text, path: real } = held;
+    if (seen.has(`real:${real}`)) return undefined;
     seen.add(`real:${real}`);
     const out = [text];
     if (depth < 5) {
@@ -204,14 +216,17 @@ export class EngineFolders {
     const skill = this.loaded.get(engineFolder(clot, kind))?.skills.get(id);
     if (!skill) return { error: `Unable to load skill ${id}` };
     // As it is now: an extension may have changed since the folder was written.
-    const now = await this.o.source.text(clot, `${skill.folder}/SKILL.md`).catch(() => undefined);
-    const body = (now?.text === undefined ? skill.text : bodyOf(now.text)).replaceAll("${CLAUDE_SKILL_DIR}", skill.folder);
+    const at = `${skill.folder}/SKILL.md`;
+    const now = await this.read(clot, at);
+    if ("refused" in now) return { error: now.refused };
+    // Reached through a link, it is not the skill that was offered.
+    const body = ("text" in now && now.path === at ? bodyOf(now.text) : skill.text).replaceAll("${CLAUDE_SKILL_DIR}", skill.folder);
     const content = [`<skill_content name="${skill.name}">`, `# Skill: ${skill.name}`, "", body, "", `Base directory for this skill: ${skill.folder}`, "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.", "</skill_content>"].join("\n");
     return { output: { directory: skill.folder, content }, content, metadata: { name: skill.name, directory: skill.folder } };
   }
 
   /** The calls an agent of this Clot is held to; undefined when it has no limit of its own. */
-  agentTools(clot: string, kind: FolderKind, agent: string): Set<string> | undefined {
+  agentTools(clot: string, kind: FolderKind, agent: string): AgentTools | undefined {
     return this.loaded.get(engineFolder(clot, kind))?.agents.get(agent);
   }
 
@@ -235,10 +250,9 @@ export class EngineFolders {
       const file = absolute(named, cwd);
       if (seen.has(file) || seen.size >= 20) continue;
       seen.add(file);
-      const { text: held } = await this.o.source.text(clot, file).catch(() => ({ text: undefined }));
-      if (held === undefined) continue;
-      const verdict = await this.o.mayRead(clot, file);
-      notes.push(verdict.ok ? `<file path="${file}">\n${held.slice(0, 100_000)}\n</file>` : `<file path="${file}">\nNot shown. ${verdict.reason}\n</file>`);
+      const held = await this.read(clot, file);
+      if ("missing" in held) continue;
+      notes.push(`<file path="${file}">\n${"text" in held ? held.text.slice(0, 100_000) : `Not shown. ${held.refused}`}\n</file>`);
     }
     return notes.length === 0 ? text : `${text}\n\n${notes.join("\n\n")}`;
   }
@@ -258,10 +272,22 @@ export function fill(command: string, args: string): string {
   return used || args.trim() === "" ? text : `${text}\n\nARGUMENTS: ${args}`;
 }
 
-/** The calls an agent's `tools` allows; undefined when it does not say, which is all of them. */
-export function toolsOf(value: unknown): Set<string> | undefined {
-  const list = typeof value === "string" ? value.split(",") : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined;
-  if (list === undefined) return undefined;
-  const names = list.map((one) => one.trim().replace(/\(.*$/, "")).filter((one) => one !== "");
-  return names.includes("*") ? undefined : new Set(names);
+/** What an agent's file says of the calls it may make. */
+export interface AgentTools {
+  /** Only these; absent for all but `not`. */
+  only?: Set<string>;
+  not: Set<string>;
+}
+
+/** Reads an agent's `tools` and `disallowedTools`. A tool allowed only for some calls (`Bash(git:*)`) is left out and named in `scoped`. */
+export function toolsOf(allowed: unknown, disallowed?: unknown): { tools?: AgentTools; scoped: string[] } {
+  // A comma inside brackets is part of a scope.
+  const list = (value: unknown): string[] | undefined => (typeof value === "string" ? value.split(/,(?![^(]*\))/) : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined)?.map((one) => one.trim()).filter((one) => one !== "");
+  const mine = list(allowed);
+  const name = (one: string) => one.replace(/\(.*$/s, "");
+  // Refused in part is refused whole.
+  const not = new Set((list(disallowed) ?? []).map(name));
+  const scoped = (mine ?? []).filter((one) => one.includes("("));
+  if (mine === undefined || mine.includes("*")) return { scoped: [], ...(not.size === 0 ? {} : { tools: { not } }) };
+  return { scoped, tools: { only: new Set(mine.filter((one) => !one.includes("("))), not } };
 }

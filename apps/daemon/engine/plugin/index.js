@@ -59,9 +59,13 @@ export default {
       if (answer?.goOn) await ctx.session.prompt({ sessionID: event.sessionID, id: answer.id, text: answer.goOn });
       else running.delete(event.sessionID);
     });
-    await ctx.session.hook("context", (event) => {
-      const max = limits.get(event.sessionID);
-      if (max !== undefined) event.options.maxTokens = max;
+    await ctx.session.hook("context", async (event) => {
+      const limit = limits.get(event.sessionID);
+      if (limit?.maxTokens !== undefined) event.options.maxTokens = limit.maxTokens;
+      if (limit?.guarded && (await ask("step", { sessionId: event.sessionID }).catch(() => ({ stop: true })))?.stop) {
+        void Promise.resolve(ctx.session.interrupt({ sessionID: event.sessionID })).catch(() => {});
+        throw new Error("The budget of this turn is used up.");
+      }
       // The notice of a command that went to the background names a file of the engine's.
       for (const message of event.messages) {
         if (message.role === "assistant") continue;
@@ -88,9 +92,9 @@ export default {
         return {};
       },
       /** What holds for a session until it is said again: the length of its replies, and that it was not cut off. */
-      session: async ({ sessionId, maxTokens }) => {
-        if (maxTokens === undefined) limits.delete(sessionId);
-        else limits.set(sessionId, maxTokens);
+      session: async ({ sessionId, maxTokens, guarded }) => {
+        if (maxTokens === undefined && !guarded) limits.delete(sessionId);
+        else limits.set(sessionId, { maxTokens, guarded });
         owner.cutOff.delete(sessionId);
         return {};
       },

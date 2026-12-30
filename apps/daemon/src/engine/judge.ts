@@ -20,12 +20,14 @@ export interface LiveTurn {
   /** A path with its links followed, by the Clot's helper; undefined when there is nothing there. */
   resolve?(file: string): Promise<string | undefined>;
   /** Whether a session is one of this turn's own subagents. */
-  owns?(sessionId: string): boolean;
+  owns?(sessionId: string): boolean | Promise<boolean>;
   /** The name a skill has on Claude Code, and what loading it gives. */
   skillName?(id: string): string | undefined;
   skill?(id: string): Promise<ToolOutput>;
   /** The calls an agent's file holds it to, by Claude Code's names. */
-  only?: Set<string>;
+  agent?: { only?: Set<string>; not: Set<string> };
+  /** The turn this one was made from, for a subagent with limits of its own. */
+  base?: LiveTurn;
   /** Runs one of the daemon's own tools, by its whole name. */
   callTool?(name: string, input: Record<string, unknown>): Promise<ToolOutput>;
 }
@@ -65,12 +67,13 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   turn.granted.add(callId);
   if (calls.length === 0) return { ok: false, reason: "Refused: this call does nothing." };
 
-  const { only } = turn;
-  if (only && calls.some((call) => !only.has(call.name))) return { ok: false, reason: `Refused: this agent may use only ${[...only].join(", ") || "words"}.` };
+  const { agent } = turn;
+  if (agent?.only && calls.some((call) => !agent.only!.has(call.name))) return { ok: false, reason: `Refused: this agent may use only ${[...agent.only].join(", ") || "words"}.` };
+  if (agent && calls.some((call) => agent.not.has(call.name))) return { ok: false, reason: "Refused: this agent may not use that tool." };
 
   const seen: CallUnderLock[] = [];
   for (const call of calls) {
-    if (call.name === "Agent" && call.input.resume !== undefined && !turn.owns?.(String(call.input.resume))) return { ok: false, reason: FOREIGN_SUBAGENT };
+    if (call.name === "Agent" && call.input.resume !== undefined && !(await turn.owns?.(String(call.input.resume)))) return { ok: false, reason: FOREIGN_SUBAGENT };
     const there = await resolved(turn, call, real);
     seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(there ? { resolved: there } : {}) });
   }
@@ -152,7 +155,7 @@ export class EngineJudge {
 
   /** The turn is over: what it did not use cannot be used any more. */
   forget(turn: LiveTurn): void {
-    for (const [id, ticket] of this.tickets) if (ticket.turn === turn) this.tickets.delete(id);
+    for (const [id, ticket] of this.tickets) if (ticket.turn === turn || ticket.turn.base === turn) this.tickets.delete(id);
   }
 
   /** What follows a call that ran: its note, for the session to read. */

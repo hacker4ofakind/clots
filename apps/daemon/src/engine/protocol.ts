@@ -17,6 +17,8 @@ export const requestSchemas = {
   tool: z.object({ ticket: z.string() }),
   after: z.object({ sessionId: z.string(), callId: z.string(), tool: z.string(), input: z.unknown(), ok: z.boolean() }),
   idle: z.object({ sessionId: z.string(), background: z.array(z.object({ kind: z.string(), sessionID: z.string() }).loose()) }),
+  /** A session held to a budget is about to send its next request. */
+  step: z.object({ sessionId: z.string() }),
   /** What a provider said of a plan's use, as it said it. */
   limits: z.object({ sessionId: z.string(), frame: z.string() }),
 } as const;
@@ -46,6 +48,7 @@ interface Answers {
   after: { note?: string };
   /** `goOn` is said to the session, under the message ID `id`, instead of letting it go idle. */
   idle: { goOn?: string; id?: string };
+  step: { stop?: boolean };
   limits: void;
 }
 

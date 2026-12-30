@@ -132,6 +132,12 @@ export class TurnGuard {
     return this.halt();
   }
 
+  /** What a request really took, told late: on the engine a reply's size is known only once its calls are done. */
+  measured(input: number, output: number): void {
+    this.input = input;
+    this.output = output;
+  }
+
   private halt(): "stop" {
     this.exhausted = true;
     return "stop";

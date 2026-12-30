@@ -67,7 +67,9 @@ function scan(line: string, budget: { left: number }): { found: string[]; open: 
         const text = source.slice(i + 2, inner);
         found.push(...commandsIn(text, budget), ...(text.includes("<<") ? commandsIn(text.replaceAll("<<", " "), budget) : []));
         i = inner + 1;
-        fresh = false;
+        // A command of its own, not a part of a word: a comment can follow, or a loop's `do`.
+        end();
+        fresh = true;
         continue;
       }
     }
