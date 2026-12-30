@@ -394,10 +394,14 @@ function checkLinks(ctx: ProjectContext, files: PatchFile[], there: (path: strin
     if (one.after === null || one.afterMode !== "100644") continue;
     const had = new Set(one.before !== null ? linksOf(one.path, one.before) : one.movedFrom !== undefined ? linksOf(one.path, files.find((f) => f.path === one.movedFrom)!.before!) : []);
     for (const target of linksOf(one.path, one.after)) {
-      if (target.startsWith("..") || pathProblem(target) !== undefined) return had.has(target) ? undefined : { refused: `\`${one.path}\` links outside the repository` };
+      if (target.startsWith("..") || pathProblem(target) !== undefined) {
+        if (had.has(target)) continue;
+        return { refused: `\`${one.path}\` links outside the repository` };
+      }
       if (!there(target)) {
+        const removed = files.some((f) => f.after === null && (f.path === target || f.path.startsWith(`${target}/`)));
         // A moved file's own links are read from where it is now, so one that broke with the move counts as new.
-        if (had.has(target) && one.movedFrom === undefined) continue;
+        if (had.has(target) && one.movedFrom === undefined && !removed) continue;
         return { refused: `\`${one.path}\` links to \`${target}\`, which is not there` };
       }
       if (!had.has(target) && !changed.has(target)) reads.set(target, { path: target, oid: "exists" });

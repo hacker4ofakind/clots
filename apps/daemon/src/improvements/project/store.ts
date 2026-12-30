@@ -192,6 +192,7 @@ export type GrantState = "asked" | "granted" | "declined" | "expired" | "used";
 
 export class ProjectStore {
   private listeners = new Set<(p: Publication) => void>();
+  private voided = new Set<(attempt: string) => void>();
 
   constructor(
     private db: Database.Database,
@@ -220,6 +221,19 @@ export class ProjectStore {
   onChange(listener: (p: Publication) => void): () => void {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
+  }
+
+  /** Told of a batch whose unanswered questions no longer stand. */
+  onVoided(listener: (attempt: string) => void): void {
+    this.voided.add(listener);
+  }
+
+  /** A batch that ended takes no answer any more. */
+  private void(attempt: string): void {
+    if (this.db.prepare("DELETE FROM project_grants WHERE attempt = ? AND state = 'asked'").run(attempt).changes === 0) return;
+    queueMicrotask(() => {
+      for (const listener of this.voided) listener(attempt);
+    });
   }
 
   // ---- revisions, and what stands against a subject
@@ -400,10 +414,12 @@ export class ProjectStore {
 
   end(a: Attempt, now: number): void {
     this.db.prepare("UPDATE project_attempts SET ended = 1, updated_at = ? WHERE id = ?").run(now, a.id);
+    this.void(a.id);
   }
 
-  /** Every batch belongs to this process from here on. */
+  /** Every batch belongs to this process from here on, and a start is a fresh try for what was waiting one out. */
   takeOver(): void {
+    this.db.prepare("UPDATE project_publications SET retry_at = NULL").run();
     this.db.prepare("UPDATE project_attempts SET generation = generation + 1 WHERE ended = 0").run();
   }
 
@@ -411,6 +427,7 @@ export class ProjectStore {
   abandon(a: Attempt, now: number, back: (p: Publication) => Change = () => ({ phase: "queued", reason: null })): boolean {
     return this.db.transaction(() => {
       if (this.db.prepare("UPDATE project_attempts SET ended = 1, updated_at = ? WHERE id = ? AND generation = ? AND ended = 0").run(now, a.id, a.generation).changes !== 1) return false;
+      this.void(a.id);
       for (const p of this.members(a.id)) this.move(p, { ...back(p), attempt: null, branch: null }, now);
       return true;
     })();

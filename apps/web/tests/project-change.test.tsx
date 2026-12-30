@@ -33,6 +33,16 @@ describe("one file of a project change", () => {
     expect(facts({})).toBe("");
   });
 
+  it("never shows two different texts as one: moved line endings, and a file's own dots and arrows", () => {
+    const swapped = describeFile(file({ before: "a\r\nb\n", after: "a\nb\r\n" }));
+    expect(swapped.facts).toEqual(["The file mixes line endings. Windows (CRLF) was on line 1, and is on line 2 now."]);
+    expect(facts({ before: "a\n", after: "a\r\nb\nc\r\nd\r\n" })).toContain("was on no line, and is on lines 1, 3-4 now");
+    expect(facts({ op: "add", before: null, beforeMode: null, after: "a\r\nb\n" })).toContain("Windows (CRLF) on line 1, Unix (LF) on the rest.");
+    const dot = describeFile(file({ before: "end \nto →\n", after: "end·\nto\t\n" }));
+    expect([dot.before, dot.after]).toEqual(["end·\nto ⟦U+2192⟧".replace("to ", "to·"), "end⟦U+00B7⟧\nto→"]);
+    expect(dot.facts.join(" ")).toContain("is drawn by its number");
+  });
+
   it("draws characters nobody can see, and names their lines", () => {
     const hidden = describeFile(file({ before: "a\n", after: "a\nsafe\u202etxt\u{e0041}\n" }));
     expect(hidden.after).toBe("a\nsafe⟦U+202E⟧txt⟦U+E0041⟧");

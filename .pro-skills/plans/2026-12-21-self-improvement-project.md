@@ -339,3 +339,11 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 - **Effects of a declined or expired permission (task 2).** `effect: applying` stays as designed: the change is approved and can be tried again, which `replaceProject` and the check for equal proposals rest on. The phase says that it is unpublished.
 - **Invisible characters (task 1, 5).** `unseen.ts` goes by the Unicode properties `Default_Ignorable_Code_Point` and `Cf`, without the few format characters that draw a sign.
 - **A yes does not outlive a restore (task 3).** `quarantine()` empties `Attempt.allowed` too. A restored batch whose commit is out goes on to its pull request where no rule asks. Where one does, it stops (`permission`), and the owner changes the rule or opens the pull request. The README says both.
+
+## Differences after review rounds
+
+- **Waiting out a failure (task 3).** A change or batch with a `retryAt` in the future is left alone by every wake, not only by the timer. A daemon start clears the wait, and so does the owner asking for another try.
+- **Questions of a batch that ended (tasks 2, 3).** `ProjectStore` drops its unanswered grants and tells `onVoided`; the publisher takes the cards back from there, a cancellation included.
+- **The pull request at commit time (task 3).** It is read again right before a commit, with its head, not only when the batch is frozen.
+- **An open housekeeping pull request (task 3).** Every change added to it is checked against that branch, which may be behind the target.
+- **Line endings and drawn marks (task 5).** A file that mixes endings says which lines have CRLF before and after. A dot or arrow the file itself has at a line end is drawn by its number.

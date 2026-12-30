@@ -26,9 +26,28 @@ const ENDING = { CRLF: "Windows (CRLF)", LF: "Unix (LF)", mixed: "mixed" } as co
 const linesOf = (text: string) => text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
 const flat = (line: string) => line.replace(/\s+/g, " ").trim();
 const numbered = (lines: number[]) => `${lines.length === 1 ? "line" : "lines"} ${lines.slice(0, 8).join(", ")}${lines.length > 8 ? " and more" : ""}`;
+const crlfLines = (text: string) => text.split("\n").slice(0, -1).flatMap((line, i) => (line.endsWith("\r") ? [i + 1] : []));
+/** Every one of them, runs shortened: two different lists never read the same. */
+const spans = (lines: number[]) => {
+  const runs: [number, number][] = [];
+  for (const n of lines) {
+    if (runs.at(-1)?.[1] === n - 1) runs.at(-1)![1] = n;
+    else runs.push([n, n]);
+  }
+  return lines.length === 0 ? "no line" : `${lines.length === 1 ? "line" : "lines"} ${runs.map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(", ")}`;
+};
 
-/** A line with the spaces and tabs at its end drawn, where the other side has no such line. */
-const drawn = (lines: string[], other: Set<string>) => lines.map((line) => (other.has(line) ? line : line.replace(/[ \t]+$/, (end) => end.replace(/ /g, "·").replace(/\t/g, "→")))).map(drawUnseen).join("\n");
+/** A dot or an arrow at a line's end that the file holds itself, which would read as a drawn space or tab. */
+const LITERAL = /[·→](?=[ \t·→]*$)/;
+
+/** A line with the spaces and tabs at its end drawn, where the other side has no such line. Its own dots and arrows there go by number. */
+const drawn = (lines: string[], other: Set<string>) =>
+  lines
+    .map((line) =>
+      line.replace(/[ \t·→]+$/, (end) => end.replace(/[ \t·→]/g, (c) => (c === "·" ? "⟦U+00B7⟧" : c === "→" ? "⟦U+2192⟧" : other.has(line) ? c : c === " " ? "·" : "→"))),
+    )
+    .map(drawUnseen)
+    .join("\n");
 
 export function describeFile(f: ProjectFile): FileChange {
   const link = f.beforeMode === "120000" || f.afterMode === "120000";
@@ -42,7 +61,13 @@ export function describeFile(f: ProjectFile): FileChange {
     if (f.after === "" && f.before !== "") facts.push("The file stays, and is empty.");
     if (f.before === "" && f.after !== "") facts.push("The file is there now, and is empty.");
     const [was, is] = [endings(f.before), endings(f.after)];
-    if (was !== undefined && is !== undefined && was !== is) facts.push(`The line endings change from ${ENDING[was]} to ${ENDING[is]}, on every line.`);
+    if (was !== undefined && is !== undefined && was !== is) facts.push(`The line endings change from ${ENDING[was]} to ${ENDING[is]}${was === "mixed" || is === "mixed" ? "" : ", on every line"}.`);
+  }
+  // Where a file mixes them, no sentence about the whole says which line has which.
+  if (f.after !== null && (endings(f.after) === "mixed" || endings(f.before ?? "") === "mixed")) {
+    const [was, is] = [crlfLines(f.before ?? ""), crlfLines(f.after)];
+    if (f.before === null) facts.push(`It mixes line endings: Windows (CRLF) on ${spans(is)}, Unix (LF) on the rest.`);
+    else if (was.join() !== is.join()) facts.push(`The file mixes line endings. Windows (CRLF) was on ${spans(was)}, and is on ${spans(is)} now.`);
   }
   if (!link && f.after !== null && f.after !== "") {
     const [had, has] = [f.before === null || f.before === "" ? undefined : f.before.endsWith("\n"), f.after.endsWith("\n")];
@@ -52,6 +77,7 @@ export function describeFile(f: ProjectFile): FileChange {
   }
   const unseen = linesOf(f.after ?? f.before ?? "").flatMap((line, i) => (hasUnseen(line) ? [i + 1] : []));
   if (unseen.length > 0) facts.push(`It holds characters that cannot be seen on ${numbered(unseen)}. They are drawn by their number, such as ⟦U+200B⟧.`);
+  if ([f.before, f.after].some((text) => text !== null && linesOf(text).some((line) => LITERAL.test(line)))) facts.push("A dot or arrow that the file itself has at a line's end is drawn by its number: ⟦U+00B7⟧ or ⟦U+2192⟧.");
   if (f.before !== null && f.after !== null) {
     const [a, b] = [linesOf(f.before), linesOf(f.after)];
     const [old, next] = [new Set(a), new Set(b)];

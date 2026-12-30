@@ -85,7 +85,10 @@ export class Publisher {
   private cancelTimer?: () => void;
   private stopped = false;
 
-  constructor(private d: PublisherDeps) {}
+  constructor(private d: PublisherDeps) {
+    // A question of a batch that was let go of is taken back, whoever let it go. After the commit that did so.
+    this.queue.onVoided((attempt) => void this.d.withdrawAsks(attempt, "what it would publish changed").catch(() => undefined));
+  }
 
   private get store() {
     return this.d.projects.d.store;
@@ -255,7 +258,8 @@ export class Publisher {
     // What the owner has to answer, what GitHub turned down and what is looked at after a restore is not tried again by itself.
     const items = this.queue
       .open(repoId, target)
-      .filter((at) => at.attempt === null && (at.phase === "queued" || at.phase === "deferred" || (at.phase === "blocked" && !["refused", "restored"].includes(at.reason ?? ""))))
+      // One that failed waits its time out, whatever else wakes the branch.
+      .filter((at) => at.attempt === null && !this.waits(at) && (at.phase === "queued" || at.phase === "deferred" || (at.phase === "blocked" && !["refused", "restored"].includes(at.reason ?? ""))))
       .flatMap((at) => this.item(at) ?? []);
     if (items.length === 0) return false;
     let facts: RepoFacts;
@@ -291,6 +295,15 @@ export class Publisher {
       this.failed(error, batch.map((i) => i.at).filter((at) => this.queue.get(at)?.attempt === null));
       return false;
     }
+  }
+
+  private waits(at: Publication | undefined): boolean {
+    return (at?.retryAt ?? 0) > this.now();
+  }
+
+  /** The branch a batch's pull request goes into. */
+  private baseOf(a: Attempt, item: Item): string {
+    return a.lane === "batch" ? a.target : item.project.offer.pull!.base;
   }
 
   /** A change that goes into one open pull request, as a commit of its own. */
@@ -359,7 +372,7 @@ export class Publisher {
     if (free.length === 0) return moved;
 
     const reuse = await this.reusable(own, activity.pulls, slug, target, free);
-    if (reuse) return this.freeze(this.compatible(free, reuse.files), { route: "housekeeping", branch: reuse.pull.branch, parent: reuse.pull.headSha, lane: "batch", pull: reuse.pull.number, createsBranch: false });
+    if (reuse) return this.freeze(this.compatible(reuse.items, reuse.files), { route: "housekeeping", branch: reuse.pull.branch, parent: reuse.pull.headSha, lane: "batch", pull: reuse.pull.number, createsBranch: false });
 
     if (activity.state === "busy") {
       const group = this.queue.defer(repoId, target, Math.min(...free.map((i) => i.at.approvedAt)), DEFER_MS);
@@ -397,18 +410,20 @@ export class Publisher {
     return chosen;
   }
 
-  /** The daemon's own open pull request into the branch, when nothing but its own commits is on it and a change fits there. */
-  private async reusable(own: Attempt[], pulls: Pull[], slug: string, target: string, items: Item[]): Promise<{ pull: Pull; files: string[] } | undefined> {
+  /** The daemon's own open pull request into the branch, when nothing but its own commits is on it, with the changes that fit there. */
+  private async reusable(own: Attempt[], pulls: Pull[], slug: string, target: string, items: Item[]): Promise<{ pull: Pull; files: string[]; items: Item[] } | undefined> {
     for (const pull of pulls) {
       const mine = own.filter((a) => a.pull === pull.number);
       if (mine.length === 0 || pull.base !== target || pull.headRepo !== slug || pull.branch !== mine[0]!.branch) continue;
       const files = [...new Set(mine.flatMap((a) => a.files.map((f) => f.path)))];
-      if (new Set([...files, ...items[0]!.project.patch.files.map((f) => f.path)]).size > MAX_PULL_FILES) continue;
+      const small = items.filter((i) => new Set([...files, ...i.project.patch.files.map((f) => f.path)]).size <= MAX_PULL_FILES);
+      if (small.length === 0) continue;
       // Every commit on it is one of ours, or it is left alone. A commit that takes one back counts among them.
       if (!(await this.onlyOurs(mine[0]!, pull.headSha))) continue;
       const tree = await this.treeAt(slug, pull.headSha);
-      if (standing(tree, items[0]!.project.patch) !== "ready") continue;
-      return { pull, files };
+      // Each against what that pull request holds, which may be behind what it was checked against on the target.
+      const fit = small.filter((i) => standing(tree, i.project.patch) === "ready");
+      if (fit.length > 0) return { pull, files, items: fit };
     }
     return undefined;
   }
@@ -474,6 +489,7 @@ export class Publisher {
 
   /** Takes a batch as far as it can go now. */
   private async advance(start: Attempt): Promise<void> {
+    if (start.members.some((m) => this.waits(this.queue.get(m)))) return;
     let a = start;
     let release: (() => void) | undefined;
     try {
@@ -517,7 +533,6 @@ export class Publisher {
   /** Lets a batch go that nothing went out of, saying why of the member it is about; the others are queued again. */
   private drop(a: Attempt, about?: { ref: ProposalRef; change: { phase: Publication["phase"]; reason: string | null } }): never {
     this.queue.abandon(a, this.now(), (p) => (about && sameRef(p, about.ref) ? about.change : { phase: "queued", reason: null }));
-    void this.d.withdrawAsks(a.id, "what it would publish changed").catch(() => undefined);
     throw new Hold();
   }
 
@@ -566,8 +581,7 @@ export class Publisher {
     if (head !== a.parent) this.drop(a);
     if (a.pull !== null) {
       const pull = await this.remote.pull(a.slug, a.pull);
-      const base = a.lane === "batch" ? a.target : items[0]!.project.offer.pull!.base;
-      if (this.pullProblem(pull, { branch: a.branch, base, slug: a.slug }) !== undefined || pull.headSha !== a.parent) this.drop(a);
+      if (this.pullProblem(pull, { branch: a.branch, base: this.baseOf(a, items[0]!), slug: a.slug }) !== undefined || pull.headSha !== a.parent) this.drop(a);
     } else {
       const activity = await this.d.projects.activity({ facts }, a.target);
       const due = this.queue.group(a.repoId, a.target)?.dueAt;
@@ -666,17 +680,25 @@ export class Publisher {
       if (a.route !== "direct" && !(await this.remote.contains(a.slug, a.branch, a.parent))) return this.orphaned(a);
       this.drop(a);
     }
-    const next = this.step(a, { phase: "committed", commit: sha });
-    for (const m of a.members) this.queue.move(m, { phase: "committed", reason: null, branch: a.branch, commit: sha, owned: true, ...(a.pull === null ? {} : { pull: a.pull }) }, this.now());
-    if (a.route === "related") this.queue.advance(a.repoId, a.branch, sha);
-    return next;
+    // All of it or none: a stop in between would leave members that never learn of their commit.
+    return this.store.inTransaction(() => {
+      const next = this.step(a, { phase: "committed", commit: sha });
+      for (const m of a.members) this.queue.move(m, { phase: "committed", reason: null, branch: a.branch, commit: sha, owned: true, ...(a.pull === null ? {} : { pull: a.pull }) }, this.now());
+      if (a.route === "related") this.queue.advance(a.repoId, a.branch, sha);
+      return next;
+    });
   }
 
-  /** Who publishes, who can read it and, for a direct commit, the owner's setting: as they are at the moment it is sent. */
+  /** Who publishes, who can read it, the pull request and, for a direct commit, the owner's setting: as they are at the moment it is sent. */
   private async stillAllowed(a: Attempt): Promise<void> {
     const items = a.members.map((m) => this.item(m)!);
     const facts = await this.facts(items[0]!.project);
     const direct = a.route !== "direct" || (await this.remote.direct(a.slug, a.target)).state === "allowed";
+    // It may have been closed or turned elsewhere since the batch was made, with its head where it was.
+    if (a.pull !== null) {
+      const pull = await this.remote.pull(a.slug, a.pull);
+      if (this.pullProblem(pull, { branch: a.branch, base: this.baseOf(a, items[0]!), slug: a.slug }) !== undefined || pull.headSha !== a.parent) this.drop(a);
+    }
     // The daemon's own answers last, so that nothing is awaited between them and the commit.
     const small = a.route !== "direct" || (items.every((i) => this.directly(i)) && policyProblem(this.d.policy(a.repoId, a.target), items.flatMap((i) => i.project.patch.files)) === undefined);
     if (!direct || !small || items.some((i) => this.bindingProblem(i.project, facts) !== undefined || this.localProblem(i) !== undefined)) this.drop(a);
@@ -735,9 +757,11 @@ export class Publisher {
 
   private async adopt(a: Attempt, pull: Pull): Promise<Attempt> {
     if (pull.headRepo !== a.slug || pull.branch !== a.branch || pull.base !== a.target || (pull.state === "open" && !(await this.onlyOurs(a, pull.headSha)))) return this.orphaned(a, "conflict", UNEXPECTED);
-    const next = this.step(a, { phase: "watching", pull: pull.number });
-    for (const m of a.members) this.queue.move(m, { pull: pull.number, ...(pull.state === "open" ? { phase: "pr_open" as const, reason: null } : {}) }, this.now());
-    return next;
+    return this.store.inTransaction(() => {
+      const next = this.step(a, { phase: "watching", pull: pull.number });
+      for (const m of a.members) this.queue.move(m, { pull: pull.number, ...(pull.state === "open" ? { phase: "pr_open" as const, reason: null } : {}) }, this.now());
+      return next;
+    });
   }
 
   /** The change is on the branch it is for. */
@@ -763,7 +787,7 @@ export class Publisher {
     if (open.length === 0) return this.queue.end(a, this.now());
     if (a.pull === null) return this.landed(a, open);
     const pull = await this.remote.pull(a.slug, a.pull);
-    const base = a.lane === "batch" ? a.target : this.item(open[0]!)!.project.offer.pull!.base;
+    const base = this.baseOf(a, this.item(open[0]!)!);
     if (pull.state === "open") {
       if (pull.base !== base || pull.branch !== a.branch || pull.headRepo !== a.slug) return this.orphaned(a, "route", `pull request #${a.pull} goes somewhere else now`);
       if (!(await this.remote.contains(a.slug, a.branch, a.commit!))) return this.orphaned(a);

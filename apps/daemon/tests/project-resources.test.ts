@@ -167,6 +167,15 @@ describe("a project change", () => {
     expect(linksOf("src/CLAUDE.md", "[a](../docs/x.md#y) `[b](c.md)` [c](https://x.y) @../AGENTS.md")).toEqual(["docs/x.md", "AGENTS.md"]);
   });
 
+  it("checks every link past one that was broken already, and keeps none to what it takes away", async () => {
+    const map = "[out](../../x.md)\n\nSee [setup](../docs/setup.md).\n";
+    const gh = new FakeGithub({ ...FILES, "CLAUDE.md": "# Widgets\n", "src/CLAUDE.md": map });
+    const edit = (old: string, next: string): EditRequest => ({ op: "replace", path: "src/CLAUDE.md", revision: rev(map), replace: [{ old, new: next }] });
+    expect(await refusedOf(gh, { kind: "map", edits: [edit("See", "[none](none.md) See")] })).toContain("which is not there");
+    const remove: EditRequest = { op: "remove", path: "docs/setup.md", revision: rev(FILES["docs/setup.md"]) };
+    expect(await refusedOf(gh, { kind: "document", edits: [remove, edit("See", "Read")] })).toContain("links to `docs/setup.md`, which is not there");
+  });
+
   it("refuses new text with characters nobody can see, and leaves those that were there", async () => {
     const was = "# Setup\n\nOld\u200bword.\n";
     const gh = new FakeGithub({ ...FILES, "docs/setup.md": was });

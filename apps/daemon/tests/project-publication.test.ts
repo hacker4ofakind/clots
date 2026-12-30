@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RemoteOp } from "./helpers/fake-github.js";
 import { GUIDANCE, HOUR, projectHarness, refIn, worker } from "./helpers/project.js";
 
@@ -130,6 +130,8 @@ describe("publishing an approved change", () => {
     await h.idle();
     expect(h.github.writes()).toEqual([]);
     expect(h.phase(ref)).toBe("queued");
+    // The second look, a minute later, is what gets a message.
+    await h.advance(60_000);
     expect(h.notes().at(-1)).toContain("not known what else is open");
     expect(h.timers.length).toBe(1);
   });
@@ -149,6 +151,68 @@ describe("publishing an approved change", () => {
     expect(h.github.branches.get(first.branch)).toBe(foreign);
     expect(housekeeping(h)).toHaveLength(2);
     expect(h.phase(third)).toBe("pr_open");
+  });
+
+  it("adds to its open pull request only what still fits there, and sends the rest another way", async () => {
+    const h = make();
+    await h.approve("home", h.small("home"));
+    await h.idle();
+    h.publisher.stop();
+    h.github.push("main", { "docs/deploy.md": "# Deploy\n\nPush a tag.\n\nThen wait.\n" });
+    const fits = await h.approve("home", { kind: "map", edits: [{ op: "write", path: "src/CLAUDE.md", text: "# Source\n" }] });
+    const behind = await h.approve("graphite", h.small("graphite", "deploy"));
+    const again = make({ store: h.store, github: h.github, clock: h.clock });
+    await again.publisher.start();
+    await again.idle();
+    const [first, second] = housekeeping(again);
+    expect([again.store.projects.get(fits)!.pull, again.store.projects.get(behind)!.pull]).toEqual([first!.number, second!.number]);
+    expect(again.github.text(first!.branch, "docs/deploy.md")).toBe(GUIDANCE["docs/deploy.md"]);
+    expect(again.github.text(second!.branch, "docs/deploy.md")).toBe("# Deploy\n\nPush a signed tag.\n\nThen wait.\n");
+  });
+
+  it("does not commit to a pull request that closed while it waited for the branch", async () => {
+    let calls = 0;
+    let free = false;
+    const h = make({ hold: () => (free || (calls += 1) === 1 ? () => undefined : undefined) });
+    const pull = h.github.open({ branch: "clot/w1" });
+    worker(h.store, "home", "w1", { pr: pull.number, branch: "clot/w1", status: "idle" });
+    const ref = await h.approve("home", { ...h.small("home"), related: { number: pull.number, reason: "It documents the flag this adds." } });
+    await h.idle();
+    expect(h.store.projects.get(ref)).toMatchObject({ phase: "claimed", reason: "busy_branch" });
+    h.github.close(pull.number);
+    free = true;
+    await h.idle();
+    expect(h.phase(ref)).toBe("review");
+    expect(h.github.writes()).toEqual([]);
+  });
+
+  it("writes a commit down for its change and its worker together, or not at all", async () => {
+    const h = make();
+    const pull = h.github.open({ branch: "clot/w1" });
+    worker(h.store, "home", "w1", { pr: pull.number, branch: "clot/w1", status: "idle" });
+    vi.spyOn(h.store.projects, "advance").mockImplementationOnce(() => {
+      throw new Error("stopped here");
+    });
+    const ref = await h.approve("home", { ...h.small("home"), related: { number: pull.number, reason: "It documents the flag this adds." } });
+    await h.idle();
+    expect(h.store.projects.advanced("101", "clot/w1")).toBe(h.github.branches.get("clot/w1"));
+    expect(h.store.projects.get(ref)).toMatchObject({ phase: "pr_open", owned: true, commit: h.github.branches.get("clot/w1") });
+    expect(count(h, "commitOn")).toBe(1);
+  });
+
+  it("waits out its time after a failure, whatever else wakes the branch", async () => {
+    for (const op of ["openPulls", "commitOn"] as const) {
+      const h = make();
+      const ref = refIn(await h.propose("home", h.small("home")));
+      const before = count(h, op);
+      h.github.fail(op);
+      await h.answer("home");
+      await h.idle();
+      await h.idle();
+      expect(count(h, op) - before).toBe(1);
+      await h.advance(60_000);
+      expect(h.phase(ref)).toBe("pr_open");
+    }
   });
 
   it("keeps a second change to the same file until the first is in, then shows it again", async () => {
@@ -427,6 +491,17 @@ describe("the owner's rules at publication", () => {
     expect(h.phase(ref)).toBe("expired");
     expect(question(h)).toBeUndefined();
     expect(h.github.writes()).toEqual([]);
+  });
+
+  it("takes back its question when the change is cancelled, and no yes is recorded for it", async () => {
+    const h = make({ permissions: [ASK] });
+    const ref = await h.approve("home", h.small("home"));
+    await h.idle();
+    const ask = question(h)!;
+    expect(h.store.projects.cancel(ref, h.clock.now)).toBe(true);
+    await h.idle();
+    expect(question(h)).toBeUndefined();
+    expect(await h.asks.answer(ask.id, { action: "allow" })).toMatchObject({ status: "closed" });
   });
 
   it("does not use a yes for anything but what it was given for", async () => {
