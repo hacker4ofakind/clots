@@ -28,7 +28,10 @@ export interface Section {
 }
 
 export interface Extension {
-  /** What the shipped skill was when the extension was saved. An extension saved before `blocks` were kept has none. */
+  /**
+   * The shipped skill the extension's words were last all written against: a save that leaves some of them as they were
+   * keeps `headings` and `blocks`. An extension saved before `blocks` were kept has none.
+   */
   base: { description: string; headings: string[]; blocks?: Record<string, string> };
   sections: Section[];
   files: Files;
@@ -64,6 +67,8 @@ export interface Parent {
   description: string;
   headings: string[];
   text: string;
+  /** The other Markdown files beside SKILL.md, which a session reads as guidance too. */
+  references: [string, string][];
   /** A digest of what each part of its guidance says, by {@link blocksOf}. */
   blocks: Record<string, string>;
 }
@@ -80,7 +85,8 @@ function blocksOf(text: string, files: [string, string][]): Record<string, strin
   let heading = "";
   let fenced = false;
   for (const line of text.replace(/^---\n[\s\S]*?\n---\n/, "").split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    // Backticks further along the line make it inline code, not a fence.
+    if (/^\s*(```[^`]*$|~~~)/.test(line)) fenced = !fenced;
     const found = fenced ? null : HEADING.exec(line);
     if (found) heading = found[2]!;
     const words = parts.get(heading) ?? [];
@@ -98,7 +104,6 @@ function changedSince(base: Extension["base"], parent: Parent): string[] {
   return Object.keys(parent.blocks).filter((part) => was[part] !== parent.blocks[part]);
 }
 
-/** The Markdown files beside a shipped skill's SKILL.md, which a session reads as guidance too. */
 function referencesOf(dir: string): [string, string][] {
   return (fs.readdirSync(dir, { recursive: true }) as string[])
     .map((file) => file.replaceAll("\\", "/"))
@@ -117,7 +122,8 @@ export function parentOf(plugin: string, name: string): Parent | undefined {
   } catch {
     return undefined;
   }
-  return { name, description: frontMatter(text).description ?? "", headings: headingsOf(text), text, blocks: blocksOf(text, referencesOf(dir)) };
+  const references = referencesOf(dir);
+  return { name, description: frontMatter(text).description ?? "", headings: headingsOf(text), text, references, blocks: blocksOf(text, references) };
 }
 
 export const parentNames = (plugin: string): string[] => fs.readdirSync(path.join(plugin, "skills")).filter((name) => parentOf(plugin, name) !== undefined).sort();
@@ -162,6 +168,8 @@ export interface Resolved {
   revision: string;
   /** What the next review should look at. */
   flags: string[];
+  /** What the review reads: the body, and each flagged reference file, which it has no other way to open. */
+  review: string;
 }
 
 export interface ExtensionsDeps {
@@ -190,9 +198,10 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
   const revision = digest([parent?.blocks ?? null, parent?.text ?? null, layers]);
   const flags: string[] = [];
   const assets: Resolved["assets"] = [];
-  if (!parent) return { parent: name, body: undefined, assets, revision, flags: layers.length > 0 ? [`The shipped skill ${name} is gone; its extension is kept and not loaded.`] : [] };
+  if (!parent) return { parent: name, body: undefined, review: "", assets, revision, flags: layers.length > 0 ? [`The shipped skill ${name} is gone; its extension is kept and not loaded.`] : [] };
   let body = parent.text;
   let added = false;
+  const due = new Set<string>();
   for (const { layer, extension } of layers) {
     if (!related(extension.base.description, parent.description)) {
       flags.push(`The shipped skill ${name} is now another skill than the ${layer} extension was made for, which is kept and not loaded.`);
@@ -200,6 +209,7 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
     }
     // Whether new words contradict an addition takes judgement: the review is told where to look.
     const changed = changedSince(extension.base, parent);
+    for (const part of changed) due.add(part);
     if (changed.length > 0) flags.push(`Shipped ${name} changed since the ${layer} extension was saved, in ${changed.map((part) => (part === "" ? "the introduction" : `"${part}"`)).join(", ")}: check for contradictions.`);
     // A layer's references are to its own files, wherever another layer has one of the same name.
     const own = (text: string) => Object.keys(extension.files).reduce((out, file) => out.split(`](${file})`).join(`](${ROOT}/${layer}/${file})`).split(`\`${file}\``).join(`\`${ROOT}/${layer}/${file}\``), text.trim());
@@ -226,7 +236,9 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
   if (added) body = `${body.trimEnd()}\n\nWhere parts of this skill disagree, what was added for this Clot wins over what was added for every Clot, and both over the shipped text. Permission rules hold over all of it.\n`;
   const folder = `${GENERATIONS_DIR}/${generationOf(assets)}`;
   if (assets.length > 0) body = `${body.trimEnd()}\n\nThe files of these additions are under ${folder}/. Loading them runs nothing.\n`;
-  return { parent: name, body: body.split(ROOT).join(folder), assets, revision, flags };
+  body = body.split(ROOT).join(folder);
+  const review = [body, ...parent.references.filter(([file]) => due.has(file)).map(([file, text]) => `### ${file}, as shipped now\n\n${text}`)].join("\n\n");
+  return { parent: name, body, review, assets, revision, flags };
 }
 
 // ---------------------------------------------------------------- destinations
@@ -469,7 +481,10 @@ export function extensionDestination(d: SkillDeps): Destination {
       const whole = { "SKILL.md": `---\nname: ${name}\ndescription: extension\n---\n${sections.map((s) => s.text).join("\n\n")}`, ...files };
       const checked = validateSkill(toBuffers(whole), "setup");
       if (!checked.ok) return { refused: checked.reason };
-      const after: Extension = { base: { description: parent.description, headings: parent.headings, blocks: parent.blocks }, sections, files };
+      // Words left as they were have not been weighed against what is shipped now, so what changed stays flagged.
+      const rewritten = !was || (was.sections.every((s) => added.some((n) => n.heading === s.heading)) && Object.keys(was.files).every((file) => c.files?.[file] !== undefined));
+      const seen = rewritten ? parent : was.base;
+      const after: Extension = { base: { description: parent.description, headings: seen.headings, ...(seen.blocks ? { blocks: seen.blocks } : {}) }, sections, files };
       const made = step(before, after);
       const notes = [scope === "all" ? "Every Clot reads it whenever it loads the skill." : `Only ${who} reads it, whenever it loads the skill.`];
       if (scope === "all" && d.setup.extension(clot, name)) notes.push(`${who}'s own additions stay on top of it.`);
@@ -492,7 +507,8 @@ export function extensionDestination(d: SkillDeps): Destination {
       return { steps: present([step(shared, null)]), previews: previewsOf(name, "Every Clot's addition", shared.value as Extension, null), notes: ["No Clot reads it any more."] };
     },
     async read(clot, name) {
-      return readable(clot, name) ? resolveBundle(d, clot, name).body : undefined;
+      const resolved = readable(clot, name) ? resolveBundle(d, clot, name) : undefined;
+      return resolved?.body === undefined ? undefined : resolved.review;
     },
   };
 }

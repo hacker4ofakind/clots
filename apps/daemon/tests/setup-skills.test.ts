@@ -247,20 +247,30 @@ describe("extensions of shipped skills", () => {
     expect(flags()).toBe("");
 
     // A new section, its own heading, and a code block whose `#` lines are no headings.
-    fs.writeFileSync(parentFile(h), `${shipped.trimEnd()}\n\n## Ordering\n\nNever check freight before pricing.\n\n\`\`\`bash\n# not a heading\n\`\`\`\n`);
+    fs.writeFileSync(parentFile(h), `${shipped.trimEnd()}\n\n## Ordering\n\n\`\`\`npm test\`\`\` is inline code, which opens no block.\n\n## Freight\n\nNever check freight before pricing.\n\n\`\`\`bash\n# not a heading\n\`\`\`\n`);
     fs.writeFileSync(reference, "Fill forms fast.\n");
     const found = resolveBundle(h.setup.skills, "home", "browser");
-    for (const layer of ["shared", "local"]) expect(found.flags.join(" ")).toContain(`Shipped browser changed since the ${layer} extension was saved, in "Ordering", "references/forms.md": check for contradictions.`);
+    for (const layer of ["shared", "local"]) expect(found.flags.join(" ")).toContain(`Shipped browser changed since the ${layer} extension was saved, in "Ordering", "Freight", "references/forms.md": check for contradictions.`);
     expect(found.body).toContain("Check freight before pricing");
     expect(h.setup.inspector.list("home", "extension")).toContain("NEEDS REVIEW");
+
+    // The review reads a flagged reference file, which the skill itself does not hold.
+    expect(found.body).not.toContain("Fill forms fast.");
+    expect(await h.setup.inspector.read("home", "extension", "browser")).toContain("### references/forms.md, as shipped now\n\nFill forms fast.");
 
     // Other words under a heading that was there, and before the first one.
     const heading = /^## .+$/m.exec(shipped)![0];
     fs.writeFileSync(parentFile(h), shipped.replace(heading, `Always ask first.\n\n${heading}\n\nNever browse.`));
     expect(flags()).toContain(`"${heading.slice(3)}"`);
 
-    // Saving a layer again records what is shipped now; the other layer is still due.
-    await h.propose("home", extend([{ heading: "Pricing", mode: "add", text: "Check freight and tax before pricing." }]), { topic: "local-again" });
+    // Adding something else judges nothing that was there.
+    await h.propose("home", extend([{ heading: "Units", mode: "add", text: "Use metric units." }]), { topic: "local-units" });
+    await choose(h, "clot");
+    expect(flags()).toContain("the local extension");
+
+    // Writing all of a layer again records what is shipped now; the other layer is still due.
+    const own = h.store.setup.extension<Extension>("home", "browser")!;
+    await h.propose("home", extend(own.sections, own.files), { topic: "local-again" });
     await choose(h, "clot");
     expect(flags()).not.toContain("the local extension");
     expect(flags()).toContain("the shared extension");

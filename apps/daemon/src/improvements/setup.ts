@@ -113,7 +113,7 @@ export function createSetup(p: SetupParts) {
     for (const name of new Set([...parentNames(p.plugin), ...p.store.setup.extensions().map((e) => e.parent)])) {
       const own = p.store.setup.extension(clot, name) !== undefined;
       if (!own && p.store.setup.extension(SHARED_LAYER, name) === undefined) continue;
-      if (readable(clot, extensionPath(name))) add("extension", name, !own, resolveBundle(skills, clot, name).body ?? "");
+      if (readable(clot, extensionPath(name))) add("extension", name, !own, resolveBundle(skills, clot, name).review);
     }
     // A replacement that no longer applies is kept for exactly this look.
     for (const [file, fault] of flags) if (file.startsWith("guidance:") && !out.some((e) => `${e.family}:${e.id}` === file)) out.push({ family: "guidance", id: file.slice("guidance:".length), shared: false, text: "", flag: fault });
