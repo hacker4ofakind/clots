@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Coordinator } from "./journal.js";
 import { keyOf, ordered, SHARED_LAYER, type Destination, type Part, type Refusal } from "./resources.js";
+import { MAX_SECTIONS } from "./skills.js";
 import type { Family, Preview, Scope, ScopePlan, Step } from "./types.js";
 
 /**
@@ -18,7 +19,7 @@ export const CONTENT = {
   guidance: z.strictObject({ title: z.string().max(80).optional(), text: z.string().min(1).max(8000), paths: z.array(z.string().max(200)).max(20).optional() }),
   permission: z.strictObject({ rule: z.string().max(400).optional(), action: z.enum(["ask", "deny"]), note: z.string().max(200).optional() }),
   skill: z.strictObject({ files }),
-  extension: z.strictObject({ sections: z.array(z.strictObject({ heading: z.string().min(1).max(80), mode: z.enum(["add", "replace"]), text: z.string().min(1).max(8000) })).max(10).optional(), files: files.optional() }),
+  extension: z.strictObject({ sections: z.array(z.strictObject({ heading: z.string().min(1).max(80), mode: z.enum(["add", "replace"]), text: z.string().min(1).max(8000) })).max(MAX_SECTIONS).optional(), files: files.optional() }),
   subscription: z.strictObject({ settings: z.record(z.string().max(80), z.unknown()).optional(), pollMinutes: z.number().int().min(1).max(1440).optional() }),
 } satisfies Record<Family, z.ZodType>;
 

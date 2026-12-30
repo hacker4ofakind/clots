@@ -39,14 +39,15 @@ export function ClaudeSection() {
 
   /**
    * Stops what the dialog's card has under way, then closes. The card does not know it is going, so the attempt is looked up here.
+   * The dialog closes only once the daemon has answered the stop: one opened again before then would take up the attempt being stopped.
    * One whose login is already being moved into place cannot be stopped: it is followed to its end, and the row then shows the outcome.
    */
   const stopAndClose = async () => {
-    close();
     try {
       const { attempt } = await api<ClaudeLoginStatus>("/claude-login");
-      if (!attempt || attempt.state === "done" || attempt.state === "failed") return;
+      if (!attempt || attempt.state === "done" || attempt.state === "failed") return close();
       let { attempt: left } = await api<ClaudeLoginStatus>("/claude-login/cancel", { method: "POST", body: { attemptId: attempt.id } });
+      close();
       while (left?.id === attempt.id && left.state !== "done" && left.state !== "failed") {
         await new Promise((resolve) => setTimeout(resolve, 1500));
         ({ attempt: left } = await api<ClaudeLoginStatus>("/claude-login"));
@@ -54,6 +55,7 @@ export function ClaudeSection() {
       await reload({ loud: true });
     } catch {
       // The attempt ends by itself at its time limit.
+      close();
     }
   };
 

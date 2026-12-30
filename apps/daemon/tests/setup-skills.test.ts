@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { hashOf, SkillStore, TaughtSkills, validateSkill, type SkillFolders } from "../src/browser/teach/skills.js";
-import { effectiveSkills, hiddenShared, projectable, Projector, resolveBundle, toBuffers, type ProjectionTarget } from "../src/improvements/skills.js";
+import { effectiveSkills, hiddenShared, projectable, Projector, resolveBundle, toBuffers, type Extension, type ProjectionTarget } from "../src/improvements/skills.js";
 import { secretValues } from "../src/secret-values.js";
 import { refusalOf, setupHarness, skill, type SetupHarness } from "./helpers/setup.js";
 
@@ -230,6 +230,94 @@ describe("extensions of shipped skills", () => {
     expect(gone.flags.join()).toContain("is gone");
     expect(h.store.setup.extension("home", "browser")).toBeDefined();
     expect(h.setup.inspector.list("home", "extension")).toContain("NEEDS REVIEW");
+  });
+
+  it("flags shipped guidance that changed under a heading the extension does not touch, until it is saved again", async () => {
+    const h = setupHarness();
+    const reference = path.join(path.dirname(parentFile(h)), "references", "forms.md");
+    fs.mkdirSync(path.dirname(reference), { recursive: true });
+    fs.writeFileSync(reference, "Fill forms slowly.\n");
+    await twoLayers(h);
+    const flags = () => resolveBundle(h.setup.skills, "home", "browser").flags.join(" ");
+    expect(flags()).toBe("");
+
+    // Blank lines and trailing spaces say nothing new.
+    const shipped = fs.readFileSync(parentFile(h), "utf8").replace(/\r\n/g, "\n");
+    fs.writeFileSync(parentFile(h), shipped.replace(/\n## /g, "  \n\n\n## "));
+    expect(flags()).toBe("");
+
+    // A new section, its own heading, and a code block whose `#` lines are no headings.
+    fs.writeFileSync(parentFile(h), `${shipped.trimEnd()}\n\n## Ordering\n\n\`\`\`npm test\`\`\` is inline code, which opens no block.\n\n## Freight\n\nNever check freight before pricing.\n\n\`\`\`bash\n# not a heading\n\`\`\`\n`);
+    fs.writeFileSync(reference, "Fill forms fast.\n");
+    const found = resolveBundle(h.setup.skills, "home", "browser");
+    for (const layer of ["shared", "local"]) expect(found.flags.join(" ")).toContain(`Shipped browser changed since the ${layer} extension was saved, in "Ordering", "Freight", "references/forms.md": check for contradictions.`);
+    expect(found.body).toContain("Check freight before pricing");
+    expect(h.setup.inspector.list("home", "extension")).toContain("NEEDS REVIEW");
+
+    // The review reads a flagged reference file, which the skill itself does not hold.
+    expect(found.body).not.toContain("Fill forms fast.");
+    expect(await h.setup.inspector.read("home", "extension", "browser")).toContain("### references/forms.md, as shipped now\n\nFill forms fast.");
+
+    // Other words under a heading that was there, and before the first one.
+    const heading = /^## .+$/m.exec(shipped)![0];
+    fs.writeFileSync(parentFile(h), shipped.replace(heading, `Always ask first.\n\n${heading}\n\nNever browse.`));
+    expect(flags()).toContain(`"${heading.slice(3)}"`);
+
+    // Adding something else judges nothing that was there.
+    await h.propose("home", extend([{ heading: "Units", mode: "add", text: "Use metric units." }]), { topic: "local-units" });
+    await choose(h, "clot");
+    expect(flags()).toContain("the local extension");
+
+    // Writing all of a layer again records what is shipped now; the other layer is still due.
+    const own = h.store.setup.extension<Extension>("home", "browser")!;
+    await h.propose("home", extend(own.sections, own.files), { topic: "local-again" });
+    await choose(h, "clot");
+    expect(flags()).not.toContain("the local extension");
+    expect(flags()).toContain("the shared extension");
+  });
+
+  it("flags a removed or demoted part, and shows the review what a replacement hides", async () => {
+    const h = setupHarness();
+    const reference = path.join(path.dirname(parentFile(h)), "references", "forms.md");
+    fs.mkdirSync(path.join(path.dirname(reference), "folder.md"), { recursive: true });
+    fs.writeFileSync(reference, "Fill forms slowly.\n");
+    fs.appendFileSync(parentFile(h), "\n## Forms\n\nOne at a time.\n\n````md\n```\n## Example\n````\n");
+    await twoLayers(h);
+    const local = () => resolveBundle(h.setup.skills, "home", "browser").flags.filter((flag) => flag.includes("local")).join();
+    expect(local()).toBe("");
+    const shipped = fs.readFileSync(parentFile(h), "utf8").replace(/\r\n/g, "\n");
+
+    fs.rmSync(reference);
+    expect(local()).toContain('in "references/forms.md" (removed):');
+    fs.writeFileSync(reference, "Fill forms slowly.\n");
+
+    fs.writeFileSync(parentFile(h), shipped.replace("## Forms", "### Forms"));
+    expect(local()).toContain('in "Forms":');
+
+    fs.writeFileSync(parentFile(h), shipped.replace(/^## When to browse$/m, "$&\n\nNever browse suppliers."));
+    const found = resolveBundle(h.setup.skills, "home", "browser");
+    expect(found.body).not.toContain("Never browse suppliers.");
+    expect(found.review).toContain('### "When to browse", as shipped now\n\nNever browse suppliers.');
+  });
+
+  it("keeps a reused skill's old extension unloaded through a save that adds one section", async () => {
+    const h = setupHarness();
+    await twoLayers(h);
+    fs.writeFileSync(parentFile(h), "---\nname: browser\ndescription: Bakes sourdough bread overnight\n---\n\n# Bread\n");
+    await h.propose("home", extend([{ heading: "Units", mode: "add", text: "Use metric units." }]), { topic: "local-units" });
+    await choose(h, "clot");
+    expect(resolveBundle(h.setup.skills, "home", "browser").body).not.toContain("freight");
+  });
+
+  it("flags only a new heading for an extension saved before its shipped text was recorded", async () => {
+    const h = setupHarness();
+    await twoLayers(h);
+    const old = h.store.setup.extension<Extension>("home", "browser")!;
+    h.store.setup.setExtension("home", "browser", { ...old, base: { description: old.base.description, headings: old.base.headings } });
+    const flags = () => resolveBundle(h.setup.skills, "home", "browser").flags.filter((flag) => flag.includes("local"));
+    expect(flags()).toEqual([]);
+    fs.appendFileSync(parentFile(h), "\n## Ordering\n\nOrder early.\n");
+    expect(flags()).toEqual([`Shipped browser changed since the local extension was saved, in "Ordering": check for contradictions.`]);
   });
 
   it("installs a derived copy, keeps readers' generations until idle, and refuses to run a replaced one", async () => {
