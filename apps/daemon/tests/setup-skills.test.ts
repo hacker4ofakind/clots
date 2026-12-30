@@ -276,6 +276,39 @@ describe("extensions of shipped skills", () => {
     expect(flags()).toContain("the shared extension");
   });
 
+  it("flags a removed or demoted part, and shows the review what a replacement hides", async () => {
+    const h = setupHarness();
+    const reference = path.join(path.dirname(parentFile(h)), "references", "forms.md");
+    fs.mkdirSync(path.join(path.dirname(reference), "folder.md"), { recursive: true });
+    fs.writeFileSync(reference, "Fill forms slowly.\n");
+    fs.appendFileSync(parentFile(h), "\n## Forms\n\nOne at a time.\n\n````md\n```\n## Example\n````\n");
+    await twoLayers(h);
+    const local = () => resolveBundle(h.setup.skills, "home", "browser").flags.filter((flag) => flag.includes("local")).join();
+    expect(local()).toBe("");
+    const shipped = fs.readFileSync(parentFile(h), "utf8").replace(/\r\n/g, "\n");
+
+    fs.rmSync(reference);
+    expect(local()).toContain('in "references/forms.md" (removed):');
+    fs.writeFileSync(reference, "Fill forms slowly.\n");
+
+    fs.writeFileSync(parentFile(h), shipped.replace("## Forms", "### Forms"));
+    expect(local()).toContain('in "Forms":');
+
+    fs.writeFileSync(parentFile(h), shipped.replace(/^## When to browse$/m, "$&\n\nNever browse suppliers."));
+    const found = resolveBundle(h.setup.skills, "home", "browser");
+    expect(found.body).not.toContain("Never browse suppliers.");
+    expect(found.review).toContain('### "When to browse", as shipped now\n\nNever browse suppliers.');
+  });
+
+  it("keeps a reused skill's old extension unloaded through a save that adds one section", async () => {
+    const h = setupHarness();
+    await twoLayers(h);
+    fs.writeFileSync(parentFile(h), "---\nname: browser\ndescription: Bakes sourdough bread overnight\n---\n\n# Bread\n");
+    await h.propose("home", extend([{ heading: "Units", mode: "add", text: "Use metric units." }]), { topic: "local-units" });
+    await choose(h, "clot");
+    expect(resolveBundle(h.setup.skills, "home", "browser").body).not.toContain("freight");
+  });
+
   it("flags only a new heading for an extension saved before its shipped text was recorded", async () => {
     const h = setupHarness();
     await twoLayers(h);
