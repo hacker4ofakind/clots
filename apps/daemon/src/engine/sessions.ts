@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS engine_sessions (
   clot TEXT NOT NULL,
   engine_id TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
-  cost REAL NOT NULL DEFAULT 0
+  cost REAL NOT NULL DEFAULT 0,
+  -- When it was first seen that nothing uses it any more; null while something does.
+  ended_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS engine_messages (
   message_id TEXT PRIMARY KEY,
@@ -20,6 +22,9 @@ CREATE TABLE IF NOT EXISTS engine_steps (
   step_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL
 );`;
+
+/** How long the engine keeps a session nothing uses any more. */
+const KEEP_MS = 30 * 24 * 3600 * 1000;
 
 /** An ID as OpenCode makes its own: the time in twelve hex digits, then chance. A session's run backwards, so that the newest is first. */
 let last = 0;
@@ -71,6 +76,29 @@ export class EngineSessions {
     this.db.transaction(() => {
       for (const table of ["engine_steps", "engine_messages", "engine_sessions"]) this.db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(sessionId);
     })();
+  }
+
+  /**
+   * Deletes from the engine, with their subagents', the sessions that ended more than 30 days ago: a main session that was replaced, or a
+   * closed worker's. `used` says whether one is still a Clot's or a listed worker's. Called once a day.
+   */
+  async tidy(o: { now: number; used(sessionId: string): boolean; remove(engineId: string): Promise<void> }): Promise<number> {
+    let removed = 0;
+    const rows = this.db.prepare("SELECT session_id, engine_id, ended_at FROM engine_sessions").all() as { session_id: string; engine_id: string; ended_at: number | null }[];
+    const mark = (id: string, at: number | null) => this.db.prepare("UPDATE engine_sessions SET ended_at = ? WHERE session_id = ?").run(at, id);
+    for (const { session_id: id, engine_id: engineId, ended_at: endedAt } of rows) {
+      if (o.used(id)) {
+        if (endedAt !== null) mark(id, null);
+      } else if (endedAt === null) mark(id, o.now);
+      else if (o.now - endedAt > KEEP_MS) {
+        // A failure leaves it for the next day.
+        const gone = await o.remove(engineId).then(() => true, () => false);
+        if (!gone || o.used(id)) continue;
+        this.remove(id);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   /** Writes a message down before it is sent, under the ID it is sent with. */

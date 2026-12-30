@@ -483,3 +483,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 7, where the state is.** The engine's state is on the Clot's summary (`GET /clots`) and in the event `clot.engine`, so that only that Clot's page can show it. A Clot that is refused shows it too, as `failed`. A signed-out engine is `failed` with that reason after 30 s, and turns wait until it is signed in.
 - **Task 7, an agent's warnings** go to the daemon's log: the import page has no place for warnings about one Clot.
 - **Task 7, `engineTest`** needs a restart of the daemon, and no Clot may change it. The Claude runner of the test Clot is still made, for the reviewers.
+- **Task 8, tests.** `tests/engine/upkeep.test.ts` holds the backup and the cleanup. `engine/backup.mjs` makes the copy inside the engine and empties every table that can hold a login (`credential`, `account`, `account_state`, `control_account`, `env_secret`).
+- **Task 8, when a session ended.** Nothing recorded it, so `engine_sessions.ended_at` is set at the first daily look that finds a session unused; the 30 days count from there.
+- **Task 8, preflight.** It asks for 930 MB of free memory, not of more memory in all, and only while the engine does not run.
+- **Task 8, CI.** The "Engine" job runs on pull requests, nightly and by hand, not on pushes to master, as e2e does. It has not run yet: the branch was not pushed.

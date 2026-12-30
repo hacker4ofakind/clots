@@ -1,5 +1,6 @@
 import type { RunnerOptions } from "../agent/runner.js";
 import type { WorkerModel } from "../types.js";
+import { EngineApiError } from "./api.js";
 import { ClotTools } from "./clot-tools.js";
 import { EngineContainer, PROBE_FOLDER, type EngineStateName } from "./container.js";
 import { EngineHub } from "./events.js";
@@ -151,6 +152,14 @@ export class EnginePilot {
       this.asking = setTimeout(() => void look(), said ? SIGN_IN_POLL_MS : 500);
     };
     await look();
+  }
+
+  /** Deletes what the engine need not keep any more. */
+  async tidy(used: (sessionId: string) => boolean): Promise<void> {
+    if (!this.engine.current) return;
+    const remove = (id: string) => this.hub.api("DELETE", `/api/session/${id}`).then(() => undefined, (error) => (error instanceof EngineApiError && error.status === 404 ? undefined : Promise.reject(error)));
+    const count = await this.o.sessions.tidy({ now: Date.now(), used, remove });
+    if (count > 0) this.log(`deleted ${count} sessions that ended more than 30 days ago`);
   }
 
   private signedOut(): void {

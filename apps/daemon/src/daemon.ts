@@ -1138,6 +1138,8 @@ async function removeClotLive(name: string): Promise<void> {
   if (definition >= 0) definitions.splice(definition, 1);
   clots.delete(name);
   runners.delete(name);
+  engineRunners.delete(name);
+  pilotOptions.delete(name);
   repoOf.delete(name);
   account.detach(name);
   importer.sync.forget(name);
@@ -1323,7 +1325,7 @@ configStore.onChange(["clots"], async (next, prev) => {
     const c = next.clots.find((x) => x.name === name)!;
     const definition = definitions.find((x) => x.name === name);
     if (definition !== undefined) definition.testCommand = c.testCommand;
-    runners.get(name)?.setTestCommand(c.testCommand);
+    runners.get(name)?.setTestCommand(c.testCommand); engineRunners.get(name)?.setTestCommand(c.testCommand);
   }
   // A repository changed by hand leaves the workspace on the old one: the Edit page in Manage Clots re-clones, and marks the Clot as being built while it does.
   for (const name of change.repoChanged.filter((n) => !creator.building.has(n))) console.warn(`[${name}] its repoUrl was changed in the file: the workspace still holds the old repository. Use Edit in Settings > Manage Clots to move it to the new one.`);
@@ -1436,6 +1438,9 @@ if (config.engineTest !== null) {
     });
     // Beside the daemon's own start, which it never holds up.
     pilot.start();
+    const tidy = () => void pilot!.tidy((id) => store.usesSession(id)).catch((error) => console.error("[engine] deleting old sessions failed:", error));
+    setTimeout(tidy, 10 * 60_000).unref();
+    setInterval(tidy, 24 * 60 * 60_000).unref();
     const stopping = pilot;
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => void stopping.shutdown().finally(() => process.exit(0)));
   }

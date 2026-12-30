@@ -1070,6 +1070,13 @@ export class Store {
     return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'discussing' ORDER BY rowid").pluck().all(clot) as string[];
   }
 
+  /** Whether a session is a Clot's current one or that of a worker still listed. */
+  usesSession(id: string): boolean {
+    if (this.db.prepare("SELECT 1 FROM sessions WHERE id = ? AND active = 1").get(id) !== undefined) return true;
+    const worker = this.getWorker(id);
+    return worker !== undefined && this.listedWorkers(worker.clot).some((w) => w.id === id);
+  }
+
   /** The text of a stored input. */
   inboxText(id: string): string | undefined {
     return this.db.prepare("SELECT text FROM inbox WHERE id = ?").pluck().get(id) as string | undefined;

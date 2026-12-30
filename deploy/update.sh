@@ -3,6 +3,7 @@
 set -euo pipefail
 
 IMAGE=clots-clot:dev
+ENGINE_IMAGE=clots-engine:dev
 READY_TIMEOUT=180
 
 # Everything is inside a function that is called at the end: bash reads a script as it runs, and the
@@ -44,7 +45,7 @@ main() {
   local changed
   if [ -z "$last" ]; then
     echo "No successful deploy recorded: running every step."
-    changed=$'pnpm-lock.yaml\napps/daemon/docker/'
+    changed=$'pnpm-lock.yaml\napps/daemon/docker/\napps/daemon/engine/'
   else
     changed=$(git diff --name-only "$last" HEAD)
   fi
@@ -86,6 +87,18 @@ main() {
     refreshed="$week"
   else
     echo "image: apps/daemon/docker/ unchanged and this week's browser refresh done, skipped"
+  fi
+
+  # The engine's image is for the Clot that tries it: without one it is not built.
+  if node -e 'const fs = require("node:fs"); process.exit(JSON.parse(fs.readFileSync("clots.config.json", "utf8")).engineTest ? 0 : 1)' 2>/dev/null; then
+    if grep -qE '^apps/daemon/(docker/)?engine/' <<< "$changed" || ! docker image inspect "$ENGINE_IMAGE" >/dev/null 2>&1; then
+      echo "engine image: rebuilding $ENGINE_IMAGE"
+      docker build -t "$ENGINE_IMAGE" -f apps/daemon/docker/engine/Dockerfile apps/daemon
+    else
+      echo "engine image: unchanged, skipped"
+    fi
+  else
+    echo "engine image: no Clot tries the engine, skipped"
   fi
 
   echo "service: restarting"

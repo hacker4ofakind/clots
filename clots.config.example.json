@@ -89,6 +89,7 @@
   "projectPublication": [
     { "repositoryId": "1", "target": "main", "paths": ["docs", "CLAUDE.md"], "maxFiles": 2, "maxChangedBytes": 4000 }
   ],
+  "engineTest": null,
   "sources": {
     "email": [{ "account": "gmail", "shared": true, "address": "you@gmail.com", "password": "EMAIL_GMAIL_PASSWORD", "mailboxes": ["Clots"] }],
     "composio": [

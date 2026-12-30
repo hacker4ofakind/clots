@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { globMatch } from "@clots/ui-api-schemas";
 import { stringify } from "yaml";
 import { MEMORY_ROOT } from "../agent/container.js";
 import { slugOf } from "../clot-name.js";
@@ -286,7 +287,7 @@ export interface AgentTools {
 
 /** Whether a list of an agent's file names a tool: by its name, by a pattern with `*`, or by its whole MCP server. */
 export const namesTool = (list: Set<string>, tool: string): boolean =>
-  [...list].some((one) => one === tool || (one.startsWith("mcp__") && !one.slice(5).includes("__") && tool.startsWith(`${one}__`)) || (one.includes("*") && new RegExp(`^${one.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(tool)));
+  [...list].some((one) => one === tool || (one.startsWith("mcp__") && !one.slice(5).includes("__") && tool.startsWith(`${one}__`)) || (one.includes("*") && globMatch(one, tool, { sep: "" })));
 
 /** Reads an agent's `tools` and `disallowedTools`. A tool allowed only for some calls (`Bash(git:*)`) is left out and named in `scoped`. */
 export function toolsOf(allowed: unknown, disallowed?: unknown): { tools?: AgentTools; scoped: string[] } {
