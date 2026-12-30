@@ -8,7 +8,7 @@
     "test": "turbo run test --concurrency=1",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "image": "docker build -t clots-clot:dev apps/daemon/docker",
+    "image": "docker build -t clots-clot:dev apps/daemon/docker && docker build -t clots-engine:dev -f apps/daemon/docker/engine/Dockerfile apps/daemon",
     "spike": "node --env-file=.env --import tsx apps/daemon/scripts/spike.ts",
     "daemon": "node --env-file=.env --import tsx apps/daemon/src/daemon.ts",
     "deploy": "node scripts/deploy.mjs",

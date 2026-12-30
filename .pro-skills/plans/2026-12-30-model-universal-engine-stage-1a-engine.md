@@ -105,6 +105,21 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - The engine never holds up the daemon's start. Intake, the UI API and `[events] ready` come regardless.
 
 
+**Proved in Task 1** (`scripts/spike-engine.ts`, laptop, OpenCode 2.7.0; the Pi and the live ChatGPT turn are still open)
+- Lock: of three calls at once only the noted one ran. A call nobody noted stays an ask and is rejected. With the plugin absent, broken or silent nothing ran.
+- Memory: 168 MB at rest. At the peak (13 Claude processes) 660 MB that cannot be given back, 717 MB with file pages. The conversations were short.
+- Other container: `read`, `edit` (Claude), `patch` (GPT) and relayed commands work, with both streams, exit code, stop of the whole process group, and background with its notice.
+- Claude's usage: `session.step.ended` has it as `native.rateLimit` (`status`, `rateLimitType`, `utilization`, `resetsAt`, `unifiedWindows`). A limit is `session.execution.failed` with type `provider.quota`, `retryAfterMs`, and the same object as JSON in `response.body`. Both come only with an OAuth token, not an API key.
+- Folders: instructions and skills of the same name stay apart.
+- Channel: **the bridge**. Plugin RPC reached the right folder, never mixed two Clots and carried 50 MB whole, but with eight calls at once its verdicts took 37 to 73 ms (median) and up to 159 ms. The bridge took 8 to 12 ms (median) in the same load, with a p95 of 42 to 66 ms, and at most 8 ms for a call alone.
+- `session.generate` answers while a turn runs in the same session and leaves nothing.
+- Text events: `session.text.started`, `.delta`, `.ended`, keyed by `assistantMessageID` and `ordinal`.
+- Claude Code takes the scripted server through `settings.baseURL`. Its models are listed only after `POST /api/integration/claude-agent/connect/external` (`claude-login`), sent once the folder's plugins have loaded; sent earlier it answers 404 or lists nothing.
+- The Claude process of a session has the session's id in its command line; the id is `native.sessionID` of a text part.
+- An engine killed in mid-turn sends nothing to a model when started again without a daemon.
+- The password protects the API, the event stream and RPC. The web page at `/` and `/doc` answer without one and hold no data.
+- `opencode auth …` without `--server` starts a second OpenCode service on the same database. Every command run in the engine names the server.
+
 **The test Clot**
 - The engine is new code under the owner's daily tool, so it proves itself on one Clot with a ChatGPT plan first. Claude's provider is a separate code path in OpenCode. CI therefore runs the contract tests through it too, against the scripted model.
 - With a ChatGPT sign-in, OpenCode keeps the login in its own database, in `clots-engine-data`.
@@ -123,7 +138,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - And: Claude Code accepts the scripted model as an Anthropic server through the provider's `settings.baseURL`; how the plugin finds the Claude process that serves a session; that an engine killed in mid-turn sends nothing to a model when started without a daemon; and what the API's password protects.
 - Memory is measured at its peak: three workers and two chats running, two side questions, a reviewer call, and the processes of six turns that just ended.
 - The channel: plugin RPC against the four measures in Key Decisions. The choice is recorded there.
-- Each result goes under Key Decisions as one line. Only (4) and (5) spend plan allowance, on the ChatGPT plan. For that the owner signs in once: `docker exec -it clots-engine opencode auth login openai`.
+- Each result goes under Key Decisions as one line. Only (4) and (5) spend plan allowance, on the ChatGPT plan. For that the owner signs in once: `docker exec -it clots-engine opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless`.
 - Copying the image to the Pi and running it there needs the owner's yes. It must not touch the running Clots.
 
 **Tests (behaviours):**
@@ -342,7 +357,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 ## Manual Verification Checklist
 
-**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`. Before the first check: sign the engine in to ChatGPT (`[user-only]`: `docker exec -it clots-engine opencode auth login openai`), add a new Clot named `engine-test` with the GitHub test repository, set `"engineTest": { "clot": "engine-test" }` and restart the daemon. Unless a check says otherwise, `<clot>` is `engine-test`.
+**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`. Before the first check: sign the engine in to ChatGPT (`[user-only]`: `docker exec -it clots-engine opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless`), add a new Clot named `engine-test` with the GitHub test repository, set `"engineTest": { "clot": "engine-test" }` and restart the daemon. Unless a check says otherwise, `<clot>` is `engine-test`.
 
 #### MV-1: Only the test Clot moved
 - **Steps:** 1. Send `engine-test` "Which model are you? One line." 2. Send the same to another Clot. 3. Run `docker inspect clots-engine --format '{{json .Mounts}}'`.
@@ -443,3 +458,10 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - API keys, self-hosted models, Gemini, roles, the picker, Settings, Models and setup for other providers (stage 2)
 - Cutting code beyond what this stage replaces, and any Rust
 - Using several accounts of one provider
+
+## Differences in execution
+
+- **Task 1, sign-in command.** It names the running server and the device-code method: without `--server` the command starts a second service, and the browser method needs a callback port the container does not publish.
+- **Task 1, channel.** The RPC proof failed on time under load, so the fallback bridge is used (File Map: `engine/bridge.mjs` is needed). The spike checks the bridge on each call made alone and on the median of eight at once; its p95 in that load is not always under 50 ms.
+- **Task 1, scripted model.** `startScriptedModel()` also returns `port` and `local` (its address on this machine) and has an optional `answer` for tests that need a certain reply. It listens on loopback, or on Docker's bridge on Linux, never on all addresses.
+- **Task 1, still open.** The Pi (memory and the same parts there) and `--live` (Sol by relative path, what a ChatGPT turn reports of the plan). This laptop cannot run arm64 code, so the arm64 image for the proof is put together from the published binaries; the Dockerfile itself has been built for x64 only.
