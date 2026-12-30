@@ -24,6 +24,8 @@ export interface LiveTurn {
   /** The name a skill has on Claude Code, and what loading it gives. */
   skillName?(id: string): string | undefined;
   skill?(id: string): Promise<ToolOutput>;
+  /** The calls an agent's file holds it to, by Claude Code's names. */
+  only?: Set<string>;
   /** Runs one of the daemon's own tools, by its whole name. */
   callTool?(name: string, input: Record<string, unknown>): Promise<ToolOutput>;
 }
@@ -62,6 +64,9 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   if (turn.granted.has(callId)) return { ok: false, reason: JUDGED_BEFORE };
   turn.granted.add(callId);
   if (calls.length === 0) return { ok: false, reason: "Refused: this call does nothing." };
+
+  const { only } = turn;
+  if (only && calls.some((call) => !only.has(call.name))) return { ok: false, reason: `Refused: this agent may use only ${[...only].join(", ") || "words"}.` };
 
   const seen: CallUnderLock[] = [];
   for (const call of calls) {

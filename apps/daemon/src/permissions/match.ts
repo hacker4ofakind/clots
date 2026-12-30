@@ -2,7 +2,7 @@ import path from "node:path";
 import { expandHome, globMatch, matchesRule, type ParsedRule } from "@clots/ui-api-schemas";
 import { parseDeletes, type DeleteTarget } from "./deletes.js";
 import type { ResolvedRules, ValidRule } from "./rules.js";
-import { filesIn, namesIn } from "./shell-reading.js";
+import { filesIn, namesIn, UNREADABLE } from "./shell-reading.js";
 
 /** A call as the rules see it. */
 export type DaemonCall =
@@ -111,10 +111,12 @@ function matchesBeyond(rule: ParsedRule, tool: string, input: Record<string, unk
   const { spec } = rule;
   if (SHELL_TOOLS.has(tool) && typeof input.command === "string") {
     const { command } = input;
-    if (rule.tool === "Bash") return spec !== undefined && matchesCommand(spec, command, namesIn(command));
-    if (spec === undefined || FILE_TOOLS[rule.tool] === undefined) return false;
+    if (rule.tool !== "Bash" && (spec === undefined || FILE_TOOLS[rule.tool] === undefined)) return false;
+    const names = namesIn(command);
+    if (names.includes(UNREADABLE)) return true;
+    if (rule.tool === "Bash") return spec !== undefined && matchesCommand(spec, command, names);
     const files = filesIn(command, cwd);
-    return (rule.tool === "Read" ? [...files.read, ...files.write] : files.write).some((file) => matchesFile(spec, file, root));
+    return (rule.tool === "Read" ? [...files.read, ...files.write] : files.write).some((file) => matchesFile(spec!, file, root));
   }
   if (rule.tool !== "Read" || !FILE_TOOLS.Edit!.includes(tool)) return false;
   const file = input.file_path ?? input.notebook_path;

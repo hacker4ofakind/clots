@@ -281,6 +281,19 @@ export class EngineContainer {
     }
   }
 
+  /** Puts a session folder in place whole, in the stead of the one before, and has OpenCode load it anew. No turn runs in it meanwhile. */
+  async writeFolder(folder: string, files: Record<string, string>): Promise<void> {
+    if (!/^\/engine\/clots\/[a-z0-9-]+\/(main|workers)$/.test(folder)) throw new Error(`not a session folder: ${folder}`);
+    const made = `${folder}.new`;
+    const inside = (script: string) => run("docker", ["exec", "-u", "0", this.name, "sh", "-ec", script, "sh", folder]);
+    await inside('rm -rf "$1.new" "$1.old"; mkdir -p "$1.new"');
+    await this.put(Object.fromEntries(Object.entries(files).map(([name, text]) => [`${made.slice("/engine/".length)}/${name}`, text])));
+    // Root's: the engine's own user reads it and nothing writes it.
+    await inside('chown -R 0:0 "$1.new"; chmod -R a+rX,go-w "$1.new"; if [ -e "$1" ]; then mv "$1" "$1.old"; fi; mv "$1.new" "$1"; rm -rf "$1.old"');
+    this.forget(folder);
+    if (this.engine) await engineApi(this.engine, "DELETE", "/api/debug/location", { folder }).catch(() => undefined);
+  }
+
   /** The API answers, only with the password, and the plugin is there and refuses. */
   private async verify(engine: Engine): Promise<void> {
     const end = Date.now() + (this.o.upMs ?? 60_000);

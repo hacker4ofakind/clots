@@ -27,6 +27,17 @@ export function patternSource(pattern: string): string {
   return `^(?:${body(pattern)}|${body(folder)}(?:/.*)?)$`;
 }
 
+/** A skill, agent or command as its file is in a Clot's container. */
+export interface Collected {
+  kind: "skill" | "agent" | "command";
+  /** What stands before its name on Claude Code: `clots:`, a plugin's name with a colon, or nothing. */
+  prefix: string;
+  name: string;
+  /** The folder it is in, in the container. */
+  folder: string;
+  text: string;
+}
+
 interface Waiting {
   resolve(value: unknown): void;
   reject(error: Error): void;
@@ -138,6 +149,16 @@ export class ClotTools {
   /** A path with its links followed. What cannot be told is a failure: the call it is asked for must then be refused. */
   async resolve(clot: string, file: string): Promise<string> {
     return ((await this.of(clot).call("resolve", { path: file }, { cwd: "/" })) as { path: string }).path;
+  }
+
+  /** The skills, agents and commands in folders laid out as a plugin or a `.claude` folder is. */
+  async collect(clot: string, roots: { root: string; prefix: string }[]): Promise<Collected[]> {
+    return ((await this.of(clot).call("collect", { roots }, { cwd: "/" })) as { items: Collected[] }).items;
+  }
+
+  /** A text file and where it really is; no text for what is not there, too large or not text. */
+  async text(clot: string, file: string): Promise<{ path: string; text?: string }> {
+    return (await this.of(clot).call("text", { path: file }, { cwd: "/" })) as { path: string; text?: string };
   }
 
   /** Writes what a session may read back, as the output of a command is. */

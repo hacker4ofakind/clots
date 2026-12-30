@@ -9,15 +9,26 @@ import path from "node:path";
 const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_][A-Za-z0-9_]*\+?=(?:"[^"]*"|'[^']*'|\S)*\s+|(?:nohup|nice|command|stdbuf|env|exec|builtin)\s+|timeout\s+(?:-\S+\s+)*\S+\s+)/;
 
 /**
- * Every command of a line as written, without what stands before its name. A line whose quotes do not close is read a second time
- * without them, so that a quote cannot hide what follows it.
+ * Every command of a line as written, without what stands before its name. Where bash could read a line in more than one way for all this
+ * can tell, each reading counts: with its continued lines joined, with `<<` as a shift, and, when its quotes do not close, without
+ * them. A line that takes too long to read is `UNREADABLE`, which every rule covers.
  */
-export function commandsIn(line: string): string[] {
-  const { found, open } = scan(line);
-  return open ? [...found, ...scan(line.replace(/["'`]/g, " ")).found] : found;
+export function commandsIn(line: string, budget = { left: 2_000 }): string[] {
+  const found = new Set<string>();
+  const readings = new Set([line, line.replace(/\\\n/g, "")]);
+  for (const reading of readings) {
+    if ((budget.left -= 1) < 0) return [UNREADABLE];
+    const scanned = scan(reading, budget);
+    for (const command of scanned.found) found.add(command);
+    if (scanned.open && /["'`]/.test(reading)) readings.add(reading.replace(/["'`]/g, " "));
+  }
+  return [...found];
 }
 
-function scan(line: string): { found: string[]; open: boolean } {
+/** Stands for a line that could not be read to its end. */
+export const UNREADABLE = "\0unreadable";
+
+function scan(line: string, budget: { left: number }): { found: string[]; open: boolean } {
   const found: string[] = [];
   let current = "";
   let quote: "'" | '"' | null = null;
@@ -51,10 +62,12 @@ function scan(line: string): { found: string[]; open: boolean } {
     }
     // Arithmetic: `<<` in it is a shift. Whatever it is, what it holds is looked at too.
     if (quote === null && c === "(" && source[i + 1] === "(") {
-      const to = closing(source, i + 1);
-      if (source[to - 1] === ")") {
-        found.push(...commandsIn(source.slice(i + 2, to - 1).replaceAll("<<", " ")));
-        i = to;
+      const inner = closing(source, i + 2);
+      if (source[inner + 1] === ")") {
+        const text = source.slice(i + 2, inner);
+        found.push(...commandsIn(text, budget), ...(text.includes("<<") ? commandsIn(text.replaceAll("<<", " "), budget) : []));
+        i = inner + 1;
+        fresh = false;
         continue;
       }
     }
@@ -64,10 +77,11 @@ function scan(line: string): { found: string[]; open: boolean } {
       const from = opens ? i + 2 : i + 1;
       const to = opens ? closing(source, from) : tick(source, from);
       const inner = source.slice(from, to);
-      const sum = opens && inner.startsWith("(") && inner.endsWith(")");
-      found.push(...commandsIn(sum ? inner.replaceAll("<<", " ") : opens ? inner : inner.replace(/\\([`$\\])/g, "$1")));
+      if (opens && inner.startsWith("(") && inner.includes("<<")) found.push(...commandsIn(inner.replaceAll("<<", " "), budget));
+      found.push(...commandsIn(opens ? inner : inner.replace(/\\([`$\\])/g, "$1"), budget));
       current += source.slice(i, to + 1);
       i = to;
+      fresh = false;
       continue;
     }
     if (quote === null && c === "#" && begins) {
@@ -81,6 +95,7 @@ function scan(line: string): { found: string[]; open: boolean } {
       documents.push({ word, tabs: heredoc[1] === "-", plain: heredoc[4] === undefined || heredoc[4].includes("\\") });
       current += heredoc[0];
       i += heredoc[0].length - 1;
+      fresh = false;
       continue;
     }
     if (quote === null && c === "\n" && documents.length > 0) {
@@ -96,9 +111,9 @@ function scan(line: string): { found: string[]; open: boolean } {
           if (!ended) body += `${text}\n`;
         }
         // An end that never comes may have been misread: what it swallowed counts as commands.
-        if (!ended) found.push(...commandsIn(body));
+        if (!ended) found.push(...commandsIn(body, budget));
         // Its substitutions run unless its end was quoted.
-        else if (!plain) found.push(...substitutions(body));
+        else if (!plain) found.push(...substitutions(body, budget));
       }
       documents = [];
       fresh = true;
@@ -119,7 +134,7 @@ function scan(line: string): { found: string[]; open: boolean } {
 }
 
 /** The commands inside the substitutions of a text that is not one itself. */
-function substitutions(text: string): string[] {
+function substitutions(text: string, budget: { left: number }): string[] {
   const found: string[] = [];
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "\\") i++;
@@ -127,7 +142,7 @@ function substitutions(text: string): string[] {
       const opens = text[i] === "$";
       const from = i + (opens ? 2 : 1);
       const to = opens ? closing(text, from) : tick(text, from);
-      found.push(...commandsIn(text.slice(from, to)));
+      found.push(...commandsIn(text.slice(from, to), budget));
       i = to;
     }
   }

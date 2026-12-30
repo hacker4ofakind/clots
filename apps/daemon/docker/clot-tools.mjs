@@ -3,6 +3,7 @@
 // What it answers has the forms OpenCode 2.7.0's own tools promise the model (packages/core/src/tool/plugin of its source): the
 // logic of read, edit, patch, glob and grep is theirs. What may be done was decided before a request gets here.
 import { spawn } from "node:child_process";
+import { constants } from "node:fs";
 import { randomBytes } from "node:crypto";
 import dns from "node:dns";
 import fs from "node:fs/promises";
@@ -77,12 +78,27 @@ async function readText(file) {
 }
 
 /** Puts a file in place whole: a reader never sees half of it. A link stays a link, and the mode stays what it was. */
-async function put(file, content) {
-  const real = await realOf(file);
-  await fs.mkdir(path.dirname(real), { recursive: true });
-  const old = await fs.stat(real).catch(() => undefined);
+async function put(file, content, judged) {
+  const real = judged ?? (await realOf(file));
+  const folder = path.dirname(real);
+  await fs.mkdir(folder, { recursive: true });
+  // From here on by the open folder: a link put in the path's way meanwhile leads nowhere else.
+  const handle = await fs.open(folder, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    const here = `/proc/self/fd/${handle.fd}`;
+    if ((await fs.readlink(here)) !== folder) fail(`Refused: ${file} leads somewhere else than when it was checked. Try again.`);
+    await putIn(here, path.basename(real), file, content);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function putIn(here, name, file, content) {
+  const real = path.join(here, name);
+  const old = await fs.lstat(real).catch(() => undefined);
+  if (old?.isSymbolicLink()) fail(`Refused: ${file} leads somewhere else than when it was checked. Try again.`);
   if (old && !old.isFile()) fail(old.isDirectory() ? `Path is a directory, not a file: ${file}` : `Path is not a file: ${file}`);
-  const temporary = path.join(path.dirname(real), `.${path.basename(real).slice(0, 100)}.${randomBytes(6).toString("hex")}.tmp`);
+  const temporary = path.join(here, `.${name.slice(0, 100)}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     await fs.writeFile(temporary, content, { flag: "wx" });
     if (old) await fs.chmod(temporary, old.mode & 0o7777);
@@ -112,6 +128,9 @@ async function sameAsJudged(real = []) {
   for (const [file, was] of real) if ((await realOf(file)) !== was) fail(`Refused: ${file} leads somewhere else than when it was checked. Try again.`);
 }
 
+/** Where the lock saw a path lead. */
+const judgedOf = (real, file) => real?.find(([one]) => one === file)?.[1];
+
 async function read({ path: named, offset, limit }, { cwd, real }) {
   const file = at(named, cwd);
   let stat;
@@ -121,7 +140,16 @@ async function read({ path: named, offset, limit }, { cwd, real }) {
     if (!missing(error)) throw error;
     return notFound(named, file);
   }
-  if (stat.isDirectory()) return list(named, file, offset, limit);
+  if (stat.isDirectory()) {
+    const folder = await fs.open(file, constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      const here = `/proc/self/fd/${folder.fd}`;
+      if (real?.[0] && (await fs.readlink(here)) !== real[0][1]) fail(`Refused: ${named} leads somewhere else than when it was checked. Try again.`);
+      return await list(named, here, offset, limit);
+    } finally {
+      await folder.close();
+    }
+  }
   if (!stat.isFile()) fail(`Path is not a file or directory: ${named}`);
   const handle = await fs.open(file);
   try {
@@ -477,7 +505,7 @@ async function edit({ path: named, oldString, newString, replaceAll }, { cwd, re
     }
     result += source.slice(from);
     if (result === source) fail(endingsOnly ? `No changes to apply: ${named} already has those line endings.` : `No changes to apply: the edit leaves ${named} unchanged. Line endings follow the file; to change them, write \\r explicitly in oldString or newString.`);
-    await put(file, joinBom(result, original.bom));
+    await put(file, joinBom(result, original.bom), judgedOf(real, file));
     const text = `Edited ${file} (${matches.length} replacement${matches.length === 1 ? "" : "s"})`;
     return { output: text, content: text };
   });
@@ -489,7 +517,7 @@ async function write({ path: named, content }, { cwd, real }) {
     await sameAsJudged(real);
     const before = await fs.readFile(file).catch((error) => (missing(error) ? undefined : error.code === "EISDIR" ? fail(`Path is a directory, not a file: ${named}`) : fail(`Unable to write ${named}: ${error.message}`)));
     const bom = before !== undefined && before.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]));
-    await put(file, bom ? joinBom(content, true) : content);
+    await put(file, bom ? joinBom(content, true) : content, judgedOf(real, file));
     const text = `${before === undefined ? "Created" : "Wrote"} file successfully: ${file}`;
     return { output: text, content: text };
   });
@@ -581,7 +609,7 @@ async function patch({ hunks }, { cwd, real }) {
     const done = [];
     for (const step of steps) {
       try {
-        if (step.content !== undefined) await put(step.file, step.content);
+        if (step.content !== undefined) await put(step.file, step.content, judgedOf(real, step.file));
         // A move onto the same file by another name (a link) must not remove what was just written.
         if (step.remove && !(step.content !== undefined && (await realOf(step.remove)) === (await realOf(step.file)))) await fs.rm(step.remove);
       } catch (error) {
@@ -880,13 +908,67 @@ async function instructions({ path: file, root }) {
   return { files: found };
 }
 
+/** The most of what one Clot brings into its engine folder, so that no repository can fill it. */
+const MOST_ITEMS = 300;
+const MOST_ITEM = 256 * 1024;
+const MOST_TOTAL = 8 * 1024 * 1024;
+
+/** A text file's content; nothing for a link, a folder, a large file or one that is not text. */
+async function plainFile(file) {
+  const stat = await fs.lstat(file).catch(() => undefined);
+  if (!stat?.isFile() || stat.size > MOST_ITEM) return undefined;
+  const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+  if (!handle) return undefined;
+  try {
+    const bytes = await handle.readFile();
+    return bytes.includes(0) ? undefined : bytes.toString("utf8").replace(/^\uFEFF/, "");
+  } finally {
+    await handle.close();
+  }
+}
+const names = async (folder) => {
+  const stat = await fs.lstat(folder).catch(() => undefined);
+  return stat?.isDirectory() ? (await fs.readdir(folder)).filter((name) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name)).sort() : [];
+};
+
+/** The skills, agents and commands under each root, as the files they are. Links are not followed. */
+async function collect({ roots }) {
+  const items = [];
+  let total = 0;
+  const add = (item) => {
+    total += item.text.length;
+    if (items.length < MOST_ITEMS && total <= MOST_TOTAL) items.push(item);
+  };
+  for (const { root, prefix } of roots) {
+    for (const name of await names(path.join(root, "skills"))) {
+      const folder = path.join(root, "skills", name);
+      if (!(await fs.lstat(folder)).isDirectory()) continue;
+      const text = await plainFile(path.join(folder, "SKILL.md"));
+      if (text !== undefined) add({ kind: "skill", prefix, name, folder, text });
+    }
+    for (const kind of ["agent", "command"]) {
+      for (const name of await names(path.join(root, `${kind}s`))) {
+        const text = name.endsWith(".md") ? await plainFile(path.join(root, `${kind}s`, name)) : undefined;
+        if (text !== undefined) add({ kind, prefix, name: name.slice(0, -3), folder: path.join(root, `${kind}s`), text });
+      }
+    }
+  }
+  return { items };
+}
+
+/** One text file for the daemon to put into a prompt or into instructions, with where it really is. */
+async function text({ path: file }) {
+  const real = await realOf(file);
+  return { path: real, text: await plainFile(real) };
+}
+
 async function save({ path: file, text }) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await fs.writeFile(file, text, { mode: 0o600 });
   return {};
 }
 
-const OPS = { save, read, write, edit, patch, glob, grep, webfetch, resolve, instructions };
+const OPS = { collect, text, save, read, write, edit, patch, glob, grep, webfetch, resolve, instructions };
 
 /** Only when it is run, not when a test takes a function from it. */
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -268,7 +268,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** `tests/engine/folder.test.ts`, the import tests and the improvements tests pass.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete
 
 ### Task 6: The runner
 **Files:** `src/engine/runner.ts`, `src/engine/events.ts`, `src/engine/sessions.ts`, `src/engine/prices.ts` (create), `src/agent/tool-server.ts` (tool specs without the SDK), `tests/engine/runner.test.ts`
@@ -474,3 +474,5 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 3, rules matched without Claude Code.** They are matched more widely than Claude Code's own only on the engine (`alone` in `match.ts`, `shell-reading.ts`). A search is not refused because a file under it is denied: the ticket carries the patterns (`hidden`) and the helper leaves those files out. What Claude Code itself does with each case was not measured again, since that needs live Claude calls; it belongs before stage 1b removes the old path.
 - **Task 4, files.** `docker/clot-run.mjs` runs commands in the Clot's container, and `src/engine/hands.ts` joins the judge, the helper and the commands to the channel. A command is found by markers in its environment (`CLOTS_TICKET`, `CLOTS_SESSION`, `CLOTS_RUN`), not only by its process group. The plugin sends the ticket as the command's first line and takes it off in the `create.before` shell hook, where it also puts the relay in the shell's place, so OpenCode's own notices show the real command. A path that leads elsewhere than when it was judged is refused.
 - **Task 4, the three-minute command.** The test shortens the time limit to 2 s instead of waiting out the usual two minutes; MV-16 is the long one.
+- **Task 5, where the folder comes from.** `EngineFolders` reads skills, agents and commands from the Clot's container, where the importer, the projector and the taught skills already put them, instead of having `sync.ts` and `improvements/skills.ts` write a second copy. Those two files are unchanged. The engine gets a stub for each skill (name and description); its text comes from the container when it is loaded, as it is then. An ID has a dot where Claude Code's name has a colon (`clots.browser`).
+- **Task 5, instructions.** `sync(clot, kind, cwd, prompt)` returns them, and the runner attaches them to a new session as an instruction entry. The folder's `AGENTS.md` holds only the note on where files are, which subagents need too. `EngineContainer.writeFolder` swaps a folder and has OpenCode load it anew (`DELETE /api/debug/location`, which touches that folder alone).
