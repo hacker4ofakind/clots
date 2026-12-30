@@ -27,6 +27,9 @@ moves() {
 copy_all() {
   # The online backup API: consistent while the daemon runs in WAL mode.
   sqlite3 data/clots.db ".backup '$work/clots.db'"
+  # Only the copy is marked, never the live database. The daemon that first opens a restored copy sees it, and holds back every
+  # project change that was approved and unfinished: the copy cannot say what was published, cancelled or declined after it was made.
+  sqlite3 "$work/clots.db" "INSERT OR REPLACE INTO state (key, value) VALUES ('project:restored', '1')"
 
   if [ -d rulebook ]; then cp -a rulebook "$work/rulebook"; fi
 

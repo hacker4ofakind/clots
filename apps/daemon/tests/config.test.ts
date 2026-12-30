@@ -34,6 +34,7 @@ it("merges the config file and the environment", () => {
     composioApiKey: undefined,
     mcpServers: {},
     permissions: [],
+    projectPublication: [],
   });
 });
 

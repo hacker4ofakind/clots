@@ -203,7 +203,7 @@ A permission rule makes a Clot ask you first, or refuses it outright, whatever t
 | Form | What it covers | Example |
 |---|---|---|
 | `Bash(...)`, `Read(path)`, `Edit(path)`, `Write(path)`, `WebFetch(domain:host)` and other built-in tools | As [Claude Code's permission rules](https://docs.claude.com/en/docs/claude-code/iam) read them | `Bash(npm publish:*)` |
-| `Clots(<tool>)` | A daemon tool, by its name | `Clots(email_send)` |
+| `Clots(<tool>)` | A daemon tool, by its name, or how a [project change](#changing-the-projects-own-guidance) is published | `Clots(email_send)` |
 | `Composio(<slug>)` | A Composio tool | `Composio(LINEAR_DELETE_*)` |
 | `Mcp(<server>:<tool>)` | A tool of an MCP server | `Mcp(elevenlabs:*)` |
 | `mcp__<server>__<tool>` | A claude.ai connector's tool | `mcp__claude_ai_Slack__*` |
@@ -262,6 +262,30 @@ A Clot can suggest more than memories, on the same cards:
 - **Moves** between any of these and memory, both sides on one card.
 
 A card shows every file with what it holds before and after, and each choice says what it does. Nothing is changed until you pick a row and press **Confirm**. A change that a service has yet to take says so and is finished later; if something it would change moves meanwhile, you get a fresh card instead. To take a change back, ask the Clot: the whole change is undone on one card, never half of it (`/memory undo` and `/permissions undo` refuse to undo a part). When what a skill or rule addition was made for is gone or replaced, it is kept, not loaded, and offered for review.
+
+### Changing the project's own guidance
+
+What everyone who works on a project needs belongs in its repository, not in a Clot's memory. A Clot with a repository can suggest changes to its `CLAUDE.md` and `AGENTS.md` files, documents under `docs/` and skills under `.claude/skills/`, on a card with two choices: **Deny** and **Apply to this project**. The card shows every file exactly as it would be published, and where, when and how it goes out. Why it was suggested stays in your chat. What is meant only for Clots is labelled "For Clots", unless the repository is private or you tell the Clot that every contributor uses Clots.
+
+Clots publishes it through GitHub, without touching anyone's checkout, and never merges anything:
+
+- A change that belongs to one of the Clot's open pull requests goes into it as a commit of its own.
+- Any other goes into a separate housekeeping pull request, together with other approved changes that fit. While other work into the same branch is open, it waits for that to finish, at most 12 hours.
+- A small change can go straight to the branch, if you allow that for the repository (see below) and the branch is not protected.
+
+If a file it changes, or the pull request it is for, changes before it is out, you get a new card instead. The card's folded line says where the change stands, and the chat adds a message when it needs you: approved, waiting, in a pull request, blocked, merged, and on the branch, or undone. If one of your permission rules asks about it, you get a second card right before it is published. Rules for this are `Clots(project_publish_related)`, `Clots(project_publish_pull_request)` and `Clots(project_publish_direct)`; your `Edit`, `Write`, `Read`, `Delete`, `git push` and `gh pr create` rules count too, with files at `/workspace/repo/<path>`. After you declined it or let it run out, tell the Clot to try again if you want it after all. To take a change back, ask the Clot: it is cancelled if nothing is out yet, and otherwise undone with a commit or a change of its own, on another card.
+
+**Its own pull requests.** Clots opens the housekeeping pull request itself, with the Clots' GitHub account, which needs only push access. GitHub cannot tie a new pull request to an exact commit, so someone else with push access could change the branch just before it opens. Clots checks the branch right after and at every later look. If it holds anything you did not approve, Clots stops, leaves the branch and the pull request as they are, and shows you a new card. Updating the branch from its target, as GitHub's "Update branch" button does, is fine.
+
+**Allowing direct commits.** Only you can: add an entry to `projectPublication` in `clots.config.json`. A Clot cannot change it.
+
+```json
+"projectPublication": [
+  { "repositoryId": "123456789", "target": "main", "paths": ["docs", "CLAUDE.md"], "maxFiles": 2, "maxChangedBytes": 4000 }
+]
+```
+
+`gh api repos/OWNER/REPO --jq .id` prints the repository's id. `paths` are files or folders, and `maxChangedBytes` counts the text before and after together. Changes that go out together have to fit these limits together, or they go into a pull request.
 
 ### The browser
 
@@ -346,7 +370,7 @@ The daemon's own keys (the Claude token, the webhook secret, the UI secret and t
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
-- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, taught and added skills, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. A copy made while a change was moving something between these is thrown away and made again. They're on the same disk as the data, so copy them somewhere else.
+- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, taught and added skills, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. A copy made while a change was moving something between these is thrown away and made again. After a restore, project changes that were approved but not finished are not published by themselves: Clots checks GitHub for what went out and shows you the rest again. One whose commit is on GitHub already goes on from there, and Clots opens its pull request if there is none yet. If a permission rule asks before that, a yes you gave before the restore no longer counts: change the rule, or open the pull request from its branch yourself. If you copy the database some other way, run `sqlite3 data/clots.db "INSERT OR REPLACE INTO state (key, value) VALUES ('project:restored', '1')"` on the restored file before you start Clots. They're on the same disk as the data, so copy them somewhere else.
 - Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your public address and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 

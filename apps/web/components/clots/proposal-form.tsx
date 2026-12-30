@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
 import { InlineCode, ProseText } from "./inline-code";
+import { ProjectChange } from "./project-change";
 
 type Proposal = NonNullable<AskSnapshot["view"]["proposal"]>;
 type Choice = Proposal["choices"][number];
@@ -125,22 +126,23 @@ interface Option {
  *
  * The choice is a questionnaire whose rows say what they do. The recommended row is the emphasised one; Confirm is apart at the far right.
  */
-export function ProposalForm({ proposal, off, working, send }: { proposal: Proposal; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void }) {
+export function ProposalForm({ proposal, off, working, send, aside }: { proposal: Proposal; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void; /** What shares Confirm's line, at its left. */ aside?: React.ReactNode }) {
   const [picked, setPicked] = useState<Pick>();
   const recommended = proposal.choices.find((c) => c.scope === proposal.recommended);
   // The card shows one wording, the recommended scope's, whatever is picked.
   const shown = recommended ?? proposal.choices[0]!;
   // A change across formats shows what each file holds, rather than one memory's wording and name.
+  const { project } = proposal;
   const setup = proposal.choices.some((c) => c.changes !== undefined);
   const titles = useMemo(() => commonTitles(proposal.choices), [proposal.choices]);
   const options: Option[] = [
-    { pick: "deny", label: "Deny", consequence: proposal.partly ? DENY_PARTLY_CONSEQUENCE : DENY_CONSEQUENCE },
+    { pick: "deny", label: "Deny", consequence: proposal.deny ?? (proposal.partly ? DENY_PARTLY_CONSEQUENCE : DENY_CONSEQUENCE) },
     ...proposal.choices.map(
       (c): Option => ({
         pick: c.scope,
         label: c.label,
         consequence: c.consequence,
-        ...(setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
+        ...(project ? {} : setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
       }),
     ),
   ];
@@ -154,10 +156,10 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
       <p className="text-chat break-words">
         <InlineCode text={proposal.reason} />
       </p>
-      {setup ? <Changes choices={proposal.choices} titles={titles} /> : <Wording choice={shown} />}
+      {project ? <ProjectChange project={project} /> : setup ? <Changes choices={proposal.choices} titles={titles} /> : <Wording choice={shown} />}
       {/* One column of labels and one of values, so the values share a left edge at every width. */}
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 text-label font-normal leading-normal md:text-body md:leading-normal">
-        {setup ? null : (
+        {setup || project ? null : (
           <>
             <dt className="text-muted-foreground">Listed as</dt>
             <dd className="break-words">
@@ -209,7 +211,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
                     {suggested ? <span className="font-medium text-primary-ink"> (Recommended)</span> : null}
                   </span>
                   <QuestionnaireChoiceDescription>
-                    <Effect option={option} />
+                    <Effect option={option} tinted={suggested} />
                   </QuestionnaireChoiceDescription>
                 </QuestionnaireChoice>
               );
@@ -218,6 +220,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
         </QuestionnaireItem>
         {/* Confirm is not an option: it sits apart, below the rows, at the far right. */}
         <div className="flex justify-end pt-2">
+          {aside ? <div className="mr-auto min-w-0 self-center">{aside}</div> : null}
           <Button type="submit" size="lg" disabled={off || picked === undefined} className="h-11 md:h-9">
             {working ? <Spinner /> : null}
             Confirm
@@ -229,7 +232,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
 }
 
 /** What an option does, in words: its effect, where it is saved (no full stop after the file, which could wrap onto a line of its own), and its own wording when that differs. */
-function Effect({ option }: { option: Option }) {
+function Effect({ option, tinted }: { option: Option; tinted: boolean }) {
   return (
     <>
       {option.title !== undefined ? (
@@ -238,7 +241,8 @@ function Effect({ option }: { option: Option }) {
         </span>
       ) : null}
       <span data-proposal-consequence={option.pick}>
-        <InlineCode text={option.consequence} />
+        {/* On the recommended row's tint a code span takes a deeper one of it, as a diff's lines do. */}
+        <InlineCode text={option.consequence} className={tinted ? "bg-primary/10 dark:bg-primary/25" : undefined} />
       </span>
       {option.coverage !== undefined ? (
         <span className="block break-words" data-proposal-coverage={option.pick}>

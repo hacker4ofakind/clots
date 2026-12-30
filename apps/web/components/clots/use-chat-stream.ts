@@ -25,6 +25,9 @@ export function useChatStream(clot: string, initial: MessagePage) {
   /** The messages the stream brought while a refetch was on its way: newer than the page, whatever their time says. */
   const arrivals = useRef<Set<string>>(undefined);
 
+  /** The messages the stream changed meanwhile, as it last sent them: newer than the page too. */
+  const updates = useRef<Map<string, MessageView>>(undefined);
+
   /** Counts rewinds seen: a page requested before one is stale and is dropped. */
   const removals = useRef(0);
   /** Only the newest request's page is applied: an older one may have missed what came after it. */
@@ -35,10 +38,13 @@ export function useChatStream(clot: string, initial: MessagePage) {
     const mine = (latest.current += 1);
     const during = new Set<string>();
     arrivals.current = during;
+    const updated = new Map<string, MessageView>();
+    updates.current = updated;
     try {
       const page = await api<MessagePage>(`/clots/${encodeURIComponent(clot)}/messages`);
       // What the page fetched is merged into what the chat has, never swapped for it: a message the stream brought while the
-      // request was on its way is newer than the page and must stay. The server's copy wins for a message both have.
+      // request was on its way is newer than the page and must stay. The server's copy wins for a message both have,
+      // unless the stream changed that one meanwhile.
       if (stamp !== removals.current || mine !== latest.current) return;
       const fresh = toItems(page);
       setItems((current) => {
@@ -51,7 +57,7 @@ export function useChatStream(clot: string, initial: MessagePage) {
           const kept = new Set(fresh.map((f) => f.message.id));
           for (const [id, i] of byId) if (i.status === undefined && (!i.streaming || fresh.length === 0) && !kept.has(id) && !during.has(id) && i.message.createdAt >= first) byId.delete(id);
         }
-        for (const f of fresh) byId.set(f.message.id, { ...f, images: byId.get(f.message.id)?.images });
+        for (const f of fresh) byId.set(f.message.id, { ...f, message: updated.get(f.message.id) ?? f.message, images: byId.get(f.message.id)?.images });
         return [...byId.values()].sort((a, b) => a.message.createdAt - b.message.createdAt);
       });
       setHasMore((h) => h || page.hasMore);
@@ -59,6 +65,7 @@ export function useChatStream(clot: string, initial: MessagePage) {
       // The banner says the daemon is away; the next resync fetches again.
     } finally {
       if (arrivals.current === during) arrivals.current = undefined;
+      if (updates.current === updated) updates.current = undefined;
     }
   }, [clot]);
   useEffect(() => onResync(() => void refetch()), [onResync, refetch]);
@@ -109,6 +116,7 @@ export function useChatStream(clot: string, initial: MessagePage) {
         } else if (event.type === "message.updated") {
           // A widget was written again: the message as it now stands, in the place the old one was.
           const message = d.message as MessageView;
+          updates.current?.set(message.id, message);
           setItems((list) => list.map((i) => (i.message.id === message.id ? { ...i, message, streaming: false } : i)));
         } else if (event.type === "widget.status") {
           // One widget changed (checked, its files copied, submitted): its block is replaced, the rest of the message is as it was.

@@ -4,11 +4,13 @@ import type { FolderLocks, FolderState, MemoryFolders } from "../agent/memory-fo
 import type { GlobalMemory } from "../global-memory.js";
 import { pastStartLimit } from "../improvements/memory.js";
 import { isGlobalFile, LINK } from "../memory-index.js";
-import { submissionOfSetup, type InspectArgs, type SetupArgs, type SetupInspector } from "../improvements/setup-tools.js";
+import { projectSubmissionOf, submissionOfSetup, type InspectArgs, type SetupArgs, type SetupInspector } from "../improvements/setup-tools.js";
 import type { ProposalArgs } from "../improvements/tools.js";
 import { submissionOf } from "../improvements/tools.js";
 import type { Improvements, Guarded } from "../improvements/service.js";
-import type { ScopePlan, Variant } from "../improvements/types.js";
+import type { ProjectInspector } from "../improvements/project/inspector.js";
+import type { ProjectRevision } from "../improvements/project/types.js";
+import type { Proposal, ScopePlan, Variant } from "../improvements/types.js";
 import { applyRules, callsOf } from "../permissions/gate.js";
 import type { ResolvedRules } from "../permissions/rules.js";
 import type { Store } from "../store.js";
@@ -102,6 +104,14 @@ export interface ConfinedDeps {
   /** Looks at what can be changed besides memory, from what is cached; without it a review is of memory alone. */
   inspector?: SetupInspector;
   setupReadable?: (clot: string, plan: ScopePlan) => boolean;
+  /** Looks at the project's own guidance on GitHub, for the review and what it proposes. */
+  projects?: ProjectInspector;
+  /** Whether the Clot may be told of a project change: the same test everywhere one is shown to a model. */
+  projectReadable?: (clot: string, project: ProjectRevision) => boolean;
+  /** Where an approved project change stands, in words. */
+  projectStatus?: (p: Proposal) => string | undefined;
+  /** Whether a project change takes an earlier one out of the project again. */
+  projectUndoes?: (p: Proposal) => boolean;
   /** Whether a waiting note may still be given to the Clot. */
   deliverable?: (clot: string, note: { target: string; text: string }) => boolean;
   /** Whether everything a choice writes holds what it wrote. */
@@ -122,6 +132,8 @@ export interface ConfinedContext {
   active: () => boolean;
   /** The proposal a discussion is about and the owner's message that opened it. */
   discussion?: { proposal: number; revision: number; messageId: string };
+  /** The commit the project is looked at, so that a review reads one state of it. */
+  project?: { sha: string };
 }
 
 export interface ConfinedTools {
@@ -148,7 +160,9 @@ export function memoryReadable(d: Pick<ConfinedDeps, "rules">, clot: string): (f
 }
 
 /** Whether every file a proposal would touch can be read now: a file denied after its card was made stays out of what a model is given. */
-export function proposalReadable(d: Pick<ConfinedDeps, "rules" | "setupReadable">, clot: string, p: { variants: { file: string; moves?: { file: string } | null; restores?: { file: string } | null }[]; plans?: ScopePlan[] }): boolean {
+export function proposalReadable(d: Pick<ConfinedDeps, "rules" | "setupReadable" | "projectReadable">, clot: string, p: { project?: ProjectRevision | null; variants: { file: string; moves?: { file: string } | null; restores?: { file: string } | null }[]; plans?: ScopePlan[] }): boolean {
+  // A project change has neither variants nor plans, and "every one of none" would let it through.
+  if (p.project) return d.projectReadable?.(clot, p.project) ?? false;
   const readable = memoryReadable(d, clot);
   return p.variants.every((v) => [v.file, v.moves?.file, v.restores?.file].every((file) => file === undefined || file === null || readable(file))) && (p.plans ?? []).every((plan) => d.setupReadable?.(clot, plan) ?? false);
 }
@@ -189,7 +203,9 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
       acting(async () => {
         if (ctx.outsider) return OUTSIDER;
         if (ctx.discussion && a.proposal !== ctx.discussion.proposal) return "Refused: this discussion is about another proposal.";
-        const revised = await d.improvements.submitSetup(ctx.clot, submissionOfSetup(a), guarded, { id: a.proposal, ...(ctx.discussion ? { revision: ctx.discussion.revision } : {}) });
+        const project = projectSubmissionOf(a);
+        if (project && "refused" in project) return project.refused;
+        const revised = await (project ? d.improvements.submitProject.bind(d.improvements, ctx.clot, project) : d.improvements.submitSetup.bind(d.improvements, ctx.clot, submissionOfSetup(a)))(guarded, { id: a.proposal, ...(ctx.discussion ? { revision: ctx.discussion.revision } : {}) });
         if (ctx.discussion && !("refused" in revised)) d.store.setState(`discussion-revised:${ctx.discussion.messageId}`, "1");
         return said(revised);
       });
@@ -205,6 +221,21 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
       };
       tools.setupInspect = async (a) => {
         let read: (() => void) | undefined;
+        if (a.family === "project" && d.projects) {
+          const { projects } = d;
+          const shown = await acting(() =>
+            projects.inspect(ctx.clot, a, {
+              ...(ctx.project && a.pull === undefined ? { pin: ctx.project } : {}),
+              ack: (...part) => {
+                read = () => projects.acknowledge(ctx.clot, ...part);
+              },
+            }),
+          );
+          // GitHub took its time: what arrives after the review ended is given to nobody.
+          if (!ctx.active()) return ENDED;
+          if (read) pages.set(shown, read);
+          return shown;
+        }
         const result = await acting(async () =>
           inspector.inspect(ctx.clot, a, (item, revision, from, to) => {
             read = () => void d.store.setup.acknowledge(ctx.clot, item, revision, from, to);
@@ -213,7 +244,13 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
         if (read) pages.set(result, read);
         return result;
       };
-      tools.setupPropose = (a) => acting(async () => (ctx.outsider ? OUTSIDER : said(await d.improvements.submitSetup(ctx.clot, submissionOfSetup(a), guarded))));
+      tools.setupPropose = (a) =>
+        acting(async () => {
+          if (ctx.outsider) return OUTSIDER;
+          const project = projectSubmissionOf(a);
+          if (project) return "refused" in project ? project.refused : said(await d.improvements.submitProject(ctx.clot, project, guarded));
+          return said(await d.improvements.submitSetup(ctx.clot, submissionOfSetup(a), guarded));
+        });
     }
   }
   if (ctx.mode === "audit") {
@@ -222,7 +259,7 @@ export function confinedTools(d: ConfinedDeps, ctx: ConfinedContext): ConfinedTo
       acting(async () => {
         const claim = ctx.claims.find((c) => c.claimId === a.item);
         const setup = claim?.family !== undefined;
-        if (claim && setup && !d.inventory.wholeRead(ctx.clot, claim.file)) return "Refused: not all of it has been read yet. Read on; what was read is kept for the next review.";
+        if (claim && setup && !d.inventory.wholeRead(ctx.clot, claim.file, claim.revision)) return "Refused: not all of it has been read yet. Read on; what was read is kept for the next review.";
         if (!claim || (!setup && !readable(claim.file)) || !d.inventory.complete(a.item, a.revision)) return "Refused: that is not an entry of this review, or not the revision you were given.";
         return "Noted.";
       });

@@ -141,6 +141,26 @@ const McpServerSchema = z.union([
   z.strictObject({ url: z.url(), headers: z.record(z.string(), envKey).default({}), oauth: z.boolean().default(false), ...McpShared }),
 ]);
 
+const PublicationPolicySchema = z.strictObject({
+  repositoryId: z.string().regex(/^[1-9]\d{0,19}$/, "is GitHub's numeric id of the repository, as `gh api repos/OWNER/REPO --jq .id` prints it"),
+  target: z.string().min(1).max(200).regex(/^(?!\/)(?!.*(?:\/\/|\.\.|@\{|\\|\s|[~^:?*[]))[^\u0000-\u001f]*[^/.]$/, "is a branch's name"),
+  paths: z.array(z.string().min(1).max(240).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._+@() /-]+$/, "is a path inside the repository, with no pattern")).min(1).max(20),
+  maxFiles: z.number().int().min(1).max(12),
+  // The bytes before and after, added up.
+  maxChangedBytes: z.number().int().min(1).max(131_072),
+});
+const ProjectPublicationSchema = z
+  .array(PublicationPolicySchema)
+  .superRefine((list, ctx) => {
+    const seen = new Set<string>();
+    list.forEach((entry, i) => {
+      const key = `${entry.repositoryId}\n${entry.target}`;
+      if (seen.has(key)) ctx.addIssue({ code: "custom", message: `the repository ${entry.repositoryId} has two entries for ${entry.target}`, path: [i] });
+      seen.add(key);
+    });
+  })
+  .default([]);
+
 const FileSchema = z.object({
   timeZone: z.string().min(1),
   image: z.string().min(1),
@@ -187,7 +207,12 @@ const FileSchema = z.object({
   mcpServers: z.record(z.string().regex(NAME), McpServerSchema).default({}),
   // Ask and deny rules. Only read here: a bad entry is skipped where the rules are applied, and never stops the file loading.
   permissions: z.unknown().optional(),
+  // Where approved small changes to a project's guidance may go straight to a branch. Only the user writes this.
+  projectPublication: ProjectPublicationSchema,
 });
+
+/** One repository and branch whose approved small changes may be committed directly, and how small. */
+export type PublicationPolicy = z.infer<typeof PublicationPolicySchema>;
 
 /** The top-level keys of the configuration file. */
 export const CONFIG_KEYS = Object.keys(FileSchema.shape);
@@ -293,6 +318,8 @@ export interface Config {
   mcpServers: Record<string, McpServer>;
   /** The `permissions` list as the file has it, unchecked: PermissionRules reads it. */
   permissions: unknown[];
+  /** The user's own yes to committing small approved project changes directly; empty means none may. */
+  projectPublication: PublicationPolicy[];
 }
 
 function secret(env: Record<string, string | undefined>, key: string): string {
@@ -576,5 +603,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     composioApiKey,
     mcpServers,
     permissions: Array.isArray(file.permissions) ? file.permissions : file.permissions === undefined ? [] : [file.permissions],
+    projectPublication: file.projectPublication,
   };
 }

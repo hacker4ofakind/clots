@@ -6,6 +6,7 @@ import { isBrowserActivity, PhoneThumbnail, useLatestFrame } from "@/components/
 import { TeachCard } from "@/components/browser/teach-card";
 import { cn } from "@/lib/utils";
 import { AskCard, AskOutcome, forgetAnswerFocus } from "./ask-card";
+import { publicationOf } from "./project-change";
 import { endedOutcomes, stampedIds, time, type Ended, type Item } from "./chat-items";
 import { Activity, CopyReply, Note, UserBubble } from "./chat-parts";
 import { Markdown } from "./markdown";
@@ -13,6 +14,12 @@ import { OnboardingCard } from "./onboarding-card";
 import { SetupCard } from "./setup";
 import { Withdrawn } from "./setup/frame";
 import { WorkerCard } from "./worker-card";
+
+/** Which approved change a message is about, when it is about one. */
+const changeOf = (m: MessageView): string | undefined => {
+  const p = publicationOf(m.data);
+  return p && `${p.proposal}:${p.revision}`;
+};
 
 /**
  * Every message of a chat, one renderer per kind. What an earlier session said stays, dimmed: the Clot no longer sees it. An ask that
@@ -23,6 +30,11 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
   const ended = useMemo(() => endedOutcomes(items, outcomes), [items, outcomes]);
   const endings = useMemo(() => new Set([...ended.values()].map((e) => e.text)), [ended]);
   const currentSession = [...items].reverse().find((i) => i.message.sessionId !== null)?.message.sessionId;
+  // The changes whose folded card is here: that one line follows them, so a message saying the same again is left out.
+  const followed = useMemo(() => new Set(items.flatMap(({ message }) => (message.kind === "ask" && ended.has(Number(message.ref)) ? (changeOf(message) ?? []) : []))), [items, ended]);
+  // What needs the owner is still said, at the time it happens.
+  const linked = (m: MessageView) => followed.has(changeOf(m) ?? "");
+  const repeats = (m: MessageView) => publicationOf(m.data)?.tone !== "attention" && linked(m);
   const older = (m: MessageView) => currentSession !== undefined && m.sessionId !== null && m.sessionId !== currentSession;
 
   const frame = useLatestFrame(items[0]?.message.clot);
@@ -74,7 +86,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
           case "activity":
             return <Activity key={message.id} message={message} />;
           case "note":
-            return endings.has(message.text) && handoffOf(message) === undefined ? null : <Note key={message.id} message={message} />;
+            return repeats(message) || (endings.has(message.text) && handoffOf(message) === undefined) ? null : <Note key={message.id} message={message} linked={linked(message)} />;
           case "workers":
             return item.workers ? <WorkerCard key={message.id} workers={item.workers} /> : null;
           case "teach":
@@ -88,7 +100,7 @@ export function MessageList({ items, openAsks, outcomes, focusAsk, onRetry, onRe
             const open = openAsks.find((a) => a.id === id);
             if (open) return <AskCard key={message.id} card={{ id, state: open.state, snapshot: open }} focus={focusAsk === id} />;
             const done = ended.get(id);
-            return done !== undefined ? <AskOutcome key={message.id} askId={id} text={done.text} result={done.result} /> : null;
+            return done !== undefined ? <AskOutcome key={message.id} askId={id} text={done.text} result={done.result} publication={publicationOf(message.data)} /> : null;
           }
         }
       })}

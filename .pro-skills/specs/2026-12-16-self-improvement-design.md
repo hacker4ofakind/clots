@@ -107,6 +107,8 @@ Render natural-language content as ordinary body text, including proposed memori
 
 Offer Deny, Only this Clot and All Clots for scopeable resources. The Clot recommends and the owner decides. For shared content, a local action must be a genuine local override or exclusion. Never silently mutate the shared original. A shared change that would replace the proposing Clot's own version says so on the card, is stale when that version changed, and gives it back on undo. Show only supported scopes for integrations. Project cards offer Deny and Apply to this project. Show the actual effect of each choice before approval.
 
+A project card says when and how it publishes in a line each; after the first approved project change, how sits behind an info button. A rule that asks or denies is part of the choice's own sentence, a move is shown once, and Discuss shares Confirm's line. An answered card is one line naming the change and where it stands, and the chat repeats it only when the owner has something to look at.
+
 Deny and each scope are rows of one questionnaire, and a separate Confirm, off until a row is picked and set apart at the far right, carries out the pick, a refusal too. What a row does (its effect, its file and, when it differs, its wording) is in the row, never in a line that appears, so picking changes nothing in the card's size. A card has no deadline. The recommended row is the emphasised one (a tint and "Recommended" in the primary ink), picked or not, and nothing is picked for the owner. Show the recommendation only while the recommended scope is on offer. Set bold and code spans in a card's wording as such and read no other Markdown. The line an answered card folds into names what was decided about.
 
 A card shows each distinct write once, with the choices that make it, and its text is drawn as written (no ligature may turn `(1)` into another glyph). Path limits show on both sides. A shared change that lifts a Clot's exclusion says that Clot reads it again. Where a move is partly made and its source was edited afterwards, the new card says the destination lacks the newer words and that confirming drops them. On a partly made change Deny says that nothing more is saved and what is already written stays. A choice's name for the files it changes ("Home's own skill", "Skill for every Clot") is said once, in its row, and a file lists it only where it differs. Code spans in a diff take the tint of their line.
@@ -135,11 +137,15 @@ Delivery is at least once for each outstanding notice after coalescing. Include 
 
 Approval includes the displayed publication route, subject to existing repository policies and permission gates. Show the fallback route and timing before approval. Reconfirm materially different changes or routes.
 
+Clots opens the housekeeping pull request itself. GitHub cannot pin a new pull request to a commit, so the card says before approval that someone could change the branch just before it opens. Check the pull request and its branch after opening and at every later look. A housekeeping branch holding anything but the daemon's commits, or a clean merge of its target, is left as it is and the change is shown again. New text with invisible characters is refused, and those already in a file are drawn by their number.
+
 - Include directly related improvements in the current PR as a separate commit. Keep unrelated work out of its squash merge.
 - Batch compatible approved improvements across Clots and sessions by repository and target branch. Reuse a suitable open housekeeping PR.
 - If unrelated work is active, defer new housekeeping publication until it finishes or 12 hours after the first deferred approval, whichever comes first. Later approvals and restarts do not reset the deadline.
 - When clear, follow the project's normal small-change convention, including direct publication only where permitted and undisruptive. Otherwise open a housekeeping PR from the latest target. At the deadline proceed independently via PR even if unrelated work continues.
 - Store deferred proposals outside active working trees. Recheck the target, active PRs and approved diff before publishing. Isolate changes and avoid switching, rebasing or disturbing another worker's checkout. Report conflicts and blocked checks. Track publication separately from merge and availability.
+- A failed read of GitHub shows on the change at once and reaches the chat if it fails again. A request GitHub turned down is not repeated until the owner says to try again.
+- A restore from a backup holds unfinished changes back and voids earlier permission grants. A commit already on GitHub goes on to its pull request unless a permission rule asks, in which case the owner changes the rule or opens it.
 
 ## 9. Delivery and acceptance
 

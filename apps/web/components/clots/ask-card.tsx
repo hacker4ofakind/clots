@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowBendUpLeftIcon, ChatCircleIcon, CheckCircleIcon, ClockCountdownIcon, SpinnerIcon, WarningCircleIcon, XCircleIcon, type Icon } from "@phosphor-icons/react";
-import type { AskCard as AskCardData, AskResult, AskSnapshot } from "@clots/ui-api-schemas";
+import type { AskCard as AskCardData, AskResult, AskSnapshot, PublicationView } from "@clots/ui-api-schemas";
 import { OpenBrowserButton } from "@/components/browser/open-browser-button";
 import { LaptopNote } from "@/components/browser/phone-thumbnail";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { CodeBlock } from "./code-block";
 import { DiffBlock } from "./diff-block";
 import { useDiscuss } from "./discussion";
 import { InlineCode } from "./inline-code";
+import { PublicationStatus } from "./project-change";
 import { ProposalForm } from "./proposal-form";
 import { useAnswer } from "./use-answer";
 
@@ -42,7 +43,7 @@ export const forgetAnswerFocus = () => {
 };
 
 /** What a card that has ended shows: one quiet line, as the activity lines do. */
-export function AskOutcome({ text, result, askId }: { text: string; result?: AskResult; askId?: number }) {
+export function AskOutcome({ text, result, askId, publication }: { text: string; result?: AskResult; askId?: number; publication?: PublicationView }) {
   const line = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (askId === undefined || askId !== focusedAnswer) return;
@@ -51,6 +52,8 @@ export function AskOutcome({ text, result, askId }: { text: string; result?: Ask
     if (document.activeElement === document.body) line.current?.focus({ preventScroll: true });
   }, [askId]);
   const ResultIcon = RESULT_ICONS[result ?? "approved"];
+  // An approved change to a project has one line, which says where it stands.
+  if (publication) return <PublicationStatus ref={line} publication={publication} />;
   return (
     <p ref={line} tabIndex={-1} className="flex items-center gap-2 rounded-sm text-label leading-normal font-normal text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" data-ask-outcome data-ask-result={result ?? "approved"}>
       <ResultIcon size={16} aria-hidden className="shrink-0" />
@@ -195,15 +198,23 @@ function OpenAsk({ snapshot, focus }: { snapshot: AskSnapshot; focus?: boolean }
             <InlineCode text={view.warning} />
           </p>
         ) : null}
-        <ProposalForm key={view.proposal.revision} proposal={view.proposal} off={off} working={working} send={(answer) => void send(answer)} />
+        <ProposalForm
+          key={view.proposal.revision}
+          proposal={view.proposal}
+          off={off}
+          working={working}
+          send={(answer) => void send(answer)}
+          // While the session waits to close, a card can be talked over before it is answered.
+          aside={
+            discuss ? (
+              <Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Discuss “${view.proposal.title}”`} data-discuss={`${view.proposal.id}:${view.proposal.revision}`} onClick={() => discuss({ proposal: view.proposal!.id, revision: view.proposal!.revision, title: view.proposal!.title })} className="-ml-2 max-md:h-11">
+                <ChatCircleIcon data-icon="inline-start" />
+                Discuss
+              </Button>
+            ) : null
+          }
+        />
         {status}
-        {/* While the session waits to close, a card can be talked over before it is answered. */}
-        {discuss ? (
-          <Button type="button" variant="ghost" size="sm" disabled={off} aria-label={`Discuss “${view.proposal.title}”`} data-discuss={`${view.proposal.id}:${view.proposal.revision}`} onClick={() => discuss({ proposal: view.proposal!.id, revision: view.proposal!.revision, title: view.proposal!.title })} className="-ml-2 self-start max-md:h-11">
-            <ChatCircleIcon data-icon="inline-start" />
-            Discuss
-          </Button>
-        ) : null}
       </>,
     );
   }

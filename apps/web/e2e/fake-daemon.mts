@@ -44,6 +44,7 @@ import { registerSettingsRoutes } from "@clots/daemon/ui-api/routes/settings.js"
 import { registerFakeIntegrations } from "./fake-integrations.mts";
 import { createFakeAudit } from "./fake-audit.mts";
 import { createFakeMemory } from "./fake-memory.mts";
+import { createFakeProject } from "./fake-project.mts";
 import { createFakeSetup } from "./fake-setup.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
@@ -114,10 +115,12 @@ const toolAsk = toolKind({ calls: { allowKey: () => undefined }, tellWorker: asy
 let timeoutMinutes = 10;
 const clots = new Map<string, Clot>();
 // Memory: the real proposals, decisions and delivery over folders held in memory (see fake-memory.mts).
-const fakeMemory = createFakeMemory({ store, conv, names: NAMES, quiet: () => fakeAudit.quiet() });
+const fakeMemory = createFakeMemory({ store, conv, names: NAMES, quiet: () => fakeAudit.quiet(), now: () => fakeProject.now() });
 // A closing session: the real handoff over that memory, on a clock the tests move (see fake-audit.mts).
-const fakeAudit = createFakeAudit({ store, names: NAMES, memory: fakeMemory, setup: () => ({ inspector: fakeSetup.inspector(), setupReadable: (clot, plan) => fakeSetup.support().readable(clot, plan), inPlace: (plan) => fakeSetup.inPlace(plan) }) });
-const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk, fakeMemory.kind], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
+const fakeAudit = createFakeAudit({ store, names: NAMES, memory: fakeMemory, setup: () => ({ inspector: fakeSetup.inspector(), setupReadable: (clot, plan) => fakeSetup.support().readable(clot, plan), inPlace: (plan) => fakeSetup.inPlace(plan), ...fakeProject.audit }) });
+// Changes to a project: the real queue and coordinator over a scripted GitHub (see fake-project.mts).
+const fakeProject = createFakeProject({ store, conv, names: NAMES, memory: fakeMemory, audit: () => fakeAudit, asks: () => asks, clots: () => clots });
+const asks = new Asks({ store, conv, now: () => Date.now(), kick: (clot) => clots.get(clot)?.kick(), after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); }, kinds: [email, choice, intervention, mergeKind({ token: "x" }), configAsk, permissionAsk, toolAsk, fakeProject.kind, fakeMemory.kind], emit: (t, d) => void bus.emit(t, d), timeoutMs: () => timeoutMinutes * 60_000 });
 // Setup maintenance: the real destinations and journal over that memory (see fake-setup.mts).
 const fakeSetup = createFakeSetup({ store, conv, names: NAMES, memory: fakeMemory, audit: () => fakeAudit, clots: () => clots });
 fakeMemory.attach(asks, () => ({
@@ -130,7 +133,7 @@ fakeMemory.attach(asks, () => ({
   readable: (clot, plan) => fakeSetup.support().readable(clot, plan),
   faultRevision: (clot, family, item) => fakeSetup.support().faultRevision!(clot, family, item),
   guidanceText: (clot, id) => fakeSetup.support().guidanceText(clot, id),
-}));
+}), fakeProject.deps);
 
 /**
  * A session that answers by streaming the words of "You said: <message>" a few at a time. A message that says "slowly" keeps
@@ -212,7 +215,7 @@ api.route = (method, route, handler, o) =>
     if (fault?.mode === "slow") await new Promise((r) => setTimeout(r, fault.ms ?? 0));
     return heldOverlay(method, route, req, await handler(req));
   }, o);
-registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => Date.now(), onboarding: { running: (clot) => late.onboarding!.chat.running(clot), answerWidget: (o) => late.onboarding!.chat.answerWidget(o) } });
+registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => fakeProject.now(), onboarding: { running: (clot) => late.onboarding!.chat.running(clot), answerWidget: (o) => late.onboarding!.chat.answerWidget(o) } });
 registerWorkerRoutes(api, { store, workers: workersDep });
 
 // Clapboards: the real service and routes over an in-memory stand-in for the Clots' containers. A test writes a file into a Clot's
@@ -508,7 +511,11 @@ const control = http.createServer(async (req, res) => {
   const url = req.url ?? "";
   let out: unknown = { ok: true };
   // Emptying memory empties the closing sessions with it, so no test starts with one still waiting.
-  if (url === "/improve/reset") await fakeAudit.reset(() => fakeMemory.reset());
+  if (url === "/improve/reset") await fakeAudit.reset(async () => {
+    await fakeMemory.reset();
+    await fakeProject.reset();
+  });
+  else if (url.startsWith("/project/")) out = (await fakeProject.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   else if (url.startsWith("/improve/")) out = (await fakeMemory.control(url, data, clots)) ?? { error: "no such control" };
   else if (url.startsWith("/setup/")) out = (await fakeSetup.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   else if (url.startsWith("/audit/")) out = (await fakeAudit.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };

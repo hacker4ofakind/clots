@@ -33,6 +33,8 @@ Five sets of daemon tests are opt-in and are run without Turborepo, so that a sa
 
 The e2e tests run the web app against a fake daemon with a fake GitHub and a fake Docker, so they need no Docker or secrets. `pnpm --filter @clots/claritee test` tests the Claritee language on its own.
 
+Changes to a project's own guidance are tested over a GitHub held in memory (`apps/daemon/tests/helpers/fake-github.ts`), and nothing is ever sent to the real one. `pnpm --filter @clots/daemon exec vitest run tests/project-integration.test.ts -t MV-06` runs one checklist case (MV-06 to MV-13, MV-15, MV-19 to MV-23) and prints the clock, the queue, what GitHub was asked to change, the files on the branch and the chats at each step. The browser cases (MV-01 to MV-05, MV-14, MV-16 to MV-18) are in `apps/web/e2e/project-maintenance.spec.ts`; the controls in the header of `apps/web/e2e/fake-project.mts` set the same states up for any browser.
+
 After changing the Claritee catalog in `packages/claritee/src/catalog/`, run `pnpm run gen:components` to regenerate `apps/daemon/plugin/skills/clapboards/components.md`.
 
 ## CI

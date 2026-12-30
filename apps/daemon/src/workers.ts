@@ -53,7 +53,13 @@ export interface WorkersDeps {
     removeWorktree(clot: string, path: string): Promise<void>;
     worktreeExists(clot: string, path: string): Promise<boolean>;
     sessionExists(clot: string, sessionId: string): Promise<boolean>;
+    /** Whether the checkout's history holds a commit. */
+    holdsCommit?(clot: string, path: string, sha: string): Promise<boolean>;
   };
+  /** A commit the daemon put on a worker's branch for an approved project change; undefined when there is none. */
+  advance?(slug: string, branch: string): string | undefined;
+  /** A worker's turn ended: what waited for its branch can go on. */
+  yielded?(slug: string): void;
   /** The pull requests GitHub has for a branch. Absent in tests that do not need it. */
   prsForBranch?(clot: string, branch: string, repo: string): Promise<{ number: number; url: string; state: string; isCrossRepository?: boolean }[]>;
   /** Whether the Clot is in the configuration. A queued worker of a removed Clot waits. */
@@ -104,6 +110,8 @@ export class Workers {
   private waiting = new Set<string>();
   /** Workers whose current turn called `wait`: only that turn's report is suppressed. `waiting` outlives the turn until the answer. */
   private endsWaiting = new Set<string>();
+  /** Branches the daemon is committing to: no worker of one starts until it is done. */
+  private heldBranches = new Map<string, number>();
   private ready = false;
   private dispatching = false;
   private again = false;
@@ -378,6 +386,38 @@ export class Workers {
     return this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
   }
 
+  /**
+   * Keeps every worker off a branch while the daemon commits to it. Undefined while a turn is running on it: it is never
+   * cut off for this. Returns what lets the branch go again.
+   */
+  holdBranch(slug: string, branch: string): (() => void) | undefined {
+    const on = [...this.live.keys()].flatMap((id) => this.d.store.getWorker(id) ?? []);
+    if (on.some((w) => w.branch === branch && (this.d.repoOf(w.clot) ?? w.prRepo ?? slug) === slug)) return undefined;
+    const key = `${slug}\n${branch}`;
+    this.heldBranches.set(key, (this.heldBranches.get(key) ?? 0) + 1);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const left = this.heldBranches.get(key)! - 1;
+      if (left > 0) this.heldBranches.set(key, left);
+      else this.heldBranches.delete(key);
+      this.dispatch();
+    };
+  }
+
+  private branchHeld(w: WorkerRow): boolean {
+    return w.branch !== null && this.heldBranches.has(`${this.d.repoOf(w.clot) ?? w.prRepo ?? ""}\n${w.branch}`);
+  }
+
+  /** The daemon's commit on the worker's branch that its checkout does not hold. One that cannot be checked counts as missing. */
+  private async behind(w: WorkerRow): Promise<string | undefined> {
+    const repo = this.d.repoOf(w.clot) ?? w.prRepo;
+    const sha = repo === null || w.branch === null ? undefined : this.d.advance?.(repo, w.branch);
+    if (sha === undefined) return undefined;
+    return (await this.d.container.holdsCommit?.(w.clot, w.worktree, sha).catch(() => false)) ? undefined : sha;
+  }
+
   /** The gate has lifted, or the queue may have changed: look at the queue again. */
   wake(): void {
     this.dispatch();
@@ -428,7 +468,7 @@ export class Workers {
       do {
         this.again = false;
         if (this.paused()) break;
-        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.heldByGate(w));
+        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.heldByGate(w) && !this.branchHeld(w));
         if (queue.length === 0) this.pacing = false;
         for (const w of queue) {
           if (this.live.size >= this.d.limit) break;
@@ -504,6 +544,8 @@ export class Workers {
     const first = worker.turnSeq === 0 && !worker.started;
     const resume = worker.started || (await this.d.container.sessionExists(w.clot, w.id).catch(() => false));
     if (await cancelled(false)) return undefined;
+    const missing = await this.behind(worker);
+    if (await cancelled(false)) return undefined;
     const messages = store.takeWorkerMessages(w.id);
     const seq = worker.turnSeq + 1;
     store.setWorker(w.id, { asked: null, interrupted: false, turnSeq: seq, idleSince: null });
@@ -515,12 +557,12 @@ export class Workers {
     slot.handle = this.d.runnerFor(w.clot).startTurn({
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
-      prompt: workerPrompt({ interrupted: worker.interrupted, brief: first ? worker.brief : undefined, messages, continueText: CONTINUE_TEXT }),
+      prompt: workerPrompt({ interrupted: worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: CONTINUE_TEXT }),
       effort: worker.effort,
       model: WORKER_MODELS[worker.model],
       cwd: worker.worktree,
       systemPrompt: (repo === null ? noRepoWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch)) + (this.d.promptNote?.() ?? ""),
-      guard: { branch: worker.branch, base: worker.base, repo },
+      guard: { branch: worker.branch, base: worker.base, repo, behind: async () => { const sha = await this.behind(worker); return sha === undefined ? undefined : advanceNote(sha, branch); } },
       workerTools: {
         askMain: async ({ question }) => this.askMain(w.id, question),
         listWorkers: async () => this.listFor(w.clot, w.id),
@@ -658,6 +700,9 @@ ${WORKER_WIDGET_LINE}`;
     } finally {
       const now = store.getWorker(id)!;
       if (now.status === "idle" && store.hasWorkerMessages(id) && now.retries === 0) store.queueWorker(id);
+      const repo = this.d.repoOf(now.clot) ?? now.prRepo;
+      // Told before the next turn starts, so that a commit waiting for the branch gets its moment.
+      if (repo !== null) this.d.yielded?.(repo);
       this.dispatch();
     }
   }
@@ -765,6 +810,9 @@ ${WORKER_WIDGET_LINE}`;
     return [...store.workersWithStatus("queued"), ...store.workersWithStatus("idle"), ...store.workersWithStatus("running")];
   }
 }
+
+/** What a worker is told of a commit the daemon made on its branch, and what a push without it is refused with. */
+const advanceNote = (sha: string, branch: string) => `The user approved a change to the project's own guidance, and it was committed to your branch as ${sha.slice(0, 12)}. Bring it in before you change or push anything: \`git fetch origin ${branch}\` and \`git rebase origin/${branch}\`. Keep that commit as it is.`;
 
 /** How a worker is named to the main session and the user: the first 8 characters of its ID. */
 export function shortId(id: string): string {

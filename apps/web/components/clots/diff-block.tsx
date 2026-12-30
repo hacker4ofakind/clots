@@ -34,7 +34,7 @@ const KINDS: Record<DiffLine["kind"], { marker: string; className: string; code:
  * texts share as they are. The markers cannot be selected, so copying the block copies the text. A long block opens scrolled to the
  * first run of changed lines (with the line above it, for where it sits), so the change is in view without scrolling for it.
  */
-export function DiffBlock({ before, after, className, prose, focusable }: { before: string; after: string; className?: string; prose?: boolean; /** Reached with Tab, so that a long one can be scrolled with the keyboard. */ focusable?: boolean }) {
+export function DiffBlock({ before, after, className, prose, focusable, label }: { before: string; after: string; className?: string; prose?: boolean; /** Reached with Tab, so that a long one can be scrolled with the keyboard. */ focusable?: boolean; /** What it is a diff of, for who reaches it with Tab and hears it. */ label?: string }) {
   // A side with nothing on it at all (a permission rule added or removed whole) shows no empty line of its own.
   const lines = useMemo(() => lineDiff(before, after).filter((line) => !(line.text === "" && ((line.kind === "removed" && before === "") || (line.kind === "added" && after === "")))), [before, after]);
   const block = useRef<HTMLPreElement>(null);
@@ -51,7 +51,7 @@ export function DiffBlock({ before, after, className, prose, focusable }: { befo
   }, [lines]);
 
   return (
-    <CodeBlock ref={block} prose={prose} tabIndex={focusable ? 0 : undefined} className={cn("relative max-h-72", className)} data-diff-block>
+    <CodeBlock ref={block} prose={prose} tabIndex={focusable ? 0 : undefined} {...(label === undefined ? {} : { role: "group", "aria-label": label })} className={cn("relative max-h-72", className)} data-diff-block>
       {lines.map((line, index) => {
         const { marker, className: tint, code, Tag } = KINDS[line.kind];
         return (

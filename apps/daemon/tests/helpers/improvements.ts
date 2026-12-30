@@ -1,11 +1,11 @@
 import { FolderLocks, type MemoryFolders } from "../../src/agent/memory-folder.js";
-import { Asks } from "../../src/asks.js";
+import { Asks, type AskKind } from "../../src/asks.js";
 import { improvementCards, improvementKind } from "../../src/asks/improvement.js";
 import { memoryKind } from "../../src/asks/memory.js";
 import { ConversationService } from "../../src/conversation/conversation.js";
 import { GlobalMemory } from "../../src/global-memory.js";
 import { MemoryEffects } from "../../src/improvements/memory.js";
-import { Improvements, type Submission } from "../../src/improvements/service.js";
+import { Improvements, type ImprovementsDeps, type Submission } from "../../src/improvements/service.js";
 import type { SetupSupport } from "../../src/improvements/setup-proposals.js";
 import type { Store } from "../../src/store.js";
 import { EventBus } from "../../src/ui-api/events.js";
@@ -14,7 +14,7 @@ import { FakeFolders } from "./folders.js";
 export const CLOTS = ["home", "graphite", "widgets"];
 
 /** The proposal parts of the daemon, wired as the daemon wires them, over a store and folders that outlive a "restart". */
-export function harness<F extends MemoryFolders = FakeFolders>(store: Store, folders: F = new FakeFolders() as unknown as F, clock = { now: 1_000_000 }, clots: string[] = CLOTS, makeSetup?: (parts: { store: Store; folders: F; locks: FolderLocks; memory: GlobalMemory; clots: string[]; asks: Asks }) => SetupSupport, secrets: () => string[] = () => ["daemon-own-secret-value"]) {
+export function harness<F extends MemoryFolders = FakeFolders>(store: Store, folders: F = new FakeFolders() as unknown as F, clock = { now: 1_000_000 }, clots: string[] = CLOTS, makeSetup?: (parts: { store: Store; folders: F; locks: FolderLocks; memory: GlobalMemory; clots: string[]; asks: Asks }) => SetupSupport, secrets: () => string[] = () => ["daemon-own-secret-value"], extra: (parts: { store: Store; asks: Asks; conv: ConversationService; service: () => Improvements }) => Partial<ImprovementsDeps> = () => ({}), kinds: AskKind<any>[] = []) {
   for (const clot of clots) {
     store.upsertClot(clot);
     if (!store.activeSession(clot)) store.createSession({ id: `s-${clot}`, clot, seed: null });
@@ -35,11 +35,11 @@ export function harness<F extends MemoryFolders = FakeFolders>(store: Store, fol
     moot: (clot, payload) => memory.moot(clot, payload),
     secret: (text) => memory.holdsSecret(text),
   });
-  const asks = new Asks({ store, conv, now: () => clock.now, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind, legacy] });
+  const asks = new Asks({ store, conv, now: () => clock.now, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 10 * 60_000, kinds: [kind, legacy, ...kinds] });
   memory = new GlobalMemory({ store, folders, locks, clots, say, asks: { withdraw: (id, reason) => asks.withdraw(id, reason) }, secrets, retryMs: 1, now: () => clock.now });
   const effects = new MemoryEffects({ store, folders, locks, memory, clots, denied: (clot, file) => (denied.has(`${clot}/${file}`) ? "Write(memory)" : undefined) });
   const support = makeSetup?.({ store, folders, locks, memory, clots, asks });
-  service = new Improvements({ store, effects, clots, now: () => clock.now, secrets, cards: improvementCards(() => asks, kind, () => store.openAsks()), ...(support ? { setup: support } : {}) });
+  service = new Improvements({ store, effects, clots, now: () => clock.now, secrets, cards: improvementCards(() => asks, kind, () => store.openAsks()), ...(support ? { setup: support } : {}), ...extra({ store, asks, conv, service: () => service }) });
 
   /** A message the user typed in a Clot's chat, a moment after the last one. */
   const owner = (clot: string, text: string): string => {

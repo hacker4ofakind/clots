@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
 import { loadConfig } from "../src/config.js";
+import { Store } from "../src/store.js";
 
 const root = path.join(import.meta.dirname, "../../..");
 
@@ -137,6 +139,27 @@ describe("deploy and the example configuration", () => {
 
   it("the backup covers each Clot's home and memory volumes", () => {
     expect(fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8")).toContain("grep -E '^clot-.*-(home|memory)$'");
+  });
+
+  it("the backup marks its copy of the database, never the live one, and the daemon that opens the copy holds project changes back", () => {
+    const script = fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8");
+    const mark = /^\s*sqlite3 "(\$work\/clots\.db)" "(INSERT [^"]+)"$/m.exec(script)!;
+    expect(script.indexOf(mark[0])).toBeGreaterThan(script.indexOf(".backup '$work/clots.db'"));
+    expect(script.match(/^\s*sqlite3 data\/clots\.db "(?!\.backup|SELECT)/m)).toBeNull();
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "clots-backup-")), "clots.db");
+    const live = new Store(file);
+    (live as unknown as { db: Database.Database }).db.prepare("INSERT INTO project_publications (improvement_id, revision, clot, repo_id, target, lane, phase, approved_at, updated_at) VALUES (1, 1, 'home', '101', 'main', 'batch', 'queued', 1, 1)").run();
+    live.close();
+    const copy = `${file}.copy`;
+    fs.copyFileSync(file, copy);
+    const db = new Database(copy);
+    db.exec(mark[2]!);
+    db.close();
+    const [kept, restored] = [new Store(file), new Store(copy)];
+    expect(kept.projects.get({ id: 1, revision: 1 })).toMatchObject({ phase: "queued" });
+    expect(restored.projects.get({ id: 1, revision: 1 })).toMatchObject({ phase: "blocked", reason: "restored" });
+    kept.close();
+    restored.close();
   });
 
   it("the backup covers the taught skills", () => {

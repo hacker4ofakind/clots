@@ -86,6 +86,9 @@
     { "rule": "Bash(prisma *migrate deploy*)", "action": "ask", "note": "Changing infrastructure or a live database" },
     { "rule": "Delete(**)", "action": "ask", "note": "Deleting files outside the worktree and /tmp" }
   ],
+  "projectPublication": [
+    { "repositoryId": "1", "target": "main", "paths": ["docs", "CLAUDE.md"], "maxFiles": 2, "maxChangedBytes": 4000 }
+  ],
   "sources": {
     "email": [{ "account": "gmail", "shared": true, "address": "you@gmail.com", "password": "EMAIL_GMAIL_PASSWORD", "mailboxes": ["Clots"] }],
     "composio": [

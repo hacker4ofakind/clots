@@ -1,5 +1,5 @@
 import type { TurnContext } from "../tools.js";
-import type { Improvements, Submission } from "./service.js";
+import type { FeedbackKind, Improvements, Submission } from "./service.js";
 import type { Scope } from "./types.js";
 
 /** What a tool call says about a proposal; the daemon takes who is asking from the turn, never from the call. */
@@ -23,7 +23,7 @@ export interface MemoryTools {
   memoryPropose(a: ProposalArgs & { topic: string; evidence: string[] }): Promise<string>;
   memoryRevise(a: ProposalArgs & { proposal: number }): Promise<string>;
   memoryHistory(): Promise<string>;
-  memoryFeedback(a: { proposal: number; message: string; feedback: "explain" | "stop" | "resume" }): Promise<string>;
+  memoryFeedback(a: { proposal: number; message: string; feedback: FeedbackKind }): Promise<string>;
   memoryUndo(a: { proposal: number; evidence: string }): Promise<string>;
 }
 

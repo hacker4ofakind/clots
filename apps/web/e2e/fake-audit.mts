@@ -37,7 +37,7 @@ interface Script {
 
 const PLAIN: Script = { audit: false, propose: "none", hold: false, failRecaps: 0 };
 
-export function createFakeAudit(d: { store: Store; names: string[]; memory: ReturnType<typeof createFakeMemory>; setup?: () => Pick<AuditSupport, "inspector" | "setupReadable" | "inPlace"> }) {
+export function createFakeAudit(d: { store: Store; names: string[]; memory: ReturnType<typeof createFakeMemory>; setup?: () => Pick<AuditSupport, "inspector" | "setupReadable" | "inPlace" | "projects" | "projectReadable" | "projectStatus" | "projectUndoes"> }) {
   let skew = 0;
   let script: Script = { ...PLAIN };
   let failSends = 0;
@@ -52,6 +52,12 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
     get inspector() {
       return d.setup?.().inspector;
     },
+    get projects() {
+      return d.setup?.().projects;
+    },
+    projectReadable: (clot, project) => d.setup!().projectReadable!(clot, project),
+    projectStatus: (p) => d.setup!().projectStatus!(p),
+    projectUndoes: (p) => d.setup!().projectUndoes!(p),
     setupReadable: (clot, plan) => d.setup!().setupReadable!(clot, plan),
     inPlace: (plan) => d.setup!().inPlace!(plan),
     store: d.store,
@@ -114,7 +120,7 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
   async function discussion(tools: ConfinedTools, req: TurnRequest): Promise<string> {
     const id = Number(/(?:memory|setup) proposal #(\d+)/.exec(req.context ?? "")?.[1]);
     const p = d.store.improvements.latest(id)!;
-    if (p.plans.length > 0 && script.setup?.discuss) return script.setup.discuss(tools, id);
+    if ((p.plans.length > 0 || p.project) && script.setup?.discuss) return script.setup.discuss(tools, id);
     if (!/short/i.test(req.prompt)) return "I'd keep it: it saves you saying it again.";
     await tools.memoryRevise({
       proposal: id,
@@ -234,6 +240,21 @@ export function createFakeAudit(d: { store: Store; names: string[]; memory: Retu
 
   return {
     deps,
+    now,
+    /** Moves the clock and runs what has come due, for the other parts that go by it. */
+    advance,
+    /** A timer on that clock; returns its cancel. */
+    after(ms: number, fn: () => void): () => void {
+      let done = false;
+      const run = () => {
+        if (done) return;
+        done = true;
+        fn();
+      };
+      timers.push({ at: now() + ms, run });
+      setTimeout(run, ms).unref();
+      return () => void (done = true);
+    },
     attach,
     act,
     /** Empties everything and makes every Clot anew, then lets `empty` clear the rest. */

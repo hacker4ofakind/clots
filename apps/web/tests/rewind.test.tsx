@@ -144,6 +144,18 @@ describe("the chat stream on a refetch", () => {
     await act(async () => answer({ hasMore: false, messages: [message("m1", "user", "one", 1)] }));
     expect(result.current.items.map((i) => i.message.id)).toEqual(["m1", "new"]);
   });
+
+  it("keeps an update of a message that came while an older page was on its way, had the chat the message yet or not", async () => {
+    let answer!: (page: MessagePage) => void;
+    api.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useChatStream("Home", { hasMore: false, messages: [message("m1", "user", "one", 1)] }));
+    const emit = (type: string, data: Record<string, unknown>) => act(() => listeners.forEach((fn) => fn({ type, data: { clot: "Home", ...data }, id: "1" })));
+    emit("ask.opened", {});
+    emit("message.updated", { message: { ...message("m1", "user", "one", 1), data: { step: 2 } } });
+    emit("message.updated", { message: { ...message("m2", "clot", "two", 2), data: { step: 2 } } });
+    await act(async () => answer({ hasMore: false, messages: [message("m2", "clot", "two", 2), message("m1", "user", "one", 1)] }));
+    expect(result.current.items.map((i) => i.message.data)).toEqual([{ step: 2 }, { step: 2 }]);
+  });
 });
 
 describe("the rewind button on bubbles", () => {

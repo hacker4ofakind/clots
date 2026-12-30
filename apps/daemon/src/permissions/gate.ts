@@ -85,3 +85,40 @@ export const ruleWhy = (entry: PermissionEntry): string => `Permission rule ${en
 
 /** The reply for such a card, with the rule before it, so the session need not guess why from a list it read earlier. */
 export const saidWhy = (why: string, reply: string): string => `${why} asks before this. ${reply}`;
+
+/** Where a repository's files are for the rules: a project change is held to the paths a session would have used. */
+export const REPO_ROOT = "/workspace/repo";
+
+/** The names of what the daemon publishes by itself, for `Clots(...)` rules. */
+export const PUBLICATION_TOOLS = { related: "project_publish_related", housekeeping: "project_publish_pull_request", direct: "project_publish_direct" } as const;
+
+/** Reading a repository's file, in each way the rules know. */
+export const repoReadCalls = (file: string): DaemonCall[] => {
+  const at = `${REPO_ROOT}/${file}`;
+  return [...callsOf("Read", { file_path: at }, { cwd: REPO_ROOT }), ...callsOf("Grep", { path: at }, { cwd: REPO_ROOT }), ...[`'${at}'`, at, file].flatMap((name) => callsOf("Bash", { command: `cat ${name}` }, { cwd: REPO_ROOT }))];
+};
+
+/**
+ * What publishing a change is, as each of the things the rules know: its writes and deletions, the publication by its own
+ * name, and the Git and GitHub commands a session would have run for the same effect.
+ */
+export function publicationCalls(o: { route: keyof typeof PUBLICATION_TOOLS; branch: string; opensPull: boolean; files: { path: string; removed: boolean }[] }): DaemonCall[] {
+  const shell = (command: string) => callsOf("Bash", { command }, { cwd: REPO_ROOT });
+  return [
+    ...o.files.flatMap(({ path, removed }) => {
+      const at = `${REPO_ROOT}/${path}`;
+      return removed ? [`'${at}'`, at, path].flatMap((name) => shell(`rm ${name}`)) : [...callsOf("Edit", { file_path: at }, { cwd: REPO_ROOT }), ...callsOf("Write", { file_path: at }, { cwd: REPO_ROOT })];
+    }),
+    { kind: "clots", tool: PUBLICATION_TOOLS[o.route] },
+    ...shell("git commit"),
+    ...shell(`git push origin ${o.branch}`),
+    ...(o.opensPull ? shell("gh pr create") : []),
+  ];
+}
+
+/** Every ask rule that covers any of the calls, or the first deny. */
+export function publicationVerdict(rules: ResolvedRules, calls: DaemonCall[]): { deny: ValidRule } | { ask: ValidRule[] } {
+  const hit = applyRules({ deny: rules.deny, ask: [] }, calls);
+  if (hit) return { deny: hit.entry };
+  return { ask: rules.ask.filter((rule) => calls.some((call) => matchCall({ deny: [], ask: [rule] }, call) !== undefined)) };
+}

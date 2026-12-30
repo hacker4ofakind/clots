@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./github";
+export * from "./unseen";
 export * from "./import";
 export * from "./onboarding";
 export * from "./permissions";
@@ -206,6 +207,54 @@ export type SendMessage = z.infer<typeof sendMessageSchema>;
 export const ASK_TIMERS = ["calm", "calling", "urgent"] as const;
 export type AskTimerName = (typeof ASK_TIMERS)[number];
 
+/** One path of a project change, exactly: null text says there is no such file on that side. */
+export const projectFileSchema = z.object({
+  op: z.enum(["add", "edit", "remove", "link"]),
+  path: z.string(),
+  movedFrom: z.string().optional(),
+  movedTo: z.string().optional(),
+  beforeMode: z.enum(["100644", "120000"]).nullable(),
+  afterMode: z.enum(["100644", "120000"]).nullable(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+});
+export type ProjectFile = z.infer<typeof projectFileSchema>;
+
+/** What a card shows of a change to a repository besides the reasons, which are never published. */
+export const projectCardSchema = z.object({
+  repository: z.string(),
+  target: z.string(),
+  pull: z.object({ number: z.number().int(), title: z.string(), url: z.string(), reason: z.string() }).optional(),
+  /** What happens in each case, in the order they are looked at. */
+  conditions: z.array(z.string()),
+  timing: z.string(),
+  /** The owner has approved such a change before, so how it is published need not be spelled out. */
+  familiar: z.boolean().optional(),
+  files: z.array(projectFileSchema),
+  /** Part of it looks like a secret now, so no file is shown. */
+  withheld: z.boolean().optional(),
+  labels: z.array(z.string()),
+  audience: z.string(),
+  notes: z.array(z.string()),
+  /** Set when it takes an earlier change back, and how. */
+  inverse: z.enum(["cancel", "compensate", "revert"]).optional(),
+});
+export type ProjectCard = z.infer<typeof projectCardSchema>;
+
+/** Where an approved project change stands, on its folded card and on the messages about it. */
+export const publicationViewSchema = z.object({
+  proposal: z.number().int(),
+  revision: z.number().int(),
+  title: z.string(),
+  phase: z.string(),
+  label: z.string(),
+  text: z.string(),
+  tone: z.enum(["waiting", "done", "attention"]),
+  pull: z.object({ number: z.number().int(), url: z.string() }).optional(),
+  action: z.string().optional(),
+});
+export type PublicationView = z.infer<typeof publicationViewSchema>;
+
 export const askViewSchema = z.object({
   heading: z.string(),
   shortHeading: z.string(),
@@ -227,17 +276,20 @@ export const askViewSchema = z.object({
     .object({
       revision: z.number().int(),
       reason: z.string(),
-      recommended: z.enum(["clot", "all"]),
+      recommended: z.enum(["clot", "all", "project"]),
       recommendedWhy: z.string(),
       /** Part of the change is already written (a move made halfway): declining leaves that as it is. */
       partly: z.boolean().optional(),
       /** Which proposal the card is of, and the memory's name, for a message about it. */
       id: z.number().int(),
       title: z.string(),
+      /** What declining leaves, when it is not what declining any proposal does. */
+      deny: z.string().optional(),
+      project: projectCardSchema.optional(),
       choices: z
         .array(
           z.object({
-            scope: z.enum(["clot", "all"]),
+            scope: z.enum(["clot", "all", "project"]),
             label: z.string(),
             consequence: z.string(),
             file: z.string(),
@@ -282,7 +334,7 @@ export const askAnswerSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("edit"), body: z.string().max(200_000) }),
   z.object({ action: z.literal("pick"), picks: z.array(z.array(z.number().int().min(0).max(9)).max(10)).min(1).max(10) }),
   // A memory proposal's answers name the revision they were given to.
-  z.object({ action: z.literal("apply"), scope: z.enum(["clot", "all"]), revision: z.number().int().min(1) }),
+  z.object({ action: z.literal("apply"), scope: z.enum(["clot", "all", "project"]), revision: z.number().int().min(1) }),
   z.object({ action: z.literal("deny"), revision: z.number().int().min(1) }),
 ]);
 export type AskAnswerBody = z.infer<typeof askAnswerSchema>;

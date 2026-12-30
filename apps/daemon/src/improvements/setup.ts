@@ -18,6 +18,7 @@ import { keyOf, SHARED_LAYER } from "./resources.js";
 import type { SetupSupport } from "./setup-proposals.js";
 import { SetupInspector } from "./setup-tools.js";
 import { effectiveSkills, extensionDestination, extensionPath, parentNames, resolveBundle, skillDestination, skillPath, type SkillDeps } from "./skills.js";
+import type { ProjectRevision } from "./project/types.js";
 import type { ResourceKey, ScopePlan } from "./types.js";
 
 /** Puts the destinations of a change together, for the daemon, its tests and the fake daemon of the web tests alike. */
@@ -44,6 +45,8 @@ export interface SetupParts {
   now?: () => number;
   /** Values of the daemon's own that must never be passed on. */
   secrets?: () => string[];
+  /** Whether a Clot may be told of a change to its project. */
+  projectReadable?: (clot: string, project: ProjectRevision) => boolean;
 }
 
 export function createSetup(p: SetupParts) {
@@ -92,6 +95,7 @@ export function createSetup(p: SetupParts) {
     if (about) return pathsOf({ family: about[1] as ResourceKey["family"], authority: about[2]!, id: about[3]!, layer: about[4]! }).every((file) => readable(clot, file));
     const own = /^proposal:(\d+)$/.exec(note.target);
     const made = own ? p.store.improvements.latest(Number(own[1])) : undefined;
+    if (made?.project) return p.projectReadable?.(clot, made.project) ?? false;
     return made === undefined || made.plans.every((plan) => support.readable(clot, plan));
   };
 
