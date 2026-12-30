@@ -4,6 +4,7 @@ import { afterCall, confinedVerdict, mainVerdict, McpStatusCache, workerVerdict,
 import { hiddenFrom } from "../permissions/match.js";
 import type { ValidRule } from "../permissions/rules.js";
 import { canonical, type CanonicalCall } from "./canonical.js";
+import { namesTool } from "./folder.js";
 import type { JudgeAnswer, ToolOutput } from "./protocol.js";
 
 /** A turn that runs, or the lack of one, as the lock sees it. */
@@ -68,8 +69,8 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   if (calls.length === 0) return { ok: false, reason: "Refused: this call does nothing." };
 
   const { agent } = turn;
-  if (agent?.only && calls.some((call) => !agent.only!.has(call.name))) return { ok: false, reason: `Refused: this agent may use only ${[...agent.only].join(", ") || "words"}.` };
-  if (agent && calls.some((call) => agent.not.has(call.name))) return { ok: false, reason: "Refused: this agent may not use that tool." };
+  if (agent?.only && calls.some((call) => !namesTool(agent.only!, call.name))) return { ok: false, reason: `Refused: this agent may use only ${[...agent.only].join(", ") || "words"}.` };
+  if (agent && calls.some((call) => namesTool(agent.not, call.name))) return { ok: false, reason: "Refused: this agent may not use that tool." };
 
   const seen: CallUnderLock[] = [];
   for (const call of calls) {

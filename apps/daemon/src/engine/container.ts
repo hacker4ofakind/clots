@@ -159,6 +159,12 @@ export class EngineContainer {
     this.folders.delete(folder);
   }
 
+  /** Ends the Claude process that serves a session, found by the ID on its command line. */
+  async killClaude(id: string): Promise<void> {
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) return;
+    await run("docker", ["exec", this.name, "pkill", "-KILL", "-f", `claude.*${id}`]).catch(() => undefined);
+  }
+
   /** The event stream broke: look now instead of at the next probe. */
   suspect(): void {
     const engine = this.engine;

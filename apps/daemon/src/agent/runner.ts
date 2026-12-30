@@ -869,6 +869,7 @@ export class SdkRunner implements AgentRunner {
           collector.observe(message);
           this.observe(message, result);
           if (message.type === "assistant") result.responded = true;
+          if (message.type === "system" && message.subtype === "compact_boundary") result.compactions = (result.compactions ?? 0) + 1;
           // A reply nothing should follow ends the turn here. The CLI may have asked again already: the budget has room for that.
           if (guard && message.type === "stream_event" && message.parent_tool_use_id === null && guard.observe(message.event) === "stop") interrupt();
           if (message.type === "stream_event" && message.parent_tool_use_id === null && req.onTextDelta) {

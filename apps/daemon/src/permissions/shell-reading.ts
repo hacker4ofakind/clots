@@ -16,6 +16,8 @@ const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_
 export function commandsIn(line: string, budget = { left: 2_000 }): string[] {
   const found = new Set<string>();
   const readings = new Set([line, line.replace(/\\\n/g, "")]);
+  // Where a word ends after these is easily misjudged, and with it what begins a comment.
+  if (/#/.test(line) && /\(\(|\$\{/.test(line)) readings.add(line.replaceAll("#", " "));
   for (const reading of readings) {
     if ((budget.left -= 1) < 0) return [UNREADABLE];
     const scanned = scan(reading, budget);

@@ -307,7 +307,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** `CLOTS_ENGINE_TESTS=1 … vitest run tests/engine tests/audit-integration.test.ts` passes.
 
-- [ ] Task 6 complete
+- [x] Task 6 complete
 
 ### Task 7: Workers' compaction, outages and the test Clot
 **Files:** `src/engine/pilot.ts` (create), `src/clot.ts`, `src/workers.ts`, `src/worker-turn.ts`, `src/agent/runner.ts` (count `compact_boundary`), `src/store.ts`, `src/config.ts`, `src/models.ts`, `src/daemon.ts`, `packages/ui-api-schemas`, `apps/web/components/clots/app-shell.tsx`, the fake daemon, `tests/engine/pilot.test.ts`, `tests/workers.test.ts`
@@ -335,7 +335,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** `tests/engine/pilot.test.ts`, `tests/workers.test.ts` and `pnpm test` pass.
 
-- [ ] Task 7 complete
+- [x] Task 7 complete
 
 ### Task 8: Build, deploy, backup, CI and docs
 **Files:** root `package.json`, `deploy/update.sh`, `deploy/backup.sh`, `.github/workflows/ci.yml`, preflight, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`
@@ -476,3 +476,10 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 4, the three-minute command.** The test shortens the time limit to 2 s instead of waiting out the usual two minutes; MV-16 is the long one.
 - **Task 5, where the folder comes from.** `EngineFolders` reads skills, agents and commands from the Clot's container, where the importer, the projector and the taught skills already put them, instead of having `sync.ts` and `improvements/skills.ts` write a second copy. Those two files are unchanged. The engine gets a stub for each skill (name and description); its text comes from the container when it is loaded, as it is then. An ID has a dot where Claude Code's name has a colon (`clots.browser`).
 - **Task 5, instructions.** `sync(clot, kind, cwd, prompt)` returns them, and the runner attaches them to a new session as an instruction entry. The folder's `AGENTS.md` holds only the note on where files are, which subagents need too. `EngineContainer.writeFolder` swaps a folder and has OpenCode load it anew (`DELETE /api/debug/location`, which touches that folder alone).
+- **Task 6, shape.** `EngineHub` in `events.ts` holds the event stream, which running turn each session belongs to, and the request handlers; `EngineRunner` is made for each Clot over it. A row is known again by `rowId`, which `clot.ts` adds to every turn that runs one. `TurnResult` also has `ownCostUsd` (a side question's own cost) and `undelivered` (pushes that never arrived, which `clot.ts` puts back). `engine_steps` keeps a step's cost from being counted twice. The parts of `prices.ts` come from OpenAI's catalogue in OpenCode.
+- **Task 6, the budget.** What a request holds is known on the engine only at its end, so `TurnGuard` is told estimates on the high side first and the real figures late (`measured`). The plugin asks the daemon before each request of a budgeted turn (`step`), so nothing over budget is sent. OpenCode makes no request by itself after a reply; `CHAIN` stays as it is, since `budget.ts` still serves Claude Code too.
+- **Task 6, the contract suite** (`contract.test.ts`) runs Claude Code through the SDK, the engine with an OpenAI model and the engine with Claude, each for real against the scripted model. The older runner tests that mock the SDK stay.
+- **Task 7, `missing`.** The new session's seed has a reason of its own, `lost`. The Clot posts one note that it starts again.
+- **Task 7, where the state is.** The engine's state is on the Clot's summary (`GET /clots`) and in the event `clot.engine`, so that only that Clot's page can show it. A Clot that is refused shows it too, as `failed`. A signed-out engine is `failed` with that reason after 30 s, and turns wait until it is signed in.
+- **Task 7, an agent's warnings** go to the daemon's log: the import page has no place for warnings about one Clot.
+- **Task 7, `engineTest`** needs a restart of the daemon, and no Clot may change it. The Claude runner of the test Clot is still made, for the reviewers.

@@ -27,6 +27,8 @@ export const UI_EVENT_TYPES = [
   "clot.state",
   /** A Clot's session began to close, moved on, or finished; carries { clot, closing }, null when none is under way. */
   "clot.closing",
+  /** The engine under the Clot that tries it changed: ready, restarting, or failed and why. */
+  "clot.engine",
   "ask.opened",
   "ask.updated",
   "ask.closed",
@@ -69,6 +71,10 @@ export type ClotIcon = z.infer<typeof clotIconSchema>;
 export const closingSchema = z.object({ phase: z.enum(["ready", "auditing", "waiting", "recap"]), deadline: z.number().nullable() });
 export type Closing = z.infer<typeof closingSchema>;
 
+/** The engine under a Clot whose sessions run on it. `restarting` is told once an outage has lasted some seconds. */
+export const engineStateSchema = z.object({ state: z.enum(["off", "ready", "restarting", "failed"]), reason: z.string().optional() });
+export type EngineStateView = z.infer<typeof engineStateSchema>;
+
 export const clotSummarySchema = z.object({
   name: z.string(),
   icon: clotIconSchema.optional(),
@@ -86,6 +92,8 @@ export const clotSummarySchema = z.object({
   building: z.boolean().optional(),
   /** Its session is closing. */
   closing: closingSchema.optional(),
+  /** Only for the Clot that tries the engine. */
+  engine: engineStateSchema.optional(),
 });
 export type ClotSummary = z.infer<typeof clotSummarySchema>;
 

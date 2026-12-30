@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { EngineFolders, engineFolder, fill, toolsOf, type FoldersOptions } from "../../src/engine/folder.js";
+import { EngineFolders, engineFolder, fill, namesTool, toolsOf, type FoldersOptions } from "../../src/engine/folder.js";
 import { EngineJudge, type LiveTurn } from "../../src/engine/judge.js";
 import { PILOT_MODELS } from "../../src/engine/pilot.js";
 import type { Collected } from "../../src/engine/clot-tools.js";
@@ -72,8 +72,10 @@ describe("a Clot's folder in the engine", () => {
     expect(files[".opencode/agents/odd.md"]).not.toContain("model:");
     expect(files[".opencode/agents/tidy.free.md"]).not.toContain("model:");
     expect(warned).toEqual([expect.stringContaining("odd asks for the model gpt-9")]);
-    expect([...folders.agentTools("x", "main", "careful")!.only!]).toEqual(["Read", "Grep"]);
-    expect(folders.agentTools("x", "main", "odd")).toBeUndefined();
+    expect([...(folders.agentTools("x", "main", "careful"))!.only!]).toEqual(["Read", "Grep"]);
+    expect(folders.agentTools("x", "main", "odd")).toEqual({});
+    expect(folders.agentTools("x", "main", "general")).toEqual({});
+    expect(folders.agentTools("x", "main", "made-up")).toBeUndefined();
   });
 
   it("gives a skill's text as it is now, with the folder it has in the container", async () => {
@@ -152,6 +154,9 @@ describe("an agent's tools", () => {
   it("are read from a list or a line, and one allowed only in part is left out", () => {
     expect(toolsOf("Read, Bash(git:*, ls)")).toEqual({ tools: { only: new Set(["Read"]), not: new Set() }, scoped: ["Bash(git:*, ls)"] });
     expect(toolsOf(["Read"], "Write, Bash(rm:*)")).toEqual({ tools: { only: new Set(["Read"]), not: new Set(["Write", "Bash"]) }, scoped: [] });
+    expect(toolsOf("Task", "Task(x)")).toEqual({ tools: { only: new Set(["Agent"]), not: new Set(["Agent"]) }, scoped: [] });
+    expect(["mcp__clots", "mcp__clots__*", "mcp__*", "mcp__clots__a"].map((one) => namesTool(new Set([one]), "mcp__clots__a"))).toEqual([true, true, true, true]);
+    expect(["mcp__clot", "clots", "Read"].map((one) => namesTool(new Set([one]), "mcp__clots__a"))).toEqual([false, false, false]);
     expect(toolsOf(undefined)).toEqual({ scoped: [] });
     expect(toolsOf("*", "Write")).toEqual({ tools: { not: new Set(["Write"]) }, scoped: [] });
   });

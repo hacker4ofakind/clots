@@ -305,6 +305,9 @@ class EngineTurn implements HubTurn {
   private lastEvent = Date.now();
   private quiet: NodeJS.Timeout | undefined;
   private stopTimer: NodeJS.Timeout | undefined;
+  private killTimer: NodeJS.Timeout | undefined;
+  /** Claude Code's own ID of the session, when Claude runs it. */
+  private claudeId: string | undefined;
   private reading: Promise<void> = Promise.resolve();
   private own: Map<string, RunnableTool>;
   /** What the budget's guard was told the current request holds. */
@@ -360,6 +363,7 @@ class EngineTurn implements HubTurn {
     this.closed = true;
     clearInterval(this.quiet);
     clearTimeout(this.stopTimer);
+    clearTimeout(this.killTimer);
     // A cleanup that hangs holds up nobody.
     await Promise.race([this.leave().catch((error) => console.error(`[${this.o.clot}] clearing up after a turn failed: ${problem(error)}`)), wait(this.stopping ? 1_000 : 5_000)]);
     if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.model, this.tokens), wait(2_000)]);
@@ -532,6 +536,8 @@ class EngineTurn implements HubTurn {
     void hub.api("POST", `/api/session/${engineId}/interrupt`).catch(() => undefined);
     void this.stopBelow();
     void hub.hands.shell.killTurn(this.o.clot, this.shellSession);
+    // Claude's process can hold the interrupt back while a tool of its own runs: it is ended by the ID it names on its command line.
+    this.killTimer = setTimeout(() => this.claudeId !== undefined && void hub.engine.killClaude(this.claudeId), this.o.stopKillMs ?? 5_000);
     this.stopTimer = setTimeout(() => this.finish(), this.d.stopMs ?? STOP_MS);
   }
 
@@ -668,6 +674,7 @@ class EngineTurn implements HubTurn {
         if (req.role === "main" && !this.stopping) req.onTextDelta?.(key, data.delta);
         return;
       case "session.text.ended":
+        this.claudeId = data.native?.["claude-agent"]?.sessionID ?? data.native?.sessionID ?? this.claudeId;
         return this.say(key, data.text);
       case "session.tool.input.started":
         this.names.set(data.id, data.name);

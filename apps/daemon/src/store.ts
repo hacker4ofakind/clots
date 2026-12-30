@@ -14,6 +14,7 @@ import { ProjectStore } from "./improvements/project/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
 import type { Effort, SeedReason, WorkerModel } from "./types.js";
+import { EngineSessions } from "./engine/sessions.js";
 
 export interface ClotRow {
   name: string;
@@ -101,6 +102,8 @@ export interface WorkerRow {
   handoffId: string | null;
   /** The kind of the main-session turn that started it, and the events that turn was looking into: its tools hold it to what that turn could do. Null for one started before workers had them. */
   origin: WorkerOrigin | null;
+  /** How often its context was compacted since the main session last heard of it. */
+  compactions: number;
 }
 
 /** What a worker carries of the main-session turn that started it. */
@@ -110,7 +113,7 @@ export interface WorkerOrigin {
   events: string[];
 }
 
-export type WorkerChange = Partial<Pick<WorkerRow, "status" | "started" | "interrupted" | "asked" | "prUrl" | "prNumber" | "prRepo" | "lastStep" | "turnSeq" | "failure" | "retries" | "idleSince" | "base" | "outsider">>;
+export type WorkerChange = Partial<Pick<WorkerRow, "status" | "started" | "interrupted" | "asked" | "prUrl" | "prNumber" | "prRepo" | "lastStep" | "turnSeq" | "failure" | "retries" | "idleSince" | "base" | "outsider" | "compactions">>;
 
 const WORKER_COLUMNS: Record<keyof WorkerChange, string> = {
   status: "status",
@@ -127,6 +130,7 @@ const WORKER_COLUMNS: Record<keyof WorkerChange, string> = {
   idleSince: "idle_since",
   base: "base",
   outsider: "outsider",
+  compactions: "compactions",
 };
 
 function toWorker(r: any): WorkerRow {
@@ -158,6 +162,7 @@ function toWorker(r: any): WorkerRow {
     outsider: r.outsider === 1,
     turnId: r.turn_id ?? null,
     handoffId: r.handoff_id ?? null,
+    compactions: r.compactions ?? 0,
     origin: r.origin_kind ? { kind: r.origin_kind, events: JSON.parse(r.origin_events ?? "[]") } : null,
   };
 }
@@ -555,6 +560,8 @@ export class Store {
   readonly imports: ImportStore;
   /** The memory proposals, the Clots' own versions of global memories and the notes waiting for their Clots. */
   readonly improvements: ImprovementStore;
+  /** Which of the engine's sessions are which of the daemon's. */
+  readonly engine: EngineSessions;
   /** What a change across several writers is in the middle of, and what the daemon keeps of guidance and skill extensions. */
   readonly journal: Journal;
   readonly setup: SetupStore;
@@ -577,6 +584,7 @@ export class Store {
     this.browser = new BrowserStore(this.db);
     this.imports = new ImportStore(this.db, o.importDir ?? (path === ":memory:" ? undefined : "data"));
     this.improvements = new ImprovementStore(this.db);
+    this.engine = new EngineSessions(this.db);
     this.journal = new Journal({ db: this.db, getState: (key) => this.getState(key), setState: (key, value) => this.setState(key, value), deleteState: (key) => this.deleteState(key), inTransaction: (step) => this.inTransaction(step) });
     this.setup = new SetupStore(this.db);
     this.projects = new ProjectStore(this.db, this);
@@ -622,6 +630,7 @@ export class Store {
     this.addColumn("workers", "handoff_id", "TEXT");
     this.addColumn("workers", "origin_kind", "TEXT");
     this.addColumn("workers", "origin_events", "TEXT");
+    this.addColumn("workers", "compactions", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("inbox", "handoff_id", "TEXT");
     this.addColumn("sessions", "interrupted_handoff", "TEXT");
     this.addColumn("rule_edits", "edit", "TEXT");
@@ -1059,6 +1068,16 @@ export class Store {
   /** The messages about a proposal that a stop or restart caught in their turn. */
   discussingIds(clot: string): string[] {
     return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'discussing' ORDER BY rowid").pluck().all(clot) as string[];
+  }
+
+  /** The text of a stored input. */
+  inboxText(id: string): string | undefined {
+    return this.db.prepare("SELECT text FROM inbox WHERE id = ?").pluck().get(id) as string | undefined;
+  }
+
+  /** The inputs a turn is running, the one it began with and those pushed into it. */
+  runningInputs(clot: string): string[] {
+    return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'running'").pluck().all(clot) as string[];
   }
 
   /** Puts a message about a proposal that a stop caught in its turn back in the queue. */

@@ -9,7 +9,7 @@ import type { SeedReason } from "../types.js";
  */
 
 /** Why a session is being replaced, when the replacement may be audited. A move onto a repository is not one of these. */
-export type HandoffCause = Exclude<SeedReason, "move">;
+export type HandoffCause = Exclude<SeedReason, "move" | "lost">;
 
 export type HandoffPhase = "ready" | "auditing" | "waiting" | "recap" | "complete";
 

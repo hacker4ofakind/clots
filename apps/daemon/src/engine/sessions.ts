@@ -26,7 +26,9 @@ let last = 0;
 export function engineIdentifier(prefix: "msg" | "ses", now = Date.now()): string {
   // One for each call, in the order they are made.
   last = Math.max(last + 1, now * 0x1000);
-  const value = prefix === "ses" ? 0xffffffffffffn - (BigInt(last) & 0xffffffffffffn) : BigInt(last) & 0xffffffffffffn;
+  const mask = BigInt("0xffffffffffff");
+  const time = BigInt(last) & mask;
+  const value = prefix === "ses" ? mask - time : time;
   const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   return `${prefix}_${value.toString(16).padStart(12, "0")}${Array.from(randomBytes(14), (byte) => chars[byte % 62]).join("")}`;
 }

@@ -51,6 +51,9 @@ interface Loaded {
   commands: Map<string, string>;
 }
 
+/** OpenCode 2.7.0's own agents that can run as a subagent. */
+const BUILT_IN_AGENTS = new Set(["build", "plan", "general", "explore"]);
+
 const PLUGIN_ROOT = "/opt/clots/plugin";
 const REPO = "/workspace/repo";
 const FRONT = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -225,9 +228,11 @@ export class EngineFolders {
     return { output: { directory: skill.folder, content }, content, metadata: { name: skill.name, directory: skill.folder } };
   }
 
-  /** The calls an agent of this Clot is held to; undefined when it has no limit of its own. */
-  agentTools(clot: string, kind: FolderKind, agent: string): AgentTools | undefined {
-    return this.loaded.get(engineFolder(clot, kind))?.agents.get(agent);
+  /** The calls an agent of this Clot is held to: `{}` when it has no limit of its own, undefined for an agent that is not known. */
+  agentTools(clot: string, kind: FolderKind, agent: string): Partial<AgentTools> | undefined {
+    const agents = this.loaded.get(engineFolder(clot, kind))?.agents;
+    if (agents?.has(agent)) return agents.get(agent) ?? {};
+    return BUILT_IN_AGENTS.has(agent) ? {} : undefined;
   }
 
   /**
@@ -279,15 +284,20 @@ export interface AgentTools {
   not: Set<string>;
 }
 
+/** Whether a list of an agent's file names a tool: by its name, by a pattern with `*`, or by its whole MCP server. */
+export const namesTool = (list: Set<string>, tool: string): boolean =>
+  [...list].some((one) => one === tool || (one.startsWith("mcp__") && !one.slice(5).includes("__") && tool.startsWith(`${one}__`)) || (one.includes("*") && new RegExp(`^${one.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(tool)));
+
 /** Reads an agent's `tools` and `disallowedTools`. A tool allowed only for some calls (`Bash(git:*)`) is left out and named in `scoped`. */
 export function toolsOf(allowed: unknown, disallowed?: unknown): { tools?: AgentTools; scoped: string[] } {
   // A comma inside brackets is part of a scope.
   const list = (value: unknown): string[] | undefined => (typeof value === "string" ? value.split(/,(?![^(]*\))/) : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined)?.map((one) => one.trim()).filter((one) => one !== "");
   const mine = list(allowed);
-  const name = (one: string) => one.replace(/\(.*$/s, "");
+  // The tool's old name on Claude Code.
+  const name = (one: string) => one.replace(/\(.*$/s, "").replace(/^Task$/, "Agent");
   // Refused in part is refused whole.
   const not = new Set((list(disallowed) ?? []).map(name));
   const scoped = (mine ?? []).filter((one) => one.includes("("));
   if (mine === undefined || mine.includes("*")) return { scoped: [], ...(not.size === 0 ? {} : { tools: { not } }) };
-  return { scoped, tools: { only: new Set(mine.filter((one) => !one.includes("("))), not } };
+  return { scoped, tools: { only: new Set(mine.filter((one) => !one.includes("(")).map(name)), not } };
 }

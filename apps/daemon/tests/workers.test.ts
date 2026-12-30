@@ -968,3 +968,136 @@ describe("a commit the daemon adds to a worker's branch", () => {
     expect((await pushVerdict(`git push -u origin ${BRANCH}`, req.guard)).ok).toBe(false);
   });
 });
+
+const FIRST = "00000001-0000-0000-0000-000000000000";
+const ONCE = "[This worker's context was compacted once since its last report. It went on from a summary, so check details from before that against the branch or the pull request.]";
+
+describe("a worker whose context was compacted", () => {
+  it("says so once, with how often, under the heading of its next report", async () => {
+    await workers.start("graphite", fix);
+    runner.turns[0].req.onText("DONE");
+    finishTurn(runner.turns[0], { compactions: 2 });
+    await settle();
+    const lines = toMain[0].text.split("\n");
+    expect(lines[0]).toContain("[Report from worker 00000001");
+    expect(lines[1]).toBe(ONCE.replace("once", "2 times"));
+    expect(lines.slice(2).join("\n")).toBe("DONE");
+    await workers.message("graphite", "00000001", "more");
+    await settle();
+    runner.turns[1].req.onText("AGAIN");
+    finishTurn(runner.turns[1]);
+    await settle();
+    expect(toMain[1].text).not.toContain("compacted");
+  });
+
+  it("says so with a question, a failure, a limit and a closed pull request", async () => {
+    for (const title of ["One", "Two", "Three"]) await workers.start("graphite", { ...fix, title });
+    await runner.turns[0].req.workerTools.askMain({ question: "Which?" });
+    finishTurn(runner.turns[0], { compactions: 1 });
+    finishTurn(runner.turns[1], { ok: false, responded: true, compactions: 1 });
+    finishTurn(runner.turns[2], { ok: false, responded: true, compactions: 1, limit: { resetsAt: 9_999 } });
+    await settle();
+    expect(toMain).toHaveLength(3);
+    for (const { text } of toMain) expect(text.split("\n")[1]).toBe(ONCE);
+  });
+
+  it("keeps the count when the daemon stops before the report", async () => {
+    await workers.start("graphite", fix);
+    // Compacted in a turn an outage cut off: nothing was reported yet.
+    finishTurn(runner.turns[0], { ok: false, responded: true, interrupted: true, compactions: 1 });
+    await settle();
+    expect(toMain).toHaveLength(0);
+    await rebuild({});
+    await advance(60_000);
+    runner.turns.at(-1)!.req.onText("DONE");
+    finishTurn(runner.turns.at(-1)!);
+    await settle();
+    expect(toMain.at(-1)!.text.split("\n")[1]).toBe(ONCE);
+    expect(store.getWorker(FIRST)!.compactions).toBe(0);
+  });
+});
+
+describe("workers on the engine", () => {
+  let ready: boolean;
+  const engine = () => ({ has: (clot: string) => clot === "graphite", ready: () => ready, label: () => "Astra high" });
+  beforeEach(async () => {
+    ready = true;
+    await rebuild({ engine: engine(), gate: () => ({ holds: "scarce", until: 0 }) as never });
+  });
+
+  it("are shown with what really runs, and no gate of Claude's holds them", async () => {
+    await workers.start("graphite", { ...fix, gateOk: false });
+    expect(runner.turns).toHaveLength(1);
+    expect(workers.lines("graphite")[0]).toContain("running, Astra high, branch");
+  });
+
+  it("wait while the engine is away, with nothing used up, and start when it is back", async () => {
+    ready = false;
+    expect(await workers.start("graphite", fix)).toContain("it starts when the engine is ready");
+    await workers.start("shop", { ...fix, gateOk: true });
+    expect(runner.turns.map((t) => t.req.cwd)).toHaveLength(1);
+    ready = true;
+    workers.engineBack();
+    await settle();
+    expect(runner.turns).toHaveLength(2);
+    expect(runner.turns[1].req.prompt).toBe(fix.brief);
+  });
+
+  it("run again after an outage, which is no failure and no retry", async () => {
+    await workers.start("graphite", fix);
+    ready = false;
+    finishTurn(runner.turns[0], { ok: false, responded: false, interrupted: true });
+    await settle();
+    expect(store.getWorker(FIRST)).toMatchObject({ status: "queued", retries: 0, turnSeq: 0 });
+    ready = true;
+    workers.engineBack();
+    await settle();
+    // Nothing of the first had reached the session: it is the same turn, brief and all.
+    expect(runner.turns[1].req.prompt).toBe(fix.brief);
+    ready = false;
+    finishTurn(runner.turns[1], { ok: false, responded: true, interrupted: true });
+    await settle();
+    ready = true;
+    workers.engineBack();
+    await settle();
+    await advance(60_000);
+    await settle();
+    expect(runner.turns[2].req).toMatchObject({ resume: FIRST });
+    expect(runner.turns[2].req.prompt).toContain("Your previous turn was cut off");
+    expect(toMain).toHaveLength(0);
+  });
+
+  it("get their brief, last report and branch again when their session is gone", async () => {
+    await workers.start("graphite", fix);
+    runner.turns[0].req.onText("HALF-DONE https://github.com/o/r/pull/7");
+    finishTurn(runner.turns[0]);
+    await settle();
+    await workers.message("graphite", "00000001", "go on");
+    await settle();
+    finishTurn(runner.turns[1], { ok: false, responded: false, missing: true });
+    await settle();
+    await settle();
+    const { req } = runner.turns[2];
+    expect(req).toMatchObject({ newSessionId: FIRST });
+    for (const part of ["The record of your session was lost", fix.brief, "HALF-DONE", "Your branch is clot/fix-x-1a2b, and your pull request is https://github.com/o/r/pull/7", "go on"]) expect(req.prompt).toContain(part);
+    expect(toMain).toHaveLength(1);
+  });
+
+  it("are the only ones a limit of their plan holds", async () => {
+    await workers.start("graphite", fix);
+    await workers.start("shop", fix);
+    const resetsAt = Math.ceil(clock / 1000) + 600;
+    finishTurn(runner.turns[0], { ok: false, responded: true, limit: { resetsAt } });
+    await settle();
+    expect(workers.isPaused()).toBe(false);
+    expect(paused).toEqual([{ clot: "graphite", resetsAt }]);
+    finishTurn(runner.turns[1]);
+    await settle();
+    await workers.message("shop", "00000002", "next");
+    await settle();
+    expect(runner.turns).toHaveLength(3);
+    await advance(601_000);
+    await advance(10_000);
+    expect(runner.turns.at(-1)!.req).toMatchObject({ resume: FIRST });
+  });
+});

@@ -3,7 +3,8 @@ export type Effort = "low" | "medium" | "high" | "xhigh";
 export type WorkerModel = "opus" | "sonnet" | "haiku";
 
 /** Why a session was started: the previous one filled its context, the user asked for a fresh one, or the Clot moved onto a repository. */
-export type SeedReason = "context" | "user" | "move" | "usage";
+/** "lost": the engine has no record of the session any more, and the seed is the chat's last messages. */
+export type SeedReason = "context" | "user" | "move" | "usage" | "lost";
 
 export interface FileChange {
   path: string;

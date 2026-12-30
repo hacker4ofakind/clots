@@ -1,7 +1,8 @@
 import type { ClotTools } from "./clot-tools.js";
 import { engineApi, engineHeaders } from "./api.js";
 import type { Engine, EngineContainer } from "./container.js";
-import type { EngineFolders } from "./folder.js";
+import type { AgentTools, EngineFolders } from "./folder.js";
+import { namesTool } from "./folder.js";
 import { EngineHands } from "./hands.js";
 import type { LiveTurn, Ticket } from "./judge.js";
 import type { Requests, ToolSpec } from "./protocol.js";
@@ -176,19 +177,20 @@ export class EngineHub {
     const root = await this.rootOf(sessionId);
     const live = root === undefined ? undefined : this.running.get(root)?.live;
     if (!live || root === sessionId) return live;
-    const limits: NonNullable<LiveTurn["agent"]>[] = [];
+    const limits: AgentTools[] = [];
     // An agent's subagent is held to both.
     for (let id: string | undefined = sessionId; id !== undefined && id !== root; ) {
       const relation: { parent?: string; agent?: string } | undefined = await this.relation(id).catch(() => undefined);
       // Whose limits it has cannot be told: nothing runs.
       if (!relation) return undefined;
       const mine = relation.agent === undefined ? undefined : this.folders.agentTools(live.clot, live.request?.role === "worker" ? "workers" : "main", relation.agent);
-      if (mine) limits.push(mine);
+      if (!mine) return undefined;
+      if (mine.not) limits.push({ ...mine, not: mine.not });
       id = relation.parent;
     }
     if (limits.length === 0) return live;
     const only = limits.map((limit) => limit.only).filter((one) => one !== undefined);
-    const agent = { not: new Set(limits.flatMap((limit) => [...limit.not])), ...(only.length === 0 ? {} : { only: new Set([...only[0]!].filter((name) => only.every((one) => one.has(name)))) }) };
+    const agent = { not: new Set(limits.flatMap((limit) => [...limit.not])), ...(only.length === 0 ? {} : { only: new Set(only.flatMap((one) => [...one]).filter((name) => only.every((one) => namesTool(one, name)))) }) };
     return Object.assign(Object.create(live) as LiveTurn, { agent, base: live });
   }
 
@@ -260,6 +262,16 @@ export class EngineHub {
     const turn = this.running.get(sessionId);
     if (turn) return turn.onEvent(event);
     if (event.type === "session.step.ended" || event.type === "session.step.failed") void this.rootOf(sessionId).then((root) => root !== undefined && this.running.get(root)?.onChild(event));
+  }
+
+  /** Ends every running turn's work, for a daemon that stops. What each had done stays in its session. */
+  async endAll(): Promise<void> {
+    await Promise.all(
+      [...this.running].map(async ([engineId, { live }]) => {
+        await this.api("POST", `/api/session/${engineId}/interrupt`).catch(() => undefined);
+        await this.hands.shell.killTurn(live.clot, live.request?.newSessionId ?? live.request?.resume ?? "");
+      }),
+    );
   }
 
   close(): void {

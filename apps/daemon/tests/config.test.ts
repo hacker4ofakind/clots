@@ -13,6 +13,7 @@ const env = { CLAUDE_CODE_OAUTH_TOKEN: "c", CLOT_GITHUB_TOKEN: "gh", GITHUB_WEBH
 it("merges the config file and the environment", () => {
   expect(loadConfig(json, env)).toEqual({
     timeZone: "UTC",
+    engineTest: null,
     image: "clots-clot:dev",
     ui: { owner: "me@example.com" },
     intakePort: 8787,

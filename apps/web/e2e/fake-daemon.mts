@@ -215,7 +215,9 @@ api.route = (method, route, handler, o) =>
     if (fault?.mode === "slow") await new Promise((r) => setTimeout(r, fault.ms ?? 0));
     return heldOverlay(method, route, req, await handler(req));
   }, o);
-registerClotRoutes(api, { store, conv, asks, config: () => config, clots: () => clots, names: () => NAMES, now: () => fakeProject.now(), onboarding: { running: (clot) => late.onboarding!.chat.running(clot), answerWidget: (o) => late.onboarding!.chat.answerWidget(o) } });
+// The engine under a Clot, set with the control `/engine` ({ clot, engine }); absent for every other Clot.
+const engines = new Map<string, NonNullable<ReturnType<NonNullable<Parameters<typeof registerClotRoutes>[1]["engine"]>>>>();
+registerClotRoutes(api, { store, conv, asks, engine: (clot) => engines.get(clot), config: () => config, clots: () => clots, names: () => NAMES, now: () => fakeProject.now(), onboarding: { running: (clot) => late.onboarding!.chat.running(clot), answerWidget: (o) => late.onboarding!.chat.answerWidget(o) } });
 registerWorkerRoutes(api, { store, workers: workersDep });
 
 // Clapboards: the real service and routes over an in-memory stand-in for the Clots' containers. A test writes a file into a Clot's
@@ -533,6 +535,10 @@ const control = http.createServer(async (req, res) => {
     else if (data.kind === "tool") out = await asks.open(toolAsk, data.clot ?? "Truecast", { name: "Bash", args: { command: "npm publish --tag next" }, key: "e2e", rule: "Bash(npm *publish*)", note: "Publishing a package", outsider: false }, { summary: "run npm publish", dedupe: "tool", max: 3, outsider: false });
     else if (data.kind === "choice") out = await askChoice(asks, choice, data.clot ?? "home", data.several ? SEVERAL_QUESTIONS : ONE_QUESTION, false);
     else out = await askEmail(asks, email, 3, data.clot ?? "home", { account: "tady", mail: { from: "me@tady.ch", to: ["jane@x.com"], subject: "Order 7", text: data.text ?? "Thanks, we are on it.", references: [], messageId: `<${randomUUID()}@tady.ch>` } }, false);
+  } else if (url === "/engine") {
+    if (data.engine) engines.set(data.clot, data.engine);
+    else engines.delete(data.clot);
+    await bus.emit("clot.engine", { clot: data.clot, engine: data.engine });
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");
   // A worker the Clot started, with its card in the chat: { clot, id, title, status?, pr? }. The card is the worker's own turn, so a rewind from before it stops the worker.
   else if (url === "/worker") {

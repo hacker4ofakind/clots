@@ -152,7 +152,7 @@ export const MIDTURN_PREFIX = "[sent while you were working]";
 
 export const CONTINUE_TEXT = "(The usage limit has reset. Continue where you left off.)";
 
-const RECAP_OPENING: Record<SeedReason, string> = {
+const RECAP_OPENING: Record<Exclude<SeedReason, "lost">, string> = {
   context: "This session is about to be replaced by a fresh one that will know only what you write now.",
   user: "The user has asked to close this session and start a fresh one, which will know only what you write now.",
   move: "You are about to be moved onto a GitHub repository: your files, memory and workspace are copied over, but this session cannot go with you. A fresh one will start there and know only what you write now.",
@@ -164,7 +164,7 @@ const RECAP_OPENING: Record<SeedReason, string> = {
  * ended: sent, declined, blocked at the deadline, answered in the app): that turn is the last this session has, so it must
  * not write the recap without them.
  */
-export function recapPrompt(reason: SeedReason, workers: string[] = [], notes: string[] = [], outcomes?: string): string {
+export function recapPrompt(reason: Exclude<SeedReason, "lost">, workers: string[] = [], notes: string[] = [], outcomes?: string): string {
   const since = notes.length === 0 ? undefined : `[Since your last turn:\n${notes.map((note) => `- ${note}`).join("\n")}]`;
   const ahead = [since, workersBlock(workers), outcomes].filter((part) => part !== undefined);
   return [...ahead, `${RECAP_OPENING[reason]} ${RECAP_BODY}`].join("\n\n");
@@ -311,9 +311,11 @@ const SEED_OPENING: Record<SeedReason, string> = {
   user: "You are starting a new session because the user asked for a fresh one.",
   move: "You are starting a new session because you were moved onto a GitHub repository. Your turns now start in its clone, /workspace/repo; the files you had in /workspace were copied to /workspace beside it.",
   usage: "You are starting a new session because the account's five-hour usage was at 90%.",
+  lost: "You are starting a new session because the record of the previous one was lost.",
 };
 
 function seedBlock(seed: string, reason: SeedReason): string {
+  if (reason === "lost") return `[${SEED_OPENING.lost} These are the last messages of your chat, cut where they are long; what you did between them is not here. Before you act on them, check the current state of what they name:]\n\n${seed}`;
   return `[${SEED_OPENING[reason]} This is the recap written by your previous session. The user may correct it. Before you answer or act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed. Reading a state is not working on it: check it even where the work is put off. Give as current only what you have checked: of anything you leave unchecked, say that this is how the recap had it. \`gh issue view\`, \`gh pr view\` and the connectors that read work while you are locked, so try them even when the recap says another command was refused. Do not repeat anything it says was done or declined.]\n\n${seed}`;
 }
 

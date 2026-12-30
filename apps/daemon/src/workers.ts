@@ -86,7 +86,19 @@ export interface WorkersDeps {
   timeZone?: string;
   /** The spend log: books a worker turn's cost. */
   book?: (a: BookArgs) => Promise<void>;
+  /** The Clots whose sessions run on the engine. */
+  engine?: {
+    has(clot: string): boolean;
+    /** Whether turns can start on it now; `wake` is called once they can again. */
+    ready(): boolean;
+    /** What really runs for a model and effort a tool named. */
+    label(model: WorkerModel): string;
+  };
 }
+
+/** What a main session is told of a worker that went on from a summary of its own work. */
+export const compactedLine = (times: number): string =>
+  `[This worker's context was compacted ${times === 1 ? "once" : `${times} times`} since its last report. It went on from a summary, so check details from before that against the branch or the pull request.]`;
 
 /** A live turn, from the moment it takes a place. The handle is set once the worktree is ready. */
 interface Slot {
@@ -105,6 +117,8 @@ interface Slot {
  * and what a worker reports goes back to the main session as an inbox row.
  */
 export class Workers {
+  /** The Clots on the engine whose own plan is spent, until when: nobody else waits for it. */
+  private spent = new Map<string, number>();
   private live = new Map<string, Slot>();
   /** Workers whose turn ends, or has ended, because they wait on the user (a browser ask, the user's control): no report goes to the main session for that turn. */
   private waiting = new Set<string>();
@@ -161,7 +175,7 @@ export class Workers {
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
-    const label = modelLabel(a.model, a.effort);
+    const label = this.label(clot, a.model, a.effort);
     const short = shortId(id);
 
     // Under a gate a worker the daemon did not mark as allowed waits in the queue until the gate lifts.
@@ -169,6 +183,7 @@ export class Workers {
       const why = describeGate(this.gate(), this.d.timeZone ?? "UTC", this.d.now());
       return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.${made}`;
     }
+    if (this.heldByEngine(clot)) return `Queued worker ${short} on branch ${branch}: it starts when the engine is ready.${made}`;
     if (this.canStartNow()) {
       const failure = await this.begin(store.getWorker(id)!);
       if (failure !== undefined) return `Not started: ${failure}.${made}`;
@@ -343,6 +358,10 @@ export class Workers {
     const { store } = this.d;
     const paused = Number(store.getState(PAUSE_KEY) ?? "0");
     if (paused > this.d.now()) this.pausedUntil = paused;
+    for (const clot of new Set(store.workersWithStatus("idle").filter((w) => w.interrupted && this.onEngine(w.clot)).map((w) => w.clot))) {
+      const until = store.getClot(clot)?.pausedUntil;
+      if (until) this.holdSpent(clot, until);
+    }
     for (const w of store.workersWithStatus("running")) {
       store.setWorker(w.id, { interrupted: true });
       store.queueWorker(w.id);
@@ -374,16 +393,48 @@ export class Workers {
   lines(clot: string): string[] {
     return this.d.store
       .listedWorkers(clot)
-      .map((w) => `- ${shortId(w.id)} "${w.title}": ${w.status}, ${modelLabel(w.model, w.effort)}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
+      .map((w) => `- ${shortId(w.id)} "${w.title}": ${w.status}, ${this.label(w.clot, w.model, w.effort)}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
   }
 
   private gate(): GateState {
     return this.d.gate?.() ?? { holds: null };
   }
 
+  private onEngine(clot: string): boolean {
+    return this.d.engine?.has(clot) === true;
+  }
+
+  private label(clot: string, model: WorkerModel, effort: Effort): string {
+    return this.onEngine(clot) ? this.d.engine!.label(model) : modelLabel(model, effort);
+  }
+
+  /** Its engine is not there, or its plan is spent: the worker waits, and nothing of it is used up. */
+  private heldByEngine(clot: string): boolean {
+    return this.onEngine(clot) && (!this.d.engine!.ready() || (this.spent.get(clot) ?? 0) > this.d.now());
+  }
+
+  /** The engine is there again: its workers start a few seconds apart. */
+  engineBack(): void {
+    this.pacing = true;
+    this.dispatch();
+  }
+
+  /** Keeps the workers of one Clot on the engine until its plan's limit ends. */
+  holdSpent(clot: string, resetsAt: number): void {
+    const until = resetsAt * 1000;
+    if ((this.spent.get(clot) ?? 0) >= until) return;
+    this.spent.set(clot, until);
+    this.d.after(Math.max(0, until - this.d.now()), () => {
+      if (this.spent.get(clot) !== until) return;
+      this.spent.delete(clot);
+      for (const w of this.d.store.workersWithStatus("idle")) if (w.clot === clot && w.interrupted) this.d.store.queueWorker(w.id);
+      this.dispatch();
+    });
+  }
+
   /** A gate holds, and the worker may not start under it. A follow-up to a worker that already has a place is never held. */
   private heldByGate(w: WorkerRow): boolean {
-    return this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
+    return !this.onEngine(w.clot) && this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
   }
 
   /**
@@ -468,7 +519,7 @@ export class Workers {
       do {
         this.again = false;
         if (this.paused()) break;
-        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.heldByGate(w) && !this.branchHeld(w));
+        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.heldByGate(w) && !this.branchHeld(w) && !this.heldByEngine(w.clot));
         if (queue.length === 0) this.pacing = false;
         for (const w of queue) {
           if (this.live.size >= this.d.limit) break;
@@ -542,7 +593,7 @@ export class Workers {
     if (await cancelled(false)) return undefined;
 
     const first = worker.turnSeq === 0 && !worker.started;
-    const resume = worker.started || (await this.d.container.sessionExists(w.clot, w.id).catch(() => false));
+    const resume = worker.started || (!this.onEngine(w.clot) && (await this.d.container.sessionExists(w.clot, w.id).catch(() => false)));
     if (await cancelled(false)) return undefined;
     const missing = await this.behind(worker);
     if (await cancelled(false)) return undefined;
@@ -618,15 +669,38 @@ export class Workers {
     // A global memory the worker wrote spreads, or is asked about when it carries outsider text, as one from a main-session turn does.
     await this.d.memory?.afterTurn(w.clot, { outsider: w.outsider }).catch((error) => console.error(`[${w.clot}] checking global memories after worker ${id} failed:`, error));
     try {
+      if (result.compactions) store.setWorker(id, { compactions: w.compactions + result.compactions });
       if (w.status !== "running") return;
+
+      if (result.interrupted && !slot.timedOut) {
+        // An outage, not a failure: what it was to read goes back, unless its session has it, and it runs again when it can.
+        const reached = result.responded === true;
+        if (!reached) for (const message of messages) store.addWorkerMessage(id, message);
+        store.setWorker(id, { status: "idle", interrupted: reached || w.interrupted, started: w.started || reached, ...(reached ? {} : { turnSeq: seq - 1 }) });
+        store.queueWorker(id);
+        return;
+      }
+      if (result.missing) {
+        // Its session is gone from the engine: a new one gets what it needs to go on.
+        const last = store.inboxText(`worker:${id}:${seq - 1}`);
+        const place = [w.branch === null ? "" : `Your branch is ${w.branch}`, w.prUrl === null ? "" : `your pull request is ${w.prUrl}`].filter((part) => part !== "").join(", and ");
+        const note = `${FROM_DAEMON}\nThe record of your session was lost, so you start again from this. Your brief was:\n${w.brief}${last === undefined ? "" : `\n\nWhat you last sent the main session:\n${last}`}${place === "" ? "" : `\n\n${place}.`} Look at the state of your work before you go on.`;
+        for (const message of [note, ...messages]) store.addWorkerMessage(id, message);
+        store.setWorker(id, { status: "idle", interrupted: false, started: false });
+        store.queueWorker(id);
+        return;
+      }
       const started = w.started || result.responded === true || result.ok;
       const name = `"${w.title}"`;
       const rowId = `worker:${id}:${seq}`;
 
       if (result.limit) {
         store.setWorker(id, { status: "idle", interrupted: true, started, idleSince: this.d.now() });
-        const first = this.pausedUntil === null || !this.paused();
-        this.onLimit(result.limit.resetsAt);
+        const alone = this.onEngine(w.clot);
+        const first = alone ? (this.spent.get(w.clot) ?? 0) <= this.d.now() : this.pausedUntil === null || !this.paused();
+        // The engine's plan is that Clot's alone: the others' workers go on.
+        if (alone) this.holdSpent(w.clot, result.limit.resetsAt);
+        else this.onLimit(result.limit.resetsAt);
         if (first) await this.d.pause(w.clot, result.limit.resetsAt);
         // After the pause, so the Clot does not start a turn into the limit. The row waits for the reset, and the worker carries on by itself then.
         if (!this.d.teach?.owns(id)) this.tellMain(w, rowId, `[Worker ${shortId(id)}, ${name}, was cut off by the usage limit. It carries on by itself after the reset at ${this.clock(result.limit.resetsAt * 1000)}. Sent by the daemon.]`);
@@ -713,7 +787,7 @@ ${WORKER_WIDGET_LINE}`;
     const session = store.activeSession(w.clot);
     store.inTransaction(() => {
       store.setWorker(w.id, change);
-      if (session) store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider, handoffId: store.getWorker(w.id)!.handoffId });
+      if (session) this.enqueueFor(w.id, rowId, text);
     });
     this.d.kick(w.clot);
   }
@@ -722,8 +796,17 @@ ${WORKER_WIDGET_LINE}`;
   private tellMain(w: WorkerRow, rowId: string, text: string): void {
     const { store } = this.d;
     if (!store.activeSession(w.clot)) return;
-    store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider, handoffId: store.getWorker(w.id)!.handoffId });
+    store.inTransaction(() => this.enqueueFor(w.id, rowId, text));
     this.d.kick(w.clot);
+  }
+
+  /** The row itself, in the caller's transaction. It says, once, when the worker's context was compacted since the last one. */
+  private enqueueFor(id: string, rowId: string, text: string): void {
+    const { store } = this.d;
+    const now = store.getWorker(id)!;
+    const told = now.compactions === 0 ? text : text.replace(/^.*/, (heading) => `${heading}\n${compactedLine(now.compactions)}`);
+    const stored = store.enqueue({ id: rowId, clot: now.clot, text: told, receivedAt: this.d.now(), kind: "worker", workerId: id, outsider: now.outsider, handoffId: now.handoffId });
+    if (stored && now.compactions > 0) store.setWorker(id, { compactions: 0 });
   }
 
   private clock(ms: number): string {
