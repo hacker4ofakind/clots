@@ -23,7 +23,8 @@ export interface BridgeOptions {
 }
 
 type Handler<K extends RequestKind> = (request: Requests[K]["in"], from: { folder: string }) => Promise<Requests[K]["out"]>;
-type ExecHandler = (request: Requests["exec"]["in"], from: { folder: string }) => AsyncIterable<ExecChunk>;
+/** `signal` aborts when the turn is over: the handler kills the command then, which may be printing nothing. */
+type ExecHandler = (request: Requests["exec"]["in"], from: { folder: string; signal: AbortSignal }) => AsyncIterable<ExecChunk>;
 
 /** A request of the plugin, kept until its turn is over so that a lost answer can be given again. */
 interface Kept {
@@ -33,8 +34,8 @@ interface Kept {
   first: number;
   bytes: number;
   room?: () => void;
-  /** Its turn is over: nothing of it is kept or sent any more. */
-  dropped?: boolean;
+  /** Aborted when its turn is over: nothing of it is kept or sent any more. */
+  over: AbortController;
 }
 
 const JUDGE_MS = 10 * 60_000;
@@ -142,7 +143,7 @@ export class Bridge {
       const entry = this.kept.get(id);
       if (!entry) continue;
       this.kept.delete(id);
-      entry.dropped = true;
+      entry.over.abort();
       entry.pieces = [];
       entry.bytes = 0;
       entry.room?.();
@@ -185,16 +186,15 @@ export class Bridge {
       return this.send(kind === "judge" ? { t: "res", id, value: { run: false, reason: NOT_JUDGED } } : { t: "res", id, error: `malformed ${kind} request` });
     }
     if (kind === "judge") return this.judge(id, folder, parsed.data as Requests["judge"]["in"]);
-    const entry: Kept = { pieces: [], first: 0, bytes: 0 };
+    const entry: Kept = { pieces: [], first: 0, bytes: 0, over: new AbortController() };
     this.kept.set(id, entry);
     let answer: ToPlugin;
     try {
       if (kind === "exec") {
         if (!this.onExec) throw new Error("nothing runs commands yet");
-        for await (const chunk of this.onExec(parsed.data as Requests["exec"]["in"], { folder })) {
+        for await (const chunk of this.onExec(parsed.data as Requests["exec"]["in"], { folder, signal: entry.over.signal })) {
           await this.piece(id, entry, chunk);
-          // Leaving the loop runs the command's own end, which kills it.
-          if (entry.dropped) return;
+          if (entry.over.signal.aborted) return;
         }
         answer = { t: "res", id };
       } else {
@@ -205,7 +205,7 @@ export class Bridge {
     } catch (error) {
       answer = { t: "res", id, error: error instanceof Error ? error.message : String(error) };
     }
-    if (entry.dropped) return;
+    if (entry.over.signal.aborted) return;
     entry.answer = answer;
     this.send(answer);
   }
@@ -226,12 +226,12 @@ export class Bridge {
   }
 
   private async piece(id: string, entry: Kept, value: ExecChunk): Promise<void> {
-    if (entry.dropped) return;
+    if (entry.over.signal.aborted) return;
     const bytes = "out" in value ? value.out.length : "err" in value ? value.err.length : 0;
     entry.pieces.push({ value, bytes });
     entry.bytes += bytes;
     this.send({ t: "piece", id, n: entry.first + entry.pieces.length - 1, value });
-    while (entry.bytes >= (this.o.windowBytes ?? 1024 * 1024) && !entry.dropped) await new Promise<void>((resolve) => (entry.room = resolve));
+    while (entry.bytes >= (this.o.windowBytes ?? 1024 * 1024) && !entry.over.signal.aborted) await new Promise<void>((resolve) => (entry.room = resolve));
   }
 
   private arrived(id: string, count: number): void {

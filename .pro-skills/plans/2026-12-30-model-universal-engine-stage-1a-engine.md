@@ -105,12 +105,13 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - The engine never holds up the daemon's start. Intake, the UI API and `[events] ready` come regardless.
 
 
-**Proved in Task 1** (`scripts/spike-engine.ts`, laptop and Pi, OpenCode 2.7.0; the live ChatGPT turn is still open)
+**Proved in Task 1** (`scripts/spike-engine.ts`, laptop and Pi, OpenCode 2.7.0)
 - Lock: of three calls at once only the noted one ran. A call nobody noted stays an ask and is rejected. With the plugin absent, broken or silent nothing ran.
 - Memory: 168 MB at rest. At the peak (13 Claude processes) 660 MB that cannot be given back, 717 MB with file pages. On the Pi 190, 655 and 709 MB. The conversations were short.
 - Other container: `read`, `edit` (Claude), `patch` (GPT) and relayed commands work, with both streams, exit code, stop of the whole process group, and background with its notice.
 - Claude's usage: `session.step.ended` has it as `native.rateLimit` (`status`, `rateLimitType`, `utilization`, `resetsAt`, `unifiedWindows`). A limit is `session.execution.failed` with type `provider.quota`, `retryAfterMs`, and the same object as JSON in `response.body`. Both come only with an OAuth token, not an API key.
-- Folders: instructions and skills of the same name stay apart.
+- ChatGPT's usage: each request brings a `codex.rate_limits` frame, read in the `experimental.ws.receive` hook: `rate_limits.primary` and `.secondary` with `used_percent`, `window_minutes` and `reset_at`. The owner's plan has one window, of seven days, and `secondary` is null. `GET /api/experimental/usage/limits` is OpenCode's own plan, not this.
+- Folders: instructions and skills of the same name stay apart. Sol read and patched by relative path and named `/workspace` as its folder.
 - Channel: **the bridge**. Plugin RPC reached the right folder, never mixed two Clots and carried 50 MB whole, but with eight calls at once its verdicts took 37 to 73 ms (median) and up to 159 ms. The bridge took 7 to 12 ms (median) in the same load, with a p95 of 33 to 66 ms, and at most 8 ms for a call alone. One of its four runs, with the whole laptop two to three times slower, was past 50 ms on both (median 71 ms, longest call alone 73 ms), and RPC slowed as much (91 ms). On the Pi: RPC 71 ms, the bridge 7 ms (median, eight at once), at most 7 ms for a call alone.
 - `session.generate` answers while a turn runs in the same session and leaves nothing.
 - Text events: `session.text.started`, `.delta`, `.ended`, keyed by `assistantMessageID` and `ordinal`.
@@ -146,7 +147,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** `pnpm --filter @clots/daemon exec tsx scripts/spike-engine.ts` prints `ok` for all five, on the laptop and the Pi. Any failure stops the stage, except that a failed RPC proof means the fallback channel.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: The engine container and the channel
 **Files:** `src/engine/container.ts`, `src/engine/bridge.ts`, `src/engine/protocol.ts`, `engine/bridge.mjs` (fallback only), `engine/plugin/index.js`, `tests/engine/bridge.test.ts` (create)
@@ -465,5 +466,5 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 1, channel.** The RPC proof failed on time under load, so the fallback bridge is used (File Map: `engine/bridge.mjs` is needed). The spike checks the bridge on each call made alone and on the median of eight at once; its p95 in that load is not always under 50 ms.
 - **Task 1, scripted model.** `startScriptedModel()` also returns `port` and `local` (its address on this machine) and has an optional `answer` for tests that need a certain reply. It listens on loopback, or on Docker's bridge on Linux, never on all addresses.
 - **Task 1, the Pi.** The laptop cannot run arm64 code, so the image proved there was put together from the published arm64 binaries, without `procps`. The Dockerfile itself has been built for x64 only: its first arm64 build is the Pi's own, in Task 8.
-- **Task 1, still open.** `--live`: Sol by relative path, and what a ChatGPT turn reports of the plan.
-- **Task 2, begun.** `src/engine/protocol.ts`, the daemon's end in `src/engine/bridge.ts` and the pipe `engine/bridge.mjs` are written, with tests over in-memory streams (`tests/engine/bridge-channel.test.ts`). `exec` has a registration of its own, `Bridge.exec(handler)`, since it answers in pieces; `ask` also takes the folder; `forget(ids)` ends what a finished turn left. The plugin's end, `container.ts` and the tests against the image are not written.
+- **Task 1, not shown live.** A ChatGPT limit error: the plan was at 6%, so none could be had. The runner's handling of it rests on the type (`provider.quota`) seen for Claude until one is met.
+- **Task 2, begun.** `src/engine/protocol.ts`, the daemon's end in `src/engine/bridge.ts` and the pipe `engine/bridge.mjs` are written, with tests over in-memory streams (`tests/engine/bridge-channel.test.ts`). `exec` has a registration of its own, `Bridge.exec(handler)`, since it answers in pieces; `ask` also takes the folder; `forget(ids)` ends what a finished turn left, through the `signal` the `exec` handler is given, which must kill the command. The plugin's end, `container.ts` and the tests against the image are not written.

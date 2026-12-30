@@ -200,4 +200,21 @@ describe("output", () => {
     expect(made).toBeLessThan(5);
     expect(plugin.got).toHaveLength(3);
   });
+
+  it("ends a command that prints nothing when its turn is over", async () => {
+    const { plugin } = open();
+    let started = false;
+    let killed = false;
+    bridge.exec(async function* (_request, { signal }): AsyncGenerator<ExecChunk> {
+      started = true;
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => ((killed = true), resolve())));
+      yield { exit: 137 };
+    });
+    plugin.request("1", "exec", { ticket: "t" });
+    await until(() => started);
+    bridge.forget(["1"]);
+    await until(() => killed);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(plugin.got).toHaveLength(0);
+  });
 });

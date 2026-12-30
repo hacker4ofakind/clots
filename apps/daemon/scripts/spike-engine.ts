@@ -604,12 +604,14 @@ async function live(): Promise<void> {
   part = "live";
   const e = await engine(undefined);
   const models = await until(async () => { const l = (await e.api("GET", "/api/model", undefined, A)).data.filter((m: any) => m.providerID === "openai"); return l.length > 0 && l; }, 60_000, "OpenAI's models: is the engine signed in?");
-  note("models", models.map((m: any) => `${m.id} (${m.limit.context}; ${(m.variants ?? []).map((v: any) => v.id).join("/")})`).join(", "));
-  const sol = models.find((m: any) => /sol/i.test(m.id));
+  note("models", models.filter((m: any) => /^gpt-6\.\d-(astra|sol|terra)$/.test(m.id)).map((m: any) => `${m.id} (${m.limit.context}; ${(m.variants ?? []).map((v: any) => v.id).join("/")})`).join(", "));
+  const sol = models.find((m: any) => m.id === "gpt-6.2-sol");
   if (!sol) return check("Sol is offered", false);
   inWork("printf 'alpha\\nbeta\\n' > /workspace/greek.txt; rm -f /workspace/patch.txt");
   const s = await e.session(A, { providerID: "openai", id: sol.id });
   await e.turn(s, "Read greek.txt, giving your read tool the relative path, then change beta to gamma in it with your patch tool, also by its relative path. Then say in one line which folder your files are in.", 180_000);
+  const failed = e.last((x) => x.type === "session.execution.failed");
+  if (failed) note("the turn failed", JSON.stringify(failed.data.error).slice(0, 1200));
   const tools = e.asked.filter((a) => a.kind === "judge").map((a) => `${a.payload.tool} ${JSON.stringify(a.payload.input).slice(0, 200)}`);
   note("calls", tools.join("\n       "));
   check("Sol reads and patches by relative path", tools.some((t) => t.startsWith("read") && t.includes("greek.txt")) && inWork("cat /workspace/patch.txt").includes("greek.txt"));
