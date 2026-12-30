@@ -5,7 +5,7 @@ import { AskOutcome } from "@/components/clots/ask-card";
 import { Note } from "@/components/clots/chat-parts";
 import { ProjectChange } from "@/components/clots/project-change";
 import { ProposalForm } from "@/components/clots/proposal-form";
-import { describeFile } from "@/lib/project-file";
+import { describeFile, describeFiles } from "@/lib/project-file";
 
 vi.mock("@/components/clots/app-state", () => ({ useAppState: () => ({ connection: "up" }) }));
 
@@ -63,7 +63,7 @@ describe("one file of a project change", () => {
   });
 });
 
-const card = (over: Partial<ProjectCard> = {}): ProjectCard => ({ repository: "octo/widgets", target: "main", conditions: ["While clear: one pull request into `main`."], timing: "Right after you confirm.", gates: [], files: [file({})], labels: [], audience: "Nothing in it is only for Clots.", notes: [], ...over });
+const card = (over: Partial<ProjectCard> = {}): ProjectCard => ({ repository: "octo/widgets", target: "main", conditions: ["While clear: one pull request into `main`."], timing: "Right after you confirm.", files: [file({})], labels: [], audience: "Nothing in it is only for Clots.", notes: [], ...over });
 
 describe("the card of a project change", () => {
   it("shows a real change of whitespace alone, never an empty preview", () => {
@@ -78,12 +78,29 @@ describe("the card of a project change", () => {
     expect(renderToStaticMarkup(<ProjectChange project={card({ files: [file({ after: "<img src=x>\n" })] })} />)).toContain("&lt;img src=x&gt;");
   });
 
-  it("offers Deny and the project, warns in the row of a rule that asks again, and picks nothing", () => {
-    const proposal = { id: 1, revision: 2, title: "T", reason: "R", recommended: "project" as const, recommendedWhy: "W", deny: "The published change stays as it is.", choices: [{ scope: "project" as const, label: "Apply to this project", consequence: "Publishes exactly the files shown.", file: "docs/a.md", listed: "T", body: "" }], project: card({ gates: ["Your rule `Clots(x)` asks once more, right before it is published."] }) };
+  it("shows a move as one file, with only what differs", () => {
+    const moved = [file({ op: "remove", path: "docs/a.md", before: "x\ny\n", after: null, afterMode: null, movedTo: "docs/b.md" }), file({ op: "add", path: "docs/b.md", before: null, beforeMode: null, after: "x\ny\n", movedFrom: "docs/a.md" })];
+    expect(describeFiles(moved)).toEqual([{ path: "docs/b.md", label: "Moved", other: { label: "from", path: "docs/a.md" }, facts: ["Its text is unchanged."], before: "x\ny", after: "x\ny", code: false }]);
+    const html = renderToStaticMarkup(<ProjectChange project={card({ files: moved })} />);
+    expect(html.match(/data-project-file="/g)).toHaveLength(1);
+    expect(html).not.toContain("data-diff-block");
+    expect(html).not.toContain("What is published</h3>");
+  });
+
+  it("keeps how it is published behind a button once the owner has approved one", () => {
+    const first = renderToStaticMarkup(<ProjectChange project={card()} />);
+    expect(first).toContain("data-project-conditions");
+    expect(first).not.toContain("How it is published");
+    const later = renderToStaticMarkup(<ProjectChange project={card({ familiar: true })} />);
+    expect(later).not.toContain("data-project-conditions");
+    expect(later).toContain('aria-label="How it is published"');
+  });
+
+  it("offers Deny and the project, and picks nothing", () => {
+    const proposal = { id: 1, revision: 2, title: "T", reason: "R", recommended: "project" as const, recommendedWhy: "W", deny: "The published change stays as it is.", choices: [{ scope: "project" as const, label: "Apply to this project", consequence: "Publishes exactly the files shown.", file: "docs/a.md", listed: "T", body: "" }], project: card() };
     const html = renderToStaticMarkup(<ProposalForm proposal={proposal} off={false} working={false} send={() => undefined} />);
     expect(html.match(/data-option="[a-z]+"/g)).toEqual(['data-option="deny"', 'data-option="project"']);
     expect(html).toContain("The published change stays as it is.");
-    expect(html).toMatch(/data-proposal-gate="true"[^>]*>Your rule/);
     expect(html).not.toMatch(/<input[^>]* checked/);
     expect(html).not.toContain("Listed as");
   });
@@ -92,11 +109,13 @@ describe("the card of a project change", () => {
 describe("where a published change stands", () => {
   const publication: PublicationView = { proposal: 1, revision: 1, title: "T", phase: "pr_open", label: "In pull request #4", text: "It is in pull request #4.", tone: "waiting", pull: { number: 4, url: "https://github.com/octo/widgets/pull/4" } };
 
-  it("follows the folded card, with a link that has a name of its own", () => {
+  it("is the card's one folded line, with one link that has a name of its own", () => {
     const html = renderToStaticMarkup(<AskOutcome text="Approved “T”." result="approved" publication={publication} />);
     expect(html).toContain('role="status"');
-    expect(html).toContain("In pull request #4");
-    expect(html).toMatch(/<a href="https:\/\/github\.com\/octo\/widgets\/pull\/4" target="_blank" rel="noopener noreferrer"[^>]*>Pull request #4<\/a>/);
+    expect(html.match(/<p /g)).toHaveLength(1);
+    expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).not.toContain("Approved");
+    expect(html).toMatch(/In <a href="https:\/\/github\.com\/octo\/widgets\/pull\/4" target="_blank" rel="noopener noreferrer" aria-label="Pull request #4"[^>]*>pull request #4<\/a>/);
     expect(renderToStaticMarkup(<AskOutcome text="Approved." result="approved" />)).not.toContain("data-publication");
   });
 

@@ -95,3 +95,14 @@ export function describeFile(f: ProjectFile): FileChange {
   const shown = drawn(linesOf(only), new Set());
   return { label, ...(other ? { other } : {}), facts, before: f.before === null ? "" : shown, after: f.after === null ? "" : shown, code: link };
 }
+
+/** The files of a change, a move as the one file it is: where it was, where it goes, and only what differs in it. */
+export function describeFiles(files: ProjectFile[]): (FileChange & { path: string })[] {
+  return files.flatMap((f) => {
+    if (f.movedTo !== undefined && files.some((other) => other.movedFrom === f.path)) return [];
+    const source = f.movedFrom === undefined ? undefined : files.find((other) => other.path === f.movedFrom);
+    if (!source) return [{ path: f.path, ...describeFile(f) }];
+    const change = describeFile({ op: "edit", path: f.path, beforeMode: source.beforeMode, afterMode: f.afterMode, before: source.before, after: f.after });
+    return [{ path: f.path, ...change, label: "Moved", other: { label: "from", path: source.path }, facts: source.before === f.after ? ["Its text is unchanged."] : change.facts }];
+  });
+}

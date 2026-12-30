@@ -21,9 +21,9 @@ describe("a project decision", () => {
     const view = h.view(h.cards("home")[0]!.id).proposal!;
     expect(view.recommended).toBe("project");
     expect(view.choices.map((c) => [c.scope, c.label])).toEqual([["project", "Apply to this project"]]);
-    expect(view.project).toMatchObject({ repository: "octo/widgets", target: "main", gates: [], labels: [] });
+    expect(view.project).toMatchObject({ repository: "octo/widgets", target: "main", familiar: false, labels: [] });
     expect(view.project!.files).toEqual([{ op: "edit", path: "docs/setup.md", beforeMode: "100644", afterMode: "100644", before: GUIDANCE["docs/setup.md"], after: "# Setup\n\nRun `pnpm install` twice.\n" }]);
-    expect(view.project!.conditions.join(" ")).toMatch(/no other work is open: a separate housekeeping pull request.*at most 12 hours/s);
+    expect(view.project!.conditions.join(" ")).toMatch(/A separate pull request into `main`.*12 hours at most.*GitHub cannot pin/s);
     expect(JSON.stringify(view.project)).not.toContain("corrected");
     expect(h.github.writes()).toEqual([]);
   });
@@ -65,8 +65,7 @@ describe("a project decision", () => {
       const said = offer.busy.what;
       expect(said).toHaveLength(Math.min(open, 11));
       const words = `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
-      expect(offer.timing).toContain(`Waits for ${words}, at most`);
-      expect(offer.conditions.join()).toContain(`(now: ${words})`);
+      expect(offer.timing).toContain(`Waits for ${words}, 12 hours at most.`);
       expect(new Set([...words.matchAll(/#(\d+)/g)].map((m) => m[1])).size).toBe(Math.min(open, 10));
       if (open > 10) expect(said.at(-1)).toBe(`${open - 10} more`);
     }

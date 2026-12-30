@@ -383,7 +383,7 @@ describe("publishing an approved change", () => {
   it("opens its pull request on an ordinary repository, and stops with a new card when its branch held something else", async () => {
     const h = make();
     const shown = refIn(await h.propose("home", h.small("home")));
-    expect(h.view(h.cards("home")[0]!.id).proposal!.project!.conditions.join(" ")).toContain("someone else who can push could change its branch just before it opens");
+    expect(h.view(h.cards("home")[0]!.id).proposal!.project!.conditions.join(" ")).toContain("GitHub cannot pin a new pull request to a commit");
     h.github.beforeOpen = (branch) => void h.github.push(branch, { "src/theirs.ts": "1\n" });
     await h.answer("home");
     await h.idle();
@@ -477,7 +477,7 @@ describe("the owner's rules at publication", () => {
   it("asks once more for a rule that asks, without a turn, and goes on once", async () => {
     const h = make({ permissions: [ASK] });
     const ref = refIn(await h.propose("home", h.small("home")));
-    expect(h.view(h.cards("home")[0]!.id).proposal!.project!.gates).toEqual(["Your rule `Clots(project_publish_*)` asks once more, right before it is published."]);
+    expect(h.view(h.cards("home")[0]!.id).proposal!.choices[0]!.consequence).toBe("Publishes exactly the files shown for `main`, once you allow it again as your rule `Clots(project_publish_*)` asks. Nothing is merged by this.");
     await h.answer("home");
     await h.idle();
     expect(h.phase(ref)).toBe("asking");

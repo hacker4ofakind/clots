@@ -111,7 +111,7 @@ function NoteLine({ text }: { text: string }) {
 }
 
 /** A centred system line (the context limit, a pause), or the folded recap a new session starts with. */
-export function Note({ message }: { message: MessageView }) {
+export function Note({ message, linked }: { message: MessageView; /** The change's own line, with its link, is in the chat. */ linked?: boolean }) {
   const handoff = handoffOf(message);
   if (handoff !== undefined) return <HandoffNote handoff={handoff} text={message.text} />;
   const recap = (message.data as { recap?: boolean } | null)?.recap === true;
@@ -138,7 +138,7 @@ export function Note({ message }: { message: MessageView }) {
               </p>
             ),
           )}
-          {publication ? <PublicationLink publication={publication} /> : null}
+          {publication && !linked ? <PublicationLink publication={publication} /> : null}
         </div>
       </div>
     );

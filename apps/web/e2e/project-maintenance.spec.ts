@@ -61,8 +61,8 @@ for (const size of WIDTHS) {
     await expect(file(c, "CLAUDE.md").locator('[data-diff-line="added"]').filter({ hasText: "For Clots:" })).toHaveCount(1);
     await expect(c.locator("[data-project-audience]")).toContainText("What is meant for Clots is labelled");
     await expect(c.locator("[data-project-route]")).toContainText("octo/widgets");
-    await expect(c.locator("[data-project-conditions]")).toContainText("at most 12 hours");
-    await expect(c.locator("[data-project-timing]")).toContainText("Waits for pull request #1");
+    await expect(c.locator("[data-project-conditions]")).toContainText("A separate pull request into main");
+    await expect(c.locator("[data-project-timing]")).toContainText("Waits for pull request #1, 12 hours at most.");
     // The reasons are apart from what is published.
     await expect(c.locator("[data-project-files]")).not.toContainText("You corrected this twice.");
     const before = await heights(c);
@@ -76,8 +76,8 @@ for (const size of WIDTHS) {
     await expectNoSeriousViolations(page);
     await confirm(c).focus();
     await page.keyboard.press("Enter");
-    await expect(outcome(page, "Approved “Say how tests and Clots work here” for octo/widgets, and queued it.")).toBeVisible();
     await expect(receipt(page)).toHaveAttribute("data-publication", "deferred", { timeout: 20_000 });
+    await expect(receipt(page)).toContainText("“Say how tests and Clots work here” ·");
     expect((await control(request, "/project/replay")).status).toBe("gone");
     const after = await state(request);
     expect(after.queue).toHaveLength(1);
@@ -106,8 +106,8 @@ for (const size of WIDTHS) {
     expect((await control(request, "/project/replay")).status).toBe("gone");
     expect((await state(request)).writes).toEqual([]);
     const moved = "docs/how-releases-are-prepared/checklist-for-a-release-with-a-database-migration-and-two-regions.md";
-    await expect(file(next, "docs/release.md")).toContainText(`to ${moved}`);
-    await expect(file(next, moved)).toContainText("from docs/release.md");
+    await expect(file(next, moved)).toContainText(`Moved: docs/release.md to ${moved}`);
+    await expect(file(next, "docs/release.md")).toHaveCount(0);
     await expect(file(next, "CLAUDE.md").locator('[data-diff-line="added"]')).toContainText(moved);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await next.locator('[data-option="project"]').tap();
@@ -157,7 +157,10 @@ for (const size of WIDTHS) {
     await control(request, "/project/checks", { state: "passed" });
     await control(request, "/project/merge");
     await expect(receipt(page)).toContainText("In main", { timeout: 40_000 });
-    await expect(page.getByText("A checkout that is already open has it after its next update.")).toBeVisible();
+    // One change, one line with one link: the chat does not say it again underneath.
+    await expect(page.locator("[data-publication]")).toHaveCount(1);
+    await expect(page.locator(`[data-pull="1"]:not([data-project-route] a)`)).toHaveCount(1);
+    await expect(page.getByText("A checkout that is already open")).toHaveCount(0);
     expect((await state(request)).main["docs/setup.md"]).toContain("--flag");
   });
 
@@ -182,7 +185,7 @@ for (const size of WIDTHS) {
     await page.setViewportSize(size);
     await open(page, request, "MV-14");
     await expect(card(page).locator("[data-project-conditions]")).not.toContainText("directly");
-    await expect(card(page).locator("[data-proposal-gate]")).toContainText("asks once more");
+    await expect(card(page).locator('[data-proposal-consequence="project"]')).toContainText("once you allow it again as your rule Clots(project_publish_*) asks.");
     await approve(card(page));
     const ask = page.getByRole("region", { name: "Publish “Say that setup runs twice”?" });
     await expect(ask).toBeVisible({ timeout: 20_000 });
@@ -214,8 +217,7 @@ for (const size of WIDTHS) {
     await expect(file(c, "docs/spaces.md")).toContainText("Only the spaces at the end change on line 2.");
     await expect(file(c, "docs/spaces.md").locator('[data-diff-line="removed"]')).toContainText("spaces.··");
     await expect(file(c, "docs/endings.md")).toContainText("from mixed to Unix (LF)");
-    await expect(file(c, "docs/old-name.md")).toContainText("to docs/new-name.md");
-    await expect(file(c, "docs/new-name.md")).toContainText("from docs/old-name.md");
+    await expect(file(c, "docs/new-name.md")).toContainText("Moved: docs/old-name.md to docs/new-name.md");
     await expect(c.getByRole("group", { name: "Changed docs/spaces.md" })).toBeVisible();
     // A diff can be reached and scrolled with the keyboard.
     await c.getByRole("group", { name: "Changed docs/spaces.md" }).focus();
@@ -263,6 +265,30 @@ for (const size of WIDTHS) {
     await expect(ask).toBeVisible({ timeout: 20_000 });
   });
 
+  test(`how it is published (${size.name}): spelled out the first time, then behind a button for touch and keys`, async ({ browser, request }) => {
+    const context = await browser.newContext({ viewport: size, hasTouch: true, baseURL: "http://localhost:3100", extraHTTPHeaders: { "tailscale-user-login": "owner@example.com" } });
+    const page = await context.newPage();
+    await open(page, request, "MV-18");
+    // MV-18 has a change approved already, so the next card keeps it short.
+    await control(request, "/project/clear");
+    await expect(receipt(page)).toHaveAttribute("data-publication", "pr_open", { timeout: 20_000 });
+    await confirm(card(page)).waitFor();
+    await radio(card(page), "Cancel the change").check({ force: true });
+    await confirm(card(page)).click();
+    const next = card(page);
+    await expect(next.getByRole("heading", { name: /^Add a commit that undoes/ })).toBeVisible({ timeout: 20_000 });
+    await expect(next.locator("[data-project-conditions]")).toHaveCount(0);
+    const how = next.getByRole("button", { name: "How it is published" });
+    await how.tap();
+    await expect(page.locator("[data-project-conditions]")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(how).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("[data-project-conditions]")).toBeVisible();
+    await expectNoSeriousViolations(page);
+    await context.close();
+  });
+
   test(`an undo (${size.name}): its lines and messages say that the change is taken back`, async ({ page, request }) => {
     await page.setViewportSize(size);
     await open(page, request, "MV-01");
@@ -275,14 +301,12 @@ for (const size of WIDTHS) {
     await say(page, "undo that");
     await expect(card(page).getByRole("heading", { name: "Undo “Say how tests and Clots work here”?" })).toBeVisible({ timeout: 20_000 });
     await approve(card(page));
-    await expect(outcome(page, "Approved the undo of “Say how tests and Clots work here” for octo/widgets, and queued it.")).toBeVisible({ timeout: 20_000 });
     const lines = page.locator("[data-publication]");
     await expect(lines.filter({ hasText: /Undo: in pull request #\d+/ })).toHaveCount(1, { timeout: 20_000 });
     await control(request, "/project/merge");
     await expect(lines.filter({ hasText: "Undone in main" })).toHaveCount(1, { timeout: 20_000 });
     // The first change's own line follows too.
-    await expect(receipt(page)).toHaveText(/^Undone\s*Pull request #\d+$/);
-    await expect(page.getByText("does not hold the change any more")).toBeVisible();
+    await expect(receipt(page)).toHaveText(/· Undone \(#\d+\)$/);
   });
 
   test(`MV-18 a late cancellation (${size.name}): the claim wins, and undoing it is another card with nothing picked`, async ({ page, request }) => {

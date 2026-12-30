@@ -228,8 +228,8 @@ export const projectCardSchema = z.object({
   /** What happens in each case, in the order they are looked at. */
   conditions: z.array(z.string()),
   timing: z.string(),
-  /** The user's own rules that ask or refuse once it is about to be published. */
-  gates: z.array(z.string()),
+  /** The owner has approved such a change before, so how it is published need not be spelled out. */
+  familiar: z.boolean().optional(),
   files: z.array(projectFileSchema),
   /** Part of it looks like a secret now, so no file is shown. */
   withheld: z.boolean().optional(),

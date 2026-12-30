@@ -64,10 +64,7 @@ export function quote(ctx: ProjectContext, patch: ProjectPatch, activity: Activi
     return {
       primary: "related",
       allowed,
-      conditions: [
-        `Adds one commit of its own to pull request #${ctx.pull.number}, on \`${ctx.pull.branch}\`. It reaches \`${ctx.pull.base}\` when you merge that pull request.`,
-        "If that pull request closes first, or moves to another branch, nothing is published and you are asked again.",
-      ],
+      conditions: [`One commit of its own on pull request #${ctx.pull.number} (\`${ctx.pull.branch}\`), so it reaches \`${ctx.pull.base}\` when you merge that. If the pull request closes or moves first, you are asked again.`],
       timing: "As soon as the worker on that branch is between turns.",
       busy,
       pull: ctx.pull,
@@ -76,16 +73,18 @@ export function quote(ctx: ProjectContext, patch: ProjectPatch, activity: Activi
   }
   const direct = policyProblem(o.policy, patch.files) === undefined && o.direct === "allowed";
   const allowed: RouteKind[] = direct ? ["direct", "housekeeping"] : ["housekeeping"];
-  const own = `a separate housekeeping pull request into \`${target}\`, together with other approved changes that fit`;
+  const own = `a separate pull request into \`${target}\`, with other approved changes that fit`;
+  const until = o.group ? `until ${new Date(o.group.dueAt).toISOString().slice(0, 16).replace("T", " ")} UTC at most` : "12 hours at most";
   return {
     primary: direct ? "direct" : "housekeeping",
     allowed,
     conditions: [
-      direct ? `While no other work is open: one commit directly on \`${target}\`, as your setting for small changes allows. Together with others it may be too much for that, and then goes into ${own}.` : `While no other work is open: ${own}.`,
-      `While other work into \`${target}\` is open${busy.state === "busy" ? ` (now: ${and(busy.what)})` : ""}: it waits for that to finish, at most 12 hours from the first change that had to wait. Then it goes into ${own}, from the latest \`${target}\`.`,
-      "GitHub cannot tie a new pull request to an exact commit, so someone else who can push could change its branch just before it opens. Clots checks the branch right after and at every later look. If it holds anything else, Clots stops, leaves it as it is and shows you a new card.",
+      direct ? `A commit straight to \`${target}\`, as your setting for small changes allows. If that is not possible, ${own}.` : `${own.charAt(0).toUpperCase()}${own.slice(1)}.`,
+      // What the card's "When" says already is not said twice.
+      ...(busy.state === "busy" ? [] : [`Other work open into \`${target}\` is waited for, 12 hours at most.`]),
+      "GitHub cannot pin a new pull request to a commit, so Clots checks its branch afterwards and stops if anything else is on it.",
     ],
-    timing: activity.state === "busy" ? `Waits for ${and(busy.what)}, at most until ${o.group ? `${new Date(o.group.dueAt).toISOString().slice(0, 16).replace("T", " ")} UTC` : "12 hours after you confirm"}.` : activity.state === "unknown" ? "Waits until GitHub says what else is open." : "Right after you confirm.",
+    timing: activity.state === "busy" ? `Waits for ${and(busy.what)}, ${until}.` : activity.state === "unknown" ? "Waits until GitHub says what else is open." : "Right after you confirm.",
     busy,
     fingerprint: routeFingerprint(ctx, allowed, o.policy),
   };

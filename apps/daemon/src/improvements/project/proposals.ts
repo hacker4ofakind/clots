@@ -225,9 +225,9 @@ export class Projects {
   }
 
   /** The rules that will ask before it is published, for the card to say so beforehand. */
-  gates(clot: string, p: ProjectRevision): string[] {
+  gates(clot: string, p: ProjectRevision): Gates {
     const verdict = publicationVerdict(this.d.rules(clot), publicationCalls({ route: p.offer.primary, branch: p.offer.pull?.branch ?? p.binding.target, opensPull: p.offer.allowed.includes("housekeeping"), files: p.patch.files.map((f) => ({ path: f.path, removed: f.after === null })) }));
-    return "deny" in verdict ? [`Your rule \`${verdict.deny.rule}\` forbids this now, so it would stay unpublished.`] : verdict.ask.map((r) => `Your rule \`${r.rule}\` asks once more, right before it is published.`);
+    return "deny" in verdict ? { deny: verdict.deny.rule, ask: [] } : { ask: verdict.ask.map((r) => r.rule) };
   }
 
   /** What became of an approved change, in words that hold none of what may not be shown. */
@@ -278,10 +278,21 @@ export function projectHeading(p: Proposal, of = `“${p.text.title}”`): strin
 }
 
 /** What confirming a card does, in one or two sentences. */
-export function projectConsequence(p: ProjectRevision): string {
+export function projectConsequence(p: ProjectRevision, gates: Gates = { ask: [] }): string {
   if (p.inverse?.mode === "cancel") return "Takes the approved change out of the queue. Nothing of it was published, and nothing will be.";
-  const what = p.inverse?.mode === "compensate" ? `Adds a commit to pull request #${p.offer.pull?.number} that takes the change back. The first commit stays in its history.` : `Publishes exactly the files shown${p.offer.pull ? ` in pull request #${p.offer.pull.number}` : ` for \`${p.binding.target}\``}.`;
+  const where = p.offer.pull ? `in pull request #${p.offer.pull.number}` : `for \`${p.binding.target}\``;
+  if (gates.deny !== undefined) return `Your rule \`${gates.deny}\` forbids publishing this now, so the files shown ${where} would stay unpublished.`;
+  // A rule that asks is part of what confirming does, so it is said in that sentence.
+  const rules = gates.ask.map((r) => `\`${r}\``);
+  const again = rules.length === 0 ? "" : `, once you allow it again as your ${rules.length === 1 ? `rule ${rules[0]} asks` : `rules ${rules.slice(0, -1).join(", ")} and ${rules.at(-1)} ask`}`;
+  const what = p.inverse?.mode === "compensate" ? `Adds a commit to pull request #${p.offer.pull?.number} that takes the change back${again}. The first commit stays in its history.` : `Publishes exactly the files shown ${where}${again}.`;
   return `${what} Nothing is merged by this.`;
+}
+
+/** The user's own rules that stand between a yes and publishing it. */
+export interface Gates {
+  deny?: string;
+  ask: string[];
 }
 
 /** What denying a card leaves. */
@@ -308,13 +319,14 @@ export function projectView(projects: Projects, p: Proposal, heading: string): A
       recommended: "project",
       recommendedWhy: p.text.recommendedWhy,
       deny: projectDenial(project),
-      choices: [{ scope: "project", label: project.inverse?.mode === "cancel" ? "Cancel the change" : "Apply to this project", consequence: projectConsequence(project), file: patch.resource, listed: p.text.title, body: "" }],
+      choices: [{ scope: "project", label: project.inverse?.mode === "cancel" ? "Cancel the change" : "Apply to this project", consequence: projectConsequence(project, project.inverse?.mode === "cancel" ? undefined : projects.gates(p.clot, project)), file: patch.resource, listed: p.text.title, body: "" }],
       project: {
         repository: binding.slug,
         target: binding.target,
         ...(offer.pull ? { pull: { number: offer.pull.number, title: offer.pull.title, url: offer.pull.url, reason: offer.pull.reason } } : {}),
         ...(project.inverse?.mode === "cancel" ? { conditions: [], timing: "At once." } : { conditions: offer.conditions, timing: offer.timing }),
-        gates: project.inverse?.mode === "cancel" ? [] : projects.gates(p.clot, project),
+        // Once the owner has approved one, how publishing works is kept behind a button.
+        familiar: projects.d.store.projects.approvedAny(),
         files,
         ...(withheld ? { withheld: true } : {}),
         labels: withheld ? [] : patch.labels.map((l) => l.text),

@@ -109,8 +109,6 @@ function commonTitles(choices: Choice[]): Map<string, string> {
 interface Option {
   pick: Pick;
   label: string;
-  /** Rules of the user's own that ask or refuse once more before it takes effect. */
-  gates?: string[];
   /** What the files it writes are called (most of them), when the card lists many. */
   title?: string;
   consequence: string;
@@ -128,7 +126,7 @@ interface Option {
  *
  * The choice is a questionnaire whose rows say what they do. The recommended row is the emphasised one; Confirm is apart at the far right.
  */
-export function ProposalForm({ proposal, off, working, send }: { proposal: Proposal; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void }) {
+export function ProposalForm({ proposal, off, working, send, aside }: { proposal: Proposal; off: boolean; working: boolean; send: (answer: AskAnswerBody) => void; /** What shares Confirm's line, at its left. */ aside?: React.ReactNode }) {
   const [picked, setPicked] = useState<Pick>();
   const recommended = proposal.choices.find((c) => c.scope === proposal.recommended);
   // The card shows one wording, the recommended scope's, whatever is picked.
@@ -144,7 +142,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
         pick: c.scope,
         label: c.label,
         consequence: c.consequence,
-        ...(project ? { gates: project.gates } : setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
+        ...(project ? {} : setup ? { title: titles.get(c.label), coverage: c.coverage, activation: c.activation } : { file: c.file, ...(c.body === shown.body && c.previous === shown.previous ? {} : { wording: c.body }) }),
       }),
     ),
   ];
@@ -213,7 +211,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
                     {suggested ? <span className="font-medium text-primary-ink"> (Recommended)</span> : null}
                   </span>
                   <QuestionnaireChoiceDescription>
-                    <Effect option={option} />
+                    <Effect option={option} tinted={suggested} />
                   </QuestionnaireChoiceDescription>
                 </QuestionnaireChoice>
               );
@@ -222,6 +220,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
         </QuestionnaireItem>
         {/* Confirm is not an option: it sits apart, below the rows, at the far right. */}
         <div className="flex justify-end pt-2">
+          {aside ? <div className="mr-auto min-w-0 self-center">{aside}</div> : null}
           <Button type="submit" size="lg" disabled={off || picked === undefined} className="h-11 md:h-9">
             {working ? <Spinner /> : null}
             Confirm
@@ -233,7 +232,7 @@ export function ProposalForm({ proposal, off, working, send }: { proposal: Propo
 }
 
 /** What an option does, in words: its effect, where it is saved (no full stop after the file, which could wrap onto a line of its own), and its own wording when that differs. */
-function Effect({ option }: { option: Option }) {
+function Effect({ option, tinted }: { option: Option; tinted: boolean }) {
   return (
     <>
       {option.title !== undefined ? (
@@ -242,13 +241,9 @@ function Effect({ option }: { option: Option }) {
         </span>
       ) : null}
       <span data-proposal-consequence={option.pick}>
-        <InlineCode text={option.consequence} />
+        {/* On the recommended row's tint a code span takes a deeper one of it, as a diff's lines do. */}
+        <InlineCode text={option.consequence} className={tinted ? "bg-primary/10 dark:bg-primary/25" : undefined} />
       </span>
-      {option.gates?.map((gate) => (
-        <span key={gate} className="block break-words text-foreground" data-proposal-gate>
-          <InlineCode text={gate} />
-        </span>
-      ))}
       {option.coverage !== undefined ? (
         <span className="block break-words" data-proposal-coverage={option.pick}>
           Covers {option.coverage.covered.join("; ")}.{option.coverage.uncovered.length > 0 ? ` Not covered: ${option.coverage.uncovered.join("; ")}.` : ""}

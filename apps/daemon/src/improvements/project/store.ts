@@ -278,6 +278,11 @@ export class ProjectStore {
 
   // ---- the queue
 
+  /** Whether the owner has ever approved a change to a project. */
+  approvedAny(): boolean {
+    return this.db.prepare("SELECT 1 FROM project_publications LIMIT 1").get() !== undefined;
+  }
+
   enqueue(ref: ProposalRef, r: ProjectRevision, clot: string, now: number): void {
     const lane = r.offer.primary === "related" ? `pr:${r.offer.pull!.number}` : "batch";
     this.db.prepare("INSERT INTO project_publications (improvement_id, revision, clot, repo_id, target, lane, approved_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(ref.id, ref.revision, clot, r.binding.repoId, r.binding.target, lane, now, now);

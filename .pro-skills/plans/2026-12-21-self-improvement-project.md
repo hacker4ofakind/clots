@@ -357,3 +357,11 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 | MV-21 | Daemon, frozen batch | Exceed direct limit in aggregate, crash after claim and during grant, restore pre-cancellation archive separately | Disclosed PR route, restart resumes once, archive cannot revive authority |
 | MV-22 | Daemon, changed provider facts | Inject redirect, new secret, a foreign commit on the PR head, page-two failure and malformed statuses separately | Unsafe writes stop without disclosure, failure shown, incomplete status unknown |
 | MV-23 | Daemon, long restricted inventory | Delay discovery, interrupt last page, change tip and resume from differently authorized Clot | Handoff on time, no denied metadata or false completion, new revision reviewed |
+
+## Differences after polish
+
+- **Card text (task 5).** "When" and "How" are a line each. Once any project change was approved (`ProjectCard.familiar`), "How", the race warning included, sits behind a "How it is published" popover.
+- **Rules on the card (task 3).** `ProjectCard.gates` is gone: a rule that asks or denies is part of the choice's consequence sentence.
+- **Files (task 5).** A move is one file, "Moved: old to new", diffing only what differs. The "What is published" heading is gone, except on a cancellation.
+- **After the card folds (task 5).** One line, the title and where it stands, with the pull request as its link. The daemon still posts its messages; the chat hides one whose change has that line, unless its tone is `attention`.
+- **Discuss** shares Confirm's line, on memory cards too.
