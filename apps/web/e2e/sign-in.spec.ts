@@ -83,6 +83,28 @@ test("closing during a sign-in asks Stop signing in?", async ({ page }) => {
   await expect(dialog(page).getByRole("link", { name: "Open Claude" })).not.toHaveAttribute("href", first!);
 });
 
+test("the dialog stays until the stop is answered, so the next one starts afresh", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/claude-login/cancel", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/settings/general");
+  await startSignIn(page);
+  const first = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
+  await page.keyboard.press("Escape");
+  const cancel = page.waitForRequest("**/claude-login/cancel");
+  await page.getByRole("alertdialog", { name: "Stop signing in?" }).getByRole("button", { name: "Stop signing in" }).click();
+  await cancel;
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(dialog(page)).toBeVisible();
+  answer();
+  await expect(dialog(page)).toHaveCount(0);
+  await startSignIn(page);
+  await expect(dialog(page).getByRole("link", { name: "Open Claude" })).not.toHaveAttribute("href", first!);
+});
+
 test("stopping too late, as the login is moved into place, still updates the row once it is done", async ({ page }) => {
   await page.goto("/settings/general");
   await startSignIn(page);
