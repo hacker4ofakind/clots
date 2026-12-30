@@ -12,9 +12,13 @@ export const requestSchemas = {
   exec: z.object({ ticket: z.string() }),
   cancel: z.object({ ticket: z.string() }),
   file: z.object({ ticket: z.string() }),
+  /** A command's output is known to its session by this ID from now on. */
+  named: z.object({ ticket: z.string(), id: z.string().regex(/^[A-Za-z0-9_-]+$/) }),
   tool: z.object({ ticket: z.string() }),
   after: z.object({ sessionId: z.string(), callId: z.string(), tool: z.string(), input: z.unknown(), ok: z.boolean() }),
   idle: z.object({ sessionId: z.string(), background: z.array(z.object({ kind: z.string(), sessionID: z.string() }).loose()) }),
+  /** What a provider said of a plan's use, as it said it. */
+  limits: z.object({ sessionId: z.string(), frame: z.string() }),
 } as const;
 
 export type RequestKind = keyof typeof requestSchemas;
@@ -37,15 +41,41 @@ interface Answers {
   exec: void;
   cancel: void;
   file: ToolOutput;
+  named: void;
   tool: ToolOutput;
   after: { note?: string };
-  idle: { goOn?: string };
+  /** `goOn` is said to the session, under the message ID `id`, instead of letting it go idle. */
+  idle: { goOn?: string; id?: string };
+  limits: void;
 }
 
 export type Requests = { [K in RequestKind]: { in: z.infer<(typeof requestSchemas)[K]>; out: Answers[K] } };
 
+/** What the plugin says of itself in a folder. */
+export const helloSchema = z.object({
+  version: z.string(),
+  startId: z.string().optional(),
+  /** Of the engine's process: another one means the engine was started again. */
+  bootId: z.string(),
+  /** What the plugin was told when it asked for a tool named `clots_probe`. */
+  probe: z.string(),
+  replaced: z.array(z.string()),
+  tools: z.array(z.string()),
+  /** Sessions the plugin stopped because no daemon was there. */
+  cutOff: z.array(z.string()),
+});
+export type Hello = z.infer<typeof helloSchema>;
+export const PROBE_TOOL = "clots_probe";
+
+/** A tool of the daemon's, as the model is offered it. `input` is a JSON schema. */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  input: Record<string, unknown>;
+}
+
 /** What the daemon asks the plugin. */
-export type AskKind = "hello" | "tools" | "generate";
+export type AskKind = "hello" | "tools" | "session" | "generate";
 
 /** From the plugin. `seen` counts the pieces of an answer that arrived, `resume` asks for the rest of one after a lost channel. */
 export const fromPlugin = z.discriminatedUnion("t", [

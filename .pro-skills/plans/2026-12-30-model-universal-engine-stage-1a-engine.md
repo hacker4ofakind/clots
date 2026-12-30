@@ -208,7 +208,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** both test files and all of `tests/permissions-*.test.ts` pass.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: Files and commands in the Clot's container
 **Files:** `docker/clot-tools.mjs`, `docker/Dockerfile`, `src/engine/clot-tools.ts`, `src/engine/shell.ts`, `engine/plugin/tools.js`, `engine/relay.mjs`, `tests/engine/tools.test.ts`
@@ -468,3 +468,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 1, the Pi.** The laptop cannot run arm64 code, so the image proved there was put together from the published arm64 binaries, without `procps`. The Dockerfile itself has been built for x64 only: its first arm64 build is the Pi's own, in Task 8.
 - **Task 1, not shown live.** A ChatGPT limit error: the plan was at 6%, so none could be had. The runner's handling of it rests on the type (`provider.quota`) seen for Claude until one is met.
 - **Task 2, begun.** `src/engine/protocol.ts`, the daemon's end in `src/engine/bridge.ts` and the pipe `engine/bridge.mjs` are written, with tests over in-memory streams (`tests/engine/bridge-channel.test.ts`). `exec` has a registration of its own, `Bridge.exec(handler)`, since it answers in pieces; `ask` also takes the folder; `forget(ids)` ends what a finished turn left, through the `signal` the `exec` handler is given, which must kill the command. The plugin's end, `container.ts` and the tests against the image are not written.
+- **Task 3, names.** The daemon's own tools are offered to OpenCode under the names they have on Claude Code (`mcp__clots__x`, `mcp__clots_worker__x`, `mcp__clots_audit__x`), so prompts, rules and asks need no translation for them. OpenCode 2.7.0 has no `webfetch`: the plugin adds it.
+- **Task 3, interfaces.** `LiveTurn` also carries the Clot's runner `options`, and `resolve`, `owns` and `skillName`. `canonical` takes the skill mapping as a fourth argument, and a call may have a `cwd` of its own. The decisions are `workerVerdict`, `mainVerdict`, `confinedVerdict` and `afterCall` in `runner.ts`. `EngineJudge` in `judge.ts` keeps the tickets.
+- **Task 3, a patch and a yes.** A patch is put to the user as one call named `Patch`. Everything but the yes is looked at first, so that a call refused for another reason does not use the yes up.
+- **Task 3, rules matched without Claude Code.** They are matched more widely than Claude Code's own only on the engine (`alone` in `match.ts`, `shell-reading.ts`). A search is not refused because a file under it is denied: the ticket carries the patterns (`hidden`) and the helper leaves those files out. What Claude Code itself does with each case was not measured again, since that needs live Claude calls; it belongs before stage 1b removes the old path.

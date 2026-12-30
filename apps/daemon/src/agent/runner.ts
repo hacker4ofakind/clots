@@ -412,6 +412,95 @@ export interface TurnLive {
 
 const asRecord = (input: unknown): Record<string, unknown> => (typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {});
 
+/** One call as it comes to the lock, on either engine. */
+export interface CallUnderLock {
+  name: string;
+  input: unknown;
+  callId?: string;
+  /** The folder it is made in. */
+  cwd: string;
+  /** Its input with every link in its path followed, when that is another. */
+  resolved?: Record<string, unknown>;
+}
+
+/** What the lock needs of a turn beside its request. */
+export interface LockContext {
+  o: RunnerOptions;
+  live: TurnLive;
+  /** The permission rules, with the user's say; undefined when none apply. */
+  rules: TurnRules | undefined;
+}
+
+const ruledCall = async (t: LockContext, call: CallUnderLock, o: { own: string; worktree?: string }): Promise<Verdict | undefined> =>
+  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved }));
+
+/** The verdict on a worker's call: the guard, a push that would lose a commit, revoked skills, the permission rules, and the MCP tools' own. */
+export async function workerVerdict(req: WorkerTurnRequest, t: LockContext, call: CallUnderLock): Promise<Verdict> {
+  for (const input of [call.input, ...(call.resolved ? [call.resolved] : [])]) {
+    const answer = workerHookAnswer(call.name, input, req.guard);
+    if (answer.hookSpecificOutput) return { ok: false, reason: answer.hookSpecificOutput.permissionDecisionReason };
+  }
+  const { command } = asRecord(call.input);
+  const push = typeof command === "string" ? await pushVerdict(command, req.guard) : undefined;
+  if (push && !push.ok) return push;
+  const gone = t.o.revoked?.(call.name, call.input);
+  if (gone) return { ok: false, reason: gone };
+  const refused = await ruledCall(t, call, { own: WORKER_TOOL_SERVER, worktree: req.cwd });
+  if (refused) return refused;
+  return (await mcpDecision(call.name, asRecord(call.input), { own: WORKER_TOOL_SERVER, status: t.live.status, gate: req.calls, granted: t.live.granted, callId: call.callId })) ?? { ok: true };
+}
+
+/** A side session's question quotes a stranger: it may call nothing, whatever else its request says. */
+const withoutTools = (req: MainTurnRequest): boolean => req.noTools === true || req.side !== undefined;
+
+/** The lock's verdict on a call: an MCP tool's from mcpDecision, any other's from the lock's rules. */
+async function lockVerdict(req: MainTurnRequest, t: LockContext, call: Pick<CallUnderLock, "name" | "input" | "callId">): Promise<Verdict> {
+  if (withoutTools(req)) return { ok: false, reason: NO_TOOLS_REFUSAL };
+  return (await mcpDecision(call.name, asRecord(call.input), { own: DAEMON_TOOL_SERVER, status: t.live.status, gate: req.calls, granted: t.live.granted, callId: call.callId })) ?? lockDecision(call.name, asRecord(call.input), t.o.testCommand);
+}
+
+/** The verdict on a main session's call: revoked skills, the lock as a floor, the permission rules, the lock's say, and where a Clapboard file really is. */
+export async function mainVerdict(req: MainTurnRequest, t: LockContext, call: CallUnderLock): Promise<Verdict> {
+  const { o } = t;
+  const input = asRecord(call.input);
+  const gone = o.revoked?.(call.name, call.input);
+  if (gone) return { ok: false, reason: gone };
+  // The lock is a floor: it is looked at before the rules, so that nothing it refuses is ever put to the user. An MCP tool
+  // has no lock but what mcpDecision says, which comes after them.
+  if (!withoutTools(req) && (call.name.startsWith("mcp__") || lockDecision(call.name, input, o.testCommand).ok)) {
+    const refused = await ruledCall(t, call, { own: DAEMON_TOOL_SERVER });
+    if (refused) return refused;
+  }
+  const verdict = await lockVerdict(req, t, call);
+  if (!verdict.ok) return verdict;
+  if (call.resolved && !call.name.startsWith("mcp__")) {
+    const there = lockDecision(call.name, call.resolved, o.testCommand);
+    if (!there.ok) return there;
+  }
+  // A file in ~/clapboards/ may be a link to somewhere else, made by a worker: it is written only when it is what it says it is.
+  const target = input.file_path;
+  if ((call.name === "Write" || call.name === "Edit") && isClapboardFile(target) && o.clapboardPathOk && !(await o.clapboardPathOk(target as string))) {
+    return { ok: false, reason: "Refused: that path in ~/clapboards/ is a link to somewhere else, or could not be checked." };
+  }
+  return verdict;
+}
+
+/** The verdict on a confined turn's call: only its own tools, and the user's rules, none of which can be asked about from there. */
+export async function confinedVerdict(tools: ConfinedTools | undefined, t: LockContext, call: CallUnderLock): Promise<Verdict> {
+  const allowed = tools !== undefined && confinedToolSpecs(tools).some((spec) => `mcp__${AUDIT_TOOL_SERVER}__${spec.name}` === call.name);
+  if (!allowed || !ownServerAlone(await t.live.status.get(), AUDIT_TOOL_SERVER)) return { ok: false, reason: CONFINED_REFUSAL };
+  return (await ruledCall({ ...t, rules: t.rules && { ...t.rules, gate: undefined } }, call, { own: AUDIT_TOOL_SERVER })) ?? { ok: true };
+}
+
+/** What a call that ran is followed by: the memory it read is reported, and the daemon's note about it given back. */
+export async function afterCall(req: TurnRequest, o: RunnerOptions, call: { name: string; input: unknown }): Promise<string | undefined> {
+  if (req.role === "main" && !withoutTools(req)) {
+    const read = memoryReads(call.name, call.input);
+    if (read.length > 0) req.onRead?.(read);
+  }
+  return (await postToolAnswer(o, { tool_name: call.name, tool_input: call.input })).hookSpecificOutput?.additionalContext;
+}
+
 /** The SDK options for a turn, apart from its input and session ID. `live` is read by its hooks; without it no connector tool is found. */
 export function turnOptions(req: TurnRequest, o: RunnerOptions, live: TurnLive = { status: new McpStatusCache(async () => []), granted: new Set() }): Options {
   const cwd = req.cwd ?? o.cwd ?? CWD;
@@ -419,17 +508,11 @@ export function turnOptions(req: TurnRequest, o: RunnerOptions, live: TurnLive =
   const roster = req.role === "main" ? (req.roster ?? "") : "";
   const rules = o.userRules?.() ?? "";
   const imported = (o.pluginDirs?.() ?? []).map((path) => ({ type: "local" as const, path }));
-  const own = req.role === "main" ? DAEMON_TOOL_SERVER : WORKER_TOOL_SERVER;
-  const mcp = (toolName: string, input: unknown, callId: string | undefined) => mcpDecision(toolName, asRecord(input), { own, status: live.status, gate: req.calls, granted: live.granted, callId });
   const turnRules = (): TurnRules | undefined => (o.permissions ? { rules: o.permissions.rules(), gate: req.calls, granted: live.granted } : undefined);
   // The folder each call is made in, which only the hook is told: the permission callback that may follow looks it up.
   const folders = new Map<string, string>();
   const folderOf = (callId: string | undefined) => (callId === undefined ? undefined : folders.get(callId)) ?? cwd;
-  // The permission rules' say before a call: after the fixed floors, before anything else decides.
-  const ruled = async (toolName: string, input: unknown, at: string, callId: string | undefined): Promise<Verdict | undefined> => {
-    const turn = turnRules();
-    return turn && (await ruleRefusal(turn, toolName, asRecord(input), { cwd: at, worktree: req.role === "worker" ? req.cwd : undefined, own, callId }));
-  };
+  const lock = (): LockContext => ({ o, live, rules: turnRules() });
   const common = {
     model: req.model,
     effort: req.effort,
@@ -471,17 +554,7 @@ ${rules}`) },
               async (hook, callId) => {
                 if (hook.hook_event_name !== "PreToolUse") return {};
                 if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
-                const answer = workerHookAnswer(hook.tool_name, hook.tool_input, req.guard);
-                if (answer.hookSpecificOutput) return answer;
-                const { command } = asRecord(hook.tool_input);
-                const push = typeof command === "string" ? await pushVerdict(command, req.guard) : undefined;
-                if (push && !push.ok) return hookAnswer(push);
-                const gone = o.revoked?.(hook.tool_name, hook.tool_input);
-                if (gone) return hookAnswer({ ok: false, reason: gone });
-                const refused = await ruled(hook.tool_name, hook.tool_input, hook.cwd ?? cwd, callId);
-                if (refused) return hookAnswer(refused);
-                const verdict = await mcp(hook.tool_name, hook.tool_input, callId);
-                return verdict === undefined ? {} : hookAnswer(verdict);
+                return hookAnswer(await workerVerdict(req, lock(), { name: hook.tool_name, input: hook.tool_input, callId, cwd: hook.cwd ?? cwd }));
               },
             ],
           },
@@ -492,13 +565,6 @@ ${rules}`) },
     };
   }
   if (req.confined) return confinedOptions(req, o, req.confined, { common, container, cwd, live, turnRules, folderOf });
-  // A side session's question quotes a stranger: it may call nothing, whatever else its request says.
-  const noTools = req.noTools === true || req.side !== undefined;
-  // The lock's verdict on a call: an MCP tool's from mcpDecision, any other's from the lock's rules.
-  const decide = async (toolName: string, input: unknown, callId: string | undefined): Promise<Verdict> => {
-    if (noTools) return { ok: false, reason: NO_TOOLS_REFUSAL };
-    return (await mcp(toolName, input, callId)) ?? lockDecision(toolName, asRecord(input), o.testCommand);
-  };
   return {
     ...common,
     ...(req.tools ? { mcpServers: { [DAEMON_TOOL_SERVER]: toolServer(req.tools) } } : {}),
@@ -518,22 +584,7 @@ ${rules}`) },
             async (hook, callId) => {
               if (hook.hook_event_name !== "PreToolUse") return {};
               if (callId !== undefined && hook.cwd) folders.set(callId, hook.cwd);
-              const gone = o.revoked?.(hook.tool_name, hook.tool_input);
-              if (gone) return hookAnswer({ ok: false, reason: gone });
-              // The lock is a floor: it is looked at before the rules, so that nothing it refuses is ever put to the user. An MCP tool
-              // has no lock but what mcpDecision says, which comes after them.
-              if (!noTools && (hook.tool_name.startsWith("mcp__") || lockDecision(hook.tool_name, asRecord(hook.tool_input), o.testCommand).ok)) {
-                const refused = await ruled(hook.tool_name, hook.tool_input, hook.cwd ?? cwd, callId);
-                if (refused) return hookAnswer(refused);
-              }
-              const answer = hookAnswer(await decide(hook.tool_name, hook.tool_input, callId));
-              if (answer.hookSpecificOutput) return answer;
-              // A file in ~/clapboards/ may be a link to somewhere else, made by a worker: it is written only when it is what it says it is.
-              const target = (hook.tool_input as { file_path?: unknown } | null)?.file_path;
-              if ((hook.tool_name === "Write" || hook.tool_name === "Edit") && isClapboardFile(target) && o.clapboardPathOk && !(await o.clapboardPathOk(target as string))) {
-                return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: "Refused: that path in ~/clapboards/ is a link to somewhere else, or could not be checked." } };
-              }
-              return answer;
+              return hookAnswer(await mainVerdict(req, lock(), { name: hook.tool_name, input: hook.tool_input, callId, cwd: hook.cwd ?? cwd }));
             },
           ],
         },
@@ -543,9 +594,8 @@ ${rules}`) },
           hooks: [
             async (hook) => {
               if (hook.hook_event_name !== "PostToolUse") return {};
-              const read = noTools ? [] : memoryReads(hook.tool_name, hook.tool_input);
-              if (read.length > 0) req.onRead?.(read);
-              return postToolAnswer(o, hook);
+              const note = await afterCall(req, o, { name: hook.tool_name, input: hook.tool_input });
+              return note === undefined ? {} : { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: note } };
             },
           ],
         },
@@ -571,7 +621,7 @@ ${rules}`) },
         : {}),
     },
     canUseTool: async (toolName: string, toolInput: Record<string, unknown>, options: { toolUseID?: string; decisionReasonType?: string }) => {
-      let verdict = await decide(toolName, toolInput, options?.toolUseID);
+      let verdict = await lockVerdict(req, lock(), { name: toolName, input: toolInput, callId: options?.toolUseID });
       // An ask rule's call is told by the reason's type; a compound line can come under another, so the daemon's own reading counts too.
       // The lock has spoken first: a yes never unlocks a write.
       const turn = turnRules();
@@ -599,13 +649,7 @@ function confinedOptions(
   t: { common: object; container: string; cwd: string; live: TurnLive; turnRules: () => TurnRules | undefined; folderOf: (callId: string | undefined) => string },
 ): Options {
   const { tools, guard } = confinement;
-  const allowed = new Set(tools ? confinedToolSpecs(tools).map((spec) => `mcp__${AUDIT_TOOL_SERVER}__${spec.name}`) : []);
-  const verdict = async (toolName: string, input: unknown, callId: string | undefined): Promise<Verdict> => {
-    if (!allowed.has(toolName) || !ownServerAlone(await t.live.status.get(), AUDIT_TOOL_SERVER)) return { ok: false, reason: CONFINED_REFUSAL };
-    // The user's rules bind these calls too, and none of them can be asked about from here.
-    const turn = t.turnRules();
-    return (turn && (await ruleRefusal({ ...turn, gate: undefined }, toolName, asRecord(input), { cwd: t.folderOf(callId), own: AUDIT_TOOL_SERVER, callId }))) ?? { ok: true };
-  };
+  const verdict = (name: string, input: unknown, callId: string | undefined): Promise<Verdict> => confinedVerdict(tools, { o, live: t.live, rules: t.turnRules() }, { name, input, callId, cwd: t.folderOf(callId) });
   const env: Record<string, string> = {
     ...o.env,
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",

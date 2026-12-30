@@ -2,6 +2,7 @@ import path from "node:path";
 import { expandHome, globMatch, matchesRule, type ParsedRule } from "@clots/ui-api-schemas";
 import { parseDeletes, type DeleteTarget } from "./deletes.js";
 import type { ResolvedRules, ValidRule } from "./rules.js";
+import { commandsIn, filesIn } from "./shell-reading.js";
 
 /** A call as the rules see it. */
 export type DaemonCall =
@@ -12,8 +13,11 @@ export type DaemonCall =
   | { kind: "browser"; host: string }
   /** A shell line, for what it deletes. `worktree` is the place of a worker, where deleting is its own business. */
   | { kind: "bash"; command: string; cwd: string; worktree?: string }
-  /** A built-in tool's call, for the rules Claude Code matches itself: the daemon reads them to name the one that asked. */
-  | { kind: "tool"; tool: string; input: Record<string, unknown>; cwd: string };
+  /**
+   * A built-in tool's call, for the rules Claude Code matches itself: the daemon reads them to name the one that asked. `alone` says
+   * that nothing else matches them, as on the engine: then all that such a rule covers is looked for here.
+   */
+  | { kind: "tool"; tool: string; input: Record<string, unknown>; cwd: string; alone?: boolean };
 
 /** The first rule that covers the call: the deny rules are looked at first. */
 export function matchCall(rules: ResolvedRules, call: DaemonCall): ValidRule | undefined {
@@ -39,7 +43,7 @@ function matcher(call: DaemonCall): (rule: ParsedRule) => boolean {
       return (rule) => rule.form === "delete" && targets.some((target) => covers(rule, target, call.worktree));
     }
     case "tool":
-      return (rule) => rule.form === "native" && matchesNative(rule, call.tool, call.input, call.cwd);
+      return (rule) => rule.form === "native" && (matchesNative(rule, call.tool, call.input, call.cwd) || (call.alone === true && matchesBeyond(rule, call.tool, call.input, call.cwd)));
   }
 }
 
@@ -98,9 +102,32 @@ export function matchesNative(rule: ParsedRule, tool: string, input: Record<stri
   return false;
 }
 
-function matchesCommand(spec: string, line: string): boolean {
+/**
+ * What Claude Code stops besides, once it has a rule: a file rule on the files a shell line names, a `Read` rule on what would write
+ * the file, and a `Bash` rule on the commands inside substitutions, subshells and loops.
+ */
+function matchesBeyond(rule: ParsedRule, tool: string, input: Record<string, unknown>, cwd: string): boolean {
+  const { spec } = rule;
+  if (SHELL_TOOLS.has(tool) && typeof input.command === "string") {
+    const { command } = input;
+    if (rule.tool === "Bash") return spec !== undefined && matchesCommand(spec, command, commandsIn(command));
+    if (spec === undefined || FILE_TOOLS[rule.tool] === undefined) return false;
+    const files = filesIn(command, cwd);
+    return (rule.tool === "Read" ? [...files.read, ...files.write] : files.write).some((file) => matchesFile(spec, file, cwd));
+  }
+  if (rule.tool !== "Read" || !FILE_TOOLS.Edit!.includes(tool)) return false;
+  const file = input.file_path ?? input.notebook_path;
+  return spec === undefined || (typeof file === "string" && matchesFile(spec, path.posix.resolve(cwd, file), cwd));
+}
+
+/** The files a search must leave out: those a `Read` rule covers, each as the pattern of absolute paths it is. */
+export function hiddenFrom(rules: ResolvedRules, cwd: string): string[] {
+  return [...rules.deny, ...rules.ask].flatMap(({ parsed }) => (parsed.form === "native" && parsed.tool === "Read" && parsed.spec !== undefined ? [filePattern(parsed.spec, cwd)] : []));
+}
+
+function matchesCommand(spec: string, line: string, commands = commandsOf(line)): boolean {
   const prefix = spec.endsWith(":*") ? spec.slice(0, -2) : undefined;
-  return commandsOf(line).some((command) => {
+  return commands.some((command) => {
     if (prefix !== undefined) return command === prefix || command.startsWith(`${prefix} `) || (prefix.includes("*") && globMatch(`${prefix} **`, command, { sep: "" }));
     // A trailing " *" also stands for no arguments.
     return globMatch(spec, command, { sep: "" }) || (spec.endsWith(" *") && globMatch(spec.slice(0, -2), command, { sep: "" }));
@@ -146,8 +173,11 @@ function commandsOf(line: string): string[] {
 }
 
 /** A file rule's path: `//x` is absolute, `~/x` is in the home folder, anything else starts at the project; a bare name matches anywhere. */
+const filePattern = (spec: string, cwd: string): string =>
+  spec.startsWith("//") ? spec.slice(1) : spec.startsWith("~") ? expandHome(spec) : spec.includes("/") ? path.posix.join(cwd, spec.replace(/^\.?\//, "")) : `**/${spec}`;
+
 function matchesFile(spec: string, file: string, cwd: string): boolean {
-  const pattern = spec.startsWith("//") ? spec.slice(1) : spec.startsWith("~") ? expandHome(spec) : spec.includes("/") ? path.posix.join(cwd, spec.replace(/^\.?\//, "")) : `**/${spec}`;
+  const pattern = filePattern(spec, cwd);
   const folder = pattern.endsWith("/**") ? pattern.slice(0, -3) : undefined;
   return globMatch(pattern, file, { sep: "/" }) || globMatch(`${pattern.replace(/\/$/, "")}/**`, file, { sep: "/" }) || (folder !== undefined && globMatch(folder, file, { sep: "/" }));
 }
