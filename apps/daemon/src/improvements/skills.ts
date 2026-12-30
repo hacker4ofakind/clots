@@ -28,8 +28,8 @@ export interface Section {
 }
 
 export interface Extension {
-  /** What the shipped skill was when the extension was made. */
-  base: { description: string; headings: string[] };
+  /** What the shipped skill was when the extension was saved. An extension saved before `blocks` were kept has none. */
+  base: { description: string; headings: string[]; blocks?: Record<string, string> };
   sections: Section[];
   files: Files;
 }
@@ -64,21 +64,60 @@ export interface Parent {
   description: string;
   headings: string[];
   text: string;
+  /** A digest of what each part of its guidance says, by {@link blocksOf}. */
+  blocks: Record<string, string>;
 }
 
 const HEADING = /^(#{1,6})\s+(.+?)\s*$/;
 const headingsOf = (text: string) => text.split("\n").flatMap((line) => HEADING.exec(line)?.[2] ?? []);
 
+/**
+ * A digest of each part of a shipped skill: the words directly under each heading of SKILL.md, under "" those before the
+ * first, and every other Markdown file whole under its name. Blank lines and trailing spaces say nothing.
+ */
+function blocksOf(text: string, files: [string, string][]): Record<string, string> {
+  const parts = new Map<string, string[]>();
+  let heading = "";
+  let fenced = false;
+  for (const line of text.replace(/^---\n[\s\S]*?\n---\n/, "").split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    const found = fenced ? null : HEADING.exec(line);
+    if (found) heading = found[2]!;
+    const words = parts.get(heading) ?? [];
+    parts.set(heading, words);
+    if (!found && line.trim() !== "") words.push(line.trimEnd());
+  }
+  return Object.fromEntries([...[...parts].map(([name, lines]) => [name, digest(lines)] as const), ...files.map(([file, body]) => [file, digest(body.split("\n").map((l) => l.trimEnd()).filter((l) => l !== ""))] as const)]);
+}
+
+/** The parts of a shipped skill that are new or say something else than when the extension was saved. */
+function changedSince(base: Extension["base"], parent: Parent): string[] {
+  const was = base.blocks;
+  // Without blocks only a new heading can be told.
+  if (!was) return parent.headings.filter((h) => !base.headings.includes(h));
+  return Object.keys(parent.blocks).filter((part) => was[part] !== parent.blocks[part]);
+}
+
+/** The Markdown files beside a shipped skill's SKILL.md, which a session reads as guidance too. */
+function referencesOf(dir: string): [string, string][] {
+  return (fs.readdirSync(dir, { recursive: true }) as string[])
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".md") && file !== "SKILL.md")
+    .sort()
+    .map((file) => [file, fs.readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n")]);
+}
+
 /** A skill the daemon ships, or undefined. */
 export function parentOf(plugin: string, name: string): Parent | undefined {
   if (!/^[a-z0-9-]{1,48}$/.test(name)) return undefined;
+  const dir = path.join(plugin, "skills", name);
   let text: string;
   try {
-    text = fs.readFileSync(path.join(plugin, "skills", name, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
+    text = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
   } catch {
     return undefined;
   }
-  return { name, description: frontMatter(text).description ?? "", headings: headingsOf(text), text };
+  return { name, description: frontMatter(text).description ?? "", headings: headingsOf(text), text, blocks: blocksOf(text, referencesOf(dir)) };
 }
 
 export const parentNames = (plugin: string): string[] => fs.readdirSync(path.join(plugin, "skills")).filter((name) => parentOf(plugin, name) !== undefined).sort();
@@ -148,7 +187,7 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
   const local = d.setup.extension<Extension>(clot, name);
   if (shared) layers.push({ layer: "shared", extension: shared });
   if (local) layers.push({ layer: "local", extension: local });
-  const revision = digest([parent?.text ?? null, layers]);
+  const revision = digest([parent?.blocks ?? null, parent?.text ?? null, layers]);
   const flags: string[] = [];
   const assets: Resolved["assets"] = [];
   if (!parent) return { parent: name, body: undefined, assets, revision, flags: layers.length > 0 ? [`The shipped skill ${name} is gone; its extension is kept and not loaded.`] : [] };
@@ -159,6 +198,9 @@ export function resolveBundle(d: ExtensionsDeps, clot: string, name: string): Re
       flags.push(`The shipped skill ${name} is now another skill than the ${layer} extension was made for, which is kept and not loaded.`);
       continue;
     }
+    // Whether new words contradict an addition takes judgement: the review is told where to look.
+    const changed = changedSince(extension.base, parent);
+    if (changed.length > 0) flags.push(`Shipped ${name} changed since the ${layer} extension was saved, in ${changed.map((part) => (part === "" ? "the introduction" : `"${part}"`)).join(", ")}: check for contradictions.`);
     // A layer's references are to its own files, wherever another layer has one of the same name.
     const own = (text: string) => Object.keys(extension.files).reduce((out, file) => out.split(`](${file})`).join(`](${ROOT}/${layer}/${file})`).split(`\`${file}\``).join(`\`${ROOT}/${layer}/${file}\``), text.trim());
     const label = `_Added for ${layer === "shared" ? "every Clot" : "this Clot"}._`;
@@ -427,7 +469,7 @@ export function extensionDestination(d: SkillDeps): Destination {
       const whole = { "SKILL.md": `---\nname: ${name}\ndescription: extension\n---\n${sections.map((s) => s.text).join("\n\n")}`, ...files };
       const checked = validateSkill(toBuffers(whole), "setup");
       if (!checked.ok) return { refused: checked.reason };
-      const after: Extension = { base: { description: parent.description, headings: parent.headings }, sections, files };
+      const after: Extension = { base: { description: parent.description, headings: parent.headings, blocks: parent.blocks }, sections, files };
       const made = step(before, after);
       const notes = [scope === "all" ? "Every Clot reads it whenever it loads the skill." : `Only ${who} reads it, whenever it loads the skill.`];
       if (scope === "all" && d.setup.extension(clot, name)) notes.push(`${who}'s own additions stay on top of it.`);
