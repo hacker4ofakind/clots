@@ -176,6 +176,16 @@ describe("a project change", () => {
     expect(await refusedOf(gh, { kind: "document", edits: [remove, edit("See", "Read")] })).toContain("links to `docs/setup.md`, which is not there");
   });
 
+  it("reads a moved file's old links from where it was, so one that leaves the repository now counts as new", async () => {
+    const doc = "See [s](../../docs/setup.md).\n";
+    const map = "- [deep](docs/a/deep.md)\n";
+    const gh = new FakeGithub({ ...FILES, "CLAUDE.md": map, "docs/a/deep.md": doc });
+    const move: EditRequest = { op: "move", path: "docs/a/deep.md", to: "docs/deep.md", revision: rev(doc) };
+    const pointer: EditRequest = { op: "replace", path: "CLAUDE.md", revision: rev(map), replace: [{ old: "docs/a/deep.md", new: "docs/deep.md" }] };
+    expect(await refusedOf(gh, { kind: "document", edits: [move, pointer] })).toContain("outside the repository");
+    expect(await refusedOf(gh, { kind: "map", edits: [{ op: "write", path: "src/CLAUDE.md", text: "[x](..notes.md)\n" }] })).toContain("which is not there");
+  });
+
   it("refuses new text with characters nobody can see, and leaves those that were there", async () => {
     const was = "# Setup\n\nOld\u200bword.\n";
     const gh = new FakeGithub({ ...FILES, "docs/setup.md": was });

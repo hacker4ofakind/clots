@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { EditRequest } from "../src/improvements/project/types.js";
 import type { RemoteOp } from "./helpers/fake-github.js";
 import { GUIDANCE, HOUR, projectHarness, refIn, worker } from "./helpers/project.js";
 
@@ -168,6 +169,24 @@ describe("publishing an approved change", () => {
     expect([again.store.projects.get(fits)!.pull, again.store.projects.get(behind)!.pull]).toEqual([first!.number, second!.number]);
     expect(again.github.text(first!.branch, "docs/deploy.md")).toBe(GUIDANCE["docs/deploy.md"]);
     expect(again.github.text(second!.branch, "docs/deploy.md")).toBe("# Deploy\n\nPush a signed tag.\n\nThen wait.\n");
+  });
+
+  it("keeps the order of approval where a change cannot join yet and a later one touches the same", async () => {
+    const h = make();
+    await h.approve("home", h.small("home"));
+    await h.idle();
+    h.publisher.stop();
+    h.github.push("main", { "docs/deploy.md": "# Deploy\n\nPush a tag.\n\nThen wait.\n" });
+    const map: EditRequest = { op: "write", path: "src/CLAUDE.md", text: "# Source\n" };
+    const older = await h.approve("home", { kind: "document", edits: [h.replace("home", "docs/deploy.md", "Push a tag.", "Push a signed tag."), { op: "write", path: "docs/x.md", text: "# X\n" }, h.replace("home", "CLAUDE.md", "Tests are in `tests/`.", "Tests are in `tests/`. See [x](docs/x.md).")] });
+    const newer = await h.approve("graphite", { kind: "map", edits: [h.replace("graphite", "CLAUDE.md", "## Docs", "## Documents")] });
+    const apart = await h.approve("home", { kind: "map", edits: [map] });
+    const again = make({ store: h.store, github: h.github, clock: h.clock });
+    await again.publisher.start();
+    await again.idle();
+    const [first, second] = housekeeping(again);
+    expect([again.store.projects.get(apart)!.pull, again.store.projects.get(older)!.pull]).toEqual([first!.number, second!.number]);
+    expect(again.store.projects.get(newer)).toMatchObject({ phase: "queued", reason: "overlap" });
   });
 
   it("does not commit to a pull request that closed while it waited for the branch", async () => {
@@ -502,6 +521,45 @@ describe("the owner's rules at publication", () => {
     await h.idle();
     expect(question(h)).toBeUndefined();
     expect(await h.asks.answer(ask.id, { action: "allow" })).toMatchObject({ status: "closed" });
+  });
+
+  it("asks nothing for a batch cancelled while its question was being made ready, and keeps the others queued", async () => {
+    const h = make({ permissions: [ASK] });
+    const one = refIn(await h.propose("home", h.small("home")));
+    const two = refIn(await h.propose("graphite", h.small("graphite", "deploy")));
+    h.publisher.stop();
+    await h.answer("home");
+    await h.answer("graphite");
+    const again = make({ store: h.store, github: h.github, clock: h.clock, permissions: [ASK] });
+    const head = again.github.head.bind(again.github);
+    vi.spyOn(again.github, "head").mockImplementation(async (slug, branch) => {
+      const attempt = again.store.projects.get(one)!.attempt;
+      if (attempt !== null && again.store.projects.get(two)!.attempt === attempt) again.store.projects.cancel(one, again.clock.now);
+      return head(slug, branch);
+    });
+    await again.publisher.start();
+    await again.idle();
+    expect(again.phase(one)).toBe("cancelled");
+    expect(again.store.openAsks("home")).toEqual([]);
+    expect(again.store.projects.get(two)).toMatchObject({ phase: "asking" });
+    expect(again.store.projects.get(two)!.attempt).not.toBeNull();
+    await again.asks.answer(question(again, "graphite")!.id, { action: "allow" });
+    await again.idle();
+    expect(again.phase(two)).toBe("pr_open");
+  });
+
+  it("keeps a question whose cancellation was rolled back", async () => {
+    const h = make({ permissions: [ASK] });
+    const ref = await h.approve("home", h.small("home"));
+    await h.idle();
+    expect(() =>
+      h.store.inTransaction(() => {
+        h.store.projects.cancel(ref, h.clock.now);
+        throw new Error("a later write failed");
+      }),
+    ).toThrow("a later write failed");
+    await h.idle();
+    expect(question(h)).toBeDefined();
   });
 
   it("does not use a yes for anything but what it was given for", async () => {

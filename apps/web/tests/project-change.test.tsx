@@ -35,12 +35,15 @@ describe("one file of a project change", () => {
 
   it("never shows two different texts as one: moved line endings, and a file's own dots and arrows", () => {
     const swapped = describeFile(file({ before: "a\r\nb\n", after: "a\nb\r\n" }));
-    expect(swapped.facts).toEqual(["The file mixes line endings. Windows (CRLF) was on line 1, and is on line 2 now."]);
-    expect(facts({ before: "a\n", after: "a\r\nb\nc\r\nd\r\n" })).toContain("was on no line, and is on lines 1, 3-4 now");
-    expect(facts({ op: "add", before: null, beforeMode: null, after: "a\r\nb\n" })).toContain("Windows (CRLF) on line 1, Unix (LF) on the rest.");
+    expect(swapped.facts).toEqual(["Windows (CRLF) line endings were on line 1, and are on line 2 now."]);
+    expect(facts({ before: "a\n", after: "a\r\nb\nc\r\nd\r\n" })).toContain("were on no line, and are on lines 1, 3-4 now");
+    expect(facts({ op: "add", before: null, beforeMode: null, after: "a\r\nb\n" })).toContain("Windows (CRLF) on line 1, Unix (LF) on the other lines that have one.");
+    expect(facts({ op: "remove", before: "a\nb\r\nc", after: null, afterMode: null })).toContain("Windows (CRLF) on line 2,");
     const dot = describeFile(file({ before: "end \nto →\n", after: "end·\nto\t\n" }));
     expect([dot.before, dot.after]).toEqual(["end·\nto ⟦U+2192⟧".replace("to ", "to·"), "end⟦U+00B7⟧\nto→"]);
     expect(dot.facts.join(" ")).toContain("is drawn by its number");
+    const typed = describeFile(file({ before: "end·\nx\u200b\n", after: "end⟦U+00B7⟧\nx⟦U+200B⟧\n" }));
+    expect([typed.before, typed.after]).toEqual(["end⟦U+00B7⟧\nx⟦U+200B⟧", "end⟦U+27E6⟧U+00B7⟧\nx⟦U+27E6⟧U+200B⟧"]);
   });
 
   it("draws characters nobody can see, and names their lines", () => {

@@ -364,11 +364,8 @@ export class Publisher {
     }
     const own = this.queue.attempts(repoId, target).filter((a) => a.lane === "batch" && a.phase === "watching" && a.route === "housekeeping" && a.pull !== null);
     // What an open pull request of ours changes already goes first: a second one over the same file would only conflict.
-    const free: Item[] = [];
-    for (const item of ready) {
-      if (own.every((a) => a.members.every((m) => disjoint(this.item(m)!.project.patch, item.project.patch)))) free.push(item);
-      else this.queue.move(item.at, { phase: "queued", reason: "overlap" }, this.now());
-    }
+    const free = this.inOrder(ready, (item) => own.every((a) => a.members.every((m) => disjoint(this.item(m)!.project.patch, item.project.patch))));
+    for (const item of ready) if (!free.includes(item)) this.queue.move(item.at, { phase: "queued", reason: "overlap" }, this.now());
     if (free.length === 0) return moved;
 
     const reuse = await this.reusable(own, activity.pulls, slug, target, free);
@@ -398,6 +395,16 @@ export class Publisher {
     return offer.allowed.includes("direct") && !this.queue.triedDirect(at) && routeFingerprint({ binding, audience: patch.audience }, offer.allowed, this.d.policy(binding.repoId, binding.target)) === offer.fingerprint;
   }
 
+  /** The changes that may go: one that has to wait holds back those after it that touch what it does. */
+  private inOrder(items: Item[], may: (item: Item) => boolean): Item[] {
+    const held: Item[] = [];
+    return items.filter((item) => {
+      const goes = held.every((h) => disjoint(h.project.patch, item.project.patch)) && may(item);
+      if (!goes) held.push(item);
+      return goes;
+    });
+  }
+
   /** The first change and those after it that fit with it: other files, the same allowed ways, and within one commit's limits. */
   private compatible(items: Item[], already: string[] = []): Item[] {
     const chosen: Item[] = [];
@@ -416,13 +423,13 @@ export class Publisher {
       const mine = own.filter((a) => a.pull === pull.number);
       if (mine.length === 0 || pull.base !== target || pull.headRepo !== slug || pull.branch !== mine[0]!.branch) continue;
       const files = [...new Set(mine.flatMap((a) => a.files.map((f) => f.path)))];
-      const small = items.filter((i) => new Set([...files, ...i.project.patch.files.map((f) => f.path)]).size <= MAX_PULL_FILES);
-      if (small.length === 0) continue;
+      const small = (i: Item) => new Set([...files, ...i.project.patch.files.map((f) => f.path)]).size <= MAX_PULL_FILES;
+      if (!items.some(small)) continue;
       // Every commit on it is one of ours, or it is left alone. A commit that takes one back counts among them.
       if (!(await this.onlyOurs(mine[0]!, pull.headSha))) continue;
       const tree = await this.treeAt(slug, pull.headSha);
       // Each against what that pull request holds, which may be behind what it was checked against on the target.
-      const fit = small.filter((i) => standing(tree, i.project.patch) === "ready");
+      const fit = this.inOrder(items, (i) => small(i) && standing(tree, i.project.patch) === "ready");
       if (fit.length > 0) return { pull, files, items: fit };
     }
     return undefined;
@@ -593,6 +600,8 @@ export class Publisher {
     const allowed: string[] = [];
     let waits = false;
     for (const item of items) {
+      // Cancelled while GitHub or a card was waited for: nothing more is written for it, and the others are queued again.
+      this.stillHeld(a);
       const verdict = this.verdict(a, item, a.createsBranch);
       if ("deny" in verdict) this.drop(a, { ref: item.at, change: { phase: "blocked", reason: "denied" } });
       if (verdict.ask.length === 0) continue;
@@ -614,6 +623,7 @@ export class Publisher {
       // Asked again only where the question never reached the chat: it is the same one, by its key.
       await this.d.ask(item.at.clot, { key, proposal: item.at.id, revision: item.at.revision, attempt: a.id, operation: a.route, repository: a.slug, branch: a.branch, target: a.target, title: item.p.text.title, paths: item.project.patch.files.map((f) => f.path), rules, approvedAt: item.at.approvedAt });
     }
+    this.stillHeld(a);
     if (waits) throw new Hold();
     return this.store.inTransaction(() => {
       if (!this.queue.use(keys)) throw new Hold();
@@ -621,6 +631,13 @@ export class Publisher {
       for (const m of a.members) this.queue.move(m, { phase: "claimed", reason: null, retryAt: null, retries: 0 }, this.now());
       return next;
     });
+  }
+
+  /** Stops at a batch that was let go of, and takes back a question that was still being put when it was. */
+  private stillHeld(a: Attempt): void {
+    if (this.queue.active(a)) return;
+    void this.d.withdrawAsks(a.id, "what it would publish changed").catch(() => undefined);
+    throw new Hold();
   }
 
   /** The new branch, at exactly the commit the change was checked against. */

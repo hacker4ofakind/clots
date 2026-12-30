@@ -345,5 +345,5 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 - **Waiting out a failure (task 3).** A change or batch with a `retryAt` in the future is left alone by every wake, not only by the timer. A daemon start clears the wait, and so does the owner asking for another try.
 - **Questions of a batch that ended (tasks 2, 3).** `ProjectStore` drops its unanswered grants and tells `onVoided`; the publisher takes the cards back from there, a cancellation included.
 - **The pull request at commit time (task 3).** It is read again right before a commit, with its head, not only when the batch is frozen.
-- **An open housekeeping pull request (task 3).** Every change added to it is checked against that branch, which may be behind the target.
-- **Line endings and drawn marks (task 5).** A file that mixes endings says which lines have CRLF before and after. A dot or arrow the file itself has at a line end is drawn by its number.
+- **An open housekeeping pull request (task 3).** Every change added to it is checked against that branch, which may be behind the target. A change that has to wait holds back later ones that touch what it does.
+- **Line endings and drawn marks (task 5).** A file that mixes endings says which lines have CRLF before and after. A dot or arrow the file itself has at a line end, and any ⟦, are drawn by their numbers.

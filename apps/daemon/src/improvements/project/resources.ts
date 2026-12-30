@@ -392,9 +392,10 @@ function checkLinks(ctx: ProjectContext, files: PatchFile[], there: (path: strin
   const changed = new Set(files.map((f) => f.path));
   for (const one of files) {
     if (one.after === null || one.afterMode !== "100644") continue;
-    const had = new Set(one.before !== null ? linksOf(one.path, one.before) : one.movedFrom !== undefined ? linksOf(one.path, files.find((f) => f.path === one.movedFrom)!.before!) : []);
+    const had = new Set(one.before !== null ? linksOf(one.path, one.before) : one.movedFrom !== undefined ? linksOf(one.movedFrom, files.find((f) => f.path === one.movedFrom)!.before!) : []);
     for (const target of linksOf(one.path, one.after)) {
-      if (target.startsWith("..") || pathProblem(target) !== undefined) {
+      // A `..` that leaves the repository is a segment of its own, which no path may have.
+      if (pathProblem(target) !== undefined) {
         if (had.has(target)) continue;
         return { refused: `\`${one.path}\` links outside the repository` };
       }

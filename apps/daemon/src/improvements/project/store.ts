@@ -232,6 +232,8 @@ export class ProjectStore {
   private void(attempt: string): void {
     if (this.db.prepare("DELETE FROM project_grants WHERE attempt = ? AND state = 'asked'").run(attempt).changes === 0) return;
     queueMicrotask(() => {
+      // What ended it may have been rolled back with the rest of its transaction, and then the question still stands.
+      if (this.db.prepare("SELECT ended FROM project_attempts WHERE id = ?").pluck().get(attempt) !== 1) return;
       for (const listener of this.voided) listener(attempt);
     });
   }
@@ -415,6 +417,11 @@ export class ProjectStore {
   end(a: Attempt, now: number): void {
     this.db.prepare("UPDATE project_attempts SET ended = 1, updated_at = ? WHERE id = ?").run(now, a.id);
     this.void(a.id);
+  }
+
+  /** Whether the batch is still this caller's: not ended, and not taken over since it was read. */
+  active(a: Attempt): boolean {
+    return this.db.prepare("SELECT 1 FROM project_attempts WHERE id = ? AND generation = ? AND ended = 0").get(a.id, a.generation) !== undefined;
   }
 
   /** Every batch belongs to this process from here on, and a start is a fresh try for what was waiting one out. */
