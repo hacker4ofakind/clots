@@ -84,7 +84,7 @@ that Clot's own container, where its workspace, home and memory already are.
 - The engine has no Docker socket and no way to the daemon but one channel, which the
   daemon opens. Each request on it names its session, and the daemon looks up the Clot.
 - In the engine each Clot has a folder with nothing in it but what the daemon writes: its
-  configuration, skills, agents and commands. A repository's own OpenCode plugin or
+  configuration, skills and agents. A repository's own OpenCode plugin or
   configuration is never in the engine, so it cannot run there.
 - The instructions a repository carries (`CLAUDE.md`, `AGENTS.md`), its skills, agents and
   commands, and the Clot's memory index are read from the container and given to the
@@ -154,7 +154,8 @@ execute in the daemon, so a server's keys stay there.
 | Rewind | Revert to the message without touching files, then commit. The daemon still withdraws asks and deletes chat rows itself |
 | Close: audit, decision window, recap | The same stages. During the audit every tool but the audit's own is refused when it is called, and none is hidden, so the cached prompt still matches |
 | Context rollover | The daemon still closes a session before it is full. OpenCode's automatic compaction is off |
-| Skills, commands and agents from imports | The same allow-list copies, given to the engine per Clot |
+| Skills and agents from imports | The same allow-list copies, given to the engine per Clot |
+| Commands | Expanded by the daemon and sent as a prompt. OpenCode would run shell blocks inside them in the engine |
 
 - The daemon records which OpenCode message belongs to which chat message, for rewind.
 - The daemon's own record decides what happened in a turn. After losing the event stream
