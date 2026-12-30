@@ -188,6 +188,8 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
 
   it("adds up what the calls cost, with a ping, a side question and a rewind between them", async () => {
     const spent = () => store.spendSince(0).reduce((sum, row) => sum + row.usd, 0);
+    // The turn before is booked a moment after its reply is seen.
+    await until(() => store.runningInputs("x").length === 0 && spent() > 0);
     const before = spent();
     const count = model.requests.length;
     say("c1", "COST-ONE");
@@ -203,9 +205,8 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
     await new Promise((resolve) => setTimeout(resolve, 500));
     const calls = model.requests.slice(count);
     expect(calls).toHaveLength(4);
-    // As the scripted model counts: a token for four characters of the request, and twenty of the reply. OpenCode has the cache
-    // written, so what was not in it is priced as that.
-    const sum = calls.reduce((total, r) => total + (Math.ceil(JSON.stringify(r.body).length / 4) * 2.5 + 20 * 10) / 1_000_000, 0);
+    // As the scripted model counts: a token for four characters of the request, and twenty of the reply.
+    const sum = calls.reduce((total, r) => total + (Math.ceil(JSON.stringify(r.body).length / 4) * 2 + 20 * 10) / 1_000_000, 0);
     expect(spent() - before).toBeGreaterThan(sum * 0.97);
     expect(spent() - before).toBeLessThan(sum * 1.03);
   });

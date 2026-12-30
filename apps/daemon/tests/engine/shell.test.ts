@@ -5,7 +5,7 @@ import type { Ticket } from "../../src/engine/judge.js";
 import { Shell } from "../../src/engine/shell.js";
 
 /** Commands as they run: in a container of the Clot image, made for this test and removed. */
-describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("commands in a container", () => {
+describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("commands in a container", { timeout: 60_000 }, () => {
   const NAME = `clots-test-shell-${process.pid}`;
   const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8" });
   const tickets = new Map<string, Ticket>();

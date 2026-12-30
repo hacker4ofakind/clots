@@ -119,7 +119,8 @@ describe.skipIf(!ENGINE_TESTS)("both runners keep one contract", () => {
     });
 
     it("stops with what it started, and the session goes on", async () => {
-      script("STOPPED", driver.shell("sleep 701"));
+      // Claude Code refuses a line that only sleeps.
+      script("STOPPED", driver.shell("echo started; sleep 701"));
       const first = request("STOPPED");
       const turn = driver.runner.startTurn(first);
       await until(() => alive("sleep 701") === 1, 30_000);

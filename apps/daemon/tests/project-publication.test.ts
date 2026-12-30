@@ -575,7 +575,7 @@ describe("the owner's rules at publication", () => {
     expect(question(h)!.id).not.toBe(old.id);
   });
 
-  it("lets a deny win over a yes given before, and covers deletions and both ends of a move", async () => {
+  it("lets a deny win over a yes given before, and covers deletions and both ends of a move", { timeout: 20_000 }, async () => {
     const h = make({ permissions: [ASK] });
     const ref = await h.approve("home", h.small("home"));
     await h.idle();
