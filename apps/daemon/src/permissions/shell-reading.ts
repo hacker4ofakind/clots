@@ -8,11 +8,21 @@ import path from "node:path";
 
 const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_][A-Za-z0-9_]*\+?=(?:"[^"]*"|'[^']*'|\S)*\s+|(?:nohup|nice|command|stdbuf|env|exec|builtin)\s+|timeout\s+(?:-\S+\s+)*\S+\s+)/;
 
-/** Every command of a line as written, without what stands before its name. */
+/**
+ * Every command of a line as written, without what stands before its name. A line whose quotes do not close is read a second time
+ * without them, so that a quote cannot hide what follows it.
+ */
 export function commandsIn(line: string): string[] {
+  const { found, open } = scan(line);
+  return open ? [...found, ...scan(line.replace(/["'`]/g, " ")).found] : found;
+}
+
+function scan(line: string): { found: string[]; open: boolean } {
   const found: string[] = [];
   let current = "";
   let quote: "'" | '"' | null = null;
+  /** Here-documents begun on this line, whose text follows it. */
+  let documents: { word: string; tabs: boolean; plain: boolean }[] = [];
   const end = () => {
     let command = current.trim();
     for (let next = command.replace(KEYWORDS, ""); next !== command; next = command.replace(KEYWORDS, "")) command = next.trim();
@@ -42,6 +52,36 @@ export function commandsIn(line: string): string[] {
       i = to;
       continue;
     }
+    if (quote === null && c === "#" && (i === 0 || /[\s;|&()]/.test(source[i - 1]!))) {
+      // A comment: a quote in it opens nothing.
+      while (i + 1 < source.length && source[i + 1] !== "\n") i++;
+      continue;
+    }
+    const heredoc = quote === null && c === "<" && source[i + 1] === "<" && source[i + 2] !== "<" && source[i - 1] !== "<" ? /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|((?:\\.|[^\s;|&()<>'"\\])+))/.exec(source.slice(i)) : null;
+    if (heredoc) {
+      const word = heredoc[2] ?? heredoc[3] ?? heredoc[4]!.replace(/\\(.)/g, "$1");
+      documents.push({ word, tabs: heredoc[1] === "-", plain: heredoc[4] === undefined || heredoc[4].includes("\\") });
+      current += heredoc[0];
+      i += heredoc[0].length - 1;
+      continue;
+    }
+    if (quote === null && c === "\n" && documents.length > 0) {
+      end();
+      for (const { word, tabs, plain } of documents) {
+        let body = "";
+        for (;;) {
+          const stop = source.indexOf("\n", i + 1);
+          const text = source.slice(i + 1, stop < 0 ? source.length : stop);
+          i = stop < 0 ? source.length : stop;
+          if ((tabs ? text.replace(/^\t+/, "") : text) === word || i >= source.length) break;
+          body += `${text}\n`;
+        }
+        // Its substitutions run unless its end was quoted.
+        if (!plain) found.push(...substitutions(body));
+      }
+      documents = [];
+      continue;
+    }
     if (c === '"') {
       quote = quote === '"' ? null : '"';
       current += c;
@@ -53,6 +93,22 @@ export function commandsIn(line: string): string[] {
     else current += c;
   }
   end();
+  return { found, open: quote !== null };
+}
+
+/** The commands inside the substitutions of a text that is not one itself. */
+function substitutions(text: string): string[] {
+  const found: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if ((text[i] === "$" && text[i + 1] === "(") || text[i] === "`") {
+      const opens = text[i] === "$";
+      const from = i + (opens ? 2 : 1);
+      const to = opens ? closing(text, from) : tick(text, from);
+      found.push(...commandsIn(text.slice(from, to)));
+      i = to;
+    }
+  }
   return found;
 }
 
@@ -128,6 +184,35 @@ function wordsOf(command: string): { words: string[]; from: string[]; to: string
   }
   end();
   return { words, from, to };
+}
+
+/** Commands that run the command among their arguments. */
+const WRAPPERS = new Set(["env", "command", "nohup", "nice", "ionice", "time", "timeout", "stdbuf", "setsid", "sudo", "doas", "xargs", "exec", "builtin", "watch", "strace", "chroot"]);
+
+/**
+ * Every way a line's commands can be named: as written, and as their plain words, so that neither a quote nor a second space, a path
+ * before the name or a wrapper with options makes another command of it.
+ */
+export function namesIn(line: string, depth = 0): string[] {
+  const names = new Set<string>();
+  for (const command of commandsIn(line)) {
+    names.add(command);
+    let { words } = wordsOf(command);
+    const add = (some: string[]) => {
+      if (some.length === 0) return;
+      names.add(some.join(" "));
+      names.add([path.posix.basename(some[0]!), ...some.slice(1)].join(" "));
+    };
+    while (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[0] ?? "")) words = words.slice(1);
+    add(words);
+    const name = path.posix.basename(words[0] ?? "");
+    // Which of a wrapper's words are its options' values is not known: the command may begin at any of them. An option
+    // that stands first is one of a wrapper already taken off.
+    if (WRAPPERS.has(name) || name.startsWith("-")) for (let from = 1; from < words.length; from++) add(words.slice(from));
+    const inner = /^(?:ba|z|da|k)?sh$/.test(name) && words.some((word) => /^-[a-z]*c[a-z]*$/.test(word)) ? words.slice(1) : name === "eval" ? [words.slice(1).join(" ")] : [];
+    if (depth < 4) for (const text of inner) for (const one of namesIn(text, depth + 1)) names.add(one);
+  }
+  return [...names];
 }
 
 /** The files a line names to read and to write, as absolute paths where the line spells them out. */

@@ -63,7 +63,7 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   for (const call of calls) {
     if (call.name === "Agent" && call.input.resume !== undefined && !turn.owns?.(String(call.input.resume))) return { ok: false, reason: FOREIGN_SUBAGENT };
     const real = await resolved(turn, call);
-    seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, ...(real ? { resolved: real } : {}) });
+    seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(real ? { resolved: real } : {}) });
   }
 
   const pass = async (gate: CallGate | undefined): Promise<Verdict> => {

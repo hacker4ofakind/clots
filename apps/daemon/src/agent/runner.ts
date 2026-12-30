@@ -419,6 +419,8 @@ export interface CallUnderLock {
   callId?: string;
   /** The folder it is made in. */
   cwd: string;
+  /** The session's folder, where a relative rule begins, when the call names another to run in. */
+  root?: string;
   /** Its input with every link in its path followed, when that is another. */
   resolved?: Record<string, unknown>;
 }
@@ -432,7 +434,7 @@ export interface LockContext {
 }
 
 const ruledCall = async (t: LockContext, call: CallUnderLock, o: { own: string; worktree?: string }): Promise<Verdict | undefined> =>
-  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved }));
+  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, root: call.root, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved }));
 
 /** The verdict on a worker's call: the guard, a push that would lose a commit, revoked skills, the permission rules, and the MCP tools' own. */
 export async function workerVerdict(req: WorkerTurnRequest, t: LockContext, call: CallUnderLock): Promise<Verdict> {
