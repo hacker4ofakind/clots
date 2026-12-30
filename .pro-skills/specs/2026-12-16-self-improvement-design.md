@@ -135,11 +135,15 @@ Delivery is at least once for each outstanding notice after coalescing. Include 
 
 Approval includes the displayed publication route, subject to existing repository policies and permission gates. Show the fallback route and timing before approval. Reconfirm materially different changes or routes.
 
+Clots opens the housekeeping pull request itself. GitHub cannot pin a new pull request to a commit, so the card says before approval that someone could change the branch just before it opens. Check the pull request and its branch after opening and at every later look. A housekeeping branch holding anything but the daemon's commits, or a clean merge of its target, is left as it is and the change is shown again. New text with invisible characters is refused, and those already in a file are drawn by their number.
+
 - Include directly related improvements in the current PR as a separate commit. Keep unrelated work out of its squash merge.
 - Batch compatible approved improvements across Clots and sessions by repository and target branch. Reuse a suitable open housekeeping PR.
 - If unrelated work is active, defer new housekeeping publication until it finishes or 12 hours after the first deferred approval, whichever comes first. Later approvals and restarts do not reset the deadline.
 - When clear, follow the project's normal small-change convention, including direct publication only where permitted and undisruptive. Otherwise open a housekeeping PR from the latest target. At the deadline proceed independently via PR even if unrelated work continues.
 - Store deferred proposals outside active working trees. Recheck the target, active PRs and approved diff before publishing. Isolate changes and avoid switching, rebasing or disturbing another worker's checkout. Report conflicts and blocked checks. Track publication separately from merge and availability.
+- A failed read of GitHub shows on the change at once and reaches the chat if it fails again. A request GitHub turned down is not repeated until the owner says to try again.
+- A restore from a backup holds unfinished changes back and voids earlier permission grants. A commit already on GitHub goes on to its pull request unless a permission rule asks, in which case the owner changes the rule or opens it.
 
 ## 9. Delivery and acceptance
 

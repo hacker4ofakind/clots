@@ -31,6 +31,10 @@ Relative to apps/daemon/src unless qualified. New modules live under improvement
 - project/routes.ts, workers.ts, store.ts — current activity, policy and route selection using existing worker rows.
 - config.ts, config-edit.ts, live-config.ts — owner-only publication policy and invalidation on reload.
 - project/store.ts, project/publisher.ts — queue, batch membership, attempts, scheduling and reconciliation.
+- project/{proposals,status,inspector,receipts}.ts, asks/publication.ts — binding and reversal, observed state, reads, receipts
+  and the permission ask.
+- packages/ui-api-schemas/src/unseen.ts — the one definition of what cannot be seen, for the daemon and the card.
+- apps/web/components/clots/project-change.tsx, apps/web/lib/project-file.ts, hooks' use-chat-stream.ts — the card and its status.
 - improvements/{types,store,service,screen,tools,setup-tools}.ts — project revisions through existing admission, decisions, history and undo.
 - permissions/{gate,match,clot-tools}.ts and packages/ui-api-schemas/src/permissions.ts — named project operations and path checks.
 - asks.ts, asks/improvement.ts, new asks/publication.ts, packages/ui-api-schemas/src/index.ts — decisions and durable operation grants.
@@ -39,7 +43,9 @@ Relative to apps/daemon/src unless qualified. New modules live under improvement
 - daemon.ts, clot.ts, events/github.ts — live binding, wakeups and owner feedback.
 - apps/web/components/clots/{proposal-form,discussion,ask-card}.tsx — route, file disclosure, linked status and permission prompts.
 - apps/daemon/tests/project-*.test.ts and tests/helpers/improvements.ts — fixtures, state machine, integration and failure injection.
-- apps/web/e2e/{fake-daemon.mts,fake-setup.mts,fake-memory.mts,fake-audit.mts,project-maintenance.spec.ts} — real decisions with a scripted remote.
+- apps/web/e2e/{fake-daemon.mts,fake-project.mts,fake-setup.mts,fake-memory.mts,fake-audit.mts,project-maintenance.spec.ts} — real
+  decisions with a scripted remote.
+- apps/daemon/tests/project-github.test.ts and tests/helpers/{fake-github,project}.ts — the adapter contract and the scripted remote.
 - README.md, CLAUDE.md, CONTRIBUTING.md, clots.config.example.json and deploy/backup.sh — operating contract, map, checks and restore as affected.
 
 ## Key decisions & gotchas
@@ -76,32 +82,42 @@ Relative to apps/daemon/src unless qualified. New modules live under improvement
 ### Publication and recovery invariants
 
 - Separate project standing decisions from improvement_suppressions keyed by Clot. Use repository ID, target and normalized
-  subject across origins, regardless of route and tip. Derive subject from resource and purpose, independent of free-form title.
+  subject across origins, regardless of route and tip. Derive the subject from the resource and the headings whose lines change, taken from the bytes, independent of free-form
+  title. Any overlap counts.
   Keep evidence private. Only owner chat can resume. Retain the five pending and ten per hour limits and existing exemptions.
 - Use a single live permission evaluator for native and daemon rules. The SDK cannot enforce file asks on daemon requests.
   Check both ends of a move, dependencies and deletion rules. Block unsupported asks, including reads without an authorized surface.
+  The named operations are project_publish_related, project_publish_pull_request and project_publish_direct, and rules on
+  git commit, git push and gh pr create count too.
   Reject redirects on credentialed requests. Re-screen the whole outbound change and metadata with current secret detection
   before each mutation and on restore, replay, logging and projection. Withhold newly sensitive data even from failure text.
 - A publication ask belongs to the coordinator. The repeatKind turn grant would ask a successor session to repeat an unavailable tool.
   Persist the answer against origin, actor, proposal revision, attempt, operation, paths, ref, expected head and batch digest.
   Wake without a turn. Consume once with the matching intent after revalidation. Changed inputs invalidate grants.
   Decline or expiry stays blocked until explicit owner retry. Never regenerate the same prompt on refresh.
+  A batch keeps the asking rules it had a yes for (Attempt.allowed); a rule added later asks first, and after the commit it
+  stops before the pull request (permission). When a batch ends, drop its unanswered grants and take its cards back.
 - Check the entire union against size, path, branch and small-change limits including the resulting PR where applicable.
   Use the disclosed PR fallback for an over-limit direct batch. Never split to evade policy. Never split a coupled improvement.
   Reclaim abandoned frozen groups on startup even before first intent. Fence callbacks by attempt generation, restore valid waits
   and preserve due times. Only proven unsent effects can be cancelled outright. Reconcile uncertain effects before proceeding.
 - Mark the SQLite archive copy in deploy/backup.sh as restored-on-next-open, leaving the live DB untouched.
   Before any resume path, atomically quarantine nonterminal work and invalidate archived grants. Reconcile read-only first.
-  An older archive cannot prove no later cancellation. Require fresh review for unresolved effects and document equivalent
-  quarantine for manual imports. An ordinary crash restart keeps its valid decisions.
+  An older archive cannot prove no later cancellation. Quarantine empties Attempt.allowed too, and nothing is sent for a
+  branch until the look back at GitHub was whole. A restored batch whose commit is out goes on to its pull request where no
+  rule asks; where one does, it stops (permission) and the owner changes the rule or opens the pull request. Require fresh
+  review for other unresolved effects and document equivalent quarantine for manual imports. An ordinary crash restart keeps
+  its valid decisions.
 - Serialize related publication with worker start, resume and daemon merge for that branch. Wait for a running writer to yield.
   Persist the new head for the worker's next turn. Require it to incorporate the advance or stop before pushing, including
   leased rewrites. The publisher leaves the worktree alone. Reconcile a lost commit after any external rewrite.
-- Pin the head on PR creation where supported. For a branch-name-only create require verified exclusive update control
-  of the generated branch during creation. If unavailable, disclose the block and leave the verified branch for owner action.
-  Surface remaining race risk before approval. After creation, recovery and every PR-bound commit verify repo, PR, base,
-  head and effect inclusion on the live branch or merged target. Persist orphaned or misrouted commits, stop and offer
-  fresh review. Never mark reversed_by on an orphaned inverse. Branch CAS alone cannot guard PR closure or retargeting.
+- Clots opens housekeeping pull requests itself on ordinary repositories, with no ruleset or administrator account. Neither of
+  GitHub's calls takes a commit, so the card says before approval that someone could change the branch just before it opens.
+  Right after opening, at every later look and after every PR-bound commit verify repo, PR, base, head and effect inclusion
+  on the live branch or merged target. A housekeeping branch that holds anything but the daemon's commits, or a clean merge
+  of its target, ends in review (conflict) with a new card and is left as it is. Persist orphaned or misrouted commits, stop
+  and offer fresh review. Never mark reversed_by on an orphaned inverse. Branch CAS alone cannot guard PR closure or
+  retargeting.
 - checkSummary can return partial results. Reuse its classifications with paged check runs and commit statuses pinned to
   the same SHA. Preserve known failures, mark incomplete or malformed coverage unknown and discard stale head results.
 - Start the absolute audit deadline before Clot.planAudit awaits discovery. Propagate remaining time and cancellation
@@ -127,13 +143,19 @@ Relative to apps/daemon/src unless qualified. New modules live under improvement
   and .claude/skills/<name>/SKILL.md with Markdown references. Support creation, editing, moving and retirement.
   Keep links and indexes consistent in the same patch. Allow only a matching .agents/skills/<name> relative link to that exact
   skill when the project supports it and the writer can preserve and verify its link mode. Otherwise omit an optional link,
-  explain the limitation before review and refuse a removal that would strand an existing link.
+  explain the limitation before review and refuse a removal that would strand an existing link. GitHub's createCommitOnBranch
+  writes no mode, so ProjectRemote.writesLinks is false there: the link is left out with a note on the card, and a skill
+  something links to cannot be retired. Checking continues past a link that is already broken, a moved file's links are read
+  from where it was, and no change may leave a link to a file it removes.
 - Validate canonical repo-relative segments and exact tree entries throughout. Reject traversal, encoded separators, controls,
   case aliases, .git, submodules, symlink ancestors, executable files, binary or lossy text, truncated trees and out-of-scope paths.
   Cap at 12 writes, 32 KiB per text and 128 KiB combined before and after. Refuse oversize changes whole. Preserve line endings.
 - Apply current read rules at /workspace/repo paths before reading and again before disclosure. Screen all fields including old text,
   metadata and generated messages. Keep private reasoning and evidence separate from public bytes. Generate neutral commit and PR text.
-- Apply §3 audience rules. Identify Clots-specific passages and show their label. Default to labelling on unknown visibility or
+  Refuse new text with invisible characters (the Unicode properties Default_Ignorable_Code_Point and Cf, without the format
+  characters that draw a sign, and controls), and draw those already in a file by their number.
+- Apply §3 audience rules. The daemon adds "For Clots" itself, by words, to new lines that speak to Clots or to the whole
+  file, and the card lists what it labelled. Identify Clots-specific passages and show their label. Default to labelling on unknown visibility or
   contributor mix. Only verified private status or explicit current owner evidence permits exemption. Record dependencies and
   invalidate on correction or visibility change. Queue affected existing guidance for review, never silently rewrite it.
 
@@ -168,8 +190,15 @@ private material, changed visibility and a denied parent. Verify no remote write
 - Extend answer validation, view, discussion, repair, resume, carryOut and interrupted ask handling. Reject forged scopes both ways.
   Close an approved ask with a waiting outcome after durable enqueue. A restart between decision and card close only repairs the card.
   Keep approval and actual effect distinct in recap and history. No network waits inside SQLite or Improvements.serial.
+- effect stays applying until the target holds the change, also after a declined or expired permission, as the owner can
+  ask for another try; the phase says it is unpublished. A change that will not come about is ended with
+  ImprovementStore.ended, which opens no card. An approved change is prepared again only from replace edits; one that wrote
+  a whole existing file is read and proposed afresh. A changed direct setting refreshes waiting cards, and an approved change
+  takes the pull request its card gave as the fallback.
+- Retrying a stopped publication, and whether every contributor uses Clots, are values of memory_feedback, only in a turn
+  the owner's message started.
 - Extend the audit decision snapshot with project scope and the observed publication phase at the cut. Use one project
-  readability predicate in service and audit/tools.proposalReadable. Empty variants and plans otherwise pass every() vacuously.
+  readability predicate (Projects.visible) for card status, history, recap, notes, review and audit/tools.proposalReadable. Empty variants and plans otherwise pass every() vacuously.
 
 **Tests** — Upgrade populated Stage 3 DB, race two owners' clicks and equivalent submissions, discuss and supersede,
 deny, restart at enqueue, simulate old client answers, missing policy and changed PR base. Old memory and setup tests still pass.
@@ -193,18 +222,30 @@ deny, restart at enqueue, simulate old client answers, missing policy and change
   permission rules for every member. Match actual Read, Edit/Write, deletion and named publication effects. Deny wins.
   Keep independent required permission asks scoped to the exact operation, never infer a grant from the project decision.
   Recheck after a wait. Block missing permission, unknown status, changed rules or config drift with a visible reason.
+  Right before a commit read again the binding, audience, rules, the pull request and its head and, for a direct commit, the
+  setting and the branch's protection.
 - Use an expected-head commit primitive for regular files, one atomic commit per compatible batch on the verified ref.
   Require contract tests at the HTTP adapter boundary for stale heads, branch control, modes, redirects, provider errors
   and pagination in addition to the scripted remote. Document the provider capabilities actually verified.
   Create new housekeeping refs only at the latest verified target with durable unique names. Never force, reset or overwrite a collision.
   Verify the resulting tree delta against the approved union. Reuse only an open same-base PR with recorded daemon provenance
   and no unexpected commits or files. If unsafe, leave it alone. Re-evaluate the approved independent route from the latest target.
+  Check every added change against that branch, which may be behind the target. A change to a file an open housekeeping pull
+  request of ours already changes waits (overlap) and is shown again, and a change that has to wait holds back later ones
+  that touch what it does.
 - Persist intent before branch creation, commit and PR creation separately. On timeout, crash or ambiguous response inspect remote
   history, exact parent and delta, branch and open and closed PRs before retry. A marker alone proves nothing.
   Adopt matching results once, stop on uncertainty, distinguish externally satisfied work from owned writes. No duplicate PR or commit.
 - Reconcile checks for the exact current head, branch deletion, early close, merge and target drift. Report conflicts, protection,
   failed checks and closed-unmerged outcomes without republishing behind the owner's back. Keep observing recoverable blocks.
   Persist retry times and bounded sanitized diagnostics. Release group scheduling on all exits.
+  A change or batch with a retryAt in the future is left alone by every wake; a daemon start or the owner's retry clears it.
+  Save a commit and its records together. A branch, commit or pull request GitHub turned down (refused) is not asked for
+  again until the owner says so, and failed reads do not replace that reason. When the target holds other bytes after a
+  merge, the change ends in review rather than available.
+- A failed read is recorded as unknown at its first failure and shows on the folded line ("Waiting, GitHub could not be
+  read"), and a deferred change then names no latest time. The chat is told only when a second look fails too
+  (ProjectStore.move takes an optional say).
 
 **Tests** — Controlled clock and provider barriers at every effect. Cover existing PR reuse, related PR advancement and closure,
 direct protection race, two Clots and restart at hour eleven, exact boundary, lost webhook, throttling, branch collision,
@@ -254,12 +295,16 @@ expired generation, late decisions, duplicate notifications, owner-only reversal
   Preserve fixed choice geometry, recommendation, disabled Confirm, revision reset, focus return and an informative folded summary.
 - Bypass proposal-form's trimEnd and null-to-empty comparison for project patches. Group by operation, paths, modes and exact
   values. Label add, remove, move and link, absence versus empty, significant whitespace, final newline, EOL and mode changes
-  in visible and accessible text. Never reduce a real change to an apparently empty preview.
+  in visible and accessible text. Never reduce a real change to an apparently empty preview. A file that mixes endings says
+  which lines have CRLF before and after. A dot or arrow the file itself has at a line end, and any ⟦, are drawn by their
+  numbers.
+- use-chat-stream.ts keeps an update that arrives while an older page is on its way; the folded card's status depends on it.
 - Warn in the Apply row about separate gates. Show operation, repo, ref and original approval on the permission ask.
   Link folded receipts and updates by proposal revision to current status, including waiting, granted, declined and expired.
   Make verified PR links keyboard and touch accessible. Announce new transitions politely without stealing focus or replaying history.
 - Name cancellation versus a compensating commit in the title, both row consequences and receipt. If cancellation loses,
-  withdraw that card, explain what landed and show the actual inverse on a fresh unselected card.
+  withdraw that card, explain what landed and show the actual inverse on a fresh unselected card. The line reads "Not
+  cancelled: Clots had already started publishing ... when you confirmed." and points to the new card.
 - Surface a durable queued receipt and subsequent status with safe PR reference, deadline and recovery action where applicable.
   Keep long paths, diffs and choices usable on narrow screens. Update affected Claude Design artifacts before committing per CLAUDE.md.
 - Build the MV cases below using real approvals and coordinator, fake remote, disposable SQLite, clock and observable request log.
@@ -284,14 +329,14 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 
 | ID | Surface and setup | Steps | Expected |
 |---|---|---|---|
-| MV-01 | Browser, public repo and two corrections | Open the map proposal, keyboard-select Deny then Apply to this project and confirm twice | One labelled diff, route and reason, no default, stable layout, one queued receipt |
+| MV-01 | Browser, public repo and two corrections | Open the map proposal, keyboard-select Deny then Apply to this project and confirm twice | One labelled diff, route, reason and the branch-change warning, no default, stable layout, one queued receipt |
 | MV-02 | Browser, long linked document move | Discuss, revise, submit old answer then approve new wording by touch | Focus returns, selection resets, old answer fails, pointer and removal visible and committed together |
 | MV-03 | Browser, repository skill with references | Deny, repeat evidence, stop suggestions, add evidence then explicitly resume | No writes, no repeat while suppressed, fresh card only after resume and meaningful evidence |
 | MV-04 | Browser, related open PR | Approve, disconnect, fail checks then reconnect and merge in fixture | Separate commit on that PR, blocked result then merge and verified availability, no claim of checkout refresh |
 | MV-05 | Browser, deferred approval during close | Wait five minutes, answer carried card, ask history after replacement | Handoff proceeds once, deadline visible, history shows pending publication then actual outcome |
 | MV-06 | Daemon, two Clots and unrelated PR | Approve at hours 0 and 11, restart, advance to 11:59:59 then 12:00 | No early publication, one independent PR from latest target with both approved changes |
 | MV-07 | Daemon, busy target | Close unrelated PR early with direct policy on then repeat with policy unknown | Immediate conditional direct commit then separate PR in second run |
-| MV-08 | Daemon, open housekeeping PR | Add compatible patch, then inject foreign commit and submit another | First reuses verified branch, second leaves foreign work intact and follows disclosed fallback |
+| MV-08 | Daemon, open housekeeping PR | Add compatible patch, then inject foreign commit and submit another | First reuses verified branch, second leaves foreign work intact, ends in a new card where a branch holds it and follows the disclosed fallback |
 | MV-09 | Daemon, active dirty worker | Change approved file, retarget related PR and advance unrelated file in separate runs | First two require review, third preserves new bytes, checkout status and branch unchanged |
 | MV-10 | Daemon, interrupted network | Kill after each remote effect before acknowledgement, restore and repeat wake | One branch, commit and PR, stable receipts, ambiguous evidence blocks retries |
 | MV-11 | Daemon, private exemption | Switch to public, retract all-contributor exception, rotate credentials and deny a path | Fresh labelled review where allowed, no forbidden disclosure or write |
@@ -301,49 +346,9 @@ Use only disposable fixtures. No production token or concurrent preview servers.
 | MV-15 | Daemon, restored database | Restore backup from before acknowledgement, simulate squash merge and external identical edit | Target verified, no duplicate publication, external work cannot be undone as ours |
 | MV-16 | Browser, empty file and whitespace changes | Inspect deletion, final newline, trailing spaces and EOL using keyboard and accessibility tree | Each effect discernible in text, including absence and both paths |
 | MV-17 | Browser, permission wait | Roll over, reconnect, grant once, follow receipt and PR link, repeat with expiry | Matching attempt resumes once without a turn, expiry stays blocked, live update preserves focus |
-| MV-18 | Browser, queued cancellation | Let claim win before Confirm, inspect replacement and deny | New unselected compensating commit is explicit, denial leaves original intact |
+| MV-18 | Browser, queued cancellation | Let claim win before Confirm, inspect replacement and deny | The line says the cancellation came too late, a new unselected compensating commit is explicit, denial leaves original intact |
 | MV-19 | Daemon, shared project | Stop in one Clot, retry from another, resume with new evidence and compare another repo | Shared suppression survives route changes without evidence leakage, other repo independent |
 | MV-20 | Daemon, active worker | Race related push with worker, resume for CI fix, race undo with merge and retarget | Worker incorporates advance, orphan never counts as reversal, no silent replay |
 | MV-21 | Daemon, frozen batch | Exceed direct limit in aggregate, crash after claim and during grant, restore pre-cancellation archive separately | Disclosed PR route, restart resumes once, archive cannot revive authority |
-| MV-22 | Daemon, changed provider facts | Inject redirect, new secret, uncontrolled PR head, page-two failure and malformed statuses separately | Unsafe writes stop without disclosure, failure shown, incomplete status unknown |
+| MV-22 | Daemon, changed provider facts | Inject redirect, new secret, a foreign commit on the PR head, page-two failure and malformed statuses separately | Unsafe writes stop without disclosure, failure shown, incomplete status unknown |
 | MV-23 | Daemon, long restricted inventory | Delay discovery, interrupt last page, change tip and resume from differently authorized Clot | Handoff on time, no denied metadata or false completion, new revision reviewed |
-
-## Differences in execution
-
-- **Opening the pull request (Publication and recovery invariants, "Pin the head on PR creation").** The owner decided that Clots opens housekeeping pull requests itself on ordinary repositories, so proven sole control of the branch is no longer required, and no ruleset or administrator account is needed. Neither of GitHub's calls takes a commit, so the card says before approval that someone could change the branch just before it opens. Repository, pull request, base, head and the commit's inclusion are checked right after opening and at every later look. A housekeeping branch that holds anything but the daemon's commits, or a clean merge of its target, ends in `review` (`conflict`) with a new card, and is left as it is.
-- **Refused by GitHub (task 3).** A branch, commit or pull request GitHub turned down is not asked for again until the owner says to try again.
-- **Links (task 1).** `createCommitOnBranch` writes no mode, so `ProjectRemote.writesLinks` is false for GitHub. An `.agents/skills` link is left out with a note on the card, and a skill something links to cannot be retired.
-- **Labels (task 1).** The daemon adds "For Clots" itself, to new lines that speak to Clots or to the whole file. It goes by words, so it can label too much, and it misses a line that speaks to Clots without naming them or their tools. The card lists what it labelled.
-- **Who may be told (tasks 2, 4).** One predicate, `Projects.visible`, is used for cards' status, history, recap, notes and the review.
-- **Subjects (task 2).** Standing decisions are keyed by resource and the headings whose lines change, taken from the bytes. Any overlap counts.
-- **Owner feedback (task 2, 4).** Retrying a stopped publication, and whether every contributor uses Clots, are new values of `memory_feedback`, only in a turn the owner's message started.
-- **Effects (task 2).** `effect` stays `applying` until the target holds the change. A change that will not come about is ended with `ImprovementStore.ended`, which opens no card, and its phase says why.
-- **Permission names (task 3).** `project_publish_related`, `project_publish_pull_request` and `project_publish_direct`. `git commit`, `git push` and `gh pr create` rules count too. `permissions/match.ts`, `clot-tools.ts` and the shared schema needed no change, as `Clots(...)` takes any name.
-- **A same-file change (task 3)** waits (`overlap`) while an open housekeeping pull request of ours holds the earlier one, then is shown again.
-- **Merged but different (task 3).** When the target holds other bytes after a merge, the change ends in `review` rather than as available.
-- **Prepared again (task 2).** An approved change is prepared again only from `replace` edits. One that wrote a whole existing file has to be read and proposed afresh.
-- **Policy changes (task 2).** A changed direct setting refreshes waiting cards. An approved change takes the pull request its card gave as the fallback.
-- **New files outside the file map:** `project/{proposals,status,inspector,receipts}.ts`, `asks/publication.ts`, `apps/web/components/clots/project-change.tsx`, `apps/web/lib/project-file.ts`, `apps/web/e2e/fake-project.mts`, `tests/project-github.test.ts` and `tests/helpers/{fake-github,project}.ts`.
-- **Invisible characters (task 1, 5).** New text with controls, direction marks, zero widths or tags is refused. Any that were there already are drawn by their number on the card.
-- **Last look before a commit (task 3).** The binding, audience, rules and, for a direct commit, the setting and the branch's protection are read again right before it is sent. A restored change takes no retry before GitHub was looked at.
-- **One definition of what cannot be seen** (`packages/ui-api-schemas/src/unseen.ts`), used by the daemon and the card. It covers joiners and variation selectors outside an emoji too.
-- **Rules added late (task 3).** A batch keeps the asking rules it had a yes for (`Attempt.allowed`). Any other asks first; after the commit it stops before the pull request (`permission`).
-- **After a restore (task 3).** Nothing is sent for a branch until the look back at GitHub was whole.
-- **Chat stream (task 5).** `use-chat-stream.ts` keeps an update that arrives while an older page is on its way, which the folded card's status line depends on.
-
-## Differences after verification
-
-- **A failed read is shown (MV-22).** That GitHub could not be read is recorded as `unknown` at the first failure and shows on the change's folded line ("Waiting, GitHub could not be read"). The chat gets a message only when a second look fails too. While it lasts, a deferred change names no latest time. `ProjectStore.move` takes an optional `say` for this.
-- **A refusal is kept (task 3).** Failed reads after GitHub turned a request down no longer replace the reason `refused`, which holds the request back until the owner says to try again.
-- **A lost cancellation (MV-18)** says "Not cancelled: Clots had already started publishing ... when you confirmed." and points to the new card.
-- **Effects of a declined or expired permission (task 2).** `effect: applying` stays as designed: the change is approved and can be tried again, which `replaceProject` and the check for equal proposals rest on. The phase says that it is unpublished.
-- **Invisible characters (task 1, 5).** `unseen.ts` goes by the Unicode properties `Default_Ignorable_Code_Point` and `Cf`, without the few format characters that draw a sign.
-- **A yes does not outlive a restore (task 3).** `quarantine()` empties `Attempt.allowed` too. A restored batch whose commit is out goes on to its pull request where no rule asks. Where one does, it stops (`permission`), and the owner changes the rule or opens the pull request. The README says both.
-
-## Differences after review rounds
-
-- **Waiting out a failure (task 3).** A change or batch with a `retryAt` in the future is left alone by every wake, not only by the timer. A daemon start clears the wait, and so does the owner asking for another try.
-- **Questions of a batch that ended (tasks 2, 3).** `ProjectStore` drops its unanswered grants and tells `onVoided`; the publisher takes the cards back from there, a cancellation included.
-- **The pull request at commit time (task 3).** It is read again right before a commit, with its head, not only when the batch is frozen.
-- **An open housekeeping pull request (task 3).** Every change added to it is checked against that branch, which may be behind the target. A change that has to wait holds back later ones that touch what it does.
-- **Line endings and drawn marks (task 5).** A file that mixes endings says which lines have CRLF before and after. A dot or arrow the file itself has at a line end, and any ⟦, are drawn by their numbers.
