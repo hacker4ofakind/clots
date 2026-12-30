@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, sweepDecision, MEMORY_REFUSAL } from "../src/agent/command-check.js";
+import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, splitCommandLine, sweepDecision, MEMORY_REFUSAL } from "../src/agent/command-check.js";
 
 const APPROVED = [
   "cat src/index.ts",
@@ -66,6 +66,21 @@ const APPROVED = [
   "which node",
   "date",
   "cat my\\ file.txt",
+  // A `#` inside a word, quoted or escaped is not a comment.
+  "git show HEAD#1",
+  "grep -n '# heading' README.md",
+  "grep -c \\# notes.txt",
+  // A glob that cannot expand to an option, or one given to a command that only reads.
+  "cat *",
+  "ls -la *.md",
+  "find src/*.ts -newer package.json",
+  "sort src/*.txt",
+  "file ./*",
+  "git log --oneline -- src/*.ts",
+  "find . -name '*'",
+  'rg "a*" -g "*.ts"',
+  "tree -I node_modules",
+  "ping -qc 3 example.com",
 ];
 
 const REFUSED: [command: string, why: string][] = [
@@ -159,6 +174,50 @@ const REFUSED: [command: string, why: string][] = [
   ["ping example.com", "count"],
   ["ping -c 500 example.com", "count"],
   ["ping -c x example.com", "count"],
+  // bash ends a comment at the newline, whatever quotes the comment holds.
+  ["ls # '\nrm -rf x", "comment"],
+  ["ls #\nrm -rf x", "comment"],
+  ["ls;# '\nrm -rf x", "comment"],
+  ["ls # harmless", "comment"],
+  ["ls a\\\n # '\nrm -rf x", "comment"],
+  // bash removes a backslash-newline, so these reach the command as one word.
+  ["find . -ex\\\nec sh x \\;", "more than one line"],
+  ['find . "-del\\\nete"', "more than one line"],
+  ["cat a \\\nb", "more than one line"],
+  ["grep 'a\nb' notes.txt", "more than one line"],
+  ["cat a\r", "more than one line"],
+  // What bash makes of a backslash that ends the text depends on the lines before it.
+  ["find . -delete\\", "unfinished escape"],
+  // tree takes its short options run together, and -R writes 00Tree.html files.
+  ["tree -ao out.txt", "tree -ao"],
+  ["tree -R -L 1 -H .", "tree -R"],
+  ["tree -aR -H .", "tree -aR"],
+  // A glob that begins a word, or follows a dash, can expand to an option.
+  ["find * -maxdepth 1", "file name pattern"],
+  ["find . -name *.ts", "file name pattern"],
+  ["sort *", "file name pattern"],
+  ["sort ?o in.txt", "file name pattern"],
+  ["sort [-]o in.txt", "file name pattern"],
+  ["sort ''* in.txt", "file name pattern"],
+  ["sort -* in.txt", "file name pattern"],
+  ["tree *", "file name pattern"],
+  ["file *", "file name pattern"],
+  ["rg TODO *", "file name pattern"],
+  ["git diff *", "file name pattern"],
+  ["gh pr view -*", "file name pattern"],
+  ["ping -c 3 *", "file name pattern"],
+  // uniq writes to its second file, so no glob at all: it may name two.
+  ["uniq in*", "file name pattern"],
+  ["uniq src/*.txt", "file name pattern"],
+  // `$[...]` is arithmetic, which runs a `$(...)` held in a variable's value.
+  ["echo 'a[$(touch x)]'; echo $[_]", "variable expansion"],
+  ['echo "$[_]"', "variable expansion"],
+  // Inside double quotes bash keeps a backslash before most characters: `"\-x"` is a file name, not an option.
+  ['uniq "\\-x" out.txt', "second file"],
+  // Only spaces, tabs and newlines are blank to bash: a no-break space is a file name.
+  ["uniq in.txt \u00a0", "second file"],
+  // A later count in a run of options replaces the one that was checked.
+  ["ping -c 3 -qc 500 example.com", "count"],
 ];
 
 describe("checkCommand", () => {
@@ -179,6 +238,26 @@ describe("checkCommand", () => {
     expect(checkCommand("npm test -- --update", "npm test").ok).toBe(false);
     expect(checkCommand("npm test").ok).toBe(false);
     expect(checkCommand("npm test", "").ok).toBe(false);
+  });
+});
+
+describe("splitCommandLine", () => {
+  it("removes a backslash-newline as bash does, outside single quotes", () => {
+    expect(splitCommandLine("find . -ex\\\nec")).toEqual([["find", ".", "-exec"]]);
+    expect(splitCommandLine('find . "-ex\\\nec"')).toEqual([["find", ".", "-exec"]]);
+    expect(splitCommandLine("gh pr create \\\n  --title x")).toEqual([["gh", "pr", "create", "--title", "x"]]);
+    expect(splitCommandLine("ls &\\\n& pwd")).toEqual([["ls"], ["pwd"]]);
+    expect(splitCommandLine("echo 'a\\\nb'")).toEqual([["echo", "a\\\nb"]]);
+    expect(splitCommandLine("cat $\\\n(ls)")).toBe("command substitution");
+    expect(splitCommandLine('cat "$\\\nHOME"')).toBe("variable expansion");
+  });
+
+  it("keeps a backslash inside double quotes that bash keeps", () => {
+    expect(splitCommandLine('echo "a\\b \\" \\$ \\\\"')).toEqual([["echo", 'a\\b " $ \\']]);
+  });
+
+  it("refuses a comment", () => {
+    expect(splitCommandLine("gh pr list # '\ngh pr merge 1 # '")).toBe("a comment");
   });
 });
 

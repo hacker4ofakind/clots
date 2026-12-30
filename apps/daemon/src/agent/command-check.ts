@@ -17,16 +17,38 @@ const no = (reason: string): Verdict => ({ ok: false, reason });
  * not sure about is refused.
  */
 export function splitCommandLine(line: string): string[][] | string {
-  const commands: string[][] = [];
-  let words: string[] = [];
+  const parsed = parseCommandLine(line);
+  return typeof parsed === "string" ? parsed : parsed.map((command) => command.map((word) => word.text));
+}
+
+/**
+ * A word, and what an unquoted `*`, `?` or `[` in it may make of it: the shell puts the names of
+ * matching files in its place. "files" are names that start as the word does; "options" means a
+ * name may also start with `-`, and the command would take it for an option.
+ */
+interface Word {
+  text: string;
+  glob?: "files" | "options";
+}
+
+function parseCommandLine(line: string): Word[][] | string {
+  const commands: Word[][] = [];
+  let words: Word[] = [];
   let word = "";
+  let glob: Word["glob"];
   let inWord = false;
   let quote: "'" | '"' | null = null;
 
   const endWord = () => {
-    if (inWord) words.push(word);
+    if (inWord) words.push({ text: word, glob: glob !== undefined && word.startsWith("-") ? "options" : glob });
     word = "";
+    glob = undefined;
     inWord = false;
+  };
+  // bash removes a backslash-newline before it reads anything else, outside single quotes.
+  const skipContinuations = (i: number): number => {
+    while (line[i] === "\\" && line[i + 1] === "\n") i += 2;
+    return i;
   };
   const endCommand = (): boolean => {
     endWord();
@@ -38,34 +60,45 @@ export function splitCommandLine(line: string): string[][] | string {
 
   for (let i = 0; i < line.length; i += 1) {
     const c = line[i];
-    const next = line[i + 1];
     if (quote === "'") {
       if (c === "'") quote = null;
       else word += c;
       continue;
     }
+    if (c === "\\" && line[i + 1] === "\n") {
+      i += 1;
+      continue;
+    }
+    const at = skipContinuations(i + 1);
+    const next = line[at];
     if (c === "`" || (c === "$" && next === "(")) return "command substitution";
     // The shell would put something else in the word's place, and may split it into several:
     // `a$IFS-delete` reaches `find` as two arguments, and `"-ex${x}ec"` as `-exec`.
-    if (c === "$" && next !== undefined && /[A-Za-z0-9_{@*#?!$-]/.test(next)) return "variable expansion";
+    if (c === "$" && next !== undefined && /[A-Za-z0-9_{[@*#?!$-]/.test(next)) return "variable expansion";
     // Outside quotes, $'...' is a string with escapes of its own: $'-exec' is `-exec`.
     if (c === "$" && quote === null && (next === "'" || next === '"')) return "a $'...' or $\"...\" string";
     if (quote === '"') {
       if (c === '"') quote = null;
-      else if (c === "\\" && next !== undefined) word += line[(i += 1)];
+      // Inside double quotes a backslash escapes only these; before anything else it stays.
+      else if (c === "\\" && next !== undefined && '$`"\\'.includes(next)) word += line[(i += 1)];
       else word += c;
       continue;
     }
     if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
-    } else if (c === "\\" && next !== undefined) {
+    } else if (c === "\\") {
+      // bash keeps or drops one that ends the text, depending on the lines before it.
+      if (next === undefined) return "an unfinished escape";
       word += line[(i += 1)];
       inWord = true;
     } else if (c === "\n" || c === "\r") {
       return "more than one line";
     } else if (c === " " || c === "\t") {
       endWord();
+    } else if (c === "#" && !inWord) {
+      // What follows is not read by the shell, quotes included, up to the end of its line.
+      return "a comment";
     } else if (c === ">" || c === "<") {
       return "redirection";
     } else if (c === "(" || c === ")" || c === "{" || c === "}") {
@@ -73,9 +106,10 @@ export function splitCommandLine(line: string): string[][] | string {
     } else if (c === "&" && next !== "&") {
       return "background execution";
     } else if (c === "&" || c === "|" || c === ";") {
-      if (c !== ";" && next === c) i += 1;
+      if (c !== ";" && next === c) i = at;
       if (!endCommand()) return "an empty command";
     } else {
+      if (c === "*" || c === "?" || c === "[") glob = word === "" ? "options" : (glob ?? "files");
       word += c;
       inWord = true;
     }
@@ -97,7 +131,8 @@ const WRITING_FLAG: Record<string, (arg: string) => boolean> = {
   find: (a) => ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fls"].includes(a) || a.startsWith("-fprint"),
   rg: (a) => a.startsWith("--pre") || a.startsWith("--hostname-bin"),
   sort: (a) => a.startsWith("--o") || a.startsWith("--co") || /^-[a-zA-Z]*o/.test(a),
-  tree: (a) => a.startsWith("-o") || a.startsWith("--output"),
+  // Short options run together (`-ao FILE`). -R writes a 00Tree.html in the folders it goes down into.
+  tree: (a) => a.startsWith("--output") || /^-[^-]*[oR]/.test(a),
   // -C (--compile, which `--co` is enough to mean) writes a compiled magic file. It can sit
   // anywhere in a run of short options, after a digit too: `-0C` is `-0 -C`.
   file: (a) => a.startsWith("--co") || /^-[^-]*C/.test(a),
@@ -133,8 +168,10 @@ function checkGh(args: string[]): Verdict {
 function checkPing(args: string[]): Verdict {
   let count: number | undefined;
   args.forEach((arg, i) => {
-    if (arg === "-c") count = Number(args[i + 1]);
-    else if (/^-c\d+$/.test(arg)) count = Number(arg.slice(2));
+    if (!/^-[^-]*c/.test(arg)) return;
+    // Only after options that take no value is a `c` surely the count. A later count replaces an earlier one.
+    const value = /^-[46aAbBdDfLnOqrRUvV]*c(.*)$/.exec(arg)?.[1];
+    count = value === undefined ? Number.NaN : Number(value === "" ? args[i + 1] : value);
   });
   if (count === undefined || !Number.isInteger(count) || count < 1 || count > 10) {
     return no("`ping` needs a count of at most ten, for example `ping -c 3 example.com`");
@@ -152,9 +189,14 @@ function checkUniq(args: string[]): Verdict {
   return files.length > 1 ? no("`uniq` writes to a second file; give it one file at most, and attach option values, as in `-f1`") : OK;
 }
 
-function checkWords(words: string[]): Verdict {
-  const [name, ...args] = words;
+function checkWords(words: Word[]): Verdict {
+  const [name, ...args] = words.map((word) => word.text);
   if (READERS.has(name)) return OK;
+  // What a pattern expands to is not seen here. `uniq` writes to a second file, so it gets none at all.
+  const pattern = words.slice(1).find((word) => word.glob === "options" || (name === "uniq" && word.glob !== undefined));
+  if (pattern !== undefined) {
+    return no(`\`${name} ${pattern.text}\` has a file name pattern that could put an option or another file in the command; quote it, or begin it with \`./\``);
+  }
   if (name === "uniq") return checkUniq(args);
   const writes = WRITING_FLAG[name];
   if (writes) {
@@ -174,13 +216,16 @@ function checkWords(words: string[]): Verdict {
  * approved list. The project's test command, given exactly, is approved too.
  */
 export function checkCommand(line: string, testCommand?: string): Verdict {
-  const trimmed = line.trim();
+  // Only what bash takes as blank: a no-break space, say, is part of a word.
+  const trimmed = line.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
   if (trimmed === "") return no("the command is empty");
   if (testCommand !== undefined && testCommand.trim() !== "" && trimmed === testCommand.trim()) return OK;
   // Merging or discarding error output changes nothing, and is too common to refuse.
   const cleaned = trimmed.replace(/(^|\s)2>&1(?=\s|$)/g, "$1").replace(/(^|\s)2>\s?\/dev\/null(?=\s|$)/g, "$1");
-  const commands = splitCommandLine(cleaned);
+  const commands = parseCommandLine(cleaned);
   if (typeof commands === "string") return no(`it uses ${commands}`);
+  // Refused even inside quotes, where bash keeps it: a lock needs no command of several lines.
+  if (/[\r\n]/.test(cleaned)) return no("it uses more than one line");
   for (const words of commands) {
     const verdict = checkWords(words);
     if (!verdict.ok) return verdict;
