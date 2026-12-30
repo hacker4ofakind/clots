@@ -1,5 +1,5 @@
+import { execFileSync } from "node:child_process";
 import http from "node:http";
-import { networkInterfaces } from "node:os";
 
 /**
  * A stand-in for a model, for tests against the real engine: it speaks OpenAI's Responses API and Anthropic's Messages API, both
@@ -100,8 +100,8 @@ function scripted(at: Position): ModelReply {
   return { text: `ECHO ${at.prompt.replace(CALL, "").trim()}`, ...(slow ? { slowMs: Number(slow[1]) } : {}) };
 }
 
-/** Docker's default bridge as this machine has it, which is what `host-gateway` means; loopback where there is none. */
-const bridgeAddress = (): string => networkInterfaces().docker0?.find((address) => address.family === "IPv4")?.address ?? "127.0.0.1";
+/** Docker's default bridge as this machine has it, which is what `host-gateway` means. Node does not list it while no container uses it. */
+const bridgeAddress = (): string => execFileSync("docker", ["network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}"], { encoding: "utf8" }).trim();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
