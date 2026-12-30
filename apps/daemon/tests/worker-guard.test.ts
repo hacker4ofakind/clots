@@ -24,6 +24,9 @@ describe("guardCommand", () => {
     "grep -r mailer src",
     "gh pr list -R o/r",
     "git remote -v",
+    "git add * && git push -u origin clot/fix-a1b2",
+    `gh pr create --title 'Done?' --body "*"`,
+    "gh api 'repos/o/r/pulls?state=all'",
     "gh pr close --delete-branch",
     "gh pr edit --add-label bug --title x",
     "gh pr edit --title=--body",
@@ -87,10 +90,22 @@ describe("guardCommand", () => {
     "git -c alias.p=push p origin main",
     "git config alias.p push",
     "git remote set-url origin https://x",
+    // A pattern can expand to a flag or a pull request number that was never looked at.
+    "gh api repos/o/r/issues -*",
+    "gh api repos/o/r/*",
+    "gh pr view -*",
+    "gh pr list *",
+    "gh pr edit --add-label *",
+    "gh pr edit --title x*",
+    "gh pr close -*",
   ])("refuses %s, saying it belongs to the main session", (line) => {
     const verdict = guardCommand(line, worker);
     expect(verdict.ok).toBe(false);
     if (!verdict.ok) expect(verdict.reason.endsWith(MAIN)).toBe(true);
+  });
+
+  it("reads a line handed to `bash -c` as bash hands it on, two lines here of which the second merges", () => {
+    expect(guardCommand('bash -c "echo \\\\\\\\\ngh pr merge 3"', worker)).toEqual({ ok: false, reason: expect.stringContaining("more than one line") });
   });
 
   it("refuses a push of any other branch by a worker of a Clot with no repository, and its pull request in a named repository", () => {

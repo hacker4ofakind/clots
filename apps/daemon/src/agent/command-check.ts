@@ -26,12 +26,12 @@ export function splitCommandLine(line: string): string[][] | string {
  * matching files in its place. "files" are names that start as the word does; "options" means a
  * name may also start with `-`, and the command would take it for an option.
  */
-interface Word {
+export interface Word {
   text: string;
   glob?: "files" | "options";
 }
 
-function parseCommandLine(line: string): Word[][] | string {
+export function parseCommandLine(line: string): Word[][] | string {
   const commands: Word[][] = [];
   let words: Word[] = [];
   let word = "";
@@ -69,8 +69,10 @@ function parseCommandLine(line: string): Word[][] | string {
       i += 1;
       continue;
     }
+    // For `$`, `&` and `|`: what comes next once continuations are gone. A backslash escapes what stands right after it.
     const at = skipContinuations(i + 1);
     const next = line[at];
+    const escaped = line[i + 1];
     if (c === "`" || (c === "$" && next === "(")) return "command substitution";
     // The shell would put something else in the word's place, and may split it into several:
     // `a$IFS-delete` reaches `find` as two arguments, and `"-ex${x}ec"` as `-exec`.
@@ -80,7 +82,7 @@ function parseCommandLine(line: string): Word[][] | string {
     if (quote === '"') {
       if (c === '"') quote = null;
       // Inside double quotes a backslash escapes only these; before anything else it stays.
-      else if (c === "\\" && next !== undefined && '$`"\\'.includes(next)) word += line[(i += 1)];
+      else if (c === "\\" && escaped !== undefined && '$`"\\'.includes(escaped)) word += line[(i += 1)];
       else word += c;
       continue;
     }
@@ -89,7 +91,7 @@ function parseCommandLine(line: string): Word[][] | string {
       inWord = true;
     } else if (c === "\\") {
       // bash keeps or drops one that ends the text, depending on the lines before it.
-      if (next === undefined) return "an unfinished escape";
+      if (escaped === undefined) return "an unfinished escape";
       word += line[(i += 1)];
       inWord = true;
     } else if (c === "\n" || c === "\r") {

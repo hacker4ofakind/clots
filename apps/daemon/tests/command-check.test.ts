@@ -256,6 +256,12 @@ describe("splitCommandLine", () => {
     expect(splitCommandLine('echo "a\\b \\" \\$ \\\\"')).toEqual([["echo", 'a\\b " $ \\']]);
   });
 
+  it("does not take an escaped backslash before a newline for a continuation", () => {
+    expect(splitCommandLine('echo "a\\\\\nb"')).toEqual([["echo", "a\\\nb"]]);
+    expect(splitCommandLine("ls a\\\\\nrm x")).toBe("more than one line");
+    expect(splitCommandLine("ls a\\\\\n")).toBe("more than one line");
+  });
+
   it("refuses a comment", () => {
     expect(splitCommandLine("gh pr list # '\ngh pr merge 1 # '")).toBe("a comment");
   });

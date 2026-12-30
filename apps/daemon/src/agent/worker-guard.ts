@@ -1,5 +1,5 @@
 import path from "node:path";
-import { CREDENTIALS_REFUSAL, mentionsCredentials, splitCommandLine, type Verdict } from "./command-check.js";
+import { CREDENTIALS_REFUSAL, mentionsCredentials, parseCommandLine, type Verdict, type Word } from "./command-check.js";
 
 /** What the guard knows about the worker: its branch, the default branch it started from, and its repository. */
 export interface GuardContext {
@@ -47,7 +47,7 @@ export function guardCommand(line: string, w: GuardContext): Verdict {
   if (!gh && !git) return OK;
 
   const cleaned = line.trim().replace(/(^|\s)2>&1(?=\s|$)/g, "$1").replace(/(^|\s)2>\s?\/dev\/null(?=\s|$)/g, "$1");
-  const commands = splitCommandLine(cleaned);
+  const commands = parseCommandLine(cleaned);
   if (typeof commands === "string") return { ok: false, reason: `Commands that use gh, git push or a mail sender must be written plainly, with no ${commands}. Use --body-file or -F <file> for long text.` };
   for (const words of commands) {
     const verdict = checkCommand(words, w);
@@ -66,8 +66,8 @@ export async function pushVerdict(line: string, w: GuardContext): Promise<Verdic
   return note === undefined ? OK : { ok: false, reason: `Refused: this push would leave out a commit of your branch. ${note}` };
 }
 
-function checkCommand(raw: string[], w: GuardContext): Verdict {
-  const words = unwrap(raw);
+function checkCommand(parsed: Word[], w: GuardContext): Verdict {
+  const words = unwrap(parsed.map((word) => word.text));
   if (!Array.isArray(words)) return words;
   if (words.length === 0) return OK;
   const name = path.posix.basename(words[0]);
@@ -77,7 +77,9 @@ function checkCommand(raw: string[], w: GuardContext): Verdict {
   }
   if (MAILERS.has(name)) return no("a worker sends no mail");
   const args = expand(words.slice(1));
-  if (name === "gh") return checkGh(args, w);
+  // `unwrap` only drops words from the front, so the arguments are the last of the parsed words.
+  const patterns = parsed.slice(parsed.length - words.length + 1).filter((word) => word.glob !== undefined);
+  if (name === "gh") return checkGh(args, w, patterns);
   if (name === "git") return checkGit(args, w);
   return OK;
 }
@@ -134,7 +136,7 @@ function positionals(args: string[]): string[] {
   return found;
 }
 
-function checkGh(all: string[], w: GuardContext): Verdict {
+function checkGh(all: string[], w: GuardContext, patterns: Word[]): Verdict {
   const repos: string[] = [];
   const args: string[] = [];
   for (let i = 0; i < all.length; i += 1) {
@@ -143,6 +145,11 @@ function checkGh(all: string[], w: GuardContext): Verdict {
   }
   const sub = `${args[0] ?? ""} ${args[1] ?? ""}`.trim();
   const rest = args.slice(2);
+
+  // What a pattern expands to is not seen here: it may be a flag anywhere, or a number where none may stand.
+  const strict = args[0] === "api" || sub === "pr edit" || sub === "pr close";
+  const pattern = patterns.find((word) => strict || word.glob === "options");
+  if (pattern !== undefined) return no(`\`${pattern.text}\` is a file name pattern that could put other words in this \`gh\` command; quote it`);
 
   if (repos.length > 0) {
     const own = w.repo?.toLowerCase();
