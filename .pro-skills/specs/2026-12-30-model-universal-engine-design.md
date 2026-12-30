@@ -30,10 +30,13 @@ move the daemon to Rust.
 
 ### Stages
 
-1. **Engine.** Clots run on OpenCode with Claude only. No visible change except that the
-   connectors are gone.
-2. **Providers.** ChatGPT, API keys, self-hosted models, Gemini, roles, the composer
-   picker, the Settings pages and setup for any provider.
+1. **Engine**, in two parts with a plan each.
+   - **1a.** The engine is built and proved with one test Clot on a ChatGPT plan. Every
+     other Clot stays on Claude Code as it is.
+   - **1b.** The Clots on Claude move to the engine. The only visible change is that the
+     connectors are gone. The old engine is removed after two weeks of daily use.
+2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, roles, the
+   composer picker, the Settings pages and setup for any provider.
 
 Each stage gets its own plan.
 
@@ -82,7 +85,7 @@ that Clot's own container, where its workspace, home and memory already are.
 - A link inside a Clot's folder can therefore only lead somewhere in that Clot's own
   container, never to a login, whenever it is made or changed.
 - The engine has no Docker socket and no way to the daemon but one channel, which the
-  daemon opens. Each request on it names its session, and the daemon looks up the Clot.
+  daemon opens: OpenCode's own plugin messaging if it proves fit, else one of ours. Each request on it names its session, and the daemon looks up the Clot.
 - In the engine each Clot has a folder with nothing in it but what the daemon writes: its
   configuration, skills and agents. A repository's own OpenCode plugin or
   configuration is never in the engine, so it cannot run there.
@@ -153,7 +156,7 @@ execute in the daemon, so a server's keys stay there.
 | Stop | Session interrupt; a command still running in the Clot's container is killed |
 | Rewind | Revert to the message without touching files, then commit. The daemon still withdraws asks and deletes chat rows itself |
 | Close: audit, decision window, recap | The same stages. During the audit every tool but the audit's own is refused when it is called, and none is hidden, so the cached prompt still matches |
-| Context rollover | The daemon still closes a session before it is full. OpenCode's automatic compaction is off |
+| Context rollover | The daemon still closes a main session before it is full, so automatic compaction is off for main sessions. Workers have no rollover: theirs is on |
 | Skills and agents from imports | The same allow-list copies, given to the engine per Clot |
 | Commands | Expanded by the daemon and sent as a prompt. OpenCode would run shell blocks inside them in the engine |
 
@@ -161,6 +164,12 @@ execute in the daemon, so a server's keys stay there.
 - The daemon's own record decides what happened in a turn. After losing the event stream
   it reads the session's messages before it does anything else.
 - A Clot's imported skills, rules and agents are visible to that Clot's sessions only.
+- **A main session knows when its worker was compacted.** The report of a worker whose
+  context was compacted since its last report says so and how often, and that details from
+  before may come from a summary. This holds for every way a worker stops: a report, a
+  question, a failure or a limit.
+- The engine's record of a session is deleted 30 days after the session was replaced or its
+  worker closed. The chat is not part of it and stays.
 
 ### Moving existing Clots
 
@@ -168,14 +177,15 @@ Chats stay as they are on screen, and workspaces, memory and home folders stay w
 are. Every Clot's Claude Code session is closed with the existing recap, and the recap
 starts its first engine session. The Claude sign-in is kept.
 
-The two engines never run at once, since both would renew the same sign-in. The switch
+Only one engine may use the Claude sign-in at a time, since both would renew it. The test
+Clot on ChatGPT does not touch it, so in part 1a both engines run. The switch
 waits until every Clot has its recap; a usage limit makes it wait, and Clots work on the
 old engine meanwhile. A Clot whose recap fails three times gets one made by the daemon from
 its last messages, and its chat says so.
 
-The old engine stays selectable with `engine: "claude-code"` in the configuration until
-stage 2 is finished, for Claude only. Going back works the same way in reverse. Then the
-old engine is removed.
+The old engine stays selectable with `engine: "claude-code"` in the configuration for two
+weeks of daily use after the move. Going back works the same way in reverse. Then the old
+engine is removed, before stage 2 begins.
 
 ## 6. Models, roles and plans
 
@@ -301,7 +311,7 @@ a configured `deny` is final; a plugin can replace how a built-in tool runs. Ope
 also run its tools in another environment by itself, but its Claude provider switches off
 there, so that is not used.
 
-Stage 1 begins by proving these, and stops for a decision if one fails:
+Part 1a begins by proving these, and stops for a decision if one fails:
 
 1. `ask` turned into `allow` for one call only, and nothing running without the plugin.
 2. The engine image on Linux and on the Pi's ARM processor, with its memory use under
