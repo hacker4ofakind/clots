@@ -29,17 +29,34 @@ function scan(line: string): { found: string[]; open: boolean } {
     if (command !== "") found.push(command);
     current = "";
   };
-  const source = line.replace(/\\\n/g, "");
+  const source = line;
+  /** Whether the next character begins a word, which is the only place a comment can start. */
+  let fresh = true;
   for (let i = 0; i < source.length; i++) {
     const c = source[i]!;
+    const begins: boolean = fresh;
+    fresh = quote === null && /[\s;|&()<>]/.test(c);
     if (quote === "'") {
       current += c;
       if (c === "'") quote = null;
       continue;
     }
     if (c === "\\") {
-      current += c + (source[++i] ?? "");
+      // A backslash-newline is nothing at all: the word it stands in goes on.
+      if (source[i + 1] === "\n") {
+        i++;
+        fresh = begins;
+      } else current += c + (source[++i] ?? "");
       continue;
+    }
+    // Arithmetic: `<<` in it is a shift. Whatever it is, what it holds is looked at too.
+    if (quote === null && c === "(" && source[i + 1] === "(") {
+      const to = closing(source, i + 1);
+      if (source[to - 1] === ")") {
+        found.push(...commandsIn(source.slice(i + 2, to - 1).replaceAll("<<", " ")));
+        i = to;
+        continue;
+      }
     }
     // A substitution runs whether or not it stands in double quotes; `<(` and `>(` run too.
     const opens = (c === "$" || ((c === "<" || c === ">") && quote === null)) && source[i + 1] === "(";
@@ -47,12 +64,13 @@ function scan(line: string): { found: string[]; open: boolean } {
       const from = opens ? i + 2 : i + 1;
       const to = opens ? closing(source, from) : tick(source, from);
       const inner = source.slice(from, to);
-      found.push(...commandsIn(opens ? inner : inner.replace(/\\([`$\\])/g, "$1")));
+      const sum = opens && inner.startsWith("(") && inner.endsWith(")");
+      found.push(...commandsIn(sum ? inner.replaceAll("<<", " ") : opens ? inner : inner.replace(/\\([`$\\])/g, "$1")));
       current += source.slice(i, to + 1);
       i = to;
       continue;
     }
-    if (quote === null && c === "#" && (i === 0 || /[\s;|&()]/.test(source[i - 1]!))) {
+    if (quote === null && c === "#" && begins) {
       // A comment: a quote in it opens nothing.
       while (i + 1 < source.length && source[i + 1] !== "\n") i++;
       continue;
@@ -69,17 +87,21 @@ function scan(line: string): { found: string[]; open: boolean } {
       end();
       for (const { word, tabs, plain } of documents) {
         let body = "";
-        for (;;) {
+        let ended = false;
+        while (i < source.length && !ended) {
           const stop = source.indexOf("\n", i + 1);
           const text = source.slice(i + 1, stop < 0 ? source.length : stop);
           i = stop < 0 ? source.length : stop;
-          if ((tabs ? text.replace(/^\t+/, "") : text) === word || i >= source.length) break;
-          body += `${text}\n`;
+          ended = (tabs ? text.replace(/^\t+/, "") : text) === word;
+          if (!ended) body += `${text}\n`;
         }
+        // An end that never comes may have been misread: what it swallowed counts as commands.
+        if (!ended) found.push(...commandsIn(body));
         // Its substitutions run unless its end was quoted.
-        if (!plain) found.push(...substitutions(body));
+        else if (!plain) found.push(...substitutions(body));
       }
       documents = [];
+      fresh = true;
       continue;
     }
     if (c === '"') {

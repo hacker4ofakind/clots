@@ -104,7 +104,15 @@ const MEDIA = [
 ];
 const size = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(bytes / 1024)} KB`);
 
-async function read({ path: named, offset, limit }, { cwd }) {
+/**
+ * What the lock judged was the file a path led to then. A link changed since leads to another, which nobody judged: `real` holds each
+ * path of the call with where it led.
+ */
+async function sameAsJudged(real = []) {
+  for (const [file, was] of real) if ((await realOf(file)) !== was) fail(`Refused: ${file} leads somewhere else than when it was checked. Try again.`);
+}
+
+async function read({ path: named, offset, limit }, { cwd, real }) {
   const file = at(named, cwd);
   let stat;
   try {
@@ -117,6 +125,9 @@ async function read({ path: named, offset, limit }, { cwd }) {
   if (!stat.isFile()) fail(`Path is not a file or directory: ${named}`);
   const handle = await fs.open(file);
   try {
+    // By the file that is open, which nothing can change any more.
+    const judged = real?.[0]?.[1];
+    if (judged !== undefined && (await fs.readlink(`/proc/self/fd/${handle.fd}`)) !== judged) fail(`Refused: ${named} leads somewhere else than when it was checked. Try again.`);
     const head = Buffer.alloc(Math.min(stat.size, 16));
     await handle.read(head, 0, head.length, 0);
     const mime = MEDIA.find(([, is]) => is(head))?.[0];
@@ -435,11 +446,12 @@ function missHint(source, oldString, newString) {
   return ["The closest lines in the file:", ...lines.slice(from, Math.min(matched.at(-1) + 1, from + 12)).map((line, index) => `${from + index + 1}: ${cut(line)}`)].join("\n");
 }
 
-async function edit({ path: named, oldString, newString, replaceAll }, { cwd }) {
+async function edit({ path: named, oldString, newString, replaceAll }, { cwd, real }) {
   if (oldString === newString) fail("No changes to apply: oldString and newString are identical.");
   if (oldString === "") fail("oldString must not be empty. Use write to create or overwrite a file.");
   const file = at(named, cwd);
   return locked([file], async () => {
+    await sameAsJudged(real);
     let original;
     try {
       original = await readText(file);
@@ -471,9 +483,10 @@ async function edit({ path: named, oldString, newString, replaceAll }, { cwd }) 
   });
 }
 
-async function write({ path: named, content }, { cwd }) {
+async function write({ path: named, content }, { cwd, real }) {
   const file = at(named, cwd);
   return locked([file], async () => {
+    await sameAsJudged(real);
     const before = await fs.readFile(file).catch((error) => (missing(error) ? undefined : error.code === "EISDIR" ? fail(`Path is a directory, not a file: ${named}`) : fail(`Unable to write ${named}: ${error.message}`)));
     const bom = before !== undefined && before.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]));
     await put(file, bom ? joinBom(content, true) : content);
@@ -530,9 +543,10 @@ function derive(named, chunks, original) {
   return joinBom([...lines, ""].join("\n"), bom);
 }
 
-async function patch({ hunks }, { cwd }) {
+async function patch({ hunks }, { cwd, real }) {
   const files = hunks.flatMap((hunk) => [at(hunk.path, cwd), ...(hunk.movePath ? [at(hunk.movePath, cwd)] : [])]);
   return locked(files, async () => {
+    await sameAsJudged(real);
     // Everything is worked out before anything is written. `pending` is what the hunks so far would leave of each file.
     const pending = new Map();
     const current = async (file, doing) => {
@@ -636,13 +650,16 @@ const hiddenBy = (patterns = []) => {
   return (file) => all.some((pattern) => pattern.test(file));
 };
 
-async function glob({ pattern, path: named, hidden, limit = SEARCH_LIMIT }, { cwd, hide }) {
+async function glob({ pattern, path: named, hidden, limit = SEARCH_LIMIT }, { cwd, hide, real: judged }) {
+  await sameAsJudged(judged);
   const { root } = await searchRoot(named, cwd, true);
+  const real = await fs.realpath(root);
   const secret = hiddenBy(hide);
   const found = [];
-  await ripgrep(["--files", ...(hidden ? ["--hidden"] : []), `--glob=${relativeGlob(pattern)}`, ...(hidden ? [] : ["--glob=!**/.*"]), "--glob=!**/.git/**", "."], root, (line) => {
+  await ripgrep(["--files", ...(hidden ? ["--hidden"] : []), `--glob=${relativeGlob(pattern)}`, ...(hidden ? [] : ["--glob=!**/.*"]), "--glob=!**/.git/**", "."], real, (line) => {
     const file = path.resolve(root, line);
-    if (!secret(file)) found.push(file);
+    // A rule names the file by where it is, however the search got there.
+    if (!secret(file) && !secret(path.resolve(real, line))) found.push(file);
     return found.length <= limit;
   });
   const truncated = found.length > limit;
@@ -656,17 +673,21 @@ async function glob({ pattern, path: named, hidden, limit = SEARCH_LIMIT }, { cw
 
 const textOf = (data) => data.text ?? Buffer.from(data.bytes, "base64").toString("utf8");
 
-async function grep({ pattern, path: named, include, literal, caseSensitive, limit = SEARCH_LIMIT }, { cwd, hide }) {
+async function grep({ pattern, path: named, include, literal, caseSensitive, limit = SEARCH_LIMIT }, { cwd, hide, real: judged }) {
+  await sameAsJudged(judged);
   if (pattern === "") fail("Pattern must not be empty");
   const { root, file: only } = await searchRoot(named, cwd, false);
+  const real = await fs.realpath(root);
+  const onlyReal = only === undefined ? undefined : await fs.realpath(path.join(real, only));
   const secret = hiddenBy(hide);
   const found = [];
   const args = ["--json", "--hidden", "--no-messages", ...(literal ? ["--fixed-strings"] : []), ...(caseSensitive === false ? ["--ignore-case"] : []), ...(include ? [`--glob=${relativeGlob(include)}`] : []), "--glob=!**/.git/**", "--", pattern, only ?? "."];
-  await ripgrep(args, root, (line) => {
+  await ripgrep(args, real, (line) => {
     const row = JSON.parse(line);
     if (row.type !== "match") return true;
-    const file = path.resolve(root, textOf(row.data.path));
-    if (secret(file)) return true;
+    const name = textOf(row.data.path);
+    const file = path.resolve(root, name);
+    if (secret(file) || secret(onlyReal ?? path.resolve(real, name))) return true;
     const whole = textOf(row.data.lines);
     const first = row.data.submatches[0]?.start ?? 0;
     const index = Buffer.from(whole).subarray(0, first).toString("utf8").length;
@@ -859,7 +880,13 @@ async function instructions({ path: file, root }) {
   return { files: found };
 }
 
-const OPS = { read, write, edit, patch, glob, grep, webfetch, resolve, instructions };
+async function save({ path: file, text }) {
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await fs.writeFile(file, text, { mode: 0o600 });
+  return {};
+}
+
+const OPS = { save, read, write, edit, patch, glob, grep, webfetch, resolve, instructions };
 
 /** Only when it is run, not when a test takes a function from it. */
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

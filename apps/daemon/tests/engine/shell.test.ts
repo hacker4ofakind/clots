@@ -14,7 +14,7 @@ describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("commands in a container", () =
   let last = 0;
   const ticket = (command: string, cwd?: string): string => {
     const id = `t${process.pid}x${(last += 1)}`;
-    tickets.set(id, { id, clot: "x", sessionId: "s", callId: id, tool: "shell", input: { command }, calls: [{ name: "Bash", input: { command }, ...(cwd ? { cwd } : {}) }], turn: { clot: "x", kind: "worker", cwd: "/workspace", granted: new Set() }, hidden: [] });
+    tickets.set(id, { id, clot: "x", sessionId: "s", callId: id, tool: "shell", input: { command }, calls: [{ name: "Bash", input: { command }, ...(cwd ? { cwd } : {}) }], turn: { clot: "x", kind: "worker", cwd: "/workspace", granted: new Set() }, hidden: [], real: [] });
     return id;
   };
   const run = async (id: string, by = shell, signal?: AbortSignal) => {

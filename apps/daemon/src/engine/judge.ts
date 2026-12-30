@@ -4,7 +4,7 @@ import { afterCall, confinedVerdict, mainVerdict, McpStatusCache, workerVerdict,
 import { hiddenFrom } from "../permissions/match.js";
 import type { ValidRule } from "../permissions/rules.js";
 import { canonical, type CanonicalCall } from "./canonical.js";
-import type { JudgeAnswer } from "./protocol.js";
+import type { JudgeAnswer, ToolOutput } from "./protocol.js";
 
 /** A turn that runs, or the lack of one, as the lock sees it. */
 export interface LiveTurn {
@@ -21,8 +21,11 @@ export interface LiveTurn {
   resolve?(file: string): Promise<string | undefined>;
   /** Whether a session is one of this turn's own subagents. */
   owns?(sessionId: string): boolean;
-  /** The name a skill has on Claude Code. */
+  /** The name a skill has on Claude Code, and what loading it gives. */
   skillName?(id: string): string | undefined;
+  skill?(id: string): Promise<ToolOutput>;
+  /** Runs one of the daemon's own tools, by its whole name. */
+  callTool?(name: string, input: Record<string, unknown>): Promise<ToolOutput>;
 }
 
 export const UNKNOWN_SESSION = "Refused: this session has no running turn.";
@@ -35,12 +38,13 @@ const PATH_KEYS = ["file_path", "path"] as const;
 const ALONE = new McpStatusCache(async () => []);
 
 /** A call with the links in its path followed, when it then names another file. */
-async function resolved(turn: LiveTurn, call: CanonicalCall): Promise<Record<string, unknown> | undefined> {
+async function resolved(turn: LiveTurn, call: CanonicalCall, seen?: Map<string, string>): Promise<Record<string, unknown> | undefined> {
   if (!turn.resolve || call.name.startsWith("mcp__")) return undefined;
   for (const key of PATH_KEYS) {
     const file = call.input[key];
     if (typeof file !== "string") continue;
     const real = await turn.resolve(file);
+    if (real !== undefined) seen?.set(file, real);
     if (real !== undefined && real !== file) return { ...call.input, [key]: real };
   }
   return undefined;
@@ -51,7 +55,7 @@ async function resolved(turn: LiveTurn, call: CanonicalCall): Promise<Record<str
  * only when each passes. The user's yes is looked for last and taken once for the whole call, so that a call refused for another
  * reason does not use it up; `whole` is the call as the user is shown it and as the session repeats it.
  */
-export async function judgeCall(turn: LiveTurn, callId: string, calls: CanonicalCall[], whole: CanonicalCall = calls[0]!): Promise<Verdict> {
+export async function judgeCall(turn: LiveTurn, callId: string, calls: CanonicalCall[], whole: CanonicalCall = calls[0]!, real?: Map<string, string>): Promise<Verdict> {
   const { request, options } = turn;
   if (turn.kind === "none") return { ok: false, reason: NO_CALLS };
   if (!request || !options) return { ok: false, reason: UNKNOWN_SESSION };
@@ -62,8 +66,8 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   const seen: CallUnderLock[] = [];
   for (const call of calls) {
     if (call.name === "Agent" && call.input.resume !== undefined && !turn.owns?.(String(call.input.resume))) return { ok: false, reason: FOREIGN_SUBAGENT };
-    const real = await resolved(turn, call);
-    seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(real ? { resolved: real } : {}) });
+    const there = await resolved(turn, call, real);
+    seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(there ? { resolved: there } : {}) });
   }
 
   const pass = async (gate: CallGate | undefined): Promise<Verdict> => {
@@ -101,6 +105,8 @@ export interface Ticket {
   turn: LiveTurn;
   /** Files a search must not show. */
   hidden: string[];
+  /** Each path of the call with where it led when it was judged. */
+  real: [string, string][];
 }
 
 export interface JudgeDeps {
@@ -122,11 +128,12 @@ export class EngineJudge {
     if (!calls) return no(turn.kind === "none" ? NO_CALLS : r.tool === "patch" ? "Refused: the patch could not be read. Check its format." : `Refused: ${r.tool} is not available, or was not called with what it takes.`);
     const input = r.input as Record<string, unknown>;
     const whole = r.tool === "patch" ? { name: "Patch", input } : calls[0];
-    const verdict = await judgeCall(turn, `${r.sessionId}/${r.callId}`, calls, whole);
+    const real = new Map<string, string>();
+    const verdict = await judgeCall(turn, `${r.sessionId}/${r.callId}`, calls, whole, real);
     if (!verdict.ok) return no(verdict.reason);
     const id = randomBytes(18).toString("base64url");
     const rules = turn.options?.permissions?.rules();
-    this.tickets.set(id, { id, clot: turn.clot, sessionId: r.sessionId, callId: r.callId, tool: r.tool, input, calls, turn, hidden: rules && (r.tool === "grep" || r.tool === "glob") ? hiddenFrom(rules, turn.cwd) : [] });
+    this.tickets.set(id, { id, clot: turn.clot, sessionId: r.sessionId, callId: r.callId, tool: r.tool, input, calls, turn, hidden: rules && ["grep", "glob", "read"].includes(r.tool) ? hiddenFrom(rules, turn.cwd) : [], real: [...real] });
     return { run: true, ticket: id };
   }
 

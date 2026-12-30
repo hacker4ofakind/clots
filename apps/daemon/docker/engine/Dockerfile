@@ -25,11 +25,12 @@ RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in amd64) arch=x64 ;; arm
  && rm -rf /tmp/oc /root/.npm
 
 RUN useradd -m -u 1001 clot \
- && install -d -o clot -g clot /engine /engine/clots /engine/data
+ && install -d -o clot -g clot /engine /engine/clots /engine/data /engine/run
 
 COPY engine/ /opt/clots/
+RUN chmod 755 /opt/clots/relay.mjs /opt/clots/start.sh
 
 ENV XDG_DATA_HOME=/engine/data
 USER clot
 WORKDIR /engine
-CMD ["opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"]
+CMD ["/opt/clots/start.sh"]

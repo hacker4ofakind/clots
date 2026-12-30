@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
-import { fromPlugin, LOST_ANSWER, requestSchemas, type AskKind, type ExecChunk, type RequestKind, type Requests, type ToPlugin } from "./protocol.js";
+import { fromPlugin, LOST_ANSWER, PROBE_TOOL, requestSchemas, type AskKind, type ExecChunk, type RequestKind, type Requests, type ToPlugin } from "./protocol.js";
 
 /** One connection to the plugin: the stdio of `docker exec … bridge.mjs`. */
 export interface Wire {
@@ -42,6 +42,8 @@ const JUDGE_MS = 10 * 60_000;
 const MAX_LINE = 64 * 1024 * 1024;
 export const NO_VERDICT = "Refused: the daemon did not answer in time.";
 export const NOT_JUDGED = "Refused: the daemon could not judge this call.";
+/** The answer to the test call each folder is tried with. */
+export const PROBE_REFUSAL = "Refused: this was a test of the lock.";
 
 /**
  * The daemon's end of the channel. The plugin asks and is answered; a connection that is lost is made again, and what the plugin still
@@ -211,6 +213,7 @@ export class Bridge {
   }
 
   private async judge(id: string, folder: string, request: Requests["judge"]["in"]): Promise<void> {
+    if (request.tool === PROBE_TOOL) return this.send({ t: "res", id, value: { run: false, reason: PROBE_REFUSAL } });
     const wire = this.wire;
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<Requests["judge"]["out"]>((resolve) => {

@@ -179,7 +179,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** `CLOTS_ENGINE_TESTS=1 pnpm --filter @clots/daemon exec vitest run tests/engine/bridge.test.ts` passes.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: One verdict for each call
 **Files:** `src/engine/canonical.ts`, `src/engine/judge.ts` (create), `src/agent/runner.ts` (move the decisions out of its hooks into functions both engines call), `src/permissions/match.ts`, `tests/engine/canonical.test.ts`, `tests/engine/judge.test.ts`
@@ -242,7 +242,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Done when:** `CLOTS_ENGINE_TESTS=1 … vitest run tests/engine/tools.test.ts` passes.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: A Clot's folder in the engine
 **Files:** `src/engine/folder.ts` (create), `src/import/sync.ts`, `src/improvements/skills.ts` (the projector also writes here), `src/agent/prompts.ts`, `engine/plugin/tools.js` (skill), `tests/engine/folder.test.ts`
@@ -467,9 +467,10 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 1, scripted model.** `startScriptedModel()` also returns `port` and `local` (its address on this machine) and has an optional `answer` for tests that need a certain reply. It listens on loopback, or on Docker's bridge on Linux, never on all addresses.
 - **Task 1, the Pi.** The laptop cannot run arm64 code, so the image proved there was put together from the published arm64 binaries, without `procps`. The Dockerfile itself has been built for x64 only: its first arm64 build is the Pi's own, in Task 8.
 - **Task 1, not shown live.** A ChatGPT limit error: the plan was at 6%, so none could be had. The runner's handling of it rests on the type (`provider.quota`) seen for Claude until one is met.
-- **Task 2, begun.** `src/engine/protocol.ts`, the daemon's end in `src/engine/bridge.ts` and the pipe `engine/bridge.mjs` are written, with tests over in-memory streams (`tests/engine/bridge-channel.test.ts`). `exec` has a registration of its own, `Bridge.exec(handler)`, since it answers in pieces; `ask` also takes the folder; `forget(ids)` ends what a finished turn left, through the `signal` the `exec` handler is given, which must kill the command. The plugin's end, `container.ts` and the tests against the image are not written.
+- **Task 2, interfaces.** `exec` has a registration of its own, `Bridge.exec(handler)`, since it answers in pieces; `ask` also takes the folder; `forget(ids)` ends what a finished turn left. Kinds added: `named` (a command's output gets the ID its session knows it by), `limits` (what a provider says of a plan's use) and, to the plugin, `session` (the length of a session's replies). `EngineContainer` also has `ready(folder, specs)`, `onUp`, `detach` and `suspect`, and `src/engine/api.ts` holds the HTTP calls. A restart starts the same container; it is made anew only for another image or when the daemon starts and cannot join it.
 - **Task 3, names.** The daemon's own tools are offered to OpenCode under the names they have on Claude Code (`mcp__clots__x`, `mcp__clots_worker__x`, `mcp__clots_audit__x`), so prompts, rules and asks need no translation for them. OpenCode 2.7.0 has no `webfetch`: the plugin adds it.
 - **Task 3, interfaces.** `LiveTurn` also carries the Clot's runner `options`, and `resolve`, `owns` and `skillName`. `canonical` takes the skill mapping as a fourth argument, and a call may have a `cwd` of its own. The decisions are `workerVerdict`, `mainVerdict`, `confinedVerdict` and `afterCall` in `runner.ts`. `EngineJudge` in `judge.ts` keeps the tickets.
 - **Task 3, a patch and a yes.** A patch is put to the user as one call named `Patch`. Everything but the yes is looked at first, so that a call refused for another reason does not use the yes up.
 - **Task 3, rules matched without Claude Code.** They are matched more widely than Claude Code's own only on the engine (`alone` in `match.ts`, `shell-reading.ts`). A search is not refused because a file under it is denied: the ticket carries the patterns (`hidden`) and the helper leaves those files out. What Claude Code itself does with each case was not measured again, since that needs live Claude calls; it belongs before stage 1b removes the old path.
-- **Task 4, begun.** The parts in the Clot's container and their daemon ends are written and tested against the Clot image, without the engine: `docker/clot-tools.mjs` with `src/engine/clot-tools.ts`, and `docker/clot-run.mjs` (added to the File Map) with `src/engine/shell.ts`. The image's Dockerfile copies both, but `clots-clot:dev` was not rebuilt; the tests copy them into a throwaway container. A command is found by markers in its environment (`CLOTS_TICKET`, `CLOTS_SESSION`, `CLOTS_RUN`), not only by its process group, so one that left its group is ended too.
+- **Task 4, files.** `docker/clot-run.mjs` runs commands in the Clot's container, and `src/engine/hands.ts` joins the judge, the helper and the commands to the channel. A command is found by markers in its environment (`CLOTS_TICKET`, `CLOTS_SESSION`, `CLOTS_RUN`), not only by its process group. The plugin sends the ticket as the command's first line and takes it off in the `create.before` shell hook, where it also puts the relay in the shell's place, so OpenCode's own notices show the real command. A path that leads elsewhere than when it was judged is refused.
+- **Task 4, the three-minute command.** The test shortens the time limit to 2 s instead of waiting out the usual two minutes; MV-16 is the long one.

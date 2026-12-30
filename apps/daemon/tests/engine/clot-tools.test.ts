@@ -122,6 +122,23 @@ describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("the helper in a container", ()
     expect(await text("grep", { pattern: "needle", path: "s", limit: 1 })).toContain("(Results are truncated: showing first 1 results.");
   });
 
+  it("leaves a hidden file out of a search that comes to it through a link", async () => {
+    sh("cd /workspace && mkdir -p keys && echo needle > keys/k.txt && ln -sfn keys door && ln -sf keys/k.txt klink");
+    const hidden = ["/workspace/keys/**"];
+    expect(await text("grep", { pattern: "needle", path: "door" }, hidden)).toBe("No matches found");
+    expect(await text("grep", { pattern: "needle", path: "klink" }, hidden)).toBe("No matches found");
+    expect(await text("glob", { pattern: "*.txt", path: "door" }, hidden)).toBe("No files found");
+    expect(await text("glob", { pattern: "*.txt", path: "door" })).toBe("/workspace/door/k.txt");
+  });
+
+  it("refuses a path that leads elsewhere than when it was judged", async () => {
+    sh("cd /workspace && echo a > judged && echo b > swapped && ln -sf swapped moved");
+    const real: [string, string][] = [["/workspace/moved", "/workspace/judged"]];
+    const at = { cwd: "/workspace", real };
+    for (const [op, input] of [["read", { path: "moved" }], ["write", { path: "moved", content: "x" }], ["edit", { path: "moved", oldString: "b", newString: "c" }], ["grep", { pattern: "b", path: "moved" }]] as const) expect((await tools.run("x", op, input, at)).error).toContain("leads somewhere else");
+    expect(sh("cat /workspace/swapped")).toBe("b\n");
+  });
+
   it("follows links for the lock, those of a file that is not there yet too", async () => {
     sh("cd /workspace && mkdir -p real && ln -sfn real via");
     expect(await tools.resolve("x", "/workspace/via/new.txt")).toBe("/workspace/real/new.txt");

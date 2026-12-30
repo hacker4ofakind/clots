@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { containerName } from "../agent/container.js";
 import { parsePatch } from "./patch.js";
 import type { ToolOutput } from "./protocol.js";
@@ -14,6 +15,8 @@ export interface FileContext {
   cwd: string;
   /** Patterns of absolute paths a search leaves out (`hiddenFrom`). */
   hidden?: string[];
+  /** Each path of the call with where it led when the call was judged. */
+  real?: [string, string][];
 }
 
 /** A rule's file pattern as a regular expression, meaning what `matchesFile` in permissions/match.ts means by it. */
@@ -29,13 +32,23 @@ interface Waiting {
   reject(error: Error): void;
 }
 
+const MAX_LINE = 64 * 1024 * 1024;
+
+function readAnswer(line: string): { id: string; result?: unknown; error?: string } | undefined {
+  try {
+    const message = JSON.parse(line) as Record<string, unknown> | null;
+    return typeof message?.id === "string" && (message.error === undefined || typeof message.error === "string") ? (message as { id: string }) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const GONE = "The helper in the Clot's container ended during this call. Whether it was done is not known: check before doing it again.";
 
 /** One helper process in one container, started when it is first needed and again after it ended. */
 class Helper {
   private child: ChildProcessWithoutNullStreams | undefined;
-  private waiting = new Map<number, Waiting>();
-  private last = 0;
+  private waiting = new Map<string, Waiting>();
 
   constructor(private command: () => string[]) {}
 
@@ -49,8 +62,11 @@ class Helper {
     child.stdout.setEncoding("utf8").on("data", (data: string) => {
       const lines = (rest + data).split("\n");
       rest = lines.pop()!;
+      if (rest.length > MAX_LINE) return void child.kill();
       for (const line of lines) {
-        const message = JSON.parse(line) as { id: number; result?: unknown; error?: string };
+        const message = readAnswer(line);
+        // Not the helper's: something in the container has got between. It is ended, and what waits is told.
+        if (!message) return void child.kill();
         const waiting = this.waiting.get(message.id);
         this.waiting.delete(message.id);
         if (message.error !== undefined) waiting?.reject(new Error(message.error));
@@ -74,7 +90,7 @@ class Helper {
   call(op: string, input: unknown, context: object, signal?: AbortSignal): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(new Error("The call was stopped."));
     const child = this.start();
-    const id = (this.last += 1);
+    const id = randomUUID();
     return new Promise((resolve, reject) => {
       const stop = () => {
         this.waiting.delete(id);
@@ -113,7 +129,7 @@ export class ClotTools {
   async run(clot: string, op: FileOp, input: unknown, context: FileContext, signal?: AbortSignal): Promise<ToolOutput> {
     try {
       const given = op === "patch" ? { hunks: parsePatch((input as { patchText: string }).patchText) } : input;
-      return (await this.of(clot).call(op, given, { cwd: context.cwd, hide: context.hidden?.map(patternSource) ?? [] }, signal)) as ToolOutput;
+      return (await this.of(clot).call(op, given, { cwd: context.cwd, hide: context.hidden?.map(patternSource) ?? [], real: context.real }, signal)) as ToolOutput;
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     }
@@ -122,6 +138,11 @@ export class ClotTools {
   /** A path with its links followed. What cannot be told is a failure: the call it is asked for must then be refused. */
   async resolve(clot: string, file: string): Promise<string> {
     return ((await this.of(clot).call("resolve", { path: file }, { cwd: "/" })) as { path: string }).path;
+  }
+
+  /** Writes what a session may read back, as the output of a command is. */
+  async save(clot: string, file: string, text: string): Promise<void> {
+    await this.of(clot).call("save", { path: file, text }, { cwd: "/" });
   }
 
   /** The instruction files between a path and `root`, outermost first. */
