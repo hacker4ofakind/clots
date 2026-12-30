@@ -278,8 +278,10 @@ export class EngineContainer {
     const at = mkdtempSync(path.join(tmpdir(), "clots-engine-"));
     try {
       for (const [name, content] of Object.entries(files)) {
-        await mkdir(path.dirname(path.join(at, name)), { recursive: true });
-        await writeFile(path.join(at, name), content);
+        const target = path.resolve(at, name);
+        if (!target.startsWith(at + path.sep)) throw new Error("a file name leads out of the engine's folder");
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, content);
       }
       await run("docker", ["cp", `${at}/.`, `${this.name}:/engine/`]);
     } finally {
@@ -290,6 +292,7 @@ export class EngineContainer {
   /** Puts a session folder in place whole, in the stead of the one before, and has OpenCode load it anew. No turn runs in it meanwhile. */
   async writeFolder(folder: string, files: Record<string, string>): Promise<void> {
     if (!/^\/engine\/clots\/[a-z0-9-]+\/(main|workers)$/.test(folder)) throw new Error(`not a session folder: ${folder}`);
+    if (Object.keys(files).some((name) => name.startsWith("/") || name.split(/[\\/]/).some((part) => part === "" || part === "." || part === ".."))) throw new Error("a file name leads out of the session folder");
     const made = `${folder}.new`;
     const inside = (script: string) => run("docker", ["exec", "-u", "0", this.name, "sh", "-ec", script, "sh", folder]);
     await inside('rm -rf "$1.new" "$1.old"; mkdir -p "$1.new"');

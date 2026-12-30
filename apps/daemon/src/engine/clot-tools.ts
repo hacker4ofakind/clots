@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { containerName } from "../agent/container.js";
 import { parsePatch } from "./patch.js";
 import type { ToolOutput } from "./protocol.js";
@@ -27,16 +28,22 @@ export function patternSource(pattern: string): string {
   return `^(?:${body(pattern)}|${body(folder)}(?:/.*)?)$`;
 }
 
+/** What the helper sends is a container's word, and names files the daemon writes: a name is held to one path segment. */
+const collectedSchema = z.object({
+  items: z.array(
+    z.object({
+      kind: z.enum(["skill", "agent", "command"]),
+      /** What stands before its name on Claude Code: `clots:`, a plugin's name with a colon, or nothing. */
+      prefix: z.string(),
+      name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/),
+      /** The folder it is in, in the container. */
+      folder: z.string(),
+      text: z.string(),
+    }),
+  ),
+});
 /** A skill, agent or command as its file is in a Clot's container. */
-export interface Collected {
-  kind: "skill" | "agent" | "command";
-  /** What stands before its name on Claude Code: `clots:`, a plugin's name with a colon, or nothing. */
-  prefix: string;
-  name: string;
-  /** The folder it is in, in the container. */
-  folder: string;
-  text: string;
-}
+export type Collected = z.infer<typeof collectedSchema>["items"][number];
 
 interface Waiting {
   resolve(value: unknown): void;
@@ -153,7 +160,9 @@ export class ClotTools {
 
   /** The skills, agents and commands in folders laid out as a plugin or a `.claude` folder is. */
   async collect(clot: string, roots: { root: string; prefix: string }[]): Promise<Collected[]> {
-    return ((await this.of(clot).call("collect", { roots }, { cwd: "/" })) as { items: Collected[] }).items;
+    const { items } = collectedSchema.parse(await this.of(clot).call("collect", { roots }, { cwd: "/" }));
+    const asked = new Set(roots.map((root) => root.prefix));
+    return items.filter((item) => asked.has(item.prefix));
   }
 
   /** A text file and where it really is; no text for what is not there, too large or not text. */

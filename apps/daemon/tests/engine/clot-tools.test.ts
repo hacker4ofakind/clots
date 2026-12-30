@@ -22,6 +22,23 @@ describe("webfetch's addresses", () => {
   });
 });
 
+describe("what a container says of its skills", () => {
+  const answering = (items: object[]) => new ClotTools(() => [process.execPath, "-e", `require("readline").createInterface({input:process.stdin}).on("line",(l)=>console.log(JSON.stringify({id:JSON.parse(l).id,result:{items:${JSON.stringify(items)}}})))`]);
+  const item = (more: object) => ({ kind: "skill", prefix: "", name: "ok", folder: "/f", text: "t", ...more });
+  const collect = async (items: object[]) => {
+    const tools = answering(items);
+    try {
+      return await tools.collect("x", [{ root: "/r", prefix: "" }]);
+    } finally {
+      tools.close();
+    }
+  };
+  it("is held to names that lead nowhere, and to what was asked for", async () => {
+    expect(await collect([item({}), item({ prefix: "../../" })])).toHaveLength(1);
+    for (const name of ["../../x", "a/b", "a\\b", "..", ""]) await expect(collect([item({ name })])).rejects.toThrow();
+  });
+});
+
 /** The helper as it runs: in a container of the Clot image, made for this test and removed. */
 describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("the helper in a container", () => {
   const NAME = `clots-test-tools-${process.pid}`;
