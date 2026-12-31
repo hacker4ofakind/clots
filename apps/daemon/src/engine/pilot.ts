@@ -33,7 +33,7 @@ export type EngineState = { state: "off" | "ready" | "restarting" | "failed"; re
 
 export const TAKEN_CLOT = "Choose a new Clot for the engine test.";
 const SIGNED_OUT = "it is not signed in to ChatGPT";
-export const SIGN_IN = "docker exec -it clots-engine opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless";
+export const SIGN_IN = "docker exec -it clots-engine sh -c 'set -a; . /engine/run/env; exec opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless'";
 /** An outage shorter than this is not shown. */
 const SHOW_AFTER_MS = 5_000;
 const SIGN_IN_POLL_MS = 5_000;

@@ -123,7 +123,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - The Claude process of a session has the session's id in its command line; the id is `native.sessionID` of a text part.
 - An engine killed in mid-turn sends nothing to a model when started again without a daemon.
 - The password protects the API, the event stream and RPC. The web page at `/` and `/doc` answer without one and hold no data.
-- `opencode auth …` without `--server` starts a second OpenCode service on the same database. Every command run in the engine names the server.
+- `opencode auth …` without `--server` starts a second OpenCode service on the same database. Every command run in the engine names the server and loads its password from `/engine/run/env`.
 - A real ChatGPT limit error has not been seen. The runner's handling of it rests on the type (`provider.quota`) seen for Claude.
 - The browser sign-in needs a callback port the container does not publish, so the sign-in uses the device code.
 - OpenCode 2.7.0 has no `webfetch`: the plugin adds it. The daemon's own tools are offered under the names they have on Claude Code, so prompts, rules and asks need no translation for them.
@@ -146,7 +146,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - And: Claude Code accepts the scripted model as an Anthropic server through the provider's `settings.baseURL`; how the plugin finds the Claude process that serves a session; that an engine killed in mid-turn sends nothing to a model when started without a daemon; and what the API's password protects.
 - Memory is measured at its peak: three workers and two chats running, two side questions, a reviewer call, and the processes of six turns that just ended.
 - The channel: plugin RPC against the four measures in Key Decisions. The choice is recorded there.
-- Each result goes under Key Decisions as one line. Only (4) and (5) spend plan allowance, on the ChatGPT plan. For that the owner signs in once: `docker exec -it clots-engine opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless`.
+- Each result goes under Key Decisions as one line. Only (4) and (5) spend plan allowance, on the ChatGPT plan. For that the owner signs in once: `docker exec -it clots-engine sh -c 'set -a; . /engine/run/env; exec opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless'`.
 - Copying the image to the Pi and running it there needs the owner's yes. It must not touch the running Clots.
 - The laptop cannot run arm64 code: the image for the Pi's proof is put together from the published arm64 binaries, and the Dockerfile's first arm64 build is the Pi's own (Task 8).
 
@@ -390,7 +390,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 ## Manual Verification Checklist
 
-**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`. Before the first check: sign the engine in to ChatGPT (`[user-only]`: `docker exec -it clots-engine opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless`), add a new Clot named `engine-test` with the GitHub test repository, set `"engineTest": { "clot": "engine-test" }` and restart the daemon. Unless a check says otherwise, `<clot>` is `engine-test`.
+**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`. Before the first check: sign the engine in to ChatGPT (`[user-only]`: `docker exec -it clots-engine sh -c 'set -a; . /engine/run/env; exec opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless'`), add a new Clot named `engine-test` with the GitHub test repository, set `"engineTest": { "clot": "engine-test" }` and restart the daemon. Unless a check says otherwise, `<clot>` is `engine-test`.
 
 #### MV-1: Only the test Clot moved
 - **Steps:** 1. Send `engine-test` "Which model are you? One line." 2. Send the same to another Clot. 3. Run `docker inspect clots-engine --format '{{json .Mounts}}'`.
