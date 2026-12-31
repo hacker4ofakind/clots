@@ -132,7 +132,9 @@ describe.skipIf(!ENGINE_TESTS)("an engine whose plugin is not what it should be"
     ["broken", "echo 'throw new Error()' > /opt/clots/plugin/index.js"],
     ["silent", "sed -i 's/hello: async ({ startId }) => {/hello: async ({ startId }) => { await new Promise(() => {});/' /opt/clots/plugin/index.js"],
     ["another version", "echo '// more' >> /opt/clots/plugin/tools.js"],
-  ])("does not start: %s", async (_what, spoil) => {
+    // The line it says at every start is not given as the reason.
+    ["ending", "printf '#!/bin/sh\\necho server listening on http://0.0.0.0:4096\\nsleep 1\\nexit 3\\n' > /opt/clots/start.sh", "exit code 3"],
+  ])("does not start: %s", async (_what, spoil, reason = "plugin check failed") => {
     const name = testName("bad");
     const image = `${name}:x`;
     try {
@@ -145,7 +147,8 @@ describe.skipIf(!ENGINE_TESTS)("an engine whose plugin is not what it should be"
       await until(() => states.some((state) => state.startsWith("failed")), 60_000, "three failures");
       expect(up).toBe(false);
       expect(engine.current).toBeUndefined();
-      expect(states.join()).toContain("plugin check failed");
+      expect(states.join()).toContain(reason);
+      expect(states.join()).not.toContain("server listening");
       engine.detach();
       expect(model.requests).toHaveLength(0);
     } finally {

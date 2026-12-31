@@ -502,6 +502,13 @@ Round one, fixed:
 - **Task 2, Docker without an answer.** Only Docker's own "no such" means that the container or image is missing. Any other failure of its command, as when the daemon is being killed, says nothing of the engine.
 - **`/spend`** ends with the ChatGPT plan's windows for the test Clot, not with Claude's gate and usage (`SpendDeps.plan`).
 
+Round two, fixed:
+
+- **Task 6, whether a row was answered (MV-15).** The messages say it, not the outcome of the session's last `idle` (`wasAnswered` in `runner.ts`). With no daemon to ask at the idle, the plugin interrupts a session whose reply is already whole, and such a reply was written a second time. A turn that waits for a subagent, or for a command its time limit moved, is not answered: OpenCode calls each wait a success. Nor is one whose wait the outage cancelled.
+- **Task 6, `CUT_OFF_TEXT`** says that what has a result is not to be run again.
+- **Task 2, why the engine can't start.** The reason names how the container ended (exit code, or out of memory) and what it said since that start, without the line it says at every start.
+- **Not covered.** A worker has no row that runs again, so one whose report was whole when the daemon went away is told to go on, as on Claude Code.
+
 Checklist corrected:
 
 - **MV-3** expected steps on the worker card. The card shows none on any Clot, and this stage changes no UI but the banner. The steps are recorded (`workers.last_step`).

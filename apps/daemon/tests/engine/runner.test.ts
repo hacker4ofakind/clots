@@ -9,7 +9,7 @@ import { EngineContainer } from "../../src/engine/container.js";
 import { EngineHub } from "../../src/engine/events.js";
 import { EngineFolders } from "../../src/engine/folder.js";
 import type { EngineModels } from "../../src/engine/pilot.js";
-import { EngineRunner, limitOf, mayRead } from "../../src/engine/runner.js";
+import { EngineRunner, limitOf, mayRead, wasAnswered } from "../../src/engine/runner.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
 import { costOf } from "../../src/engine/prices.js";
 import { calls, docker, ENGINE_TESTS, engineOptions, quietly, removeEngine, scriptedProviders, shell, startWork, testName, until } from "../helpers/engine.js";
@@ -25,6 +25,35 @@ describe("a limit's end", () => {
     expect(limitOf(error({}), [{ usedPercent: 100, resetsAt: 1_000_500 }, { usedPercent: 3, resetsAt: 1_900_000 }], now)).toEqual({ resetsAt: 1_000_500 });
     expect(limitOf(error({ response: { body: "words" } }), [], now)).toEqual({ resetsAt: 1_018_000 });
     expect(limitOf({ type: "provider.auth", message: "" }, [], now)).toBeUndefined();
+  });
+});
+
+describe("whether a turn was answered", () => {
+  const user = { id: "u", type: "user" };
+  const reply = (more: object = {}) => ({ id: "a", type: "assistant", finish: "stop", time: { completed: 1 }, content: [{ type: "text", text: "x" }], ...more });
+  const call = (state: object) => reply({ finish: "tool-calls", content: [{ type: "tool", state: { status: "completed", ...state } }] });
+  const idle = (outcome: "succeeded" | "interrupted") => ({ id: "i", type: "idle", outcome });
+  const moved = call({ input: {}, metadata: { status: "running", shellID: "sh_1" } });
+  const child = call({ content: [{ text: "The subagent is working in the background (sessionID: ses_1). You will" }] });
+  const notice = (metadata: object) => ({ id: "n", type: "synthetic", metadata });
+
+  it("is told by its last reply, whatever the session says of its end", () => {
+    expect(wasAnswered([user, reply(), idle("interrupted")])).toBe(true);
+    expect(wasAnswered([user, reply()])).toBe(true);
+    expect(wasAnswered([user, reply({ finish: "error", error: { type: "aborted", message: "" } }), idle("interrupted")])).toBe(false);
+    expect(wasAnswered([user, reply({ time: {} })])).toBe(false);
+    expect(wasAnswered([user, call({}), idle("interrupted")])).toBe(false);
+    expect(wasAnswered([user, reply(), idle("succeeded"), user])).toBe(false);
+    expect(wasAnswered([user])).toBe(false);
+  });
+
+  it("is not while it waits for a subagent or a command", () => {
+    for (const [waits, over] of [[moved, notice({ shellID: "sh_1" })], [child, notice({ childID: "ses_1" })]] as const) {
+      expect(wasAnswered([user, waits, reply(), idle("succeeded")])).toBe(false);
+      expect(wasAnswered([user, waits, reply(), idle("succeeded"), over, reply(), idle("interrupted")])).toBe(true);
+    }
+    expect(wasAnswered([user, child, reply(), notice({ childID: "ses_1", state: "cancelled" }), reply(), idle("succeeded")])).toBe(false);
+    expect(wasAnswered([user, call({ input: { background: true }, metadata: { status: "running", shellID: "sh_2" } }), reply()])).toBe(true);
   });
 });
 
@@ -400,6 +429,41 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       expect(told.seen.keys).toEqual(again.seen.keys);
       // The reply it was cut off in is written again, so the part there was is not told.
       expect(seen.texts).toEqual([`ECHO ${CUT_OFF_TEXT}`]);
+    });
+
+    // Before the plugin gives up on the daemon (5 s), and after.
+    it.each([3_500, 9_000])("completes a turn whose reply was finished while no daemon was there, %i ms", async (away) => {
+      const id = session();
+      const prompt = `SLOW 2000 FINISHED-${away} ${calls(shell("sleep 2; echo RESULT"))}`;
+      void runner().startTurn(main(id, prompt, { rowId: `f${away}` }));
+      await until(() => about(`FINISHED-${away}`).length === 2);
+      hub.close();
+      engine.detach();
+      await new Promise((resolve) => setTimeout(resolve, away));
+      daemon();
+      await engine.start();
+      const count = model.requests.length;
+      const { seen, hooks } = watch();
+      expect(await run(main(id, prompt, { ...hooks, rowId: `f${away}` }))).toMatchObject({ ok: true, responded: true });
+      expect(seen.texts).toEqual([`ECHO SLOW 2000 FINISHED-${away}`]);
+      expect(model.requests.length).toBe(count);
+      expect((await run(main(id, "and on"))).ok).toBe(true);
+    });
+
+    it("goes on with a turn that waited for a subagent when the daemon went away", async () => {
+      const id = session();
+      const prompt = `WAITING ${calls({ name: "subagent", args: { agent: "general", description: "d", prompt: "LEFT-BEHIND" } })}`;
+      model.answer = (request) => (request.prompt.startsWith("You are a subagent") ? { text: "late", slowMs: 60_000 } : undefined);
+      const first = watch();
+      void runner().startTurn(main(id, prompt, { ...first.hooks, rowId: "w" }));
+      await until(() => first.seen.texts.length === 1 && about("LEFT-BEHIND").some((r) => r.prompt.startsWith("You are a subagent")));
+      hub.close();
+      engine.detach();
+      daemon();
+      await engine.start();
+      expect((await run(main(id, prompt, { rowId: "w" }))).ok).toBe(true);
+      model.answer = undefined;
+      expect(JSON.stringify(about("WAITING").at(-1)!.body)).toContain("Your turn was cut off");
     });
 
     it("tells nothing of a reply that a stopping daemon cuts off", async () => {

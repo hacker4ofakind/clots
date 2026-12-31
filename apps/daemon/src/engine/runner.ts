@@ -37,12 +37,22 @@ const missingSession = (error: unknown): boolean => error instanceof EngineApiEr
 interface StoredMessage {
   id: string;
   type: string;
-  content?: { type: string; text?: string }[];
+  content?: { type: string; text?: string; state?: ToolState }[];
+  /** How a reply ended: "tool-calls" when another follows it. */
+  finish?: string;
+  metadata?: { shellID?: string; childID?: string; state?: string };
   tokens?: Tokens;
   model?: { id: string; providerID: string };
   outcome?: "succeeded" | "failed" | "interrupted";
   error?: SessionFailure;
   time?: { completed?: number };
+}
+
+interface ToolState {
+  status?: string;
+  input?: { background?: boolean; persistent?: boolean };
+  content?: { text?: string }[];
+  metadata?: { status?: string; shellID?: string };
 }
 
 interface SessionFailure {
@@ -51,6 +61,28 @@ interface SessionFailure {
   status?: number;
   retryAfterMs?: number;
   response?: { body: string };
+}
+
+/**
+ * Whether a turn's messages end with its whole reply. The session's own word on how it ended does not say: with no daemon to ask, the
+ * plugin interrupts a session whose reply is already there, and one that waits for a subagent or a command calls each wait a success.
+ */
+export function wasAnswered(messages: StoredMessage[]): boolean {
+  const last = messages.filter((message) => message.type !== "idle").at(-1);
+  if (last?.type !== "assistant" || last.time?.completed === undefined || last.error || last.finish === undefined || last.finish === "tool-calls") return false;
+  const waiting = new Set<string>();
+  for (const { type, content, metadata } of messages) {
+    // One the outage cancelled was not waited out: what the model says of that is not the answer.
+    if (type === "synthetic" && metadata?.state !== "cancelled") for (const id of [metadata?.shellID, metadata?.childID]) if (id !== undefined) waiting.delete(id);
+    for (const { state } of content ?? []) {
+      if (state?.status !== "completed") continue;
+      const { input, metadata: ran } = state;
+      if (ran?.status === "running" && ran.shellID !== undefined && !input?.background && !input?.persistent) waiting.add(ran.shellID);
+      const child = /^The subagent is working in the background \(sessionID: (\w+)\)/.exec(state.content?.[0]?.text ?? "")?.[1];
+      if (child !== undefined) waiting.add(child);
+    }
+  }
+  return waiting.size === 0;
 }
 
 const LIMIT_TYPES = new Set(["provider.quota", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit"]);
@@ -453,9 +485,7 @@ class EngineTurn implements HubTurn {
     }
     const after = messages.slice(at);
     this.tell(after);
-    const last = after.filter((message) => message.type === "idle").at(-1);
-    const nothingSince = last !== undefined && !after.slice(after.indexOf(last) + 1).some((message) => message.type === "user" || message.type === "assistant");
-    if (last?.outcome !== "succeeded" || !nothingSince) return "cut off";
+    if (!wasAnswered(after)) return "cut off";
     this.result.ok = this.result.responded = true;
     return "answered";
   }

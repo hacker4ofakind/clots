@@ -260,9 +260,15 @@ export class EngineContainer {
     return engine;
   }
 
+  /** How the container ended, and what it said since its start. */
   private async lastWords(): Promise<string> {
-    const { stdout, stderr } = await run("docker", ["logs", "--tail", "5", this.name]).catch(() => ({ stdout: "", stderr: "no log" }));
-    return `${stdout}${stderr}`.trim().slice(-300);
+    const state = await run("docker", ["inspect", "-f", "{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}}", this.name]).then((r) => r.stdout.trim().split(" "), () => []);
+    const [code, starved, since] = state;
+    const how = starved === "true" ? "it ran out of memory" : code === undefined ? "its state could not be read" : `exit code ${code}`;
+    const { stdout, stderr } = await run("docker", ["logs", ...(since ? ["--since", since] : []), "--tail", "5", this.name]).catch(() => ({ stdout: "", stderr: "" }));
+    // What it says of every start is no cause.
+    const said = `${stdout}${stderr}`.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("server listening on")).join(" ").trim();
+    return said === "" ? how : `${how}: ${said.slice(-300)}`;
   }
 
   private async create(): Promise<void> {
