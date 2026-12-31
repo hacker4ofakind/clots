@@ -1,7 +1,7 @@
 # Clots: any model, on one engine
 
 Date: 2026-12-30
-Status: designed.
+Status: stage 1a built; 1b and stage 2 designed.
 Parent design: `.pro-skills/specs/2026-10-10-clots-design.md`. Permission rules:
 `.pro-skills/specs/2026-12-09-clots-permission-rules-design.md`. Triage and keep-warm:
 `.pro-skills/specs/2026-12-10-clots-fewer-model-calls-design.md`. Stop and rewind:
@@ -77,7 +77,8 @@ once per Clot.
 that Clot's own container, where its workspace, home and memory already are.
 
 - The plugin keeps OpenCode's built-in tools as the model sees them (name, description,
-  input) and replaces how they run. Read, write, edit, patch, glob, grep and web fetch go
+  input) and replaces how they run. Read, write, edit, patch, glob and grep, and the web
+  fetch the plugin adds (OpenCode 2.7.0 has none), go
   to the daemon, which has them done by a small helper in the Clot's container.
 - A shell command runs in the engine only as a relay that carries a one-use ticket. The
   daemon runs the command the ticket stands for in the Clot's container and passes back the
@@ -85,7 +86,8 @@ that Clot's own container, where its workspace, home and memory already are.
 - A link inside a Clot's folder can therefore only lead somewhere in that Clot's own
   container, never to a login, whenever it is made or changed.
 - The engine has no Docker socket and no way to the daemon but one channel, which the
-  daemon opens: OpenCode's own plugin messaging if it proves fit, else one of ours. Each request on it names its session, and the daemon looks up the Clot.
+  daemon opens: a bridge over `docker exec` to a socket the plugin listens on (OpenCode's own
+  plugin messaging proved too slow). Each request on it names its session, and the daemon looks up the Clot.
 - In the engine each Clot has a folder with nothing in it but what the daemon writes: its
   configuration, skills and agents. A repository's own OpenCode plugin or
   configuration is never in the engine, so it cannot run there.
@@ -122,6 +124,10 @@ its full input, and the daemon answers run, refuse with a reason, or ask the per
 
 A configured `deny` is final in OpenCode: no plugin can lift it. That is why only the
 switched-off tools carry one.
+
+Claude Code matches some permission rules itself; on the engine the daemon matches them all,
+more widely. A file rule on a shell line matches the words of the line: a glob, a variable or a
+link already in the workspace reaches a file without naming it.
 
 ### When the plugin is missing
 
@@ -265,7 +271,7 @@ browser sign-in already exists.
 | What happens | What Clots does |
 |---|---|
 | The engine crashes | Restarts it with growing delays, repeats the plugin check, then resumes interrupted turns as after a daemon restart. Every Clot waits meanwhile and the app says so. |
-| The daemon restarts | Reconnects, reads each session's messages, and carries on without repeating a call that may already have run |
+| The daemon restarts | Reconnects and reads each session's messages. A reply that finished meanwhile is the turn's answer; one cut off is written again, whole, without repeating a call that has a result |
 | A sign-in expires | Only that provider's work waits. The chat and Settings offer to sign in again. |
 | A plan runs out | Section 6 |
 | A self-hosted server is down | Its work waits and is tried again; the chat names the server |
@@ -311,13 +317,13 @@ a configured `deny` is final; a plugin can replace how a built-in tool runs. Ope
 also run its tools in another environment by itself, but its Claude provider switches off
 there, so that is not used.
 
-Part 1a begins by proving these, and stops for a decision if one fails:
+Part 1a proved these on the laptop and the Pi:
 
-1. `ask` turned into `allow` for one call only, and nothing running without the plugin.
-2. The engine image on Linux and on the Pi's ARM processor, with its memory use under
-   several sessions.
-3. Replaced file tools and a relayed command working in another container, with stop and
-   background commands.
-4. Claude plan usage reaching the daemon, for quiet hours.
-5. Instructions, skills and agents kept to one Clot's sessions,
-   and Claude working in the Clot's paths although its own process runs in the engine.
+- `ask` turns into `allow` for one call only, and nothing runs without the plugin.
+- The engine runs on Linux and on the Pi's ARM processor, at about 700 MB at its peak with
+  short conversations.
+- Replaced file tools and relayed commands work in another container, with stop and background.
+- Claude's plan usage and ChatGPT's reach the daemon.
+- Instructions and skills stay with their Clot, and a model works in the Clot's paths.
+
+Not yet seen: a real ChatGPT limit error.

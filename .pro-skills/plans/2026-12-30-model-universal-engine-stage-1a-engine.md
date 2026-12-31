@@ -26,7 +26,11 @@ Paths are inside `apps/daemon/` unless they start at the root.
 |---|---|
 | `docker/engine/Dockerfile` | The engine image: Node, OpenCode's platform binary, Claude Code, plugin, bridge, relay |
 | `engine/plugin/` | The Clots plugin for OpenCode. Plain ES modules with no dependency beyond `@opencode/plugin` |
-| `engine/bridge.mjs` | Only with the fallback channel: joins the daemon's `docker exec` stdio to the plugin's unix socket |
+| `engine/bridge.mjs` | The channel: joins the daemon's `docker exec` stdio to the plugin's unix socket |
+| `engine/backup.mjs` | Copies the engine's database inside the engine, without logins |
+| `docker/clot-run.mjs` | Runs a command in the Clot's container |
+| `src/engine/api.ts` | The HTTP calls to OpenCode |
+| `src/engine/hands.ts` | Joins the judge, the file helper and the commands to the channel |
 | `engine/relay.mjs` | The command OpenCode's shell runs: takes a ticket, passes output and exit code through |
 | `docker/clot-tools.mjs` | The helper in the Clot image that does file work |
 | `src/engine/container.ts` | Starts, checks and restarts `clots-engine` |
@@ -57,7 +61,9 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - A tool name `canonical.ts` does not know is refused. So is an input field it does not know.
 - Inputs are translated too: `skill { id }` becomes `{ skill }` with today's prefixes (`clots:`, `taught-all-`, `taught-`, a plugin's name), or `memoryReads` and `Skill(...)` rules stop matching without an error.
 - `shell` has a `workdir`, which `Bash` lacks. It becomes the call's own `cwd`: rules, guards, the ask's identity and the ticket use it, and the command runs exactly there.
-- Under the SDK, Claude Code itself matched some of the person's rules (`NativeRules`, `ruleAsked` for reason type `rule`). The engine does no matching, so `permissions/match.ts` must cover every kind of rule `native()` hands over. The fixtures of `spike-permissions.ts` are only part of what Claude Code matched: `Read` denies must also cover file commands (`cat`, `head`, `tail`, `sed`), redirections, `Grep`, `Glob`, `Edit` and `Write`; a path is compared as asked and as resolved by the Clot's helper; `Bash` rules must see inside `$(...)`, subshells and loops. Record what Claude Code does with each before the old path goes.
+- Under the SDK, Claude Code itself matched some of the person's rules (`NativeRules`, `ruleAsked` for reason type `rule`). The engine does no matching, so `permissions/match.ts` must cover every kind of rule `native()` hands over. The fixtures of `spike-permissions.ts` are only part of what Claude Code matched: `Read` denies must also cover file commands (`cat`, `head`, `tail`, `sed`), redirections, `Grep`, `Glob`, `Edit` and `Write`; a path is compared as asked and as resolved by the Clot's helper; `Bash` rules must see inside `$(...)`, subshells and loops. Record what Claude Code does with each before the old path goes: that needs live Claude calls and belongs before stage 1b.
+- On the engine a rule is matched more widely than Claude Code matches it (`alone` in `match.ts`, `shell-reading.ts`). File rules on a shell line look into wrappers and `sh -c`/`eval` lines, count a file in every folder the line's `cd`s could leave it in (a `cd` in a loop counts once) and read `>|` as a redirection; past one work budget, four shells within shells or 64 folders, every rule covers the line. They match the words of the line: a glob, a variable or a link already in the workspace reaches a file without naming it.
+- A search is not refused because a file under it is denied: the ticket carries the patterns (`hidden`) and the helper leaves those files out.
 - A yes to an `mcp`, `publication` or rule ask still works by the session repeating the exact call.
 
 **OpenCode facts (read in 2.7.0)**
@@ -85,10 +91,8 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **The channel**
 - The daemon listens on loopback, which a container on Linux cannot reach, and no new port may be opened. So everything goes over connections the daemon opens.
-- First choice: OpenCode's plugin RPC. The plugin emits an event with an ID and its folder, the daemon answers by calling an RPC method over the API port it already uses, and output is delivered the same way in chunks. The relay talks to the plugin over a unix socket inside the engine. Events are live only, so a missed one must end as refused.
-- It is used if Task 1 shows that a call reaches the instance of the right folder, that two Clots never mix, that a verdict takes under 50 ms on the laptop, and that 50 MB of output arrives whole.
-- Else the fallback: `docker exec -i clots-engine node /opt/clots/bridge.mjs` joins its stdio to a unix socket the plugin listens on, with one JSON message per line. The newest bridge wins, and requests waiting on the old one follow the rule for a lost channel in Task 2.
-- `Bridge` in Task 2 is the interface either way, so nothing else depends on the choice.
+- The channel is a bridge: `docker exec -i clots-engine node /opt/clots/bridge.mjs` joins its stdio to a unix socket the plugin listens on, with one JSON message per line. The newest bridge wins, and requests waiting on the old one follow the rule for a lost channel in Task 2.
+- OpenCode's own plugin RPC reaches the right folder, never mixes two Clots and carries 50 MB whole, but is too slow: with eight calls at once its verdicts take 37 to 91 ms (median), the bridge's 7 to 12 ms.
 
 **Compaction**
 - Automatic compaction is off for main sessions, which the daemon replaces before they are full, and on for workers, which nothing replaces. It is a setting of the folder, so a Clot has two in the engine: `/engine/clots/<slug>/main` and `/engine/clots/<slug>/workers`.
@@ -101,7 +105,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 **Outages**
 - Only the daemon starts work: plain `opencode serve`, never `--service`, and `--restart no`. After an engine start, any session found active is interrupted before a turn is resumed.
 - While the engine is not ready no turn starts: Clots through the existing `held` hook, workers through the same check. Nothing is consumed or failed, and both are kicked when it is ready.
-- No channel for 5 s: the plugin interrupts every running session and marks it cut off. The next daemon treats those turns as interrupted, whatever they ended with.
+- No channel for 5 s: the plugin interrupts every running session. The next daemon reads the messages to tell whether a turn was answered (Task 6), never the session's last outcome: a session whose reply was already whole is interrupted too.
 - The engine never holds up the daemon's start. Intake, the UI API and `[events] ready` come regardless.
 
 
@@ -120,6 +124,9 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - An engine killed in mid-turn sends nothing to a model when started again without a daemon.
 - The password protects the API, the event stream and RPC. The web page at `/` and `/doc` answer without one and hold no data.
 - `opencode auth …` without `--server` starts a second OpenCode service on the same database. Every command run in the engine names the server.
+- A real ChatGPT limit error has not been seen. The runner's handling of it rests on the type (`provider.quota`) seen for Claude.
+- The browser sign-in needs a callback port the container does not publish, so the sign-in uses the device code.
+- OpenCode 2.7.0 has no `webfetch`: the plugin adds it. The daemon's own tools are offered under the names they have on Claude Code, so prompts, rules and asks need no translation for them.
 
 **The test Clot**
 - The engine is new code under the owner's daily tool, so it proves itself on one Clot with a ChatGPT plan first. Claude's provider is a separate code path in OpenCode. CI therefore runs the contract tests through it too, against the scripted model.
@@ -130,7 +137,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 ### Task 1: Prove the five unknowns
 **Files:** `scripts/spike-engine.ts` (create), `docker/engine/Dockerfile` (create), `tests/helpers/scripted-model.ts` (create), `package.json` (scripts)
 **Interfaces:**
-- Produces: the `clots-engine:dev` image, built by `pnpm run image` beside the Clot image; `startScriptedModel(): Promise<{ url: string; requests: ModelRequest[]; close(): Promise<void> }>`, a server that speaks both OpenAI's and Anthropic's API, streaming, and makes the tool calls a prompt names as `CALL [{"name","args"}] END` and otherwise echoes it
+- Produces: the `clots-engine:dev` image, built by `pnpm run image` beside the Clot image; `startScriptedModel(): Promise<{ url: string; port; local; requests: ModelRequest[]; close(): Promise<void> }>` (with an optional `answer` for tests that need a certain reply; it listens on loopback, or on Docker's bridge on Linux, never on all addresses), a server that speaks both OpenAI's and Anthropic's API, streaming, and makes the tool calls a prompt names as `CALL [{"name","args"}] END` and otherwise echoes it
 
 **Build:**
 - The image is `node:24-trixie-slim` with user `clot` (1001), Claude Code installed as in the Clot image, and OpenCode's binary taken from its npm platform package, without the install script. It builds for x64 and arm64. Self-update is off. The build context is `apps/daemon`, since the image also takes `engine/`.
@@ -141,6 +148,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - The channel: plugin RPC against the four measures in Key Decisions. The choice is recorded there.
 - Each result goes under Key Decisions as one line. Only (4) and (5) spend plan allowance, on the ChatGPT plan. For that the owner signs in once: `docker exec -it clots-engine opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless`.
 - Copying the image to the Pi and running it there needs the owner's yes. It must not touch the running Clots.
+- The laptop cannot run arm64 code: the image for the Pi's proof is put together from the published arm64 binaries, and the Dockerfile's first arm64 build is the Pi's own (Task 8).
 
 **Tests (behaviours):**
 - The scripted model makes one call, two calls at once, a call after a tool result, and an echo
@@ -150,13 +158,14 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - [x] Task 1 complete
 
 ### Task 2: The engine container and the channel
-**Files:** `src/engine/container.ts`, `src/engine/bridge.ts`, `src/engine/protocol.ts`, `engine/bridge.mjs` (fallback only), `engine/plugin/index.js`, `tests/engine/bridge.test.ts` (create)
+**Files:** `src/engine/container.ts`, `src/engine/bridge.ts`, `src/engine/protocol.ts`, `engine/bridge.mjs`, `src/engine/api.ts`, `engine/plugin/index.js`, `tests/engine/bridge.test.ts` (create)
 **Interfaces:**
 - Produces:
   - `EngineContainer { start(): Promise<Engine>; stop(): Promise<void>; onDown(cb): void }`, `Engine { url: string; password: string; startId: string }`
   - `Bridge { ready(): Promise<void>; on<K extends keyof Requests>(kind: K, handle: (r: Requests[K]["in"]) => Promise<Requests[K]["out"]>): void; ask(kind, payload): Promise<unknown> }`
   - Kinds from the plugin: `judge { sessionId, callId, tool, input }` → `{ run: true; ticket: string } | { run: false; reason: string }`; `exec { ticket }` → a stream of `{ out } | { err } | { exit }`; `cancel { ticket }`; `file { ticket }`; `tool { ticket }`; `after { sessionId, callId, tool, input, ok }` → `{ note?: string }`; `idle { sessionId, background }` → `{ goOn?: string }`
-  - Kinds to the plugin: `hello { startId }` → `{ version, startId }`; `tools { specs }`; `generate { model, effort, system, prompt }`
+  - Kinds to the plugin: `hello { startId }` → `{ version, startId }`; `tools { specs }`; `generate { model, effort, system, prompt }`; `session` (the length of a session's replies)
+  - Also: `Bridge.exec(handler)` (its answers come in pieces), `ask` also takes the folder, `forget(ids)` ends what a finished turn left; kinds `named` (a command's output gets the ID its session knows it by) and `limits` (what a provider says of a plan's use); `EngineContainer` has `ready(folder, specs)`, `onUp`, `detach` and `suspect`
 
 **Build:**
 - Global configuration: `ask` for `*`, the denies from Key Decisions, sharing, self-update, formatters and language servers off, free models disabled. Automatic compaction is set in each folder (Key Decisions).
@@ -167,6 +176,10 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - Down means the container exited or three probes in a row of 10 s failed. A lost channel is joined again first. Then: stop, start again after 1, 2, 4 … 60 s. `onDown` fires once for each outage, and turns resume a few seconds apart.
 - The container has a memory limit: the measured peak plus 30%.
 - A restarted daemon joins a running engine: password and start ID are kept in its database. The same image and a good `hello` mean join; anything else means recreate, with the volumes kept. The plugin's version is a hash of its files.
+- The plugin says `got` when an answer arrives; the daemon drops the answer then, or after 10 minutes (`keptMs`).
+- A restart starts the same container; it is made anew only for another image or when the daemon starts and cannot join it.
+- Only Docker's own "no such" means that the container or image is missing: any other failure of its command says nothing of the engine.
+- The reason the engine can't start names how the container ended (exit code, or out of memory) and what it said since that start, without the line it says at every start.
 
 **Tests (behaviours):**
 - Two requests at once get their own answers; a malformed line is dropped and logged without its content
@@ -188,7 +201,8 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - Produces:
   - `canonical(tool: string, input: unknown, cwd: string): CanonicalCall[] | undefined`, `CanonicalCall { name: string; input: Record<string, unknown> }`
   - `judgeCall(turn: LiveTurn, callId: string, calls: CanonicalCall[]): Promise<Verdict>`
-  - `LiveTurn { clot: string; kind: "main" | "worker" | "confined" | "none"; cwd: string; request?: TurnRequest; granted: Set<string> }`
+  - `LiveTurn { clot: string; kind: "main" | "worker" | "confined" | "none"; cwd: string; request?: TurnRequest; granted: Set<string> }`, which also carries the Clot's runner `options`, `resolve`, `owns` and `skillName`
+  - `canonical` takes the skill mapping as a fourth argument, and a call may have a `cwd` of its own; the decisions are `workerVerdict`, `mainVerdict`, `confinedVerdict` and `afterCall` in `runner.ts`; `EngineJudge` in `judge.ts` keeps the tickets
 
 **Build:**
 - Names: `shell`→`Bash`, `read`→`Read`, `write`→`Write`, `edit`→`Edit`, `glob`→`Glob`, `grep`→`Grep`, `webfetch`→`WebFetch`, `websearch`→`WebSearch`, `skill`→`Skill`, `subagent`→`Agent`, a daemon tool→`mcp__clots__<name>` (workers `mcp__clots_worker__`, audits `mcp__clots_audit__`). `patch` becomes one `Write` or `Edit` for each file it adds, changes, moves or deletes, and all must pass. A patch that cannot be parsed is refused.
@@ -197,6 +211,8 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - A subagent's session resolves to its parent's turn, at any depth. An unknown session, or one with no live turn, is refused.
 - The ticket is random and used once. The daemon runs the input it stored when it judged, never one sent back. A second `judge` for the same session and call ID is refused, and `granted` never lets a later request through. A yes is spent when the call starts to run.
 - What a patch deletes, and the source of each move, is also judged as a delete.
+- A patch is put to the user as one call named `Patch`. Everything but the yes is looked at first, so that a call refused for another reason does not use the yes up.
+- A patch that names one file by two names is refused.
 
 **Tests (behaviours):**
 - The existing cases for the lock, the worker guard, the permission rules and the memory refusals run through `canonical` and give the same answers. Run the same table for both engines instead of copying cases
@@ -211,7 +227,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - [x] Task 3 complete
 
 ### Task 4: Files and commands in the Clot's container
-**Files:** `docker/clot-tools.mjs`, `docker/Dockerfile`, `src/engine/clot-tools.ts`, `src/engine/shell.ts`, `engine/plugin/tools.js`, `engine/relay.mjs`, `tests/engine/tools.test.ts`
+**Files:** `docker/clot-tools.mjs`, `docker/clot-run.mjs`, `docker/Dockerfile`, `src/engine/clot-tools.ts`, `src/engine/shell.ts`, `src/engine/hands.ts`, `engine/plugin/tools.js`, `engine/relay.mjs`, `tests/engine/tools.test.ts`
 **Interfaces:**
 - Consumes: tickets (Task 3), `file` and `exec` (Task 2)
 - Produces: `ClotTools { run(clot: string, op: FileOp, input: unknown, signal: AbortSignal): Promise<ToolOutput> }`, `Shell { exec(ticket: string): AsyncIterable<ExecChunk>; killTurn(sessionId: string): Promise<void> }`
@@ -225,6 +241,8 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - Notices, errors and results show the real command, never the relay.
 - Commands get the environment today's sessions get: `GH_TOKEN`, a worker's `PORT` and the Clot's own values, by name on the command line and never by value.
 - `after` carries the note `postToolAnswer` gives today (a refused Clapboard save) back into the tool's result, and memory reads reach `onRead`.
+- A command is found by markers in its environment (`CLOTS_TICKET`, `CLOTS_SESSION`, `CLOTS_RUN`), not only by its process group. The plugin sends the ticket as the command's first line and takes it off in the `create.before` shell hook, where it also puts the relay in the shell's place.
+- A path that leads elsewhere than when it was judged is refused. Names a Clot's container sends are held to one path segment before the daemon writes them. A patch that moves a file keeps its mode.
 
 **Tests (behaviours):**
 - A link in the workspace that points at the engine's sign-in path finds nothing there
@@ -232,7 +250,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - A used, unknown or foreign ticket runs nothing
 - Stopping a turn during `sleep 600 & sleep 600` leaves neither process
 - So does killing the daemon or the relay, after the next start
-- A command of 3 minutes finishes and the model answers with its result; a dev server does not hold the turn open
+- A command past its time limit (shortened to 2 s in the test; MV-16 is the long one) finishes and the model answers with its result; a dev server does not hold the turn open
 - The path given for 5 MB of output can be read
 - Ten edits of one file at once all land; a multi-line edit of a CRLF file changes only its lines
 - `webfetch` of the browser's debugging port and of a site that redirects to `127.0.0.1` are refused
@@ -245,9 +263,9 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - [x] Task 4 complete
 
 ### Task 5: A Clot's folder in the engine
-**Files:** `src/engine/folder.ts` (create), `src/import/sync.ts`, `src/improvements/skills.ts` (the projector also writes here), `src/agent/prompts.ts`, `engine/plugin/tools.js` (skill), `tests/engine/folder.test.ts`
+**Files:** `src/engine/folder.ts` (create), `src/agent/prompts.ts`, `engine/plugin/tools.js` (skill), `tests/engine/folder.test.ts`
 **Interfaces:**
-- Produces: `EngineFolders { sync(clot: string): Promise<{ path: string; instructions: string }> }`
+- Produces: `EngineFolders { sync(clot, kind, cwd, prompt): Promise<{ path: string; instructions: string }> }`; `EngineContainer.writeFolder` swaps a folder and has OpenCode load it anew (`DELETE /api/debug/location`, which touches that folder alone)
 
 **Build:**
 - `/engine/clots/<slug>/main` and `…/workers` hold only what the daemon writes: configuration, skills (shipped with extensions, taught, imported, the repository's `.claude/skills`) and agents. Commands stay with the daemon. It is written beside the live one and swapped, and never while a turn of that Clot runs.
@@ -257,6 +275,11 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - Session instructions are, in today's order: the Clot's prompt, roster, the person's rules, the repository's `CLAUDE.md` or `AGENTS.md` with its imports, the memory index, the note on where files are, and the pull request line. They are fixed when the session is made, as today's system prompt is.
 - `@path` in a message the person typed is replaced by the file's content through the Clot's helper, after the call is judged as a `Read`. In any other message it stays as written.
 - Revoked skills keep being refused by `revoked`.
+- Skills, agents and commands are read from the Clot's container, where the importer, the projector and the taught skills put them. The engine gets a stub for each skill (name and description); its text comes from the container when it is loaded. An ID has a dot where Claude Code's name has a colon (`clots.browser`).
+- The runner attaches the instructions to a new session as an instruction entry, and writes them again for a session no turn has answered. The folder's `AGENTS.md` holds only the note on where files are, which subagents need too.
+- The plugin takes away each of OpenCode's own skills that has no file in the Clot's folder (`browser` stays on its list, but no model is offered it).
+- A typed command keeps its file's path, and the `Read` rules are asked again when it is typed, as for a skill. Agent definitions that a `Read` rule keeps back are not taken over.
+- An agent's warnings go to the daemon's log: the import page has no place for warnings about one Clot.
 
 **Tests (behaviours):**
 - Two Clots with a skill of the same name each load their own; a skill's reported folder exists in the container
@@ -278,7 +301,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 **Build:**
 - The daemon's session IDs stay; the tables map them. The daemon makes the OpenCode message ID and stores it before sending; sending the same ID again is harmless, so that settles a lost answer.
-- A row that runs again reads the session first. Prompt not there: send it. Answered to the end: complete the turn from what is stored. Cut off: send `INTERRUPTED_NOTE` and `CONTINUE_TEXT` under a new message ID. Chat messages take their ID from the text part's, so none is posted twice.
+- A row that runs again reads the session first, and is known by `rowId`, which `clot.ts` adds. Prompt not there: send it. Answered to the end: complete the turn from what is stored. The messages say which (`wasAnswered`): a turn that still waits for a subagent, or for a command its time limit moved, is not answered, nor one whose wait the outage cancelled. Cut off: send `CUT_OFF_TEXT` under a new message ID, which says to write a half-written reply again, whole, and not to run again what has a result; the half is not passed on. Workers get `GO_ON_TEXT`. After a user's Stop the streamed part stays in the chat. Chat messages take their ID from the text part's, so none is posted twice.
 - Everything the daemon or plugin puts into a session gets a row, events and `goOn` texts included.
 - `startTurn`: the first prompt starts the session; `push` sends with delivery `steer`, and returns false once the turn has ended. An accepted push keeps the turn open until it was delivered and the session went idle after it; one whose request fails goes back to `pending`; `context` goes ahead of the text as a part of its own; images go as attachments.
 - `onText` and `onTextDelta` keep their keys. A subagent's text and tool calls are not reported, as today.
@@ -290,9 +313,14 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - `TurnResult`: `context` from the last step's tokens and the engine's window; `totalCostUsd` from the `cost` column, raised once for each step and never recomputed, so a rewind does not lower it. A keep-warm ping adds to it and returns it; a side question returns only its own. Both return `context`; `limit` from the rate-limit metadata or a quota error; `responded` as today. An authentication error calls `onAuthError`.
 - `compactions` in the result is the number of `session.compaction.ended` events of the turn's own session. A main session never has one.
 - After a gap in the events, read the session: finished turns are completed from what was read, running ones carry on.
+- `EngineHub` in `events.ts` holds the event stream, which running turn each session belongs to, and the request handlers; an `EngineRunner` is made for each Clot over it. `engine_steps` keeps a step's cost from being counted twice. The parts of `prices.ts` come from OpenAI's catalogue in OpenCode.
+- `TurnResult` also has `ownCostUsd` (a side question's own cost) and `undelivered` (pushes that never arrived, which `clot.ts` puts back). A worker's undelivered push is read by its next turn.
+- A turn passes on only what stands after its own first message, and no answer to an earlier run's stop hook.
+- A turn waits for what a stopped one is still clearing away (`EngineHub.cleaning`). A rewind to the first message fails if the engine will not delete the session.
+- What a request holds is known only at its end, so `TurnGuard` is told estimates on the high side first (`expect()`, of the turn's prompt and of tool results) and the real figures late (`measured`). The plugin asks the daemon before each request of a budgeted turn (`step`), so nothing over budget is sent. `AgentRunner.unasked` says how many requests a runner makes by itself: 0 on the engine, so a review may take 8 requests there; `CHAIN` still serves Claude Code.
 
 **Tests (behaviours):** with the scripted model and the real image
-- A turn with text, tools and a push in the middle gives the same `TurnResult` and callbacks as the SDK runner. The existing runner tests mock the SDK, so write one contract suite with a driver for each runner, and run it through the Claude provider in CI
+- A turn with text, tools and a push in the middle gives the same `TurnResult` and callbacks as the SDK runner (`contract.test.ts` runs Claude Code, the engine with GPT and the engine with Claude against the scripted model; a stop is tried on `echo started; sleep 701`, since Claude Code refuses a line that only sleeps). The existing runner tests mock the SDK, so write one contract suite with a driver for each runner, and run it through the Claude provider in CI
 - A turn with a running subagent is not done; a stop ends both
 - The daemon dies before the prompt arrives, during the reply and after it: each ends in one answer in the chat
 - An outage with two messages waiting and a worker running loses nothing and posts no failure
@@ -319,11 +347,15 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Compaction reaches the main session.** `Workers` adds each turn's `compactions` to the worker's row. The next text sent through `toMainAndSet` or `tellMain` starts, under its heading, with: "[This worker's context was compacted once since its last report (“N times” from two on). It went on from a summary, so check details from before that against the branch or the pull request.]" The count goes back to 0 in the same transaction as the inbox row. It applies to a report, a question, a failure, a limit and a closed pull request, on both engines.
 - The Clot named in `engineTest` gets an `EngineRunner`, every other one its `SdkRunner`. The engine starts only when the key is set. A Clot that already has a session is refused with "Choose a new Clot for the engine test."
 - The test Clot's models, by the names the tools use today: main chat Astra medium; `opus` Astra high; `sonnet` Sol high; `haiku` Sol medium. The effort in the call is ignored. The worker's card and `modelLabel` show what really ran, as in "Astra high".
-- The browser and Composio reviewers stay on Claude for it, as does everything else outside its sessions. Claude's usage gates do not hold it; a ChatGPT limit pauses only this Clot.
+- The browser and Composio reviewers stay on Claude for it, as does everything else outside its sessions. Claude's usage gates do not hold it; a ChatGPT limit pauses only this Clot, and Claude's usage limit holds only Claude's workers. `/spend` ends with the ChatGPT plan's windows.
 - Outages, as Key Decisions says: `interrupted` puts a Clot's row back to `pending` and posts nothing; a worker is queued again without counting a retry. They resume with `INTERRUPTED_NOTE`. On `missing` a Clot starts again from its last 30 chat messages, cut to 8,000 characters, and a worker gets its brief, last report, branch and pull request again.
 - After 5 seconds of outage a calm banner (`role="status"`, composer on) under the connection banner says "Restarting the engine. Messages will wait."; after three failed starts "The engine can't start: <reason>. Check the server log." Only the test Clot's page shows it. Mock it on the canvas first, phone width included.
 - `CLOTS_TEST_WORKER_WINDOW` lowers the window the engine is told for workers' models, so that compaction can be tried by hand. It is read at start, logged loudly and not documented for users.
 - SIGTERM and SIGINT stop turns within systemd's stop time and leave the engine running.
+- The test Clot's container gets no copy of the Claude sign-in, and one left from before is taken out at each start (`ClaudeAccount.leaveOut`). Its Claude runner is still made, for the reviewers, which run on the host.
+- The engine's state is on the Clot's summary (`GET /clots`) and in the event `clot.engine`. A refused Clot shows `failed`. A signed-out engine, or a refused sign-in, is `failed` after 30 s or at once, and turns wait; after a new sign-in the next turn finds out within 5 minutes.
+- `engineTest` needs a daemon restart, and no Clot may change it. A Clot taken out of it starts a new session from the chat's last messages, and its workers start again from their briefs.
+- A new session started because the old one was `missing` has the reason `lost`, and the Clot posts one note that it starts again.
 
 **Tests (behaviours):**
 - A worker compacted twice and then reporting: the main session's input holds the line with "2 times" once, and its next report without a compaction has none
@@ -338,13 +370,13 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - [x] Task 7 complete
 
 ### Task 8: Build, deploy, backup, CI and docs
-**Files:** root `package.json`, `deploy/update.sh`, `deploy/backup.sh`, `.github/workflows/ci.yml`, preflight, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`
+**Files:** root `package.json`, `deploy/update.sh`, `deploy/backup.sh`, `.github/workflows/ci.yml`, preflight, `engine/backup.mjs`, `tests/engine/upkeep.test.ts`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`
 
 **Build:**
-- `pnpm run image` builds both images. `update.sh` builds the engine image only when `engineTest` is set, and then when `apps/daemon/docker/engine/` or `apps/daemon/engine/` changed or the image is missing. Preflight asks for the measured memory plus 30% under the same condition.
-- The backup takes the engine's database before the daemon's, with SQLite's online backup from inside the engine, empties its credential table in the copy and vacuums it.
-- The daemon deletes, once a day, engine sessions (subagents' included, through the API) whose main session was replaced or whose worker closed more than 30 days ago, with their `engine_*` rows. Never an active session or a listed worker's.
-- CI gets an "Engine" job on pull requests: build both images, run `tests/engine` with `CLOTS_ENGINE_TESTS=1`. The `CI` gate requires it.
+- `pnpm run image` builds both images. `update.sh` builds the engine image only when `engineTest` is set, and then when `apps/daemon/docker/engine/` or `apps/daemon/engine/` changed or the image is missing. An unchanged commit still builds an image that is wanted and missing. Preflight asks for 930 MB of free memory under the same condition, and only while the engine does not run.
+- The backup takes the engine's database before the daemon's, with SQLite's online backup from inside the engine, empties every table that can hold a login (`credential`, `account`, `account_state`, `control_account`, `env_secret`) in the copy and vacuums it.
+- The daemon deletes, once a day, engine sessions (subagents' included, through the API) whose main session was replaced or whose worker closed more than 30 days ago, with their `engine_*` rows. Never an active session or a listed worker's. The 30 days count from `engine_sessions.ended_at`, set at the first daily look that finds a session unused.
+- CI gets an "Engine" job on pull requests, nightly and by hand: build both images, run `tests/engine` with `CLOTS_ENGINE_TESTS=1`. The `CI` gate requires it.
 - `CLAUDE.md`: one Architecture paragraph on the engine as built, `spike-engine.ts` as the check after an OpenCode or Claude Code bump, and the test command. The README stays as it is: the test Clot is not a feature.
 - An e2e test of each banner state.
 
@@ -459,79 +491,3 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - API keys, self-hosted models, Gemini, roles, the picker, Settings, Models and setup for other providers (stage 2)
 - Cutting code beyond what this stage replaces, and any Rust
 - Using several accounts of one provider
-
-## Differences in execution
-
-- **Task 1, sign-in command.** It names the running server and the device-code method: without `--server` the command starts a second service, and the browser method needs a callback port the container does not publish.
-- **Task 1, channel.** The RPC proof failed on time under load, so the fallback bridge is used (File Map: `engine/bridge.mjs` is needed). The spike checks the bridge on each call made alone and on the median of eight at once; its p95 in that load is not always under 50 ms.
-- **Task 1, scripted model.** `startScriptedModel()` also returns `port` and `local` (its address on this machine) and has an optional `answer` for tests that need a certain reply. It listens on loopback, or on Docker's bridge on Linux, never on all addresses.
-- **Task 1, the Pi.** The laptop cannot run arm64 code, so the image proved there was put together from the published arm64 binaries, without `procps`. The Dockerfile itself has been built for x64 only: its first arm64 build is the Pi's own, in Task 8.
-- **Task 1, not shown live.** A ChatGPT limit error: the plan was at 6%, so none could be had. The runner's handling of it rests on the type (`provider.quota`) seen for Claude until one is met.
-- **Task 2, interfaces.** `exec` has a registration of its own, `Bridge.exec(handler)`, since it answers in pieces; `ask` also takes the folder; `forget(ids)` ends what a finished turn left. Kinds added: `named` (a command's output gets the ID its session knows it by), `limits` (what a provider says of a plan's use) and, to the plugin, `session` (the length of a session's replies). `EngineContainer` also has `ready(folder, specs)`, `onUp`, `detach` and `suspect`, and `src/engine/api.ts` holds the HTTP calls. A restart starts the same container; it is made anew only for another image or when the daemon starts and cannot join it.
-- **Task 3, names.** The daemon's own tools are offered to OpenCode under the names they have on Claude Code (`mcp__clots__x`, `mcp__clots_worker__x`, `mcp__clots_audit__x`), so prompts, rules and asks need no translation for them. OpenCode 2.7.0 has no `webfetch`: the plugin adds it.
-- **Task 3, interfaces.** `LiveTurn` also carries the Clot's runner `options`, and `resolve`, `owns` and `skillName`. `canonical` takes the skill mapping as a fourth argument, and a call may have a `cwd` of its own. The decisions are `workerVerdict`, `mainVerdict`, `confinedVerdict` and `afterCall` in `runner.ts`. `EngineJudge` in `judge.ts` keeps the tickets.
-- **Task 3, a patch and a yes.** A patch is put to the user as one call named `Patch`. Everything but the yes is looked at first, so that a call refused for another reason does not use the yes up.
-- **Task 3, rules matched without Claude Code.** They are matched more widely than Claude Code's own only on the engine (`alone` in `match.ts`, `shell-reading.ts`). A search is not refused because a file under it is denied: the ticket carries the patterns (`hidden`) and the helper leaves those files out. What Claude Code itself does with each case was not measured again, since that needs live Claude calls; it belongs before stage 1b removes the old path.
-- **Task 4, files.** `docker/clot-run.mjs` runs commands in the Clot's container, and `src/engine/hands.ts` joins the judge, the helper and the commands to the channel. A command is found by markers in its environment (`CLOTS_TICKET`, `CLOTS_SESSION`, `CLOTS_RUN`), not only by its process group. The plugin sends the ticket as the command's first line and takes it off in the `create.before` shell hook, where it also puts the relay in the shell's place, so OpenCode's own notices show the real command. A path that leads elsewhere than when it was judged is refused.
-- **Task 4, the three-minute command.** The test shortens the time limit to 2 s instead of waiting out the usual two minutes; MV-16 is the long one.
-- **Task 5, where the folder comes from.** `EngineFolders` reads skills, agents and commands from the Clot's container, where the importer, the projector and the taught skills already put them, instead of having `sync.ts` and `improvements/skills.ts` write a second copy. Those two files are unchanged. The engine gets a stub for each skill (name and description); its text comes from the container when it is loaded, as it is then. An ID has a dot where Claude Code's name has a colon (`clots.browser`).
-- **Task 5, instructions.** `sync(clot, kind, cwd, prompt)` returns them, and the runner attaches them to a new session as an instruction entry. The folder's `AGENTS.md` holds only the note on where files are, which subagents need too. `EngineContainer.writeFolder` swaps a folder and has OpenCode load it anew (`DELETE /api/debug/location`, which touches that folder alone).
-- **Task 6, shape.** `EngineHub` in `events.ts` holds the event stream, which running turn each session belongs to, and the request handlers; `EngineRunner` is made for each Clot over it. A row is known again by `rowId`, which `clot.ts` adds to every turn that runs one. `TurnResult` also has `ownCostUsd` (a side question's own cost) and `undelivered` (pushes that never arrived, which `clot.ts` puts back). `engine_steps` keeps a step's cost from being counted twice. The parts of `prices.ts` come from OpenAI's catalogue in OpenCode.
-- **Task 6, the budget.** What a request holds is known on the engine only at its end, so `TurnGuard` is told estimates on the high side first and the real figures late (`measured`). The plugin asks the daemon before each request of a budgeted turn (`step`), so nothing over budget is sent. OpenCode makes no request by itself after a reply; `CHAIN` stays as it is, since `budget.ts` still serves Claude Code too.
-- **Task 6, the contract suite** (`contract.test.ts`) runs Claude Code through the SDK, the engine with an OpenAI model and the engine with Claude, each for real against the scripted model. The older runner tests that mock the SDK stay.
-- **Task 7, `missing`.** The new session's seed has a reason of its own, `lost`. The Clot posts one note that it starts again.
-- **Task 7, where the state is.** The engine's state is on the Clot's summary (`GET /clots`) and in the event `clot.engine`, so that only that Clot's page can show it. A Clot that is refused shows it too, as `failed`. A signed-out engine is `failed` with that reason after 30 s, and turns wait until it is signed in.
-- **Task 7, an agent's warnings** go to the daemon's log: the import page has no place for warnings about one Clot.
-- **Task 7, `engineTest`** needs a restart of the daemon, and no Clot may change it. The Claude runner of the test Clot is still made, for the reviewers.
-- **Task 8, tests.** `tests/engine/upkeep.test.ts` holds the backup and the cleanup. `engine/backup.mjs` makes the copy inside the engine and empties every table that can hold a login (`credential`, `account`, `account_state`, `control_account`, `env_secret`).
-- **Task 8, when a session ended.** Nothing recorded it, so `engine_sessions.ended_at` is set at the first daily look that finds a session unused; the 30 days count from there.
-- **Task 8, preflight.** It asks for 930 MB of free memory, not of more memory in all, and only while the engine does not run.
-- **Task 8, CI.** The "Engine" job runs on pull requests, nightly and by hand, not on pushes to master, as e2e does. It has not run yet: the branch was not pushed.
-- **Task 8, checks.** Claude Code refuses a line that only sleeps (seen with 2.1.335 on 2026-12-30, without a new version of it), so the contract suite stops `echo started; sleep 701`. The tests of commands in a container and one of the publication tests have longer time limits: the usual 5 s is too short for them on a busy machine.
-- **Task 8, e2e.** The full run had 355 of 356 pass. `import.spec.ts:173` failed on the contrast of a toast that was still fading in (`#cdcccc` on white); nothing on that page or in the toasts is changed in this stage, and it passed 8 of 8 times after. The test does not wait for the toast, so it can fail again.
-
-## Differences after verification
-
-Round one, fixed:
-
-- **Task 7, the Claude sign-in (MV-5).** The test Clot's container gets no copy of the login, and one left from before is taken out at each start (`ClaudeAccount.leaveOut`). The reviewers run on the host (`structured-query.ts`), and the usage reading and the connector sweep use another Clot's copy, so nothing needs it there. `knows` and the test command still use the Clot's `SdkRunner`, which starts no session.
-- **Task 6, a row that runs again (MV-15).** It is sent `CUT_OFF_TEXT` instead of `INTERRUPTED_NOTE` and `CONTINUE_TEXT`, which spoke of a usage limit. A reply cut off in the middle is not passed on: the session is told to write it again, whole. After a user's Stop the part that was streamed stays in the chat, as before. Workers on the engine get `GO_ON_TEXT`.
-- **Task 6, reading the session.** A turn passes on only what stands after its own first message. It read a page of 100 messages and passed on all of it; the chat dropped what it had already, by ID, but not the corrected widgets, which have no message of their own. An answer to an earlier run's stop hook is not passed on either.
-- **Task 6, the budget (MV-12).** The first request's estimate left out the turn's own prompt, and later ones what the tools gave back, so the real figures passed the limit after one round. `TurnGuard.expect()` estimates both. `AgentRunner.unasked` says how many requests a runner makes by itself: 0 on the engine (tested), so `CHAIN` keeps no room there and a review may take 8 requests, not 4. Claude Code's figures are unchanged.
-- **Task 5, OpenCode's own skills.** The plugin takes away each skill that has no file in the Clot's folder. `browser` stays on OpenCode's list, as it is added after the plugins, but no model is offered it; the folder test checks both.
-- **Task 2, Docker without an answer.** Only Docker's own "no such" means that the container or image is missing. Any other failure of its command, as when the daemon is being killed, says nothing of the engine.
-- **`/spend`** ends with the ChatGPT plan's windows for the test Clot, not with Claude's gate and usage (`SpendDeps.plan`).
-
-Round two, fixed:
-
-- **Task 6, whether a row was answered (MV-15).** The messages say it, not the outcome of the session's last `idle` (`wasAnswered` in `runner.ts`). With no daemon to ask at the idle, the plugin interrupts a session whose reply is already whole, and such a reply was written a second time. A turn that waits for a subagent, or for a command its time limit moved, is not answered: OpenCode calls each wait a success. Nor is one whose wait the outage cancelled.
-- **Task 6, `CUT_OFF_TEXT`** says that what has a result is not to be run again.
-- **Task 2, why the engine can't start.** The reason names how the container ended (exit code, or out of memory) and what it said since that start, without the line it says at every start.
-- **Not covered.** A worker has no row that runs again, so one whose report was whole when the daemon went away is told to go on, as on Claude Code.
-
-Checklist corrected:
-
-- **MV-3** expected steps on the worker card. The card shows none on any Clot, and this stage changes no UI but the banner. The steps are recorded (`workers.last_step`).
-- **MV-10** named the file with one leading slash, which is Claude Code's syntax for a path under the repository.
-- **MV-2** cannot be made to happen by asking: the model declines to write and calls nothing. Shown live instead: commands it takes for reading (`git branch -r --no-abbrev -v`) are refused by the lock. The refused write itself is covered by `tests/engine/runner.test.ts`, on the real engine and a real container.
-
-Found, and not of this stage:
-
-- A worker can write outside its worktree, into the main checkout, on both engines: Claude workers run with `bypassPermissions`, and the guard both share (`guardCommand`) looks only at gh, git and mail.
-- The activity line "Ran ..." comes when a call is made, before its verdict, and a call that became an ask counts as a command run. Both come from code that Claude Code's runner shares or repeats (`ActivityCollector` drops only answers with "Refused:").
-- The lint timeout of 500 ms is unchanged from master and includes the start of the checker's thread, about 100 ms on an idle laptop. Two were seen while the machine was busy; a check in a warm thread takes under 1 ms.
-
-## Differences after review rounds
-
-- **Task 3, file rules on shell lines** (security review of the pushed branch). `filesIn` looks into wrappers and `sh -c`/`eval` lines as `namesIn` does (`runsOf`), counts a file in every folder the line's `cd`s could leave it in, and reads `>|` as a redirection. One walk of the line serves both, with one work budget; past it, past four shells within shells, or past 64 folders, every rule covers the line. A `cd` in a loop counts once: how often a loop runs cannot be read from the line.
-- **Task 2, answers kept.** The plugin says `got` when an answer arrives; the daemon drops it then, or after 10 minutes (`keptMs`).
-- **Task 5, typed commands.** A command keeps its file's path, and the `Read` rules are asked again when it is typed, as for a skill.
-- **Task 6, workers.** A message pushed into a running turn that never reaches the session is read by the next one. Claude's usage limit holds only Claude's workers. The plan's hold across a restart is restored in `startUp`, once the pilot exists.
-- **Task 7, a refused sign-in.** The engine shows `failed` and turns wait. A new sign-in cannot be told from the model list, so after 5 minutes the next turn finds out.
-- **Task 7, leaving the engine.** A Clot taken out of `engineTest` starts a new session from the chat's last messages, and its workers start again from their briefs (`Clot`'s `onEngine`).
-- **Task 4, a patch that moves a file** keeps the file's mode.
-- **Task 5, agent definitions** that a `Read` rule keeps back are not taken over.
-- **Task 6, between turns.** A turn waits for what a stopped one is still clearing away (`EngineHub.cleaning`). Instructions are written again for a session no turn has answered. A rewind to the first message fails if the engine will not delete the session.
-- **Task 4, a patch** that names one file by two names is refused.
-- **Task 8, deploy.** `update.sh` at an unchanged commit still builds an engine image that is wanted and missing.
-- **Not changed: file rules on shell lines** match the words of the line. A glob, a variable or a link already in the workspace reaches a file without naming it; Claude Code's own matching was not measured against these (Task 3).
