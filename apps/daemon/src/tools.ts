@@ -27,7 +27,7 @@ import { tryRecipe, type Hub } from "./watch.js";
 import { checkSend, matchStanding, MAX_CHANGED_WORDS, mentionsNotify } from "./standing.js";
 import type { HandOverRequest } from "./hand-over.js";
 import type { CalendarChangeRow, Store } from "./store.js";
-import type { WorkerRole } from "./models.js";
+import { namedByUser, type WorkerRole } from "./models.js";
 import type { Effort, ModelName } from "./types.js";
 import type { Workers } from "./workers.js";
 import type { BrowserToolSet } from "./browser/tools.js";
@@ -478,10 +478,12 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         // Decided here, from the turn that asked, never by the model: under a gate only the user's own turns and urgent events may start a worker.
         // The worker works for the same turn: it gets its kind and events, so its tools hold it to what the turn could do.
         const events = (ctx.digest ?? (ctx.event === undefined ? [] : [ctx.event])).map((event) => event.id);
-        // A model or an effort is the user's to ask for: in a turn that is not their own the worker gets what its role is set to.
+        // A model or an effort is the user's to ask for: what their own message does not name is what the role is set to.
         const { model, effort, ...plain } = a;
-        const own = ctx.kind === "chat" && !ctx.outsider;
-        return d.workers.start(ctx.clot, { ...plain, ...(own ? { model, effort } : {}), urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
+        const asked = ctx.kind === "chat" && !ctx.outsider ? namedByUser(ctx.userText ?? "", { model, effort }) : {};
+        const unasked = [model, effort].filter((one) => one !== undefined && one !== asked.model && one !== asked.effort);
+        const text = await d.workers.start(ctx.clot, { ...plain, ...asked, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
+        return unasked.length === 0 ? text : `${text} (Left out: ${unasked.join(" and ")}, which the user's message does not name. The worker runs on what its role is set to.)`;
       }),
     messageWorker: async ({ id, text }) => gate(ctx, "messageWorker", async () => (d.workers ? d.workers.message(ctx.clot, id, text, ctx.outsider) : "Refused: workers are not available.")),
     stopWorker: async ({ id }) => gate(ctx, "stopWorker", async () => (d.workers ? d.workers.stop(ctx.clot, id) : "Refused: workers are not available.")),

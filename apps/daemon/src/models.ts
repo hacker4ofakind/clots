@@ -65,6 +65,15 @@ export const ROLES_NOTE =
 /** The kind of work a model stands for, where a name of another plan has to be translated: an agent's file, or a worker from before its Clot changed plan. */
 export const roleOfModel = (model: ModelName): WorkerRole => (model === "opus" || model === "astra" ? "hard" : model === "haiku" || model === "terra" ? "light" : "everyday");
 
+/** Of the model and effort a tool call names, those the user's own words name too: a Clot may not pass over what the user has set. */
+export function namedByUser(text: string, a: { model?: ModelName; effort?: Effort }): { model?: ModelName; effort?: Effort } {
+  const says = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, "iu").test(text);
+  return {
+    ...(a.model !== undefined && says(a.model) ? { model: a.model } : {}),
+    ...(a.effort !== undefined && says(a.effort === "xhigh" ? "xhigh|extra[ -]high" : a.effort === "high" ? "(?<!extra[ -])high" : a.effort) ? { effort: a.effort } : {}),
+  };
+}
+
 /** What a new worker runs on: its role's choice, unless the user asked for a model or an effort. A text says why not. */
 export function chooseWorker(plan: Plan, choices: RoleChoices, a: { role?: WorkerRole; model?: ModelName; effort?: Effort }): ModelChoice | string {
   const role = a.role ?? "everyday";

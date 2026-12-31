@@ -27,7 +27,12 @@ interface Entry {
   /** The engine's own ID of it, once it has one. */
   engineId?: string;
   timer?: NodeJS.Timeout;
+  /** Settled once its start is over, whichever way. */
+  started?: Promise<void>;
 }
+
+/** A sign-in asked for while a sign-out is under way. */
+export class SigningOutError extends Error {}
 
 const active = (attempt: ChatGptLoginAttempt): boolean => attempt.state === "starting" || attempt.state === "waiting";
 
@@ -37,6 +42,9 @@ const active = (attempt: ChatGptLoginAttempt): boolean => attempt.state === "sta
  */
 export class ChatGptLogin {
   private entry: Entry | undefined;
+  private leaving = false;
+  /** Attempts of the engine's that are to be ended: until they are, their code still signs in. */
+  private stale = new Set<string>();
 
   constructor(private d: ChatGptLoginDeps) {}
 
@@ -45,12 +53,12 @@ export class ChatGptLogin {
     return this.entry?.attempt ?? null;
   }
 
-  /** The IDs of the logins the engine holds. */
+  /** The IDs of the ChatGPT logins the engine holds. An OpenAI API key it may hold too is not one of them. */
   async connections(): Promise<string[]> {
     for (const end = Date.now() + FOUND_MS; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
       try {
-        const { data } = await this.d.api<{ data: { connections: { type: string; id: string }[] } }>("GET", AT);
-        return data.connections.filter((one) => one.type === "credential").map((one) => one.id);
+        const { data } = await this.d.api<{ data: { connections: { type: string; id: string; method?: string }[] } }>("GET", AT);
+        return data.connections.filter((one) => one.type === "credential" && one.method === "oauth").map((one) => one.id);
       } catch (error) {
         if (!(error instanceof EngineApiError && error.status === 404) || Date.now() > end) throw error;
       }
@@ -59,10 +67,11 @@ export class ChatGptLogin {
 
   /** Starts an attempt, or gives the one already running. */
   start(): ChatGptLoginAttempt {
+    if (this.leaving) throw new SigningOutError();
     if (this.entry && active(this.entry.attempt)) return this.entry.attempt;
     const entry: Entry = { attempt: { id: randomBytes(8).toString("hex"), state: "starting" } };
     this.entry = entry;
-    void this.run(entry).catch((error) => {
+    entry.started = this.run(entry).catch((error) => {
       this.d.log(`the ChatGPT sign-in failed: ${error instanceof Error ? error.message : String(error)}`);
       if (this.runs(entry)) this.end(entry, LOGIN_FAILED);
     });
@@ -144,14 +153,24 @@ export class ChatGptLogin {
 
   private async drop(entry: Entry): Promise<void> {
     clearTimeout(entry.timer);
-    if (entry.engineId !== undefined) await this.gone(`${AT}/connect/oauth/${entry.engineId}`);
+    if (entry.engineId !== undefined) this.stale.add(entry.engineId);
+    for (const id of this.stale) {
+      await this.gone(`${AT}/connect/oauth/${id}`);
+      this.stale.delete(id);
+    }
   }
 
   /** Ends a running attempt and forgets it. The login from before stays. */
   private async cancel(): Promise<void> {
     const { entry } = this;
-    if (!entry || !active(entry.attempt)) return;
+    if (!entry || !active(entry.attempt)) {
+      // What an earlier try could not end.
+      if (this.stale.size > 0) await this.drop({ attempt: { id: "", state: "starting" } });
+      return;
+    }
     this.entry = undefined;
+    // One that is still being started may get its code after this: it ends itself then.
+    await entry.started;
     await this.drop(entry);
   }
 
@@ -162,7 +181,12 @@ export class ChatGptLogin {
 
   /** Ends a running attempt, so that it cannot sign in again behind this, and removes every ChatGPT login the engine holds. */
   async signOut(): Promise<void> {
-    await this.cancel();
-    if (!(await this.clear((now) => now))) throw new Error("some ChatGPT logins are still there");
+    this.leaving = true;
+    try {
+      await this.cancel();
+      if (!(await this.clear((now) => now))) throw new Error("some ChatGPT logins are still there");
+    } finally {
+      this.leaving = false;
+    }
   }
 }

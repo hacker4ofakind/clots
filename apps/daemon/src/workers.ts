@@ -175,7 +175,7 @@ export class Workers {
     const id = a.id ?? this.d.newId();
     const noRepo = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
-    store.createWorker({ id, clot, title, brief: a.brief, model: runs.model, effort: runs.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null, origin: a.origin ?? null });
+    store.createWorker({ id, clot, title, brief: a.brief, model: runs.model, effort: runs.effort, role: a.role ?? "everyday", branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null, origin: a.origin ?? null });
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
@@ -434,7 +434,7 @@ export class Workers {
     const { plan, choices } = this.models(worker.clot);
     let { model, effort } = worker;
     if (MODELS[model].plan !== plan) {
-      ({ model, effort } = choices[roleOfModel(model)]);
+      ({ model, effort } = choices[worker.role ?? roleOfModel(model)]);
       this.d.store.setWorker(worker.id, { model, effort });
     }
     return { model: MODELS[model].id, effort };

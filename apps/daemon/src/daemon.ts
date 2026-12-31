@@ -1434,7 +1434,7 @@ if (config.engineTest !== null) {
   else {
     const window = Number(process.env.CLOTS_TEST_WORKER_WINDOW);
     if (window > 0) console.warn(`[engine] CLOTS_TEST_WORKER_WINDOW is set: workers' models are told a window of ${window} tokens, so they are compacted early. This is for tests only.`);
-    store.nameEngineWorkers(clot);
+    store.nameEngineWorkers();
     pilot = new EnginePilot({
       clot,
       models: () => config.models.chatgpt,

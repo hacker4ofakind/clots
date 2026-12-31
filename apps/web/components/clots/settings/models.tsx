@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FloppyDiskIcon } from "@phosphor-icons/react";
-import { modelsPageSchema, type PlanModels } from "@clots/ui-api-schemas";
+import { modelsPageSchema, type ChatGptStatus, type PlanModels } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { ApiFailure, apiParsed } from "@/lib/api-client";
@@ -31,7 +31,10 @@ export function ModelSettings() {
   const savedNow = useRef<PlanModels>(undefined);
 
   // The form is the page's own copy to edit. An answer that comes later replaces what was not edited.
-  const onData = useCallback((page: { models: PlanModels }) => {
+  // Its own state: an answer about the sign-in must not bring back the page as it was when it was asked for.
+  const [chatgpt, setChatgpt] = useState<ChatGptStatus>();
+  const onData = useCallback((page: { models: PlanModels; chatgpt: ChatGptStatus }) => {
+    setChatgpt(page.chatgpt);
     const before = savedNow.current;
     savedNow.current = page.models;
     setForm((f) => (f && before ? rebaseEdits(f, before, page.models) : page.models));
@@ -61,7 +64,7 @@ export function ModelSettings() {
         <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} />
       </div>
     );
-  if (!form || !data) return <ModelsSkeleton />;
+  if (!form || !data || !chatgpt) return <ModelsSkeleton />;
 
   const save = async () => {
     setSaving(true);
@@ -70,7 +73,9 @@ export function ModelSettings() {
       const page = await apiParsed(modelsPageSchema, "/settings/models", { method: "PUT", body: form });
       savedNow.current = page.models;
       setData(page);
-      setForm(page.models);
+      setChatgpt(page.chatgpt);
+      // What was changed while the save was on its way stays, not saved yet.
+      setForm((now) => (now ? rebaseEdits(now, form, page.models) : page.models));
       toast("Saved");
     } catch (error) {
       const fields = error instanceof ApiFailure && error.status === 400 ? (error.body as { errors?: Record<string, string> } | null)?.errors : undefined;
@@ -104,8 +109,8 @@ export function ModelSettings() {
         </p>
       ) : null}
       <ClaudeSection windows={data.claudeWindows}>{rows("claude")}</ClaudeSection>
-      <ChatGptSection status={data.chatgpt} onStatus={(chatgpt) => setData({ ...data, chatgpt })}>
-        {data.chatgpt.state === "unused" ? null : rows("chatgpt")}
+      <ChatGptSection status={chatgpt} onStatus={setChatgpt}>
+        {chatgpt.state === "unused" ? null : rows("chatgpt")}
       </ChatGptSection>
       <ConfirmDialog open={leave.pending} onOpenChange={(open) => !open && leave.cancel()} title="Leave without saving?" description="Your changes to these settings will be lost." confirmLabel="Discard changes" cancelLabel="Keep editing" onConfirm={leave.proceed} />
     </form>

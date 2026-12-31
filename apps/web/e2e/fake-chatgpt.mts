@@ -28,7 +28,7 @@ export function registerFakeChatGpt(api: UiApi, d: Pick<ModelRouteDeps, "config"
           if (status === "complete") logins.push(`cred_${attempts}`);
           return { data: { status } } as T;
         }
-        return { data: { connections: logins.map((id) => ({ type: "credential", id })) } } as T;
+        return { data: { connections: logins.map((id) => ({ type: "credential", id, method: "oauth" })) } } as T;
       },
       onSignedIn: () => {
         state = "signed-in";

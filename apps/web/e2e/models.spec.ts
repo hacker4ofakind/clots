@@ -35,6 +35,24 @@ test("a model and an effort are chosen, saved and still there after a reload", a
   await expect(claude(page).getByRole("combobox", { name: "Everyday worker, effort" })).toHaveText("Medium");
 });
 
+test("a choice made while a save is on its way stays, and is not saved yet", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/d/settings/models", async (route) => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
+  await page.goto("/settings/models");
+  await pick(page, claude(page), "Light worker, model", "Haiku 5.5");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await pick(page, claude(page), "Hard worker, effort", "High");
+  answer();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(claude(page).getByRole("combobox", { name: "Hard worker, effort" })).toHaveText("High");
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Schedule" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Leave without saving?" })).toBeVisible();
+});
+
 test("a main chat is offered no model that runs workers only", async ({ page }) => {
   await page.goto("/settings/models");
   await claude(page).getByRole("combobox", { name: "Main chat, model" }).click();

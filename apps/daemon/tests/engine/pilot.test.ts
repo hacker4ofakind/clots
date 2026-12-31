@@ -74,7 +74,7 @@ describe("the Clot that tries the engine", () => {
     inner.hub.api = async (method, at) => {
       if (at === "/api/model") return { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] };
       if (method === "DELETE") logins = logins.filter((id) => !at.endsWith(id));
-      return { data: { connections: logins.map((id) => ({ type: "credential", id })) } };
+      return { data: { connections: logins.map((id) => ({ type: "credential", id, method: "oauth" })) } };
     };
     inner.signedIn = true;
     await pilot.signOut();
@@ -84,6 +84,31 @@ describe("the Clot that tries the engine", () => {
     logins = ["two"];
     await until(() => readied === 1);
     expect(states.at(-1)).toEqual({ state: "ready" });
+    await pilot.shutdown();
+  });
+
+  it("is not made ready by a look that began before a sign-out", async () => {
+    let readied = 0;
+    const states: EngineState[] = [];
+    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined });
+    const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
+    const up = {};
+    let heard!: () => void;
+    let logins = ["one"];
+    Object.defineProperty(inner.engine, "current", { get: () => up });
+    inner.hub.heard = () => new Promise((resolve) => (heard = resolve));
+    inner.hub.api = async (method, at) => {
+      if (at === "/api/model") return { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] };
+      if (method === "DELETE") logins = [];
+      return { data: { connections: logins.map((id) => ({ type: "credential", id, method: "oauth" })) } };
+    };
+    const look = inner.lookForSignIn();
+    await until(() => heard !== undefined);
+    await pilot.signOut();
+    heard();
+    await look;
+    expect([pilot.ready(), readied]).toEqual([false, 0]);
+    expect(states).toEqual([{ state: "signed-out" }]);
     await pilot.shutdown();
   });
 

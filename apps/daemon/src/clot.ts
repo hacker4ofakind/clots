@@ -344,6 +344,9 @@ export class Clot {
     };
   }
 
+  /** What the latest turn of the chat was given to run on: the session's own once the model has answered. */
+  private chosen?: { session: string; choice: ModelChoice };
+
   /** What the session's cache is held by: what its last turn ran on, else what is chosen now. */
   private warm(session: SessionRow): ModelChoice {
     const wanted = this.d.mainModel?.() ?? DEFAULT_MODELS.claude.main;
@@ -374,7 +377,7 @@ export class Clot {
     const { window } = MODELS[wanted.model];
     const fits = !session.started || window === undefined || ((session.contextTokens ?? 0) / window) * 100 < this.d.rolloverPercent;
     const choice = fits ? wanted : this.warm(session);
-    this.d.store.setRanOn(session.id, choice);
+    this.chosen = { session: session.id, choice };
     return this.asked(choice);
   }
 
@@ -681,7 +684,9 @@ export class Clot {
 
   /** Keeps the context a turn of the session left, for the budget of an audit. */
   private measured(sessionId: string, result: TurnResult): void {
-    if (result.ok || result.responded === true || result.contextPercent > 0) this.d.store.setContext(sessionId, result.context);
+    if (!(result.ok || result.responded === true || result.contextPercent > 0)) return;
+    this.d.store.setContext(sessionId, result.context);
+    if (this.chosen?.session === sessionId) this.d.store.setRanOn(sessionId, this.chosen.choice);
   }
 
   /**

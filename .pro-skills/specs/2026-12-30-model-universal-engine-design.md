@@ -234,7 +234,8 @@ role, and each provider has a model and effort for each role.
   cache holds the session. A chat too long for a newly chosen model's window stays on its
   own model until its session is replaced.
 - The Clot starts a worker with a role. The tool also takes an optional model and effort,
-  for when the person asked for one. The worker's card shows what ran, as in
+  for when the person asked for one: the daemon takes them only when the person's own message
+  names them. The worker's card shows what ran, as in
   "Astra high", never only the role.
 - Workers run on the main plan. When it is out of allowance or nearly so, a new worker
   goes to the same role on another connected plan, and its card says why. A running worker

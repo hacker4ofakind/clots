@@ -2,7 +2,7 @@ import { type ChatGptStatus, type EngineStateView, type ModelsPage, type UsageWi
 import { ModelsSchema } from "../../config.js";
 import type { ConfigStore } from "../../config-store.js";
 import { EFFORTS, MODEL_NAMES, MODELS } from "../../models.js";
-import type { ChatGptLogin } from "../../engine/chatgpt-login.js";
+import { SigningOutError, type ChatGptLogin } from "../../engine/chatgpt-login.js";
 import { ApiError, ApiResult, type UiApi } from "../server.js";
 import { refused } from "./settings.js";
 
@@ -63,7 +63,13 @@ export function registerModelRoutes(api: UiApi, d: ModelRouteDeps): void {
   api.route("GET", "/chatgpt-login", () => status());
 
   api.route("POST", "/chatgpt-login", () => {
-    engine().login.start();
+    const { login } = engine();
+    try {
+      login.start();
+    } catch (error) {
+      if (error instanceof SigningOutError) throw new ApiError(409, "It is still signing out. Try again in a moment.");
+      throw error;
+    }
     return status();
   });
 

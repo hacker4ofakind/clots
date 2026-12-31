@@ -153,6 +153,15 @@ describe("what the chat runs on", () => {
     expect(made()).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low", "claude-opus-5-6 low", "claude-sonnet-5-6 high", "claude-sonnet-5-6 high"]);
   });
 
+  it("is the session's own only once the model has answered", async () => {
+    await clot.onMessage(msg("one"));
+    main = { model: "sonnet", effort: "high" };
+    runner.script = [{ ok: false, contextPercent: 0, say: [] }];
+    await clot.onMessage(msg("two"));
+    await clot.side("a question");
+    expect(made().at(-1)).toBe("claude-opus-5-6 low");
+  });
+
   it("does not move a session onto a model whose window it nearly fills", async () => {
     main = { model: "sol", effort: "medium" };
     await clot.onMessage(msg("one"));

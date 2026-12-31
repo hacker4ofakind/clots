@@ -13,7 +13,7 @@ import { AuditStore } from "./audit/store.js";
 import { ProjectStore } from "./improvements/project/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
-import type { ModelChoice } from "./models.js";
+import type { ModelChoice, WorkerRole } from "./models.js";
 import type { Effort, ModelName, SeedReason } from "./types.js";
 import { EngineSessions } from "./engine/sessions.js";
 
@@ -72,6 +72,8 @@ export interface WorkerRow {
   title: string;
   brief: string;
   model: ModelName;
+  /** The kind of work it was started for. Null for one from before workers had it. */
+  role: WorkerRole | null;
   effort: Effort;
   branch: string | null;
   /** The default branch the worktree was made from; null for a worker of a Clot with no repository. */
@@ -145,6 +147,7 @@ function toWorker(r: any): WorkerRow {
     title: r.title,
     brief: r.brief,
     model: r.model,
+    role: r.role ?? null,
     effort: r.effort,
     branch: r.branch,
     base: r.base,
@@ -638,6 +641,7 @@ export class Store {
     this.addColumn("workers", "handoff_id", "TEXT");
     this.addColumn("workers", "origin_kind", "TEXT");
     this.addColumn("workers", "origin_events", "TEXT");
+    this.addColumn("workers", "role", "TEXT");
     this.addColumn("workers", "compactions", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("inbox", "handoff_id", "TEXT");
     this.addColumn("sessions", "interrupted_handoff", "TEXT");
@@ -757,10 +761,10 @@ export class Store {
     if (worker) for (const fn of this.workerListeners) fn(worker);
   }
 
-  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null; origin?: WorkerOrigin | null }): void {
+  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { role?: WorkerRole; outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null; origin?: WorkerOrigin | null }): void {
     this.db
-      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id, origin_kind, origin_events) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null, w.origin?.kind ?? null, w.origin ? JSON.stringify(w.origin.events) : null);
+      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id, origin_kind, origin_events, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null, w.origin?.kind ?? null, w.origin ? JSON.stringify(w.origin.events) : null, w.role ?? null);
     this.workerChanged(w.id);
   }
 
@@ -834,12 +838,15 @@ export class Store {
   }
 
   /**
-   * Workers of the Clot on the engine from before their rows said what they ran on: they had Claude's names, and ran on these.
+   * Workers that ran on the engine before their rows said on what: they had Claude's names, and ran on these. Done once; one that
+   * has no session of the engine's ran on Claude, or never.
    */
-  nameEngineWorkers(clot: string): void {
+  nameEngineWorkers(): void {
+    if (this.getState("named:engine-workers") !== undefined) return;
     this.db
-      .prepare("UPDATE workers SET effort = CASE model WHEN 'haiku' THEN 'medium' ELSE 'high' END, model = CASE model WHEN 'opus' THEN 'astra' ELSE 'sol' END WHERE clot = ? AND model IN ('opus', 'sonnet', 'haiku')")
-      .run(clot);
+      .prepare("UPDATE workers SET effort = CASE model WHEN 'haiku' THEN 'medium' ELSE 'high' END, model = CASE model WHEN 'opus' THEN 'astra' ELSE 'sol' END WHERE model IN ('opus', 'sonnet', 'haiku') AND id IN (SELECT session_id FROM engine_sessions)")
+      .run();
+    this.setState("named:engine-workers", "done");
   }
 
   /** Puts a worker at the back of the queue. */

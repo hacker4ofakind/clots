@@ -720,6 +720,14 @@ describe("the main session's worker tools", () => {
     workers,
   });
 
+  it("runs a worker on a model or an effort only when the user's message names it", async () => {
+    const ask = (userText: string) => makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false, userText }).startSession({ title: "Fix W", brief: "b", model: "opus", effort: "xhigh" });
+    expect(await ask("fix it")).toContain("Left out: opus and xhigh, which the user's message does not name.");
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
+    expect(await ask("fix it with Opus")).toContain("Left out: xhigh");
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "opus", effort: "medium" });
+  });
+
   it("starts a worker as urgent from an urgent event's turn only", async () => {
     store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
     store.recordTriage("e1", "x", true, true);
@@ -1056,6 +1064,18 @@ describe("workers on the engine", () => {
     expect(runner.turns).toHaveLength(1);
     expect(runner.turns[0].req).toMatchObject({ model: "gpt-6.3-astra", effort: "high" });
     expect(workers.lines("graphite")[0]).toContain("running, Astra high, branch");
+  });
+
+  it("go on with their kind of work on another plan, whatever model did it before", async () => {
+    let plan: "claude" | "chatgpt" = "claude";
+    await rebuild({ models: () => (plan === "claude" ? { plan, choices: { ...DEFAULT_MODELS.claude, light: { model: "sonnet", effort: "low" } } } : { plan, choices: DEFAULT_MODELS.chatgpt }) });
+    await workers.start("graphite", { ...onChatGpt, role: "light" });
+    finishTurn(runner.turns[0]);
+    await settle();
+    plan = "chatgpt";
+    await workers.message("graphite", "00000001", "go on");
+    await settle();
+    expect(runner.turns[1].req).toMatchObject({ model: "gpt-6.2-sol", effort: "medium" });
   });
 
   it("refuse a model of the other plan, and one moved to another plan goes on with the same kind of work", async () => {

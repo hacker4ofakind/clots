@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { EngineApiError } from "../../src/engine/api.js";
-import { ChatGptLogin, LEFT_BEHIND, LOGIN_EXPIRED, LOGIN_FAILED } from "../../src/engine/chatgpt-login.js";
+import { ChatGptLogin, LEFT_BEHIND, LOGIN_EXPIRED, LOGIN_FAILED, SigningOutError } from "../../src/engine/chatgpt-login.js";
 import { until } from "../helpers/engine.js";
 
 let logins: string[];
@@ -12,6 +12,8 @@ let login: ChatGptLogin;
 let broken: Error | undefined;
 /** How many deletions of a login fail before one works. */
 let stuck: number;
+/** Holds the engine's answer to a new attempt back until it is called. */
+let slow: Promise<void> | undefined;
 
 beforeEach(() => {
   logins = ["old"];
@@ -21,13 +23,15 @@ beforeEach(() => {
   signedIn = 0;
   broken = undefined;
   stuck = 0;
+  slow = undefined;
   login = new ChatGptLogin({
     api: async <T,>(method: string, at: string): Promise<T> => {
       asked.push(`${method} ${at}`);
       if (broken) throw broken;
+      if (method === "POST") await slow;
       if (method === "DELETE" && at.startsWith("/api/credential/") && stuck-- > 0) throw new Error("busy");
       if (method === "DELETE" && at.startsWith("/api/credential/")) logins = logins.filter((id) => !at.endsWith(`/${id}`));
-      if (at === "/api/integration/openai") return { data: { connections: [{ type: "env", id: "OPENAI_API_KEY" }, ...logins.map((id) => ({ type: "credential", id }))] } } as T;
+      if (at === "/api/integration/openai") return { data: { connections: [{ type: "env", id: "OPENAI_API_KEY" }, { type: "credential", id: "api-key", method: "key" }, ...logins.map((id) => ({ type: "credential", id, method: "oauth" }))] } } as T;
       return { data: method === "POST" ? answer : { status } } as T;
     },
     onSignedIn: () => void (signedIn += 1),
@@ -129,9 +133,34 @@ describe("signing in to ChatGPT", () => {
     expect([logins, signedIn, login.attempt()]).toEqual([[], 0, null]);
   });
 
-  it("signs out of every login", async () => {
+  it("ends an attempt whose code comes only after the sign-out began, and starts none meanwhile", async () => {
+    let answerNow!: () => void;
+    slow = new Promise((resolve) => (answerNow = resolve));
+    login.start();
+    await until(() => asked.some((one) => one.startsWith("POST")));
+    const out = login.signOut();
+    expect(() => login.start()).toThrow(SigningOutError);
+    answerNow();
+    await out;
+    expect(asked).toContain("DELETE /api/integration/openai/connect/oauth/con_1");
+    expect(login.start().state).toBe("starting");
+  });
+
+  it("tries again to end an attempt that a failed sign-out left", async () => {
+    login.start();
+    await until(() => state() === "waiting");
+    broken = new Error("busy");
+    await expect(login.signOut()).rejects.toThrow("busy");
+    broken = undefined;
+    asked = [];
+    await login.signOut();
+    expect(asked).toContain("DELETE /api/integration/openai/connect/oauth/con_1");
+  });
+
+  it("signs out of every login, and leaves an API key alone", async () => {
     logins = ["a", "b"];
     await login.signOut();
     expect(logins).toEqual([]);
+    expect(asked).not.toContain("DELETE /api/credential/api-key");
   });
 });

@@ -130,14 +130,8 @@ export class ConfigStore {
       return;
     }
     const envChanged = JSON.stringify(readEnvFile(this.d.envFile)) !== JSON.stringify(this.envSnapshot);
-    if (hash(text) === this.lastWritten && !envChanged) {
-      // Put back to what is in force: nothing to apply, but it is no longer wrong.
-      if (this.error !== undefined) {
-        this.error = undefined;
-        this.d.onChanged?.({ keys: [], needsRestart: [], fromFile: true });
-      }
-      return;
-    }
+    // While something is wrong both are read whole again, also when the file is back to what is in force: the fault may be in `.env`.
+    if (hash(text) === this.lastWritten && !envChanged && this.error === undefined) return;
     this.d.env.reload();
     this.envSnapshot = readEnvFile(this.d.envFile);
     try {

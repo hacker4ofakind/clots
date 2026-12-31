@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { chooseWorker, DEFAULT_MODELS, modelLabel, MODELS, MODEL_NAMES, ROLES_NOTE } from "../src/models.js";
+import { chooseWorker, DEFAULT_MODELS, modelLabel, MODELS, MODEL_NAMES, namedByUser, ROLES_NOTE } from "../src/models.js";
 import { costOf } from "../src/engine/prices.js";
 import { Store } from "../src/store.js";
 
@@ -46,16 +46,36 @@ it("every ChatGPT model has a price, and every model a label", () => {
   }
 });
 
-it("names what the engine's earlier workers ran on, and leaves other Clots' alone", () => {
+it("names once what the engine's earlier workers ran on, and leaves those that ran on Claude alone", () => {
   const store = new Store(":memory:");
-  const add = (id: string, clot: string, model: "opus" | "sonnet" | "haiku") => store.createWorker({ id, clot, title: "t", brief: "b", model, effort: "low", branch: "b", base: null, worktree: "/w", urgent: false });
-  add("a", "x", "opus");
-  add("b", "x", "sonnet");
-  add("c", "x", "haiku");
-  add("d", "y", "opus");
-  store.nameEngineWorkers("x");
-  store.nameEngineWorkers("x");
-  expect(["a", "b", "c", "d"].map((id) => store.getWorker(id)!).map((w) => modelLabel(w.model, w.effort))).toEqual(["Astra high", "Sol high", "Sol medium", "Opus 5.6 low"]);
+  const add = (id: string, model: "opus" | "sonnet" | "haiku", engine: boolean) => {
+    store.createWorker({ id, clot: "x", title: "t", brief: "b", model, effort: "low", branch: "b", base: null, worktree: "/w", urgent: false });
+    if (engine) store.engine.begin(id, "x");
+  };
+  const labels = () => store.workersOf("x").map((w) => [w.id, modelLabel(w.model, w.effort)]);
+  add("a", "opus", true);
+  add("b", "sonnet", true);
+  add("c", "haiku", true);
+  add("d", "opus", false);
+  store.nameEngineWorkers();
+  add("e", "haiku", true);
+  store.nameEngineWorkers();
+  expect(Object.fromEntries(labels())).toEqual({ a: "Astra high", b: "Sol high", c: "Sol medium", d: "Opus 5.6 low", e: "Haiku 5.5 low" });
+});
+
+describe("what the user's words ask for", () => {
+  const all = { model: "opus", effort: "high" } as const;
+  it.each([
+    ["Fix the login test", {}],
+    ["Use Opus for this", { model: "opus" }],
+    ["do it at high effort", { effort: "high" }],
+    ["claude-opus-5-6, high", all],
+    ["the opuscule is highly rated", {}],
+    ["extra high please", {}],
+  ])("%s", (text, asked) => expect(namedByUser(text, all)).toEqual(asked));
+  it("knows extra high by either name", () => {
+    for (const text of ["extra high", "xhigh"]) expect(namedByUser(text, { effort: "xhigh" })).toEqual({ effort: "xhigh" });
+  });
 });
 
 it("tells the sessions that began under the earlier instructions of the roles, once, and no new one", () => {

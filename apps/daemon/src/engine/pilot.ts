@@ -61,6 +61,8 @@ export class EnginePilot {
   private signedIn = false;
   /** Signed out from the app: a model still listed for a moment says nothing, only a new sign-in does. */
   private left = false;
+  /** Counts the looks for a sign-in: an earlier one, or one from before a sign-out, says nothing any more. */
+  private looks = 0;
   private showing: NodeJS.Timeout | undefined;
   private asking: NodeJS.Timeout | undefined;
 
@@ -117,10 +119,13 @@ export class EnginePilot {
   /** Signs out of ChatGPT: turns wait until someone signs in again. */
   async signOut(): Promise<void> {
     this.left = true;
+    this.looks += 1;
+    clearTimeout(this.asking);
     try {
       await this.login.signOut();
     } catch (error) {
       this.left = false;
+      if (!this.signedIn) void this.lookForSignIn();
       throw error;
     }
     this.signedIn = false;
@@ -149,16 +154,20 @@ export class EnginePilot {
   /** An engine that is up but signed out is there to be signed in to; turns wait. */
   private async lookForSignIn(): Promise<void> {
     clearTimeout(this.asking);
+    const mine = (this.looks += 1);
     const engine = this.engine.current;
+    const over = () => this.engine.current !== engine || this.looks !== mine;
     if (!engine) return;
     const listed = async () => (await this.hub.api<{ data: { id: string; providerID: string }[] }>("GET", "/api/model", { folder: PROBE_FOLDER })).data.some((one) => one.providerID === "openai") && (!this.left || (await this.login.connections()).length > 0);
     const told = Date.now();
     let said = false;
     const look = async (): Promise<void> => {
-      if (this.engine.current !== engine) return;
-      if (await listed().catch(() => false)) {
+      if (over()) return;
+      const there = await listed().catch(() => false);
+      if (over()) return;
+      if (there) {
         await this.hub.heard().catch(() => undefined);
-        if (this.engine.current !== engine) return;
+        if (over()) return;
         this.signedIn = true;
         this.left = false;
         this.show({ state: "ready" });
