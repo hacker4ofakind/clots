@@ -75,6 +75,16 @@ export interface EngineContainerOptions {
   onState?: (state: EngineStateName, reason?: string) => void;
 }
 
+/** Prints the email of the ChatGPT login. The login itself stays in the engine: it is read there, and nothing else of it is printed. */
+const EMAIL_SCRIPT = `
+const headers = { authorization: "Basic " + Buffer.from("opencode:" + process.env.OPENCODE_PASSWORD).toString("base64") };
+fetch("http://127.0.0.1:4096/api/credential", { headers }).then((r) => r.json()).then(({ data }) => {
+  const login = data.find((one) => one.integrationID === "openai" && one.active && one.value.type === "oauth");
+  const claims = JSON.parse(Buffer.from(login.value.access.split(".")[1], "base64url"));
+  process.stdout.write(String((claims["https://api.openai.com/profile"] || {}).email || ""));
+}).catch(() => process.exit(1));
+`;
+
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** Docker's own word that there is no such thing. Any other failure of its command says nothing of the container or the image. */
 const isAbsent = (error: unknown): boolean => /no such (object|container|image)/i.test(String((error as { stderr?: unknown }).stderr ?? ""));
@@ -114,6 +124,13 @@ export class EngineContainer {
 
   get current(): Engine | undefined {
     return this.engine;
+  }
+
+  /** Whose ChatGPT login the engine holds; undefined when that cannot be told. */
+  async chatGptEmail(): Promise<string | undefined> {
+    const { stdout } = await run("docker", ["exec", this.name, "sh", "-c", 'set -a; . /engine/run/env; exec node -e "$1"', "sh", EMAIL_SCRIPT], { timeout: 20_000 });
+    const email = stdout.trim();
+    return /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined;
   }
 
   onDown(cb: () => void): void {

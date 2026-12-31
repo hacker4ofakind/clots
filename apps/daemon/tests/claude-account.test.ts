@@ -11,7 +11,7 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
   let now = 1_000_000;
   let issued = 0;
   const copyOf = (expiresIn: number): LoginCopy => ({ credentials: { accessToken: `access-${(issued += 1)}`, expiresAt: now + expiresIn }, account: { emailAddress: "owner@example.com" } });
-  const stored: { expired?: boolean; login?: LoginCopy } = o.expired ? { expired: true } : o.signedIn === false ? {} : { login: copyOf(o.expiresIn ?? 8 * HOUR) };
+  const stored: { expired?: boolean; login?: LoginCopy; leftover?: boolean } = o.expired ? { expired: true } : o.signedIn === false ? {} : { login: copyOf(o.expiresIn ?? 8 * HOUR) };
   let renewal: "renewed" | "rejected" | "failed" = "renewed";
   const home: LoginHome = {
     ensure: vi.fn(async () => undefined),
@@ -23,6 +23,12 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
     markExpired: vi.fn(async () => {
       stored.expired = true;
     }),
+    remove: vi.fn(async () => {
+      delete stored.login;
+      delete stored.expired;
+      delete stored.leftover;
+      return { ended: true, clean: true };
+    }),
   };
   /** What each Clot's container holds, and the ones that cannot be written to. */
   const held: Record<string, string | null> = {};
@@ -31,6 +37,7 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
   const ownLogins = new Set<string>();
   const envs: Record<string, Record<string, string>[]> = {};
   const posts: [string | undefined, string][] = [];
+  const signingIn = { now: false };
   const account = new ClaudeAccount({
     ownLogins,
     home,
@@ -43,6 +50,7 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
     envFor: (own) => (own ? LOGIN_ENV : TOKEN_ENV),
     post: (clot, text) => void posts.push([clot, text]),
     now: () => now,
+    ifNoneSigningIn: async (job) => (signingIn.now ? undefined : job()),
   });
   return {
     account,
@@ -54,6 +62,7 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
     envs,
     posts,
     stored,
+    signingIn,
     copyOf,
     advance: (ms: number) => void (now += ms),
     renewalIs: (r: typeof renewal) => void (renewal = r),
@@ -74,6 +83,84 @@ describe("ClaudeAccount", () => {
     expect(s.held).toEqual({ Home: "access-1", Test: "access-1" });
     expect([...s.ownLogins]).toEqual(["Home", "Test"]);
     expect(s.envs.Test).toEqual([LOGIN_ENV]);
+  });
+
+  it("signs every Clot out, which then runs on the token", async () => {
+    const s = setup();
+    await s.ready("Home", "Test");
+    expect(await s.account.signOut()).toBeUndefined();
+    expect(s.account.state()).toEqual({ state: "signed-out" });
+    expect(s.held).toEqual({ Home: null, Test: null });
+    expect(s.ownLogins.size).toBe(0);
+    expect(s.envs.Test!.at(-1)).toEqual(TOKEN_ENV);
+    // The user did it: nothing is said in a chat.
+    expect(s.posts).toEqual([]);
+  });
+
+  it("says what a sign-out could not finish, and keeps trying to take the copy out", async () => {
+    const s = setup();
+    await s.ready("Home", "Test");
+    s.down.add("Test");
+    vi.mocked(s.home.remove).mockImplementationOnce(async () => {
+      delete s.stored.login;
+      return { ended: false, clean: true };
+    });
+    const notice = await s.account.signOut();
+    expect(notice).toContain("end it at claude.ai too");
+    expect(notice).toContain("couldn't be removed from Test yet");
+    expect(s.held).toEqual({ Home: null, Test: "access-1" });
+    await s.account.keepFresh();
+    s.down.delete("Test");
+    await s.account.keepFresh();
+    expect(s.held.Test).toBe("access-1");
+    s.advance(5 * MINUTE);
+    await s.account.keepFresh();
+    expect(s.held.Test).toBeNull();
+    const writes = s.writes.length;
+    s.advance(HOUR);
+    await s.account.keepFresh();
+    expect(s.writes).toHaveLength(writes);
+  });
+
+  it("takes the copies out when only a leftover stays, claims nothing it does not know, and removes the leftover later", async () => {
+    const s = setup();
+    await s.ready("Home");
+    vi.mocked(s.home.remove).mockImplementationOnce(async () => {
+      delete s.stored.login;
+      return { ended: false, clean: false };
+    });
+    const notice = await s.account.signOut();
+    expect(notice).toContain("end it at claude.ai too");
+    expect(notice).toContain("leftover of the sign-in");
+    expect(s.held).toEqual({ Home: null });
+    await s.account.keepFresh();
+    expect(s.home.remove).toHaveBeenCalledTimes(2);
+    s.advance(HOUR);
+    await s.account.keepFresh();
+    expect(s.home.remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes a leftover it finds at its start, but never beside a sign-in", async () => {
+    const s = setup({ signedIn: false });
+    s.stored.leftover = true;
+    await s.ready("Home");
+    s.signingIn.now = true;
+    await s.account.keepFresh();
+    expect(s.home.remove).not.toHaveBeenCalled();
+    s.signingIn.now = false;
+    s.advance(5 * MINUTE);
+    await s.account.keepFresh();
+    await s.account.keepFresh();
+    expect(s.home.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays signed in when the login could not be removed", async () => {
+    const s = setup();
+    await s.ready("Home");
+    vi.mocked(s.home.remove).mockResolvedValueOnce({ ended: false, clean: false });
+    await expect(s.account.signOut()).rejects.toThrow("still there");
+    expect(s.account.state().state).toBe("signed-in");
+    expect(s.held).toEqual({ Home: "access-1" });
   });
 
   it("takes any login out of a Clot's container when nobody is signed in", async () => {

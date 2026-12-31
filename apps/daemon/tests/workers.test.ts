@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult, WorkerTurnRequest } from "../src/agent/runner.js";
+import { DEFAULT_MODELS, type RoleChoices } from "../src/models.js";
 import { Store, type InboxInsert } from "../src/store.js";
 import { makeSharedTools, makeTools, type ToolDeps, type TurnContext } from "../src/tools.js";
 import type { TurnActivity } from "../src/types.js";
@@ -154,6 +155,7 @@ async function rebuild(overrides: Partial<WorkersDeps>): Promise<void> {
   await workers.startUp();
 }
 
+const onChatGpt = { title: "Fix X", brief: "Fix X in a.ts. Done when npm test passes.", urgent: false, gateOk: true };
 const fix = { title: "Fix X", brief: "Fix X in a.ts. Done when npm test passes.", model: "sonnet" as const, effort: "medium" as const, urgent: false, gateOk: true };
 
 beforeEach(async () => {
@@ -191,6 +193,25 @@ describe("Workers", () => {
     expect(runner.turns[0].req).toMatchObject({ role: "worker", model: "claude-sonnet-5-6", effort: "medium", cwd: "/workspace/worktrees/00000001-0000-0000-0000-000000000000", prompt: fix.brief, guard: { branch: "clot/fix-x-1a2b", base: "main", repo: "o/r" }, env: { PORT: "4100" } });
     expect(runner.turns[0].req.systemPrompt).toContain("You are a worker for the Clot graphite");
     expect(workers.lines("graphite")).toEqual(['- 00000001 "Fix X": running, Sonnet 5.6 medium, branch clot/fix-x-1a2b, pull request none yet']);
+  });
+
+  it("runs a role on what is chosen for it when it starts, and keeps that when the choice changes", async () => {
+    let choices: RoleChoices = { ...DEFAULT_MODELS.claude, light: { model: "haiku", effort: "high" } };
+    await rebuild({ models: () => ({ plan: "claude", choices }) });
+    const { model: _m, effort: _e, ...plain } = fix;
+    await workers.start("graphite", { ...plain, role: "light" });
+    expect(runner.turns[0].req).toMatchObject({ model: "claude-haiku-5-5", effort: "high" });
+    choices = { ...choices, light: { model: "opus", effort: "xhigh" } };
+    finishTurn(runner.turns[0]);
+    await settle();
+    await workers.message("graphite", "00000001", "go on");
+    await settle();
+    expect(runner.turns[1].req).toMatchObject({ model: "claude-haiku-5-5", effort: "high" });
+    await workers.start("graphite", { ...plain, title: "Fix Y", role: "light" });
+    expect(runner.turns[2].req).toMatchObject({ model: "claude-opus-5-6", effort: "xhigh" });
+    // With no role it is everyday work; an effort the user asked for goes with the role's model.
+    await workers.start("graphite", { ...plain, title: "Fix Z", effort: "high" });
+    expect(runner.turns[3].req).toMatchObject({ model: "claude-sonnet-5-6", effort: "high" });
   });
 
   it("groups the workers a turn starts under the turn, and asks for its card with the first", async () => {
@@ -454,8 +475,8 @@ describe("Workers", () => {
     expect(store.listedWorkers("graphite")).toHaveLength(20);
   });
 
-  it("refuses an effort above medium, a bad title and a twenty-first listed worker", async () => {
-    for (const effort of ["high", "xhigh"] as const) expect(await workers.start("graphite", { ...fix, effort })).toContain("the effort low or medium");
+  it("refuses an effort there is not, a bad title and a twenty-first listed worker", async () => {
+    expect(await workers.start("graphite", { ...fix, effort: "max" as never })).toBe("Refused: the effort is low, medium, high, xhigh.");
     expect(await workers.start("graphite", { ...fix, title: "X" })).toContain("Refused");
     for (let i = 0; i < 20; i += 1) await workers.start("graphite", { ...fix, title: `Task ${i}` });
     expect(await workers.start("graphite", { ...fix, title: "One more" })).toBe("Refused: graphite already has 20 workers listed, all busy or waiting. Stop one first.");
@@ -699,11 +720,24 @@ describe("the main session's worker tools", () => {
     workers,
   });
 
+  it("runs a worker on a model or an effort only when the user's message names it", async () => {
+    const ask = (userText: string) => makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false, userText, typedText: userText }).startSession({ title: "Fix W", brief: "b", model: "opus", effort: "xhigh" });
+    expect(await ask("fix it")).toContain("Left out: opus and xhigh, which the user's message does not plainly ask for.");
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
+    // Words a widget sent are the Clot's own.
+    await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false, userText: "Chosen: Opus" }).startSession({ title: "Fix V", brief: "b", model: "opus" });
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
+    expect(await ask("fix it with Opus")).toContain("Left out: xhigh");
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "opus", effort: "medium" });
+  });
+
   it("starts a worker as urgent from an urgent event's turn only", async () => {
     store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
     store.recordTriage("e1", "x", true, true);
     const spy = vi.spyOn(workers, "start");
-    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "opus", effort: "xhigh" });
+    // A model is the user's to ask for: here the worker runs on what its role is set to.
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
     await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "medium" });
     expect(spy.mock.calls.map((c) => c[1].urgent)).toEqual([true, false]);
   });
@@ -1021,20 +1055,44 @@ describe("a worker whose context was compacted", () => {
 
 describe("workers on the engine", () => {
   let ready: boolean;
-  const engine = () => ({ has: (clot: string) => clot === "graphite", ready: () => ready, label: () => "Astra high" });
+  const engine = () => ({ has: (clot: string) => clot === "graphite", ready: () => ready });
+  const models = (clot: string) => (clot === "graphite" ? { plan: "chatgpt" as const, choices: DEFAULT_MODELS.chatgpt } : { plan: "claude" as const, choices: DEFAULT_MODELS.claude });
   beforeEach(async () => {
     ready = true;
-    await rebuild({ engine: engine(), gate: () => ({ holds: "scarce", until: 0 }) as never });
+    await rebuild({ models, engine: engine(), gate: () => ({ holds: "scarce", until: 0 }) as never });
   });
 
   it("are shown with what really runs, and no gate of Claude's holds them", async () => {
-    await workers.start("graphite", { ...fix, gateOk: false });
+    await workers.start("graphite", { ...onChatGpt, role: "hard", gateOk: false });
     expect(runner.turns).toHaveLength(1);
+    expect(runner.turns[0].req).toMatchObject({ model: "gpt-6.3-astra", effort: "high" });
     expect(workers.lines("graphite")[0]).toContain("running, Astra high, branch");
   });
 
+  it("go on with their kind of work on another plan, whatever model did it before", async () => {
+    let plan: "claude" | "chatgpt" = "claude";
+    await rebuild({ models: () => (plan === "claude" ? { plan, choices: { ...DEFAULT_MODELS.claude, light: { model: "sonnet", effort: "low" } } } : { plan, choices: DEFAULT_MODELS.chatgpt }) });
+    await workers.start("graphite", { ...onChatGpt, role: "light" });
+    finishTurn(runner.turns[0]);
+    await settle();
+    plan = "chatgpt";
+    await workers.message("graphite", "00000001", "go on");
+    await settle();
+    expect(runner.turns[1].req).toMatchObject({ model: "gpt-6.2-sol", effort: "medium" });
+  });
+
+  it("refuse a model of the other plan, and one moved to another plan goes on with the same kind of work", async () => {
+    expect(await workers.start("graphite", fix)).toBe("Refused: this Clot runs on a ChatGPT plan, whose models are astra, sol, terra; leave the model out and give a role.");
+    store.createWorker({ id: FIRST, clot: "graphite", title: "Old", brief: "b", model: "opus", effort: "medium", branch: "b", base: "main", worktree: "/w", urgent: false, gateOk: true });
+    store.queueWorker(FIRST);
+    workers.engineBack();
+    await settle();
+    expect(runner.turns[0].req).toMatchObject({ model: "gpt-6.3-astra", effort: "high" });
+    expect(store.getWorker(FIRST)).toMatchObject({ model: "astra", effort: "high" });
+  });
+
   it("read again what was pushed into a turn that never got it", async () => {
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     await workers.message("graphite", "00000001", "Also b.ts.");
     await workers.message("graphite", "00000001", "And c.ts.");
     finishTurn(runner.turns[0], { undelivered: [ids_pushed.at(-1)!] });
@@ -1045,7 +1103,7 @@ describe("workers on the engine", () => {
 
   it("go on when Claude's limit holds the others, and keep their plan's limit across a restart", async () => {
     workers.onLimit(clock / 1000 + 3600);
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     await workers.start("shop", { ...fix, gateOk: true });
     expect(runner.turns).toHaveLength(1);
     const until = clock / 1000 + 600;
@@ -1053,14 +1111,14 @@ describe("workers on the engine", () => {
     await settle();
     store.upsertClot("graphite");
     store.setPausedUntil("graphite", until);
-    await rebuild({ engine: engine() });
+    await rebuild({ models, engine: engine() });
     await advance(60_000);
     expect(runner.turns).toHaveLength(1);
   });
 
   it("keep their plan's limit across a restart even when none was cut off by it", async () => {
     ready = false;
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     store.upsertClot("graphite");
     store.setPausedUntil("graphite", clock / 1000 + 600);
     ready = true;
@@ -1070,7 +1128,7 @@ describe("workers on the engine", () => {
   });
 
   it("begin again from their brief once the Clot has left the engine", async () => {
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     finishTurn(runner.turns[0]);
     await settle();
     const id = store.workersOf("graphite")[0].id;
@@ -1088,7 +1146,7 @@ describe("workers on the engine", () => {
 
   it("wait while the engine is away, with nothing used up, and start when it is back", async () => {
     ready = false;
-    expect(await workers.start("graphite", fix)).toContain("it starts when the engine is ready");
+    expect(await workers.start("graphite", onChatGpt)).toContain("it starts when the engine is ready");
     await workers.start("shop", { ...fix, gateOk: true });
     expect(runner.turns.map((t) => t.req.cwd)).toHaveLength(1);
     ready = true;
@@ -1099,7 +1157,7 @@ describe("workers on the engine", () => {
   });
 
   it("run again after an outage, which is no failure and no retry", async () => {
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     ready = false;
     finishTurn(runner.turns[0], { ok: false, responded: false, interrupted: true });
     await settle();
@@ -1123,7 +1181,7 @@ describe("workers on the engine", () => {
   });
 
   it("get their brief, last report and branch again when their session is gone", async () => {
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     runner.turns[0].req.onText("HALF-DONE https://github.com/o/r/pull/7");
     finishTurn(runner.turns[0]);
     await settle();
@@ -1139,7 +1197,7 @@ describe("workers on the engine", () => {
   });
 
   it("are the only ones a limit of their plan holds", async () => {
-    await workers.start("graphite", fix);
+    await workers.start("graphite", onChatGpt);
     await workers.start("shop", fix);
     const resetsAt = Math.ceil(clock / 1000) + 600;
     finishTurn(runner.turns[0], { ok: false, responded: true, limit: { resetsAt } });

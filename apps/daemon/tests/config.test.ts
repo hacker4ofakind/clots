@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { aboutOf, composioEntryProblems, legacyKeysIn, loadConfig, loadConfigLeaving, migrateHome, renamedKeysIn } from "../src/config.js";
+import { DEFAULT_MODELS } from "../src/models.js";
 
 const json = {
   timeZone: "UTC",
@@ -14,6 +15,7 @@ it("merges the config file and the environment", () => {
   expect(loadConfig(json, env)).toEqual({
     timeZone: "UTC",
     engineTest: null,
+    models: DEFAULT_MODELS,
     image: "clots-clot:dev",
     ui: { owner: "me@example.com" },
     intakePort: 8787,

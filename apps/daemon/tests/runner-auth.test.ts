@@ -173,7 +173,7 @@ describe("the CLI's auth error text", () => {
     expect(await replies({}, "auth-error-expired.jsonl", "worker")).toEqual(["Looking."]);
   });
 
-  const DEAD_TOKEN = "The server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file.";
+  const DEAD_TOKEN = "The server's Claude token isn't working. Sign in under Settings › Models, or replace the token in the server's `.env` file.";
 
   it.each(["auth-error-not-logged-in.jsonl", "auth-error-expired.jsonl"])("is replaced by what the user can do, in a session on the server's token (%s)", async (file) => {
     expect(await replies({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }, file)).toEqual(["Looking.", DEAD_TOKEN]);

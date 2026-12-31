@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { CONTINUE_TEXT, GO_ON_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
 import type { AgentRunner, CallGate, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
-import { modelLabel, WORKER_MODELS } from "./models.js";
+import { chooseWorker, DEFAULT_MODELS, modelLabel, MODELS, roleOfModel, type Plan, type RoleChoices, type WorkerRole } from "./models.js";
 import type { BookArgs } from "./spend.js";
 import { demoteFences, WORKER_WIDGET_LINE } from "@clots/claritee";
 import type { Store, WorkerOrigin, WorkerRow } from "./store.js";
-import type { Effort, WorkerModel } from "./types.js";
+import type { Effort, ModelName } from "./types.js";
 import type { SharedTools, TurnContext } from "./tools.js";
 import { FROM_DAEMON, FROM_MAIN, fromWorker, prLink, ReportBuffer, workerBranch, workerPrompt } from "./worker-turn.js";
 
@@ -22,7 +22,6 @@ const PAUSE_KEY = "workers-paused-until";
 const MAX_BRIEF = 20_000;
 /** How many messages a worker may send to other workers in a day. */
 export const PEER_MESSAGES_PER_DAY = 20;
-const EFFORTS: Effort[] = ["low", "medium"];
 
 export interface WorkersDeps {
   /** The daemon's tools a worker shares with its main session, made for one of its turns. Absent in tests that need none. */
@@ -92,9 +91,9 @@ export interface WorkersDeps {
     has(clot: string): boolean;
     /** Whether turns can start on it now; `wake` is called once they can again. */
     ready(): boolean;
-    /** What really runs for a model and effort a tool named. */
-    label(model: WorkerModel): string;
   };
+  /** The plan a Clot runs on, and what is chosen for each kind of work on it. Absent: the defaults on a Claude plan. */
+  models?: (clot: string) => { plan: Plan; choices: RoleChoices };
 }
 
 /** What a main session is told of a worker that went on from a summary of its own work. */
@@ -154,12 +153,14 @@ export class Workers {
   }
 
   /** The main session's start_session. Returns the text the tool gives back. */
-  async start(clot: string, a: { title: string; brief: string; model: WorkerModel; effort: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; handoffId?: string; id?: string; origin?: WorkerOrigin }): Promise<string> {
+  async start(clot: string, a: { title: string; brief: string; role?: WorkerRole; model?: ModelName; effort?: Effort; urgent: boolean; gateOk: boolean; outsider?: boolean; turnId?: string; handoffId?: string; id?: string; origin?: WorkerOrigin }): Promise<string> {
     const { store } = this.d;
     const title = a.title.trim();
     if (title.length < 3 || title.length > 80) return "Refused: the title must be 3 to 80 characters.";
     if (a.brief.trim() === "" || a.brief.length > MAX_BRIEF) return `Refused: the brief must be given, and at most ${MAX_BRIEF} characters.`;
-    if (!(a.model in WORKER_MODELS) || !EFFORTS.includes(a.effort)) return "Refused: the model is opus, sonnet or haiku, and the effort low or medium.";
+    const { plan, choices } = this.models(clot);
+    const runs = chooseWorker(plan, choices, a);
+    if (typeof runs === "string") return `Refused: ${runs}.`;
     // Finished workers (idle, nothing waiting for them) pile up in the list: at the limit the oldest are stopped to make room, as
     // stop_worker would (the branch and pull request stay). Only a full list of workers that are busy or waited on refuses.
     const retired: string[] = [];
@@ -174,11 +175,10 @@ export class Workers {
     const id = a.id ?? this.d.newId();
     const noRepo = this.d.repoOf(clot) === null;
     const branch = workerBranch(title, this.d.random);
-    store.createWorker({ id, clot, title, brief: a.brief, model: a.model, effort: a.effort, branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null, origin: a.origin ?? null });
+    store.createWorker({ id, clot, title, brief: a.brief, model: runs.model, effort: runs.effort, role: a.role ?? "everyday", branch, base: null, worktree: noRepo ? `/workspace/workers/${id}` : `/workspace/worktrees/${id}`, urgent: a.urgent, gateOk: a.gateOk, outsider: a.outsider === true, turnId: a.turnId ?? null, handoffId: a.handoffId ?? null, origin: a.origin ?? null });
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
-    const label = this.label(clot, a.model, a.effort);
     const short = shortId(id);
 
     // Under a gate a worker the daemon did not mark as allowed waits in the queue until the gate lifts.
@@ -195,9 +195,9 @@ export class Workers {
     return `Queued worker ${short} on branch ${branch}: ${this.live.size} workers are running. It starts when a place is free.${made}`;
   }
 
-  /** Teach's writer: Sonnet 5.6 at medium, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
+  /** Teach's writer: an everyday worker, started by the daemon with the id its Teach card already holds. `started` is false when it was refused or could not start. */
   async startTeach(clot: string, a: { id: string; title: string; brief: string }): Promise<{ started: boolean; text: string }> {
-    const text = await this.start(clot, { title: a.title, brief: a.brief, model: "sonnet", effort: "medium", urgent: false, gateOk: true, id: a.id });
+    const text = await this.start(clot, { title: a.title, brief: a.brief, role: "everyday", urgent: false, gateOk: true, id: a.id });
     return { started: /^(Started|Queued) worker/.test(text), text };
   }
 
@@ -414,7 +414,7 @@ export class Workers {
   lines(clot: string): string[] {
     return this.d.store
       .listedWorkers(clot)
-      .map((w) => `- ${shortId(w.id)} "${w.title}": ${w.status}, ${this.label(w.clot, w.model, w.effort)}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
+      .map((w) => `- ${shortId(w.id)} "${w.title}": ${w.status}, ${modelLabel(w.model, w.effort)}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
   }
 
   private gate(): GateState {
@@ -425,8 +425,19 @@ export class Workers {
     return this.d.engine?.has(clot) === true;
   }
 
-  private label(clot: string, model: WorkerModel, effort: Effort): string {
-    return this.onEngine(clot) ? this.d.engine!.label(model) : modelLabel(model, effort);
+  private models(clot: string): { plan: Plan; choices: RoleChoices } {
+    return this.d.models?.(clot) ?? { plan: "claude", choices: DEFAULT_MODELS.claude };
+  }
+
+  /** What a worker runs on. One whose Clot is on another plan now goes on with the same kind of work's choice there. */
+  private runsOn(worker: WorkerRow): { model: string; effort: Effort } {
+    const { plan, choices } = this.models(worker.clot);
+    let { model, effort } = worker;
+    if (MODELS[model].plan !== plan) {
+      ({ model, effort } = choices[worker.role ?? roleOfModel(model)]);
+      this.d.store.setWorker(worker.id, { model, effort });
+    }
+    return { model: MODELS[model].id, effort };
   }
 
   /** Its engine is not there, or its plan is spent: the worker waits, and nothing of it is used up. */
@@ -637,8 +648,7 @@ export class Workers {
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
       prompt: workerPrompt({ interrupted: !left && worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: this.onEngine(w.clot) ? GO_ON_TEXT : CONTINUE_TEXT }),
-      effort: worker.effort,
-      model: WORKER_MODELS[worker.model],
+      ...this.runsOn(worker),
       cwd: worker.worktree,
       systemPrompt: (repo === null ? noRepoWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch)) + (this.d.promptNote?.() ?? ""),
       guard: { branch: worker.branch, base: worker.base, repo, behind: async () => { const sha = await this.behind(worker); return sha === undefined ? undefined : advanceNote(sha, branch); } },

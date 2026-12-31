@@ -10,7 +10,7 @@ import { SignInCard } from "../sign-in-card";
 import { AnswerError, type CardProps } from "./frame";
 import { useSetupAnswer } from "./use-setup-answer";
 
-const CAPTION = "I recommend signing in. Without it your Clots can't use your claude.ai connectors or Artifacts, and they run on the server's token instead of your plan's limits. You can sign in later in Settings › General.";
+const CAPTION = "I recommend signing in. Without it your Clots can't use your claude.ai connectors or Artifacts, and they run on the server's token instead of your plan's limits. You can sign in later in Settings › Models.";
 
 /** The browser's zone, which every way past the welcome card sends. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;

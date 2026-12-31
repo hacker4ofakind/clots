@@ -39,10 +39,10 @@ function SaveHeader({ title }: { title: string }) {
   );
 }
 
-/** The Claude sign-in row's placeholder: the loaded row's own card and row, so it has the loaded row's height. */
-export function ClaudeRowSkeleton() {
+/** A plan's sign-in row's placeholder: the loaded row's own card and row, so it has the loaded row's height. */
+export function PlanRowSkeleton() {
   return (
-    <div data-claude-loading aria-busy="true">
+    <div data-plan-loading aria-busy="true">
       <ListCard>
         <ListRow className="gap-3.5 py-3">
           <div className="flex min-w-0 flex-1 flex-col">
@@ -57,6 +57,39 @@ export function ClaudeRowSkeleton() {
         </ListRow>
       </ListCard>
     </div>
+  );
+}
+
+/** What the ChatGPT plan's models are is known only with whether a Clot runs on it: its rows are not drawn. */
+export function ModelsSkeleton() {
+  return (
+    <Loading label="Models" className="flex flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <SaveHeader title="Models" />
+        <p className="text-label font-normal text-muted-foreground">A main chat switches with its next message and reads the whole chat again once, without its cache. Workers that have started keep their model.</p>
+      </div>
+      <Section title="Claude">
+        <PlanRowSkeleton />
+        <div>
+          {[
+            ["Main chat", "The chat you talk to"],
+            ["Everyday worker", "Most work"],
+            ["Light worker", "Known edits that need no planning"],
+            ["Hard worker", "The hardest and broadest work"],
+          ].map(([label, help]) => (
+            <FieldRow key={label} label={label!} help={help}>
+              <div className="flex gap-2">
+                <Skeleton className="h-9 w-43" />
+                <Skeleton className="h-9 w-28" />
+              </div>
+            </FieldRow>
+          ))}
+        </div>
+      </Section>
+      <Section title="ChatGPT">
+        <PlanRowSkeleton />
+      </Section>
+    </Loading>
   );
 }
 
@@ -87,9 +120,6 @@ export function GeneralSkeleton() {
           <Skeleton className="h-9 w-75" />
         </FieldRow>
       </div>
-      <Section title="Claude">
-        <ClaudeRowSkeleton />
-      </Section>
       <Section title="Clots">
         <div>
           <FieldRow label="Start a new session at" help="How full a Clot's context gets before it sums up and starts fresh">

@@ -13,7 +13,8 @@ import { AuditStore } from "./audit/store.js";
 import { ProjectStore } from "./improvements/project/store.js";
 import { PushStore } from "./push.js";
 import type { ClotEvent } from "./events/types.js";
-import type { Effort, SeedReason, WorkerModel } from "./types.js";
+import type { ModelChoice, WorkerRole } from "./models.js";
+import type { Effort, ModelName, SeedReason } from "./types.js";
 import { EngineSessions } from "./engine/sessions.js";
 
 export interface ClotRow {
@@ -43,6 +44,8 @@ export interface SessionRow {
   /** The context the last turn left, in tokens, and the window it is measured against. Null when it could not be read. */
   contextTokens: number | null;
   contextWindow: number | null;
+  /** What its last turn ran on, whose cache holds it. Null for a session from before this was kept. */
+  ranOn: ModelChoice | null;
 }
 
 /**
@@ -68,7 +71,9 @@ export interface WorkerRow {
   clot: string;
   title: string;
   brief: string;
-  model: WorkerModel;
+  model: ModelName;
+  /** The kind of work it was started for. Null for one from before workers had it. */
+  role: WorkerRole | null;
   effort: Effort;
   branch: string | null;
   /** The default branch the worktree was made from; null for a worker of a Clot with no repository. */
@@ -113,9 +118,11 @@ export interface WorkerOrigin {
   events: string[];
 }
 
-export type WorkerChange = Partial<Pick<WorkerRow, "status" | "started" | "interrupted" | "asked" | "prUrl" | "prNumber" | "prRepo" | "lastStep" | "turnSeq" | "failure" | "retries" | "idleSince" | "base" | "outsider" | "compactions">>;
+export type WorkerChange = Partial<Pick<WorkerRow, "status" | "started" | "interrupted" | "asked" | "prUrl" | "prNumber" | "prRepo" | "lastStep" | "turnSeq" | "failure" | "retries" | "idleSince" | "base" | "outsider" | "compactions" | "model" | "effort">>;
 
 const WORKER_COLUMNS: Record<keyof WorkerChange, string> = {
+  model: "model",
+  effort: "effort",
   status: "status",
   started: "started",
   interrupted: "interrupted",
@@ -140,6 +147,7 @@ function toWorker(r: any): WorkerRow {
     title: r.title,
     brief: r.brief,
     model: r.model,
+    role: r.role ?? null,
     effort: r.effort,
     branch: r.branch,
     base: r.base,
@@ -488,6 +496,7 @@ function toSession(r: any): SessionRow {
     generation: r.generation,
     contextTokens: r.context_tokens ?? null,
     contextWindow: r.context_window ?? null,
+    ranOn: r.ran_model == null ? null : { model: r.ran_model, effort: r.ran_effort },
   };
 }
 
@@ -601,6 +610,8 @@ export class Store {
     this.addColumn("sessions", "generation", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("sessions", "context_tokens", "INTEGER");
     this.addColumn("sessions", "context_window", "INTEGER");
+    this.addColumn("sessions", "ran_model", "TEXT");
+    this.addColumn("sessions", "ran_effort", "TEXT");
     this.addColumn("improvements", "session_generation", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("improvement_revisions", "plans", "TEXT");
     this.addColumn("improvement_revisions", "project", "TEXT");
@@ -630,6 +641,7 @@ export class Store {
     this.addColumn("workers", "handoff_id", "TEXT");
     this.addColumn("workers", "origin_kind", "TEXT");
     this.addColumn("workers", "origin_events", "TEXT");
+    this.addColumn("workers", "role", "TEXT");
     this.addColumn("workers", "compactions", "INTEGER NOT NULL DEFAULT 0");
     this.addColumn("inbox", "handoff_id", "TEXT");
     this.addColumn("sessions", "interrupted_handoff", "TEXT");
@@ -749,10 +761,10 @@ export class Store {
     if (worker) for (const fn of this.workerListeners) fn(worker);
   }
 
-  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null; origin?: WorkerOrigin | null }): void {
+  createWorker(w: Pick<WorkerRow, "id" | "clot" | "title" | "brief" | "model" | "effort" | "branch" | "base" | "worktree" | "urgent"> & { role?: WorkerRole; outsider?: boolean; gateOk?: boolean; turnId?: string | null; handoffId?: string | null; origin?: WorkerOrigin | null }): void {
     this.db
-      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id, origin_kind, origin_events) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null, w.origin?.kind ?? null, w.origin ? JSON.stringify(w.origin.events) : null);
+      .prepare("INSERT INTO workers (id, clot, title, brief, model, effort, branch, base, worktree, urgent, outsider, gate_ok, turn_id, handoff_id, origin_kind, origin_events, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(w.id, w.clot, w.title, w.brief, w.model, w.effort, w.branch, w.base, w.worktree, w.urgent ? 1 : 0, w.outsider ? 1 : 0, w.gateOk === false ? 0 : 1, w.turnId ?? null, w.handoffId ?? null, w.origin?.kind ?? null, w.origin ? JSON.stringify(w.origin.events) : null, w.role ?? null);
     this.workerChanged(w.id);
   }
 
@@ -809,6 +821,32 @@ export class Store {
     const values = entries.map(([, value]) => (typeof value === "boolean" ? (value ? 1 : 0) : value));
     this.db.prepare(`UPDATE workers SET ${entries.map(([key]) => `${WORKER_COLUMNS[key]} = ?`).join(", ")} WHERE id = ?`).run(...values, id);
     this.workerChanged(id);
+  }
+
+  /** The Clots whose session has begun and goes on. */
+  clotsInSession(): string[] {
+    return (this.db.prepare("SELECT DISTINCT clot FROM sessions WHERE active = 1 AND started = 1").all() as { clot: string }[]).map((row) => row.clot);
+  }
+
+  /** Tells the sessions that began under earlier instructions of a change to them, once. */
+  tellSessions(key: string, note: string): void {
+    if (this.getState(key) !== undefined) return;
+    this.inTransaction(() => {
+      for (const clot of this.clotsInSession()) this.addNote(clot, note);
+      this.setState(key, "told");
+    });
+  }
+
+  /**
+   * Workers of the Clot on the engine from before their rows said what they ran on: they had Claude's names, and ran on these. Done
+   * once, before any turn: from then on a row says what ran. One with no session of the engine's ran on Claude, or never.
+   */
+  nameEngineWorkers(clot: string | undefined): void {
+    if (this.getState("named:engine-workers") !== undefined) return;
+    if (clot !== undefined) this.db
+      .prepare("UPDATE workers SET role = CASE model WHEN 'opus' THEN 'hard' WHEN 'haiku' THEN 'light' ELSE 'everyday' END, effort = CASE model WHEN 'haiku' THEN 'medium' ELSE 'high' END, model = CASE model WHEN 'opus' THEN 'astra' ELSE 'sol' END WHERE clot = ? AND model IN ('opus', 'sonnet', 'haiku') AND id IN (SELECT session_id FROM engine_sessions)")
+      .run(clot);
+    this.setState("named:engine-workers", "done");
   }
 
   /** Puts a worker at the back of the queue. */
@@ -892,6 +930,11 @@ export class Store {
   /** Keeps the context a turn of the session left; undefined when it could not be read, which is not the same as none. */
   setContext(id: string, context: { tokens: number; window: number } | undefined): void {
     this.db.prepare("UPDATE sessions SET context_tokens = ?, context_window = ? WHERE id = ?").run(context?.tokens ?? null, context?.window ?? null, id);
+  }
+
+  /** Keeps what a turn of the session runs on. */
+  setRanOn(id: string, choice: ModelChoice): void {
+    this.db.prepare("UPDATE sessions SET ran_model = ?, ran_effort = ? WHERE id = ?").run(choice.model, choice.effort, id);
   }
 
   setInterrupted(id: string, interrupted: boolean, kind: InboxKind = "message", eventId: string | null = null, outsider = false, handoffId: string | null = null): void {

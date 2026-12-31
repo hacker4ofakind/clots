@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EngineContainer } from "../../src/engine/container.js";
-import { SIGN_IN } from "../../src/engine/pilot.js";
 import { calls, docker, ENGINE_TESTS, engineOptions, freeWorker, removeEngine, shell, startStage, startWork, testName, until, type Stage } from "../helpers/engine.js";
 import { startScriptedModel, type ScriptedModel } from "../helpers/scripted-model.js";
 
@@ -19,12 +18,6 @@ describe.skipIf(!ENGINE_TESTS)("the channel to the real engine", { timeout: 60_0
   }, 120_000);
   afterAll(() => stage?.end(), 60_000);
   const last = () => stage.model.requests.at(-1)!.results.join("\n");
-
-  it("can be signed in with the command the log prints", () => {
-    // The same command, with a question in place of the sign-in: the server wants its password either way.
-    const script = SIGN_IN.match(/sh -c '(.*)'$/)![1]!.replace(/auth login .*$/, "auth list");
-    expect(docker("exec", stage.name, "sh", "-c", script)).toContain("No authenticated integrations");
-  });
 
   it("checks each folder on its own, and both Clots reach the daemon", async () => {
     const [one, two] = await Promise.all([stage.engine.ready(A), stage.engine.ready(B)]);

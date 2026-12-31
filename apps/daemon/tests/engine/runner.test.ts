@@ -8,7 +8,6 @@ import { ClotTools } from "../../src/engine/clot-tools.js";
 import { EngineContainer } from "../../src/engine/container.js";
 import { EngineHub } from "../../src/engine/events.js";
 import { EngineFolders } from "../../src/engine/folder.js";
-import type { EngineModels } from "../../src/engine/pilot.js";
 import { EngineRunner, limitOf, mayRead, wasAnswered } from "../../src/engine/runner.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
 import { costOf } from "../../src/engine/prices.js";
@@ -80,8 +79,14 @@ describe("the record of the engine's sessions", () => {
   });
 });
 
-const one = (id: string) => ({ providerID: "openai", id, variant: "", label: id });
-const MODELS: EngineModels = { main: one("gpt-scripted"), opus: one("gpt-scripted"), sonnet: one("gpt-scripted"), haiku: one("gpt-small") };
+const one = (id: string) => ({ providerID: "openai", id, variant: "" });
+
+describe("what a turn runs on", () => {
+  it("is the model and effort the turn asks for", () => {
+    const asked = { role: "worker", model: "gpt-6.2-sol", effort: "xhigh" } as WorkerTurnRequest;
+    expect(new EngineRunner({ clot: "x", env: {} }, { hub: {} as never }).modelOf(asked)).toEqual({ providerID: "openai", id: "gpt-6.2-sol", variant: "xhigh" });
+  });
+});
 
 describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, () => {
   const name = testName("runner");
@@ -98,11 +103,11 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
     engine = new EngineContainer(engineOptions(name, model, { providers: scriptedProviders(model, { "gpt-scripted": 200_000, "gpt-small": 40_000 }), state: { get: () => state, set: (value) => void (state = value) } }));
     sessions = new EngineSessions(db);
     const tools = new ClotTools(() => ["docker", "exec", "-i", "-u", "clot", work, "node", "/usr/local/lib/clot-tools.mjs"]);
-    const folders = new EngineFolders({ source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: MODELS });
+    const folders = new EngineFolders({ source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: () => ({ everyday: one("gpt-scripted"), light: one("gpt-small"), hard: one("gpt-scripted") }) });
     hub = new EngineHub({ engine, sessions, folders, container: () => work, tools, log: () => undefined });
   };
   const options: RunnerOptions = { clot: "x", env: {}, systemPrompt: "YOU-ARE-A-CLOT", testCommand: "sleep 2; echo RESULT" };
-  const runner = () => new EngineRunner(options, { hub, models: MODELS });
+  const runner = () => new EngineRunner(options, { hub, modelOf: (req) => one(req.model === "gpt-small" ? "gpt-small" : "gpt-scripted") });
 
   beforeAll(async () => {
     model = await startScriptedModel();
@@ -321,7 +326,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
 
   it("compacts a worker's session when it is full, and never a main one", async () => {
     model.answer = (request) => (request.model === "gpt-small" && !JSON.stringify(request.body).includes("AFTER-SUMMARY") && request.prompt.includes("FILL") && request.results.length === 0 ? { calls: [{ name: "shell", args: { command: "echo AFTER-SUMMARY" } }], inputTokens: 39_000 } : undefined);
-    const result = await run(worker(session(), "FILL the window", { model: "claude-haiku-5-5" }));
+    const result = await run(worker(session(), "FILL the window", { model: "gpt-small" }));
     model.answer = undefined;
     expect(result).toMatchObject({ ok: true, compactions: 1 });
     model.answer = (request) => (request.prompt.includes("BRIM") && request.results.length === 0 ? { calls: [{ name: "shell", args: { command: "ls" } }], inputTokens: 199_000 } : undefined);

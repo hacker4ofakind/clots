@@ -37,10 +37,11 @@ Paths are inside `apps/daemon/` unless they start at the root.
 Read the 1a plan's Key Decisions first, with the proof results recorded there. They all still hold.
 
 **What 1a left** (merged in #41)
-- The engine exists only for the Clot `engineTest` names: `EnginePilot` in `src/engine/pilot.ts`, with `PILOT_MODELS`, a sign-in poll for the ChatGPT main model and ChatGPT's sign-in command. `daemon.ts` keeps an `SdkRunner` for every Clot and an `EngineRunner` beside it for that one.
-- **"On the engine" means "on another plan" all through the daemon.** A Clot on Claude that moves must keep what these checks take away, so split them into "runs on the engine" and "its plan". By plan: in `daemon.ts` the usage gate and `usageRollover`, `onLimit` (`holdSpent` against the account-wide `workers.onLimit`), the windows `/spend` shows, `onRateLimit` (left out of `engineOptions`), `onAuthError` (the pilot replaces it with ChatGPT's) and the worker label; in `workers.ts` `pausedFor`, `heldByGate`, `label` and the limit branch of a finished turn. By engine: `held`, `heldByEngine`, `GO_ON_TEXT`, the session checks at `clot.init` and in worker turns, and `leaveOut`.
-- `EngineRunner.modelOf` ignores the effort a call names, and `label` shows the pilot's. For Claude the request's effort is the model's variant and the label is `modelLabel(model, effort)`. The main chat is Opus at `MAIN_EFFORT`.
-- One `EngineHub` and one `EngineFolders` hold one set of models, and `folder.ts` gives `CLOTS_TEST_WORKER_WINDOW` to the `openai` provider only. Both need the Clot's plan.
+- The engine exists only for the Clot `engineTest` names: `EnginePilot` in `src/engine/pilot.ts`, with a sign-in poll that looks for ChatGPT's models, and `ChatGptLogin` (`chatgpt-login.ts`), which Settings, Models drives.
+- The models are in `src/models.ts`: one table with each model's plan, and `chooseWorker`. The `models` configuration key holds each plan's choice for `main`, `everyday`, `light` and `hard`. `planOf(clot)` in `daemon.ts` says which plan a Clot is on, today by whether it is on the engine; `Workers.models` and `Clot.mainModel` read it. `daemon.ts` keeps an `SdkRunner` for every Clot and an `EngineRunner` beside it for that one.
+- **"On the engine" means "on another plan" all through the daemon.** A Clot on Claude that moves must keep what these checks take away, so split them into "runs on the engine" and "its plan". By plan: in `daemon.ts` the usage gate and `usageRollover`, `onLimit` (`holdSpent` against the account-wide `workers.onLimit`), the windows `/spend` shows, `onRateLimit` (left out of `engineOptions`), and `onAuthError` (the pilot replaces it with ChatGPT's); in `workers.ts` `pausedFor`, `heldByGate` and the limit branch of a finished turn. By engine: `held`, `heldByEngine`, `GO_ON_TEXT`, the session checks at `clot.init` and in worker turns, and `leaveOut`.
+- `EngineRunner.modelOf` takes the request's model and effort and always names the provider `openai`: for Claude it is `claude-agent`, with the IDs that provider lists.
+- `EngineFolders.models` gives the ChatGPT choices to every Clot, and `folder.ts` gives `CLOTS_TEST_WORKER_WINDOW` to the `openai` provider only. Both need the Clot's plan.
 - `prices.ts` has only OpenAI's two models, so a Claude turn would book $0. `hub.plan` holds only ChatGPT's windows.
 - Claude's models are listed only after `POST /api/integration/claude-agent/connect/external` (`methodID: "claude-login"`), sent once a folder's plugins have loaded. Only the tests and the spike do this today. The daemon does it after every engine start.
 - `parseRateLimit` of `claude-agent.rateLimit`, the Claude process ID for Stop and agents' model aliases are already in the engine code.
@@ -95,18 +96,17 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 ### Task 2: The engine serves two plans
 **Files:** `src/engine/pilot.ts`, `runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `src/models.ts`, `src/daemon.ts`, `src/workers.ts`, `src/spend.ts`, `tests/engine/pilot.test.ts`, `tests/spend.test.ts`, `tests/workers.test.ts`
 **Interfaces:**
-- Produces: a plan for each Clot, `"claude" | "chatgpt"`, which picks its `EngineModels` (the Claude table: `main`, `opus`, `sonnet`, `haiku` under `claude-agent`), its label, limits, auth handling and usage. Tasks 3 and 4 use it in place of `onEngine` wherever the question is the plan.
+- Produces: `planOf(clot)` by the Clot and no longer by the engine, which picks its choices (`config.models[plan]`), provider, limits, auth handling and usage. Tasks 3 and 4 use it in place of `onEngine` wherever the question is the plan.
 
 **Build:**
 - One engine, hub and channel; models, folders, readiness and sign-in state per plan. A signed-out or refused ChatGPT sign-in holds no Claude Clot, and the reverse.
 - Connect Claude's provider after each start (Key Decisions).
 - Split the `onEngine` checks as Key Decisions says. A Claude Clot on the engine keeps quiet hours, gates, rollover by usage, the account-wide pause and `/spend` as today.
-- Honor a worker's effort on Claude.
 - Add Claude's list prices for the three models to `prices.ts`, from Anthropic's current price list, with the date read.
 - Which Clot is on which engine stays `engineTest` until Task 4; tests set it up directly.
 
 **Tests (behaviours):**
-- With a Claude Clot and a ChatGPT Clot on one engine, each is offered and started with its own models, and a worker asked for at `sonnet` `low` runs and is labelled so
+- With a Claude Clot and a ChatGPT Clot on one engine, each is offered and started with its own plan's choices, and a `light` worker of each runs and is labelled so
 - A Claude limit pauses every Claude Clot's workers and not the ChatGPT Clot's; a ChatGPT limit pauses only its Clot
 - A gate holds a Claude Clot's new worker on the engine
 - A Claude turn books more than $0
@@ -125,7 +125,8 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - The engine mounts `clots-claude-home` at `/home/clot`, only while Claude runs on it, and is made anew when that or its memory limit changes.
 - Signing in from the app runs the same `claude auth login` steps, in `clots-engine` (the container's name in `login-container.ts` becomes a parameter). The renewal, the copies and `keepFresh` are not used on the engine: Claude Code renews its own login.
 - With no sign-in, `CLAUDE_CODE_OAUTH_TOKEN` from `.env` goes to the engine, through the `run/env` file written at each start. Signing in restarts the engine without it, between turns. When a sign-in dies, the engine restarts with the token, the failed turn runs again and today's message is posted once. Commands already never see the token (`commandEnv` in `events.ts`).
-- Settings, General shows the same states as today, read from `claude auth status`.
+- Signing out (`ClaudeAccount.signOut`, `LoginHome.remove`) runs `claude auth logout` in `clots-engine` and restarts the engine on the token.
+- Settings, Models shows the same states as today, read from `claude auth status`.
 - "Is anyone signed in" comes from the account's state, not from `ownLogins`, which is empty on the engine: `canReadUsage` of the gate ticker and the usage meter's `read` depend on it.
 - Usage for quiet hours: from each turn's metadata, and when that is old, by today's `readUsage` run against the engine container.
 - `askModel` uses a throwaway session whose agent prompt holds the reviewer's rules, apart from the text they judge, with every tool refused, four at once as today. Its tokens are booked. It puts the schema in the prompt, checks the answer with zod and asks once more when it does not fit. Then it answers nothing, and the reviewers refuse or ask, as they do today.
@@ -154,7 +155,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Then: old engine stopped, new one started and ready, and in one transaction `engine:current`, the new sessions and the worker resets. If the new engine does not become ready, the old one is started again, the recaps are dropped, the web app shows the reason, and it is tried again only after a restart or a change of the setting.
 - The engine now always runs with `engine: "opencode"`, and also under `claude-code` when the test Clot needs it, without the sign-in volume.
 - The banner of 1a now shows for every Clot on the engine, and gets a state `switch-failed`: "Still on the old engine: <reason>." Mock it on the canvas first.
-- `engineTest` is dropped: an old configuration that has it loads with one line in the log, and first writes the Clot's name to a row in `state`. That Clot keeps its session and its ChatGPT models until stage 2 gives every Clot the choice. The refusal "Choose a new Clot for the engine test." goes.
+- `engineTest` is dropped: an old configuration that has it loads with one line in the log, and first writes the Clot's name to a row in `state`. That Clot keeps its session and its ChatGPT plan until stage 2 gives every Clot the choice. The refusal "Choose a new Clot for the engine test." goes.
 - `killStrayClaude` and the login copies run only for the old engine.
 
 **Tests (behaviours):**
@@ -230,7 +231,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - **Method:** Browser; the comparison with claude.ai is `[user-only]`, since it needs the owner's account
 
 #### MV-5: Signing in again `[user-only]`
-- **Steps:** 1. Settings, General, sign in to Claude again and finish it. 2. Send a message.
+- **Steps:** 1. Settings, Models, sign in to Claude again and finish it. 2. Send a message.
 - **Expected:** The account is shown and the message is answered.
 - **Method:** The owner, since it uses their Claude account
 
@@ -257,5 +258,5 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 ## Out of Scope
 
-- ChatGPT for every Clot, API keys, self-hosted models, Gemini, roles, the picker, Settings, Models and setup for other providers (stage 2)
+- ChatGPT for every Clot, API keys, self-hosted models, Gemini, the picker, roles for one Clot and setup for other providers (stage 2)
 - Cutting code beyond the old engine, and any Rust

@@ -66,7 +66,10 @@ export function registerFakeClaudeLogin(api: UiApi) {
     const signIn = () => void (held = { credentials: { accessToken: "fake", expiresAt: Date.now() + 8 * 60 * 60_000 }, account: { emailAddress: "owner@example.com" } });
     const account = new ClaudeAccount({
       ownLogins: new Set<string>(),
-      home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined },
+      home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined, remove: async () => {
+        held = undefined;
+        return { ended: true, clean: true };
+      } },
       writeCopy: async () => undefined,
       runnerOf: () => undefined,
       envFor: () => ({}),
@@ -92,8 +95,9 @@ export function registerFakeClaudeLogin(api: UiApi) {
       start: () => current.login.start(),
       submitCode: (id, code) => current.login.submitCode(id, code),
       cancel: (id) => current.login.cancel(id),
+      whileClosed: (job) => current.login.whileClosed(job),
     },
-    account: { state: () => current.account.state(), prepare: () => current.account.prepare() },
+    account: { state: () => current.account.state(), prepare: () => current.account.prepare(), signOut: () => current.account.signOut() },
   });
   return {
     /** The account as the setup chat and the checklist ask for it, from whichever fake is current. */

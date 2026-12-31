@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EngineFolders, engineFolder, fill, namesTool, toolsOf, type FoldersOptions } from "../../src/engine/folder.js";
 import { EngineJudge, type LiveTurn } from "../../src/engine/judge.js";
-import { PILOT_MODELS } from "../../src/engine/pilot.js";
+import { engineModel } from "../../src/engine/pilot.js";
+import { DEFAULT_MODELS } from "../../src/models.js";
 import type { Collected } from "../../src/engine/clot-tools.js";
 import { calls, docker, ENGINE_TESTS, freeWorker, shell, startStage, startWork, type Stage } from "../helpers/engine.js";
 
@@ -10,6 +11,7 @@ let texts: Record<string, string>;
 let denied: Set<string>;
 let written: { folder: string; files: Record<string, string> }[];
 let warned: string[];
+let chosen = DEFAULT_MODELS.chatgpt;
 const item = (kind: Collected["kind"], name: string, text: string, prefix = "", folder = `/home/clot/.claude/${kind}s/${name}`): Collected => ({ kind, prefix, name, folder, text });
 const make = (more: Partial<FoldersOptions> = {}) =>
   new EngineFolders({
@@ -18,7 +20,7 @@ const make = (more: Partial<FoldersOptions> = {}) =>
     pluginDirs: () => ["/opt/clots/plugins/tidy"],
     userRules: () => "THE-RULES",
     mayRead: async (_clot, file) => (denied.has(file) ? { ok: false, reason: "Refused by the permission rule X." } : { ok: true }),
-    models: PILOT_MODELS,
+    models: () => ({ everyday: engineModel(chosen.everyday), light: engineModel(chosen.light), hard: engineModel(chosen.hard) }),
     warn: (_clot, warnings) => void (warned = warnings),
     ...more,
   });
@@ -29,6 +31,7 @@ beforeEach(() => {
   denied = new Set();
   written = [];
   warned = [];
+  chosen = DEFAULT_MODELS.chatgpt;
 });
 
 describe("a Clot's folder in the engine", () => {
@@ -44,7 +47,18 @@ describe("a Clot's folder in the engine", () => {
 
   it("compacts workers and lowers their window when asked", async () => {
     await make({ workerWindow: 30_000 }).sync("x", "workers");
-    expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } } } } } });
+    expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } }, "gpt-6.1-terra": { limit: { context: 30_000 } } } } } });
+  });
+
+  it("gives an agent the model now chosen for its kind of work", async () => {
+    items = [item("agent", "careful", "---\nmodel: opus\n---\nP", "", "/home/clot/.claude/agents"), item("agent", "quick", "---\nmodel: haiku\n---\nP", "", "/home/clot/.claude/agents")];
+    const folders = make();
+    await folders.sync("x");
+    chosen = { ...chosen, hard: { model: "sol", effort: "xhigh" }, light: { model: "terra", effort: "low" } };
+    await folders.sync("x");
+    expect(written[0]!.files[".opencode/agents/careful.md"]).toContain("model: gpt-6.3-astra\n  variant: high");
+    expect(written[1]!.files[".opencode/agents/careful.md"]).toContain("model: gpt-6.2-sol\n  variant: xhigh");
+    expect(written[1]!.files[".opencode/agents/quick.md"]).toContain("model: gpt-6.1-terra\n  variant: low");
   });
 
   it("writes only when something changed, or the engine is a new one", async () => {

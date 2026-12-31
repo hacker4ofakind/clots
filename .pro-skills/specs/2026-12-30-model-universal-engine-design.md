@@ -1,7 +1,8 @@
 # Clots: any model, on one engine
 
 Date: 2026-12-30
-Status: stage 1a built; 1b and stage 2 designed.
+Status: stage 1a built, with the roles and the Models page of section 7 for Claude and the ChatGPT test
+Clot; 1b and the rest of stage 2 designed.
 Parent design: `.pro-skills/specs/2026-10-10-clots-design.md`. Permission rules:
 `.pro-skills/specs/2026-12-09-clots-permission-rules-design.md`. Triage and keep-warm:
 `.pro-skills/specs/2026-12-10-clots-fewer-model-calls-design.md`. Stop and rewind:
@@ -35,8 +36,9 @@ move the daemon to Rust.
      other Clot stays on Claude Code as it is.
    - **1b.** The Clots on Claude move to the engine. The only visible change is that the
      connectors are gone. The old engine is removed after two weeks of daily use.
-2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, roles, the
-   composer picker, the Settings pages and setup for any provider.
+2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, the composer
+   picker, the plan new Clots start on, and setup for any provider. The roles and the Models page exist before 1b, for the
+   Claude plan and the test Clot's ChatGPT plan, and this stage extends them.
 
 Each stage gets its own plan.
 
@@ -47,6 +49,7 @@ Each stage gets its own plan.
 | Claude plan | OpenCode's Claude Agent provider, which runs the unmodified Claude Code program. The person signs in through Claude Code's own flow. |
 | ChatGPT plan | OpenCode's Sign in with ChatGPT |
 | Gemini | API key, or OpenCode's Google AI Ultra sign-in. Google logs prompts on the Ultra route and people may review them, and the sign-in screen says so. |
+| SuperGrok, GitHub Copilot | OpenCode's own sign-in for each |
 | Any of them | API key |
 | Self-hosted | An OpenAI-style base URL, with an optional key |
 
@@ -56,9 +59,12 @@ Each stage gets its own plan.
   keeps its own login. If the route closes, Claude needs an API key and nothing else in
   this design changes.
 - Rotation between several accounts of one provider is not offered.
-- Gemini is shipped and marked **untested** in the app and the README, since the owner has
-  no Gemini plan or key to test with.
-- Other providers OpenCode knows are not listed in the app.
+- Gemini, SuperGrok and GitHub Copilot are shipped and marked **untested** in the app and the
+  README, since the owner has no such plan or key to test with. SuperGrok and Copilot get
+  their column in the table of roles (section 6), and the provider's terms are read for use
+  through OpenCode, before they are offered.
+- Other providers OpenCode knows (Poe, GitLab Duo, the cloud platforms and the rest, as of
+  2.7.0) are not listed in the app.
 
 ## 3. The engine
 
@@ -225,9 +231,19 @@ role, and each provider has a model and effort for each role.
 
 ### Choosing
 
-- A Clot's **main plan** is the provider of its main chat.
+- A Clot's **main plan** is the provider of its main chat. The composer picker changes it, for
+  that Clot alone; nothing else in Settings says which plan a Clot is on.
+- A new Clot starts on the plan that **New Clots use** names (Settings, Models). Setup's
+  choice of plan sets it, and it can be changed at any time, which moves no Clot that exists.
+  Signing out of that plan sets it to another connected one, and the page says so.
+- The roles are chosen per plan in Settings, Models, and apply to every Clot on that plan. A
+  worker keeps what it started with.
+- A chat's side questions, pings, review and recap run on what its last turn ran on, whose
+  cache holds the session. A chat too long for a newly chosen model's window stays on its
+  own model until its session is replaced.
 - The Clot starts a worker with a role. The tool also takes an optional model and effort,
-  for when the person asked for one. The worker's card shows what ran, as in
+  for when the person asked for one: the daemon takes them only when the person's own message
+  plainly asks for them ("use Opus", "at high effort"), and tells the Clot what it left out. The worker's card shows what ran, as in
   "Astra high", never only the role.
 - Workers run on the main plan. When it is out of allowance or nearly so, a new worker
   goes to the same role on another connected plan, and its card says why. A running worker
@@ -252,12 +268,20 @@ without a cache. From 50,000 tokens on, a dialog says so and asks. Below that th
 is immediate. The picker carries no warning of its own. Changing only the effort never
 asks.
 
-**Settings, Models.** Connected plans with their state and usage, sign in and out, API
-keys, self-hosted servers with a connection test that includes a tool call, and the model
-for each role. Each Clot can override the roles.
+**Settings, Models.** At the top, **New Clots use**: the connected plans to choose from, shown
+once there are two (stage 2). Then one section for each plan, with the same card: whose sign-in it is and
+how much of the plan is used (kept across restarts), sign in and out, and
+the model and effort for each role. A line at the top says that a changed main chat reads
+its session again without the cache. ChatGPT is signed in to with a code typed at OpenAI's
+page; closing the dialog leaves the code valid. Stage 2 adds API keys, self-hosted servers
+with a connection test that includes a tool call, and roles overridden for one Clot.
 
-**Setup.** The first step asks which provider to use and offers the sign-ins and keys. The
-chat's messages stay written in advance and name the chosen provider.
+**Setup.** The first step of the scripted chat asks which plan to use. Claude and ChatGPT are
+the two options shown at once. "Something else" opens the other subscriptions OpenCode can
+sign in to (Google AI Ultra, SuperGrok, GitHub Copilot), an API key and a self-hosted server.
+The plan signed in to there becomes **New Clots use**, and the setup says that it can be
+changed later in Settings, Models. The chat's messages stay written in advance and name the
+chosen provider.
 
 **Worker cards** show the model and effort that ran, and the reason when it was not on the
 main plan.

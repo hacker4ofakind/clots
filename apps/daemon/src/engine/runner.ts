@@ -6,16 +6,15 @@ import { promptIdOf, RewindRefusedError } from "../agent/rewind.js";
 import { confinedTools, mainTools, toolSpecs, workerTools, type RunnableTool } from "../agent/tool-server.js";
 import { parseRateLimit } from "../agent/usage.js";
 import type { ConfinedTools } from "../audit/tools.js";
-import { WORKER_MODELS } from "../models.js";
 import { ruleRefusal } from "../permissions/gate.js";
-import type { LimitInfo, TurnActivity, WorkerModel } from "../types.js";
+import type { LimitInfo, TurnActivity } from "../types.js";
 import { EngineApiError } from "./api.js";
 import { canonical } from "./canonical.js";
 import type { EngineEvent, EngineHub, HubTurn } from "./events.js";
 import { engineFolder, type FolderKind } from "./folder.js";
 import type { LiveTurn } from "./judge.js";
 import { parsePatch } from "./patch.js";
-import type { EngineModel, EngineModels } from "./pilot.js";
+import type { EngineModel } from "./pilot.js";
 import { costOf, totalOf, type Tokens } from "./prices.js";
 import type { Requests } from "./protocol.js";
 import type { EngineSessions, EngineSessionRow } from "./sessions.js";
@@ -42,7 +41,7 @@ interface StoredMessage {
   finish?: string;
   metadata?: { shellID?: string; childID?: string; state?: string };
   tokens?: Tokens;
-  model?: { id: string; providerID: string };
+  model?: { id: string; providerID: string; variant?: string };
   outcome?: "succeeded" | "failed" | "interrupted";
   error?: SessionFailure;
   time?: { completed?: number };
@@ -119,7 +118,8 @@ const AUDIT_SPECS = () => toolSpecs(confinedTools(new Proxy({}, { get: () => asy
 
 export interface EngineRunnerDeps {
   hub: EngineHub;
-  models: EngineModels;
+  /** What a turn runs on. Absent: the ChatGPT model and effort it asks for. */
+  modelOf?: (req: TurnRequest) => EngineModel;
   stopMs?: number;
 }
 
@@ -142,9 +142,7 @@ export class EngineRunner implements AgentRunner {
   }
 
   modelOf(req: TurnRequest): EngineModel {
-    if (req.role === "main") return this.d.models.main;
-    const rank = (Object.keys(WORKER_MODELS) as WorkerModel[]).find((one) => WORKER_MODELS[one] === req.model);
-    return this.d.models[rank ?? "sonnet"];
+    return this.d.modelOf?.(req) ?? { providerID: "openai", id: req.model, variant: req.effort };
   }
 
   startTurn(req: TurnRequest): TurnHandle {
@@ -256,7 +254,7 @@ async function modelListed(hub: EngineHub, folder: string, model: EngineModel, s
     const { data } = await hub.api<{ data: { id: string; providerID: string; limit: { context: number } }[] }>("GET", "/api/model", { folder, signal });
     const found = data.find((one) => one.id === model.id && one.providerID === model.providerID);
     if (found) return found.limit;
-    if (Date.now() > end) throw new Error(`the engine does not offer ${model.id}: is it signed in?`);
+    if (Date.now() > end) throw new Error(`the ChatGPT plan does not offer ${model.id}: choose another model under Settings › Models`);
     await wait(500);
   }
 }
@@ -409,7 +407,7 @@ class EngineTurn implements HubTurn {
     clearTimeout(this.killTimer);
     // A cleanup that hangs holds up nobody.
     await Promise.race([this.leave().catch((error) => console.error(`[${this.o.clot}] clearing up after a turn failed: ${problem(error)}`)), wait(this.stopping ? 1_000 : 5_000)]);
-    if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.model, this.tokens), wait(2_000)]);
+    if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.result.answeredBy ? { ...this.model, id: this.result.answeredBy.id } : this.model, this.tokens), wait(2_000)]);
     if (this.sessions.get(this.sessionId)) result.totalCostUsd = this.sessions.cost(this.sessionId);
     const lost = [...this.undelivered.values(), ...this.early.map((one) => one.promptId), ...this.failed].filter((id) => id !== undefined);
     if (lost.length > 0) result.undelivered = [...new Set(lost)];
@@ -499,6 +497,9 @@ class EngineTurn implements HubTurn {
     this.tell(after);
     if (!wasAnswered(after)) return "cut off";
     this.result.ok = this.result.responded = true;
+    // Answered before this turn began, by what ran then.
+    const { model } = after.filter((message) => message.type === "assistant" && message.model !== undefined).at(-1) ?? {};
+    if (model) this.result.answeredBy = { id: model.id, ...(model.variant === undefined ? {} : { effort: model.variant }) };
     return "answered";
   }
 

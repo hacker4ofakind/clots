@@ -1,9 +1,9 @@
 /** What Settings shows for the Claude sign-in. `email` is empty when the CLI left a login but not whose it is. */
 export type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
 
-export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › General.";
+export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › Models.";
 /** Stands in for the CLI's own error when a session on the `.env` token cannot authenticate: its text says to run `/login`, which a Clots user cannot. */
-export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file.";
+export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › Models, or replace the token in the server's `.env` file.";
 
 /** The access token is renewed when it has less than this left. */
 const RENEW_AHEAD_MS = 30 * 60_000;
@@ -21,10 +21,12 @@ export interface LoginCopy {
 export interface LoginHome {
   ensure(): Promise<void>;
   /** `login` is absent when nobody is signed in. `expired`: the refresh token was rejected. */
-  read(): Promise<{ expired?: boolean; login?: LoginCopy }>;
+  read(): Promise<{ expired?: boolean; login?: LoginCopy; /** Nobody is signed in, but files that may hold a token are there. */ leftover?: boolean }>;
   /** Exchanges the refresh token for a new access token. `rejected`: the login is dead. `failed`: it could not be asked. */
   renew(): Promise<"renewed" | "rejected" | "failed">;
   markExpired(): Promise<void>;
+  /** Removes the login. `ended`: Anthropic ended it too. `clean`: no token of it is left here. Neither is claimed when it is not known. */
+  remove(): Promise<{ ended: boolean; clean: boolean }>;
 }
 
 /**
@@ -42,6 +44,10 @@ export interface LoginHome {
  */
 export class ClaudeAccount {
   private readonly clots = new Set<string>();
+  /** The Clots whose container may still hold a copy that is to go: tried again until it is out. */
+  private readonly toClear = new Set<string>();
+  /** Nobody is signed in, but something of a login is still in its home, as read there: removing it is tried until it is gone. */
+  private unclean = false;
   private status: "unread" | ClaudeAccountState["state"] = "unread";
   private copy?: LoginCopy;
   /** When the login may next be read or renewed, and when a missing copy may next be handed out: each backs off on its own. */
@@ -64,6 +70,8 @@ export class ClaudeAccount {
       envFor: (ownLogin: boolean) => Record<string, string>;
       /** `clot` is the one whose turn found the login dead, when a turn did. */
       post: (clot: string | undefined, text: string) => void;
+      /** Runs a removal with no sign-in beside it, or not at all while one is under way. Absent: none ever is. */
+      ifNoneSigningIn?: <T>(job: () => Promise<T>) => Promise<T | undefined>;
       /** The daemon's log. */
       log?: (text: string) => void;
       now?: () => number;
@@ -102,6 +110,7 @@ export class ClaudeAccount {
   leaveOut(clot: string): Promise<void> {
     return this.serial(async () => {
       this.clots.delete(clot);
+      this.toClear.delete(clot);
       this.o.ownLogins.delete(clot);
       await this.o.writeCopy(clot, null);
     });
@@ -110,6 +119,7 @@ export class ClaudeAccount {
   /** The Clot is gone. */
   detach(clot: string): void {
     this.clots.delete(clot);
+    this.toClear.delete(clot);
     this.o.ownLogins.delete(clot);
   }
 
@@ -122,6 +132,23 @@ export class ClaudeAccount {
       await this.handAll();
       const state = this.state();
       return state.state === "signed-in" && state.email !== "" ? state.email : undefined;
+    });
+  }
+
+  /** Signs out: the login is removed, and every Clot goes on with the token from `.env`. Says what was not finished, if anything. */
+  signOut(): Promise<string | undefined> {
+    return this.serial(async () => {
+      await this.o.home.ensure();
+      const { ended, clean } = await this.o.home.remove();
+      await this.read();
+      if (!clean && this.state().state === "signed-in") throw new Error("the login is still there");
+      if (!clean) this.unclean = true;
+      this.forced = false;
+      await this.handAll();
+      if (!ended) this.o.log?.("[claude] signed out here, but the login could not be ended with Anthropic");
+      const left = [...this.toClear];
+      const said = [ended ? "" : "Anthropic couldn't be reached to end the session: end it at claude.ai too.", left.length === 0 ? "" : `A copy couldn't be removed from ${left.join(", ")} yet. Clots keeps trying.`, clean ? "" : "A leftover of the sign-in is still on the server. Clots keeps trying to remove it."].filter((one) => one !== "");
+      return said.length === 0 ? undefined : `Signed out. ${said.join(" ")}`;
     });
   }
 
@@ -140,6 +167,16 @@ export class ClaudeAccount {
         return;
       }
       if (this.now() < this.handFrom) return;
+      if (this.status !== "signed-in") {
+        for (const clot of [...this.toClear]) await this.hand(clot);
+        if (this.unclean) {
+          const remove = () => this.o.home.remove();
+          const done = await (this.o.ifNoneSigningIn ? this.o.ifNoneSigningIn(remove) : remove()).catch(() => undefined);
+          if (done?.clean) this.unclean = false;
+        }
+        if (this.unclean || this.toClear.size > 0) this.handFrom = this.now() + RETRY_MS;
+        return;
+      }
       // Only the Clots that are missing it: handing it to the others again would discount their running sessions' failures.
       for (const clot of this.clots) if (!this.o.ownLogins.has(clot)) await this.hand(clot);
       if (this.o.ownLogins.size < this.clots.size) this.handFrom = this.now() + RETRY_MS;
@@ -160,6 +197,7 @@ export class ClaudeAccount {
   private due(): boolean {
     const renewable = this.now() >= this.renewFrom;
     if (this.status === "unread") return renewable;
+    if (this.status !== "signed-in") return (this.unclean || this.toClear.size > 0) && this.now() >= this.handFrom;
     return this.status === "signed-in" && ((this.expiring() && renewable) || (this.o.ownLogins.size < this.clots.size && this.now() >= this.handFrom));
   }
 
@@ -171,6 +209,7 @@ export class ClaudeAccount {
     await this.o.home.ensure();
     const stored = await this.o.home.read();
     this.copy = stored.expired ? undefined : stored.login;
+    this.unclean = stored.leftover === true;
     this.status = stored.expired ? "expired" : stored.login ? "signed-in" : "signed-out";
   }
 
@@ -217,6 +256,8 @@ export class ClaudeAccount {
     }
     // The Clot may have been removed while its copy was written.
     if (!this.clots.has(clot)) return;
+    if (!written && this.status !== "unread" && this.copy === undefined) this.toClear.add(clot);
+    else this.toClear.delete(clot);
     const usable = written && this.copy !== undefined && this.copy.credentials.expiresAt > this.now();
     if (usable) this.o.ownLogins.add(clot);
     else this.o.ownLogins.delete(clot);

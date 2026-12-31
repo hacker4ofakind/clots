@@ -23,7 +23,6 @@ import { LoadFailed } from "../load-failed";
 import { Segmented } from "../segmented";
 import { Stepper } from "../stepper";
 import { TimeInput } from "../time-input";
-import { ClaudeSection } from "./claude-section";
 import { Section } from "./section";
 import { GeneralSkeleton } from "./settings-skeletons";
 
@@ -194,7 +193,6 @@ export function GeneralSettings() {
           </div>
         ) : null}
       </div>
-      <ClaudeSection />
       <Section title="Clots">
         <div>
         <FieldRow label="Start a new session at" help="How full a Clot's context gets before it sums up and starts fresh" htmlFor="rollover" error={errors.rolloverPercent}>

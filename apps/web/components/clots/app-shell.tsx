@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { ArrowsClockwiseIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import type { EngineStateView } from "@clots/ui-api-schemas";
 import { useViewport } from "@/lib/viewport";
@@ -29,6 +30,18 @@ export function EngineBanner({ engine }: { engine: EngineStateView | undefined }
       <div role="status" className="flex items-center justify-center gap-2 border-b bg-muted px-4 py-2 text-body text-muted-foreground">
         <ArrowsClockwiseIcon size={16} aria-hidden />
         Restarting the engine. Messages will wait.
+      </div>
+    );
+  }
+  if (engine?.state === "signed-out") {
+    return (
+      <div role="status" className="border-b bg-calling-soft px-4 py-2 text-center text-body text-calling-ink">
+        Not signed in to ChatGPT. Messages will wait.{" "}
+        <Link href="/settings/models" className="font-semibold underline underline-offset-3 max-md:hidden">
+          Sign in
+        </Link>
+        {/* A phone has no settings. */}
+        <span className="md:hidden">Sign in on a computer, in Settings › Models.</span>
       </div>
     );
   }

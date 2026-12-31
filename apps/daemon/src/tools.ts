@@ -27,7 +27,8 @@ import { tryRecipe, type Hub } from "./watch.js";
 import { checkSend, matchStanding, MAX_CHANGED_WORDS, mentionsNotify } from "./standing.js";
 import type { HandOverRequest } from "./hand-over.js";
 import type { CalendarChangeRow, Store } from "./store.js";
-import type { Effort, WorkerModel } from "./types.js";
+import { namedByUser, type WorkerRole } from "./models.js";
+import type { Effort, ModelName } from "./types.js";
 import type { Workers } from "./workers.js";
 import type { BrowserToolSet } from "./browser/tools.js";
 import type { Caller } from "./browser/tabs.js";
@@ -59,6 +60,8 @@ export interface TurnContext {
   handoff?: string;
   /** A chat turn only: the user's own message that started it, and any they fed into it since. The one text the write reviewer may trust. */
   userText?: string;
+  /** Of that, what the user typed: a widget's or a Clapboard's answer holds words the Clot wrote. */
+  typedText?: string;
   /**
    * Set for a worker's turn. Its kind, event and digest are then those of the main-session turn that started it, so the tools hold it
    * to what that turn could do: a worker an event turn started may answer that event, and only one the user's message started acts
@@ -170,7 +173,7 @@ export interface DaemonTools extends SharedTools, Partial<MemoryTools>, Partial<
   watchTry?(recipe: WatchRecipe): Promise<string>;
   watch(a: { action: "set" | "remove"; file: RuleScope; recipe?: WatchRecipe; name?: string }): Promise<string>;
   webhook(a: { action: "set" | "remove"; file: RuleScope; recipe?: WebhookRecipe; name?: string }): Promise<string>;
-  startSession(a: { title: string; brief: string; model: WorkerModel; effort: Effort }): Promise<string>;
+  startSession(a: { title: string; brief: string; role?: WorkerRole; model?: ModelName; effort?: Effort }): Promise<string>;
   messageWorker(a: { id: string; text: string }): Promise<string>;
   stopWorker(a: { id: string }): Promise<string>;
   /** Only where GitHub can be asked. */
@@ -477,7 +480,12 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         // Decided here, from the turn that asked, never by the model: under a gate only the user's own turns and urgent events may start a worker.
         // The worker works for the same turn: it gets its kind and events, so its tools hold it to what the turn could do.
         const events = (ctx.digest ?? (ctx.event === undefined ? [] : [ctx.event])).map((event) => event.id);
-        return d.workers.start(ctx.clot, { ...a, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
+        // A model or an effort is the user's to ask for: what their own message does not name is what the role is set to.
+        const { model, effort, ...plain } = a;
+        const asked = ctx.kind === "chat" && !ctx.outsider ? namedByUser(ctx.typedText ?? "", { model, effort }) : {};
+        const unasked = [model, effort].filter((one) => one !== undefined && one !== asked.model && one !== asked.effort);
+        const text = await d.workers.start(ctx.clot, { ...plain, ...asked, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
+        return unasked.length === 0 ? text : `${text} (Left out: ${unasked.join(" and ")}, which the user's message does not plainly ask for. The worker runs on what its role is set to.)`;
       }),
     messageWorker: async ({ id, text }) => gate(ctx, "messageWorker", async () => (d.workers ? d.workers.message(ctx.clot, id, text, ctx.outsider) : "Refused: workers are not available.")),
     stopWorker: async ({ id }) => gate(ctx, "stopWorker", async () => (d.workers ? d.workers.stop(ctx.clot, id) : "Refused: workers are not available.")),

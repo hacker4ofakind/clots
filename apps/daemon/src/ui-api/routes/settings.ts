@@ -110,7 +110,7 @@ const scheduleOf = (store: ConfigStore): Schedule & { timeZone: string; error?: 
 };
 
 /** A refusal in the form the pages read: the message beside each field, under `errors`, by the field's path. */
-const refused = (error: z.ZodError) => new ApiResult(400, { errors: Object.fromEntries(error.issues.map((i) => [i.path.join(".") || "config", readableIssue(i)]).reverse()) });
+export const refused = (error: z.ZodError) => new ApiResult(400, { errors: Object.fromEntries(error.issues.map((i) => [i.path.join(".") || "config", readableIssue(i)]).reverse()) });
 
 export function registerSettingsRoutes(api: UiApi, d: SettingsDeps): void {
   api.route("GET", "/settings/general", () => publicOf(d.config));

@@ -2,6 +2,7 @@ import { isPlaceholderAddress } from "@clots/ui-api-schemas";
 import { z } from "zod";
 import { CLOT_NAME, CLOT_NAME_RULE, slugOf } from "./clot-name.js";
 import { repoSlug } from "./events/github.js";
+import { DEFAULT_MODELS, EFFORTS, MODELS, modelsOf, PLAN_NAMES, type ModelSettings, type Plan, type Role } from "./models.js";
 import { parseSpan, type GateConfig, type Windows } from "./gates.js";
 import { WEEKDAYS } from "./time.js";
 
@@ -15,6 +16,19 @@ export const aboutOf = (c: { about?: string; repoUrl?: string }): string => c.ab
 const LEGACY_HOME = { name: "home", about: "anything that belongs to no project" };
 
 const weekdays = (window: string): Record<string, string> => Object.fromEntries(["mon", "tue", "wed", "thu", "fri"].map((day) => [day, window]));
+
+const modelChoice = (plan: Plan, role: Role) =>
+  z
+    .strictObject({
+      model: z.enum(modelsOf(plan), `Choose a model of the ${PLAN_NAMES[plan]} plan.`).refine((name) => role !== "main" || MODELS[name].main, "That model can run workers only."),
+      effort: z.enum(EFFORTS, `The effort is ${EFFORTS.join(", ")}.`),
+    });
+const rolesOf = <T>(of: (role: Role) => T) => ({ main: of("main"), everyday: of("everyday"), light: of("light"), hard: of("hard") });
+const roleChoices = (plan: Plan) => z.strictObject(rolesOf((role) => modelChoice(plan, role).default(DEFAULT_MODELS[plan][role]))).prefault({});
+/** The same with nothing left out, for a page that sends all of it: what is missing must not go back to its default. */
+export const AllModelsSchema = z.strictObject({ claude: z.strictObject(rolesOf((role) => modelChoice("claude", role))), chatgpt: z.strictObject(rolesOf((role) => modelChoice("chatgpt", role))) });
+/** The model and effort for each kind of work, for each plan. */
+export const ModelsSchema = z.strictObject({ claude: roleChoices("claude"), chatgpt: roleChoices("chatgpt") }).prefault({});
 
 /** Windows by weekday: "15:00-18:00", start before end, in the configured time zone. */
 const windowsSchema = z.partialRecord(z.enum(WEEKDAYS), z.string()).transform((raw, ctx): Windows => {
@@ -209,6 +223,7 @@ const FileSchema = z.object({
   permissions: z.unknown().optional(),
   // Where approved small changes to a project's guidance may go straight to a branch. Only the user writes this.
   projectPublication: ProjectPublicationSchema,
+  models: ModelsSchema,
   // The one Clot whose sessions run on the engine, to try it. Only the user writes this.
   engineTest: z.strictObject({ clot: z.string().min(1) }).nullable().default(null),
 });
@@ -322,6 +337,8 @@ export interface Config {
   permissions: unknown[];
   /** The user's own yes to committing small approved project changes directly; empty means none may. */
   projectPublication: PublicationPolicy[];
+  /** What the main chats and the workers run on, for each plan. */
+  models: ModelSettings;
   /** The Clot that tries the engine; null for none, and then there is no engine. */
   engineTest: { clot: string } | null;
 }
@@ -608,6 +625,7 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     mcpServers,
     permissions: Array.isArray(file.permissions) ? file.permissions : file.permissions === undefined ? [] : [file.permissions],
     projectPublication: file.projectPublication,
+    models: file.models,
     engineTest: file.engineTest,
   };
 }

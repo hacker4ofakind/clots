@@ -29,6 +29,8 @@ export const UI_EVENT_TYPES = [
   "clot.closing",
   /** The engine under the Clot that tries it changed: ready, restarting, or failed and why. */
   "clot.engine",
+  /** How much of a plan is used was read again; carries nothing. */
+  "usage.changed",
   "ask.opened",
   "ask.updated",
   "ask.closed",
@@ -72,7 +74,7 @@ export const closingSchema = z.object({ phase: z.enum(["ready", "auditing", "wai
 export type Closing = z.infer<typeof closingSchema>;
 
 /** The engine under a Clot whose sessions run on it. `restarting` is told once an outage has lasted some seconds. */
-export const engineStateSchema = z.object({ state: z.enum(["off", "ready", "restarting", "failed"]), reason: z.string().optional() });
+export const engineStateSchema = z.object({ state: z.enum(["off", "ready", "restarting", "failed", "signed-out"]), reason: z.string().optional() });
 export type EngineStateView = z.infer<typeof engineStateSchema>;
 
 export const clotSummarySchema = z.object({
@@ -866,7 +868,7 @@ export const claudeLoginAttemptSchema = z.discriminatedUnion("state", [
 ]);
 export type ClaudeLoginAttempt = z.infer<typeof claudeLoginAttemptSchema>;
 
-export const claudeLoginStatusSchema = z.object({ account: claudeAccountStateSchema, attempt: claudeLoginAttemptSchema.nullable() });
+export const claudeLoginStatusSchema = z.object({ account: claudeAccountStateSchema, attempt: claudeLoginAttemptSchema.nullable(), /** What a sign-out could not finish. */ notice: z.string().optional() });
 export type ClaudeLoginStatus = z.infer<typeof claudeLoginStatusSchema>;
 
 /** The code claude.ai shows after sign-in. It goes to the login's stdin and nowhere else: never logged, stored or put in an event. */
@@ -875,3 +877,47 @@ export type ClaudeLoginCode = z.infer<typeof claudeLoginCodeSchema>;
 
 export const claudeLoginCancelSchema = z.object({ attemptId: z.string().min(1) });
 export type ClaudeLoginCancel = z.infer<typeof claudeLoginCancelSchema>;
+
+/** One sign-in to ChatGPT, as its dialog shows it: the person types the code at the page, which is only ever one of auth.openai.com. */
+export const chatGptLoginAttemptSchema = z.discriminatedUnion("state", [
+  z.object({ id: z.string(), state: z.literal("starting") }),
+  z.object({ id: z.string(), state: z.literal("waiting"), url: z.string(), code: z.string() }),
+  z.object({ id: z.string(), state: z.literal("done") }),
+  z.object({ id: z.string(), state: z.literal("failed"), error: z.string() }),
+]);
+export type ChatGptLoginAttempt = z.infer<typeof chatGptLoginAttemptSchema>;
+
+/** One window of a plan's usage. `minutes` is its length; `resetsAt` is in Unix seconds. */
+export const usageWindowSchema = z.object({ minutes: z.number().optional(), percent: z.number(), resetsAt: z.number() });
+export type UsageWindowView = z.infer<typeof usageWindowSchema>;
+
+/** The ChatGPT plan: `unused` when no Clot runs on it, `starting` while its engine is on its way. */
+export const chatGptStatusSchema = z.object({
+  state: z.enum(["unused", "starting", "failed", "signed-in", "signed-out"]),
+  /** The Clot that runs on it. */
+  clot: z.string().optional(),
+  /** Whose sign-in it is, when that is known. */
+  email: z.string().optional(),
+  reason: z.string().optional(),
+  windows: z.array(usageWindowSchema),
+  attempt: chatGptLoginAttemptSchema.nullable(),
+});
+export type ChatGptStatus = z.infer<typeof chatGptStatusSchema>;
+
+export const modelChoiceSchema = z.object({ model: z.string(), effort: z.string() });
+export type ModelChoiceView = z.infer<typeof modelChoiceSchema>;
+export const roleChoicesSchema = z.object({ main: modelChoiceSchema, everyday: modelChoiceSchema, light: modelChoiceSchema, hard: modelChoiceSchema });
+export type RoleChoicesView = z.infer<typeof roleChoicesSchema>;
+export const planModelsSchema = z.object({ claude: roleChoicesSchema, chatgpt: roleChoicesSchema });
+export type PlanModels = z.infer<typeof planModelsSchema>;
+
+/** Settings, Models. `main` in the catalogue: the model may run a main chat. */
+export const modelsPageSchema = z.object({
+  models: planModelsSchema,
+  catalog: z.array(z.object({ id: z.string(), plan: z.enum(["claude", "chatgpt"]), name: z.string(), main: z.boolean() })),
+  efforts: z.array(z.string()),
+  claudeWindows: z.array(usageWindowSchema),
+  chatgpt: chatGptStatusSchema,
+  error: z.string().optional(),
+});
+export type ModelsPage = z.infer<typeof modelsPageSchema>;

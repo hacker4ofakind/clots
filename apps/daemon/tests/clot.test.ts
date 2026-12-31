@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Clot, type ClotDeps } from "../src/clot.js";
 import type { DaemonTools, TurnContext } from "../src/tools.js";
+import type { ModelChoice } from "../src/models.js";
 import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
@@ -15,6 +16,7 @@ interface Step {
   ok?: boolean;
   limit?: { resetsAt: number };
   hold?: boolean;
+  answeredBy?: { id: string; effort?: string };
   activity?: TurnActivity;
   /** Something the turn does while it runs, such as calling one of its tools. */
   act?: (req: TurnRequest) => Promise<void> | void;
@@ -52,6 +54,7 @@ class FakeRunner implements AgentRunner {
         ok: step.ok ?? true,
         limit: step.limit,
         activity: step.activity,
+        ...(step.answeredBy ? { answeredBy: step.answeredBy } : {}),
       };
     })();
     return {
@@ -131,6 +134,82 @@ beforeEach(async () => {
   extra = {};
   clot = build();
   await clot.init();
+});
+
+describe("what the chat runs on", () => {
+  let main: ModelChoice;
+  const made = () => runner.calls.map((call) => `${call.model} ${call.effort}`);
+  beforeEach(() => {
+    main = { model: "opus", effort: "low" };
+    extra = { mainModel: () => main };
+    clot = build();
+  });
+
+  it("is what is chosen when a message comes, while what only reads the session stays on what holds its cache", async () => {
+    await clot.onMessage(msg("one"));
+    main = { model: "sonnet", effort: "high" };
+    await clot.side("a question");
+    await clot.keepWarm();
+    await clot.onMessage(msg("two"));
+    await clot.side("another");
+    expect(made()).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low", "claude-opus-5-6 low", "claude-sonnet-5-6 high", "claude-sonnet-5-6 high"]);
+  });
+
+  it("is the session's own only once the model has answered", async () => {
+    await clot.onMessage(msg("one"));
+    main = { model: "sonnet", effort: "high" };
+    runner.script = [{ ok: false, contextPercent: 0, say: [] }];
+    await clot.onMessage(msg("two"));
+    await clot.side("a question");
+    expect(made().at(-1)).toBe("claude-opus-5-6 low");
+    // A ping that works says nothing of the turn that did not.
+    await clot.keepWarm();
+    await clot.side("another");
+    expect(made().slice(-2)).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low"]);
+  });
+
+  it("is what gave an answer that was there before the turn began", async () => {
+    await clot.onMessage(msg("one"));
+    main = { model: "sonnet", effort: "high" };
+    runner.script = [{ answeredBy: { id: "claude-opus-5-6", effort: "medium" } }];
+    await clot.onMessage(msg("two"));
+    await clot.side("a question");
+    expect(made().at(-1)).toBe("claude-opus-5-6 medium");
+  });
+
+  it("does not move a session onto a model whose window it nearly fills", async () => {
+    main = { model: "sol", effort: "medium" };
+    await clot.onMessage(msg("one"));
+    const { id } = store.activeSession("graphite")!;
+    store.setContext(id, { tokens: 350_000, window: 628_000 });
+    main = { model: "astra", effort: "medium" };
+    await clot.onMessage(msg("two"));
+    store.setContext(id, { tokens: 50_000, window: 628_000 });
+    await clot.onMessage(msg("three"));
+    expect(runner.calls.map((call) => call.model)).toEqual(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.3-astra"]);
+  });
+
+  it("takes a session from before this was kept to have run on the default", async () => {
+    await clot.onMessage(msg("one"));
+    (store as unknown as { db: { exec(sql: string): void } }).db.exec("UPDATE sessions SET ran_model = NULL, ran_effort = NULL");
+    main = { model: "sonnet", effort: "xhigh" };
+    await clot.side("a question");
+    expect(made().at(-1)).toBe("claude-opus-5-6 low");
+  });
+});
+
+describe("what the user typed", () => {
+  it("is told apart from what a widget sent for them", async () => {
+    const contexts: TurnContext[] = [];
+    extra = { makeTools: (context) => (contexts.push(context), {} as DaemonTools) };
+    clot = build();
+    for (const [text, data] of [["use Opus", undefined], ["Chosen: Opus", { composed: true }]] as const) {
+      const m = msg(text);
+      store.conversation.add({ id: m.id, clot: "graphite", sessionId: "sess-1", kind: "user", text, data, createdAt: now.getTime() });
+      await clot.onMessage(m);
+    }
+    expect(contexts.map((context) => [context.userText, context.typedText])).toEqual([["use Opus", "use Opus"], ["Chosen: Opus", undefined]]);
+  });
 });
 
 describe("which prompts count as typed by the user", () => {

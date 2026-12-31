@@ -7,7 +7,8 @@ import { slugOf } from "../clot-name.js";
 import { frontmatterOf } from "../import/plugin-copy.js";
 import { absolute } from "./canonical.js";
 import type { Collected } from "./clot-tools.js";
-import type { EngineModel, EngineModels } from "./pilot.js";
+import { MODELS, modelsOf, roleOfModel, type WorkerRole } from "../models.js";
+import type { EngineModel } from "./pilot.js";
 import type { ToolOutput } from "./protocol.js";
 
 export type FolderKind = "main" | "workers";
@@ -29,7 +30,8 @@ export interface FoldersOptions {
   userRules(clot: string): string;
   /** Whether a file may be read into the instructions, a skill or a typed message: a verdict as on a `Read` call. */
   mayRead(clot: string, file: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-  models: EngineModels;
+  /** The model of each kind of work, which an agent's file names by its rank on Claude. Read at each sync. */
+  models(): Record<WorkerRole, EngineModel>;
   /** A lower window for the models of workers, to try compaction by hand. */
   workerWindow?: number;
   /** Told of what could not be taken over, for the import page. */
@@ -144,7 +146,7 @@ export class EngineFolders {
 
   private settings(kind: FolderKind): Record<string, unknown> {
     const window = kind === "workers" ? this.o.workerWindow : undefined;
-    const ids = [...new Set([this.o.models.opus.id, this.o.models.sonnet.id, this.o.models.haiku.id])];
+    const ids = modelsOf("chatgpt").map((name) => MODELS[name].id);
     return {
       // The daemon replaces a main session before it is full; nothing replaces a worker.
       compaction: { auto: kind === "workers" },
@@ -157,7 +159,7 @@ export class EngineFolders {
     const name = line(named)?.toLowerCase();
     if (name === undefined || name === "inherit") return undefined;
     const rank = (["opus", "sonnet", "haiku"] as const).find((one) => name === one || name.startsWith(`claude-${one}-`));
-    return rank ? this.o.models[rank] : null;
+    return rank ? this.o.models()[roleOfModel(rank)] : null;
   }
 
   /** In today's order: the Clot's prompt with the roster, the person's rules, the repository's instructions, the memory index, where files are. */

@@ -22,7 +22,7 @@ function Row({ worker }: { worker: WorkerView }) {
     <>
       <Icon size={16} className={cn("shrink-0", failed ? "text-primary-ink" : stopped ? "text-muted-foreground" : "text-highlight-ink")} aria-hidden />
       <span className={cn("min-w-0 flex-1 truncate text-ui", stopped && "text-muted-foreground")}>{worker.title}</span>
-      <span className="shrink-0 text-caption font-normal text-muted-foreground">{stopped ? "stopped" : `${worker.model} · ${worker.effort}`}</span>
+      <span className="shrink-0 text-caption font-normal text-muted-foreground">{stopped ? "stopped" : `${worker.model} · ${worker.effort === "xhigh" ? "extra high" : worker.effort}`}</span>
     </>
   );
   return (

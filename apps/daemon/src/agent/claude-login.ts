@@ -91,10 +91,17 @@ interface Entry {
   finished: boolean;
   /** The CLI has exited well and its credentials are being moved into place: past here the attempt can no longer be cancelled or time out. */
   committing?: boolean;
+  /** Settled once what follows the CLI's exit is over. */
+  ending?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
+/** A sign-in asked for while a sign-out is under way. */
+export class LoginClosedError extends Error {}
+
 export class ClaudeLogin {
+  /** How many sign-outs are under way: no sign-in starts meanwhile. */
+  private closed = 0;
   private entry?: Entry;
   /** The latest cleanup of the login processes: they run one after another. */
   private cleanup: Promise<void> = Promise.resolve();
@@ -119,6 +126,7 @@ export class ClaudeLogin {
 
   /** Starts an attempt, or returns the one already running. */
   start(): LoginAttempt {
+    if (this.closed > 0) throw new LoginClosedError();
     const running = this.entry;
     if (running && !running.finished) return running.attempt;
     const id = randomBytes(8).toString("hex");
@@ -152,6 +160,30 @@ export class ClaudeLogin {
     this.entry = undefined;
   }
 
+  /** Runs a sign-out with no sign-in beside it: one under way is ended, or waited for once its login is being moved into place. */
+  async whileClosed<T>(job: () => Promise<T>): Promise<T> {
+    this.closed += 1;
+    try {
+      const { entry } = this;
+      if (entry?.committing && !entry.finished) await entry.ending;
+      if (entry) this.cancel(entry.attempt.id);
+      return await job();
+    } finally {
+      this.closed -= 1;
+    }
+  }
+
+  /** Runs a job with no sign-in beside it, unless one is under way: then nothing is done. */
+  async ifIdle<T>(job: () => Promise<T>): Promise<T | undefined> {
+    if (this.entry && !this.entry.finished) return undefined;
+    this.closed += 1;
+    try {
+      return await job();
+    } finally {
+      this.closed -= 1;
+    }
+  }
+
   private async launch(entry: Entry): Promise<void> {
     try {
       // What a crashed daemon left running would answer the new URL's code too.
@@ -162,7 +194,7 @@ export class ClaudeLogin {
       entry.proc = proc;
       const decoder = new StringDecoder("utf8");
       proc.stdout.on("data", (chunk: Buffer | string) => this.onOutput(entry, typeof chunk === "string" ? chunk : decoder.write(chunk)));
-      proc.onExit((code) => void this.onExit(entry, code));
+      proc.onExit((code) => (entry.ending = this.onExit(entry, code)));
     } catch {
       this.fail(entry, LOGIN_FAILED, true);
     }

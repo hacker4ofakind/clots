@@ -27,7 +27,7 @@ interface Props {
  * Signs in to Claude, once for every Clot: open claude.ai, sign in, paste the code it shows. The daemon runs the CLI's login in the login's own container;
  * the card polls its attempt while one is under way. It is an app card, not Claritee, because it carries a code. The code is never kept:
  * the field is cleared as soon as Finish is pressed. There is no form here, so Enter in the field calls Finish itself, and nothing in the
- * card can submit a form it sits inside (Settings, General).
+ * card can submit a form it sits inside (Settings, Models).
  */
 export function SignInCard({ onSignedIn, onBusyChange, children }: Props) {
   const [status, setStatus] = useState<ClaudeLoginStatus>();

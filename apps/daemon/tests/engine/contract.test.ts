@@ -28,16 +28,15 @@ async function engineDriver(model: ScriptedModel, provider: "openai" | "claude")
   const engine = new EngineContainer(
     engineOptions(name, model, { memory: "2g", providers: claude ? { "claude-agent": { settings: { baseURL: model.url } } } : scriptedProviders(model), env: { OPENCODE_DISABLE_MODELS_FETCH: "1", ...(claude ? { CLAUDE_CODE_OAUTH_TOKEN: "scripted" } : {}) } }),
   );
-  const one = claude ? { providerID: "claude-agent", id: "haiku", variant: "", label: "x" } : { providerID: "openai", id: "gpt-scripted", variant: "", label: "x" };
-  const models = { main: one, opus: one, sonnet: one, haiku: one };
+  const one = claude ? { providerID: "claude-agent", id: "haiku", variant: "" } : { providerID: "openai", id: "gpt-scripted", variant: "" };
   const tools = new ClotTools(() => ["docker", "exec", "-i", "-u", "clot", `clot-${CLOT}`, "node", "/usr/local/lib/clot-tools.mjs"]);
   const options: RunnerOptions = { clot: CLOT, env: {} };
-  const folders = new EngineFolders({ source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models });
+  const folders = new EngineFolders({ source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: () => ({ everyday: one, light: one, hard: one }) });
   const hub = new EngineHub({ engine, sessions: new EngineSessions(new Database(":memory:")), folders, tools, log: () => undefined });
   await engine.start();
   if (claude) await until(() => hub.api("POST", "/api/integration/claude-agent/connect/external", { body: { methodID: "claude-login" }, folder: PROBE_FOLDER }).then(() => true), 30_000, "Claude's connection");
   return {
-    runner: new EngineRunner(options, { hub, models }),
+    runner: new EngineRunner(options, { hub, modelOf: () => one }),
     shell: (command) => ({ name: "shell", args: { command } }),
     async end() {
       hub.close();

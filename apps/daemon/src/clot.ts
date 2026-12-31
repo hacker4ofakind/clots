@@ -15,7 +15,7 @@ import { formatEvent, linkTo } from "./events/format.js";
 import { handoffData, handoverText, replyText } from "./handoff-note.js";
 import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
-import { MAIN_EFFORT, OPUS } from "./models.js";
+import { DEFAULT_MODELS, EFFORTS, MODEL_NAMES, MODELS, type ModelChoice } from "./models.js";
 import type { Handoff } from "./pipeline.js";
 import { AUDIT_MS, DISCOVERY_MS, MIN_AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
 import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
@@ -81,6 +81,8 @@ export interface ClotDeps {
   gate?: () => GateState;
   /** Whether nothing of this Clot's queue may start now (onboarding holds it); `kick` once it may. Absent: never held. */
   held?: () => boolean;
+  /** What the chat is to run on, read before each turn. Absent: the default on a Claude plan. */
+  mainModel?: () => ModelChoice;
   /** The Clot runs on the engine. Absent: on Claude Code. */
   onEngine?: boolean;
   /** The spend log: books each turn's cost, and answers `/spend`. */
@@ -297,7 +299,10 @@ export class Clot {
       // Refused once the turn's input has closed; the message then stays pending for the next turn.
       const images = this.imagesOf(m.id);
       if (!this.live.push(`${MIDTURN_PREFIX}\n${text}`, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
-      if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${text}`.trim();
+      if (this.liveContext) {
+        this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${text}`.trim();
+        if (this.typed(m.id)) this.liveContext.typedText = `${this.liveContext.typedText ?? ""}\n\n${text}`.trim();
+      }
       store.setInboxStatus(m.id, "running");
       return;
     }
@@ -340,6 +345,49 @@ export class Clot {
     return (files) => {
       for (const file of new Set(files)) store.audit.encounter(name, id, generation, row.id, file);
     };
+  }
+
+  /** What the live turn of the chat was given to run on: the session's own once the model has answered. */
+  private chosen?: ModelChoice;
+
+  /** What the session's cache is held by: what its last turn ran on, else what is chosen now. */
+  private warm(session: SessionRow): ModelChoice {
+    const wanted = this.d.mainModel?.() ?? DEFAULT_MODELS.claude.main;
+    if (!session.started) return wanted;
+    const { plan } = MODELS[wanted.model];
+    const ran = session.ranOn ?? DEFAULT_MODELS[plan].main;
+    return MODELS[ran.model]?.plan === plan ? ran : wanted;
+  }
+
+  /** The choice an answer that was already there came from; undefined for a model that is not in the table. */
+  private choiceOf(by: { id: string; effort?: string }, session: SessionRow): ModelChoice | undefined {
+    const model = MODEL_NAMES.find((name) => MODELS[name].id === by.id);
+    return model && { model, effort: EFFORTS.find((one) => one === by.effort) ?? this.warm(session).effort };
+  }
+
+  private asked({ model, effort }: ModelChoice) {
+    return { model: MODELS[model].id, effort };
+  }
+
+  /** For what is not a turn of the chat (a side question, a ping, the recap): it reads the session's cache, so it runs on what holds it. */
+  private warmOn(session: SessionRow) {
+    return this.asked(this.warm(session));
+  }
+
+  /** For the review of a closing session: low where Claude runs it, since thinking counts against the short replies it is held to. */
+  private reviewOn(session: SessionRow) {
+    const ran = this.warm(session);
+    return this.asked(MODELS[ran.model].plan === "claude" ? { ...ran, effort: "low" } : ran);
+  }
+
+  /** For a turn of the chat: what is chosen now. A session too long for the chosen model's window stays on its own until it is replaced. */
+  private nextOn(session: SessionRow) {
+    const wanted = this.d.mainModel?.() ?? DEFAULT_MODELS.claude.main;
+    const { window } = MODELS[wanted.model];
+    const fits = !session.started || window === undefined || ((session.contextTokens ?? 0) / window) * 100 < this.d.rolloverPercent;
+    const choice = fits ? wanted : this.warm(session);
+    this.chosen = choice;
+    return this.asked(choice);
   }
 
   /** The settings a change in the configuration reaches at once. */
@@ -644,8 +692,11 @@ export class Clot {
   }
 
   /** Keeps the context a turn of the session left, for the budget of an audit. */
-  private measured(sessionId: string, result: TurnResult): void {
-    if (result.ok || result.responded === true || result.contextPercent > 0) this.d.store.setContext(sessionId, result.context);
+  /** `ran` is what a turn of the chat was given to run on; the others run on what the session has. */
+  private measured(sessionId: string, result: TurnResult, ran?: ModelChoice): void {
+    if (!(result.ok || result.responded === true || result.contextPercent > 0)) return;
+    this.d.store.setContext(sessionId, result.context);
+    if (ran) this.d.store.setRanOn(sessionId, ran);
   }
 
   /**
@@ -670,9 +721,8 @@ export class Clot {
       this.live = this.d.runner.startTurn({
         resume: session.id,
         prompt: KEEP_WARM_PROMPT,
-        effort: MAIN_EFFORT,
         role: "main",
-        model: OPUS,
+        ...this.warmOn(session),
         tools: this.d.makeTools?.({ clot: name, kind: "chat", outsider: true }),
         roster: this.rosterPrompt(session),
         noTools: true,
@@ -743,9 +793,8 @@ export class Clot {
         ...(session.started ? { resume: session.id } : { newSessionId: id }),
         prompt,
         ...(!session.started && session.seed !== null ? { context: `[Recap of your previous session, for context:]\n\n${session.seed}` } : {}),
-        effort: MAIN_EFFORT,
         role: "main",
-        model: OPUS,
+        ...this.warmOn(session),
         // The same tools and prompt as a main turn's, or the fork reads none of the session's cache.
         tools: this.d.makeTools?.({ clot: name, kind: "chat", outsider: true }),
         roster: this.rosterPrompt(session),
@@ -1040,7 +1089,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
     this.widgets = undefined;
     this.touch(result);
-    if (!notStarted) this.measured(session.id, result);
+    const ran = this.chosen;
+    this.chosen = undefined;
+    if (!notStarted) this.measured(session.id, result, result.answeredBy ? this.choiceOf(result.answeredBy, session) : ran);
     await this.bookMain(session.id, result.totalCostUsd, "the turn's");
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
       await conv.postActivity(name, result.activity).catch(() => undefined);
@@ -1248,9 +1299,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         // Not for a task handed over, which another Clot judged, nor for a turn that picks up one already told of it.
         ...(event?.judged && event.triageMessage !== null && row.handoffId === null && !row.id.startsWith("resume-") ? { judged: event.triageMessage } : {}),
       }),
-      effort: MAIN_EFFORT,
       role: "main",
-      model: OPUS,
+      ...this.nextOn(session),
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), event, outsider: row.outsider, ...this.handoffContext(row) }),
       roster: this.rosterPrompt(session),
       onRead: this.reads(session, row),
@@ -1274,9 +1324,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       // Told to carry on only in the session that was cut off. A session that never ran (a `/close` came in between) gets the events in full.
       prompt: buildPrompt({ text: row.id.startsWith("resume-") && session.started ? CONTINUE_TEXT : digestText(entries, this.d.timeZone), ...this.shared(session, row), event: true, outsider: row.outsider }),
-      effort: MAIN_EFFORT,
       role: "main",
-      model: OPUS,
+      ...this.nextOn(session),
       tools: this.d.makeTools?.({ clot: name, kind: "event", turnId: randomUUID(), digest: events, outsider: row.outsider }),
       roster: this.rosterPrompt(session),
       onRead: this.reads(session, row),
@@ -1296,9 +1345,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.live = this.begin({
       ...(session.started ? { resume: session.id } : { newSessionId: session.id }),
       prompt: buildPrompt({ text: row.text, ...this.shared(session, row) }),
-      effort: MAIN_EFFORT,
       role: "main",
-      model: OPUS,
+      ...this.nextOn(session),
       tools: this.d.makeTools?.({ clot: name, kind: "worker", turnId: randomUUID(), outsider: row.outsider, ...(row.kind === "choice" ? { fromTimeout: true } : {}), ...this.handoffContext(row) }),
       roster: this.rosterPrompt(session),
       onRead: this.reads(session, row),
@@ -1404,7 +1452,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     this.liveKind = "chat";
     // The user's own words: the one text a write the Clot asks for may be judged against.
-    const context: TurnContext = { clot: name, kind: "chat", turnId: randomUUID(), outsider: row.outsider, userText: text };
+    const context: TurnContext = { clot: name, kind: "chat", turnId: randomUUID(), outsider: row.outsider, userText: text, ...(this.typed(row.id) ? { typedText: text } : {}) };
     this.liveContext = context;
     const images = this.imagesOf(row.id);
     this.live = this.begin({
@@ -1414,9 +1462,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       promptId: promptIdOf(row.id),
       typed: this.typed(row.id),
       ...(images.length === 0 ? {} : { images }),
-      effort: MAIN_EFFORT,
       role: "main",
-      model: OPUS,
+      ...this.nextOn(session),
       tools: this.d.makeTools?.(context),
       roster: this.rosterPrompt(session),
       onRead: this.reads(session, row),
@@ -1563,10 +1610,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         const turn = this.d.runner.startTurn({
           resume: h.sessionId,
           prompt,
-          // Low: thinking counts against the short replies this turn is held to.
-          effort: MAIN_EFFORT,
           role: "main",
-          model: OPUS,
+          ...this.reviewOn(session),
           roster: this.rosterPrompt(session),
           onText: () => undefined,
           confined: { tools, guard },
@@ -1641,9 +1686,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         // Verbatim, as every confined prompt is: no mention in it is read.
         prompt: row.text,
         context: note,
-        effort: MAIN_EFFORT,
         role: "main",
-        model: OPUS,
+        ...this.reviewOn(session),
         roster: this.rosterPrompt(session),
         onText: (text) => void (this.posts = this.posts.then(async () => void (await conv.post(name, text))).catch(() => undefined)),
         confined: { tools, guard },
@@ -1746,9 +1790,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const turn = this.d.runner.startTurn({
       resume: old.id,
       prompt: recapPrompt(reason, this.workerLines(), recapNotes, extra),
-      effort: MAIN_EFFORT,
       role: "main",
-      model: OPUS,
+      ...this.warmOn(old),
       roster: this.rosterPrompt(old),
       onText: (text) => void parts.push(text),
       ...(confined ? { confined: {} } : {}),
