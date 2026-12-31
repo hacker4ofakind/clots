@@ -13,8 +13,13 @@ const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_
  * can tell, each reading counts: with its continued lines joined, with `<<` as a shift, and, when its quotes do not close, without
  * them. A line that takes too long to read is `UNREADABLE`, which every rule covers.
  */
-export function commandsIn(line: string, budget = { left: 2_000 }): string[] {
-  const found = new Set<string>();
+export function commandsIn(line: string, budget = { left: BUDGET }): string[] {
+  return [...new Set(everyCommandIn(line, budget))];
+}
+
+/** The same, with a command listed as often as it stands there: a `cd` said twice goes two folders in. */
+function everyCommandIn(line: string, budget: { left: number }): string[] {
+  const found: string[] = [];
   const joined = line.replace(/\\\n/g, "");
   const readings = new Set([line, joined]);
   // `>|` is one redirection and not a pipe, and after an escaped `<` or `>` a `&` ends the command.
@@ -25,11 +30,14 @@ export function commandsIn(line: string, budget = { left: 2_000 }): string[] {
   for (const reading of readings) {
     if ((budget.left -= 1) < 0) return [UNREADABLE];
     const scanned = scan(reading, budget);
-    for (const command of scanned.found) found.add(command);
+    for (const command of scanned.found) found.push(command);
     if (scanned.open && /["'`]/.test(reading)) readings.add(reading.replace(/["'`]/g, " "));
   }
-  return [...found];
+  return found;
 }
+
+/** How much reading one line gets: the texts read in it and the commands its wrappers could be running. */
+const BUDGET = 2_000;
 
 /** Stands for a line that could not be read to its end. */
 export const UNREADABLE = "\0unreadable";
@@ -71,7 +79,7 @@ function scan(line: string, budget: { left: number }): { found: string[]; open: 
       const inner = closing(source, i + 2);
       if (source[inner + 1] === ")") {
         const text = source.slice(i + 2, inner);
-        found.push(...commandsIn(text, budget), ...(text.includes("<<") ? commandsIn(text.replaceAll("<<", " "), budget) : []));
+        found.push(...everyCommandIn(text, budget), ...(text.includes("<<") ? everyCommandIn(text.replaceAll("<<", " "), budget) : []));
         i = inner + 1;
         // A command of its own, not a part of a word: a comment can follow, or a loop's `do`.
         end();
@@ -85,8 +93,8 @@ function scan(line: string, budget: { left: number }): { found: string[]; open: 
       const from = opens ? i + 2 : i + 1;
       const to = opens ? closing(source, from) : tick(source, from);
       const inner = source.slice(from, to);
-      if (opens && inner.startsWith("(") && inner.includes("<<")) found.push(...commandsIn(inner.replaceAll("<<", " "), budget));
-      found.push(...commandsIn(opens ? inner : inner.replace(/\\([`$\\])/g, "$1"), budget));
+      if (opens && inner.startsWith("(") && inner.includes("<<")) found.push(...everyCommandIn(inner.replaceAll("<<", " "), budget));
+      found.push(...everyCommandIn(opens ? inner : inner.replace(/\\([`$\\])/g, "$1"), budget));
       current += source.slice(i, to + 1);
       i = to;
       fresh = false;
@@ -119,7 +127,7 @@ function scan(line: string, budget: { left: number }): { found: string[]; open: 
           if (!ended) body += `${text}\n`;
         }
         // An end that never comes may have been misread: what it swallowed counts as commands.
-        if (!ended) found.push(...commandsIn(body, budget));
+        if (!ended) found.push(...everyCommandIn(body, budget));
         // Its substitutions run unless its end was quoted.
         else if (!plain) found.push(...substitutions(body, budget));
       }
@@ -150,7 +158,7 @@ function substitutions(text: string, budget: { left: number }): string[] {
       const opens = text[i] === "$";
       const from = i + (opens ? 2 : 1);
       const to = opens ? closing(text, from) : tick(text, from);
-      found.push(...commandsIn(text.slice(from, to), budget));
+      found.push(...everyCommandIn(text.slice(from, to), budget));
       i = to;
     }
   }
@@ -234,14 +242,17 @@ function wordsOf(command: string): { words: string[]; from: string[]; to: string
 /** Commands that run the command among their arguments. */
 const WRAPPERS = new Set(["env", "command", "nohup", "nice", "ionice", "time", "timeout", "stdbuf", "setsid", "sudo", "doas", "xargs", "exec", "builtin", "watch", "strace", "chroot"]);
 
-/** What one command may run: the words of each command among its own, and the lines it hands to a shell. */
-function runsOf(words: string[]): { runs: string[][]; lines: string[] } {
+/** What one command may run: the words of each command among its own, and the lines it hands to a shell. Null past the budget. */
+function runsOf(words: string[], budget: { left: number }): { runs: string[][]; lines: string[] } | null {
   while (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[0] ?? "")) words = words.slice(1);
   const runs = [words];
   const first = path.posix.basename(words[0] ?? "");
   // Which of a wrapper's words are its options' values is not known: the command may begin at any of them. An option
   // that stands first is one of a wrapper already taken off.
-  if (WRAPPERS.has(first) || first.startsWith("-")) for (let from = 1; from < words.length; from++) runs.push(words.slice(from));
+  if (WRAPPERS.has(first) || first.startsWith("-")) {
+    if ((budget.left -= words.length) < 0) return null;
+    for (let from = 1; from < words.length; from++) runs.push(words.slice(from));
+  }
   const lines = runs.flatMap((run) => {
     const name = path.posix.basename(run[0] ?? "");
     if (/^(?:ba|z|da|k)?sh$/.test(name) && run.some((word) => /^-[a-z]*c[a-z]*$/.test(word))) return run.slice(1);
@@ -250,22 +261,45 @@ function runsOf(words: string[]): { runs: string[][]; lines: string[] } {
   return { runs, lines: [...new Set(lines)] };
 }
 
+/** Shells within shells further than this are not followed. */
+const DEPTH = 4;
+
+/**
+ * Every command of a line and of the lines it hands to a shell, in the order they stand, each with what it may run. False when
+ * they are too many or too deep to follow: every rule then covers the line.
+ */
+function walk(line: string, see: (command: string, parts: ReturnType<typeof wordsOf>, runs: string[][]) => boolean): boolean {
+  const budget = { left: BUDGET };
+  const look = (text: string, depth: number): boolean => {
+    for (const command of everyCommandIn(text, budget)) {
+      if (command === UNREADABLE) return false;
+      const parts = wordsOf(command);
+      const found = runsOf(parts.words, budget);
+      if (found === null || !see(command, parts, found.runs)) return false;
+      if (found.lines.length > 0 && depth >= DEPTH) return false;
+      if (!found.lines.every((inner) => look(inner, depth + 1))) return false;
+    }
+    return true;
+  };
+  return look(line, 0);
+}
+
 /**
  * Every way a line's commands can be named: as written, and as their plain words, so that neither a quote nor a second space, a path
  * before the name or a wrapper with options makes another command of it.
  */
-export function namesIn(line: string, depth = 0): string[] {
+export function namesIn(line: string): string[] {
   const names = new Set<string>();
-  for (const command of commandsIn(line)) {
+  const whole = walk(line, (command, _, runs) => {
     names.add(command);
-    const { runs, lines } = runsOf(wordsOf(command).words);
     for (const run of runs) {
       if (run.length === 0) continue;
       names.add(run.join(" "));
       names.add([path.posix.basename(run[0]!), ...run.slice(1)].join(" "));
     }
-    if (depth < 4) for (const text of lines) for (const one of namesIn(text, depth + 1)) names.add(one);
-  }
+    return true;
+  });
+  if (!whole) names.add(UNREADABLE);
   return [...names];
 }
 
@@ -274,8 +308,8 @@ const FOLDERS = 64;
 
 /**
  * The files a line names to read and to write, as absolute paths where the line spells them out. Whether a `cd` took, and how far
- * it reaches, is not known, and a command said twice is looked at once, so every file counts in every folder the line could be in.
- * Null when those are too many to follow.
+ * it reaches, is not known, so every file counts in every folder the line could be in. Null when the line or those folders are too
+ * much to follow.
  */
 export function filesIn(line: string, cwd: string): { read: string[]; write: string[] } | null {
   const read = new Set<string>();
@@ -285,24 +319,19 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
   const note = (into: Set<string>, files: string[]) => {
     for (const file of files) into.add(file);
   };
-  const look = (text: string, depth: number): boolean => {
-    for (const command of commandsIn(text)) {
-      const { words, from, to } = wordsOf(command);
-      note(read, from);
-      note(write, to);
-      const { runs, lines } = runsOf(words);
-      for (const run of runs) {
-        const name = path.posix.basename(run[0] ?? "");
-        const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[A-Za-z-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
-        if (name === "cd" || name === "pushd") for (const folder of paths(args[0] ?? "~")) folders.add(folder);
-        if (folders.size > FOLDERS) return false;
-        if (SHOW.has(name)) note(read, args);
-        if (WRITE.has(name) || (name === "sed" && run.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)))) note(write, args);
-      }
-      if (depth < 4 && !lines.every((inner) => look(inner, depth + 1))) return false;
+  const whole = walk(line, (_, { from, to }, runs) => {
+    note(read, from);
+    note(write, to);
+    for (const run of runs) {
+      const name = path.posix.basename(run[0] ?? "");
+      const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[A-Za-z-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
+      if (name === "cd" || name === "pushd") for (const folder of paths(args[0] ?? "~")) folders.add(folder);
+      if (folders.size > FOLDERS) return false;
+      if (SHOW.has(name)) note(read, args);
+      if (WRITE.has(name) || (name === "sed" && run.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)))) note(write, args);
     }
     return true;
-  };
-  if (!look(line, 0)) return null;
+  });
+  if (!whole) return null;
   return { read: [...read].flatMap(paths), write: [...write].flatMap(paths) };
 }

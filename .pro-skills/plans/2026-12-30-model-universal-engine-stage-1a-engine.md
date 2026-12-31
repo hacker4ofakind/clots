@@ -523,4 +523,4 @@ Found, and not of this stage:
 
 ## Differences after review rounds
 
-- **Task 3, file rules on shell lines** (security review of the pushed branch). `filesIn` looks into wrappers and `sh -c`/`eval` lines as `namesIn` does (`runsOf`), counts a file in every folder the line's `cd`s could leave it in, and reads `>|` as a redirection. It returns null when a line's folders are more than 64, which every file rule covers.
+- **Task 3, file rules on shell lines** (security review of the pushed branch). `filesIn` looks into wrappers and `sh -c`/`eval` lines as `namesIn` does (`runsOf`), counts a file in every folder the line's `cd`s could leave it in, and reads `>|` as a redirection. One walk of the line serves both, with one work budget; past it, past four shells within shells, or past 64 folders, every rule covers the line. A `cd` in a loop counts once: how often a loop runs cannot be read from the line.
