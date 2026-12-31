@@ -37,6 +37,15 @@ const PAGES: Row[] = [
     route: "/settings/general",
     header: "General",
     loaded: (page) => expect(page.locator("#workers")).toBeVisible({ timeout: 15_000 }),
+    ready: (page) => expect(saveButton(page)).toBeEnabled(),
+    hasSave: true,
+  },
+  {
+    name: "Models",
+    path: "/settings/models",
+    route: "/settings/models",
+    header: "Models",
+    loaded: (page) => expect(page.locator("#claude-main")).toBeVisible({ timeout: 15_000 }),
     ready: async (page) => {
       await expect(saveButton(page)).toBeEnabled();
       await expect(page.locator("[data-claude-account]")).toBeVisible();
@@ -276,11 +285,11 @@ test.describe("Skills", () => {
 test.describe("The Claude sign-in row", () => {
   const claude = (page: Page) => page.locator("section").filter({ has: page.getByRole("heading", { name: "Claude", exact: true }) });
 
-  test("with /claude-login failing, the rest of General is loaded and the Claude section holds the panel; Retry shows the account row", async ({ page, request }) => {
+  test("with /claude-login failing, the rest of Models is loaded and the Claude section holds the panel; Retry shows the account row", async ({ page, request }) => {
     await control(request, "/claude-login/reset");
     await failRoute(request, "/claude-login", "error");
-    await gotoLive(page, "/settings/general");
-    await expect(page.locator("#workers")).toBeVisible({ timeout: 15_000 });
+    await gotoLive(page, "/settings/models");
+    await expect(page.locator("#claude-main")).toBeVisible({ timeout: 15_000 });
     await expect(claude(page).getByRole("alert")).toContainText(SENTENCE);
     await expect(page.locator("[data-claude-account]")).toHaveCount(0);
     await failRoute(request, "/claude-login", "slow", 1500);
@@ -289,11 +298,11 @@ test.describe("The Claude sign-in row", () => {
     await expect(panels(page)).toHaveCount(0);
   });
 
-  test("its Retry sits inside General's form and neither saves it nor says Saved", async ({ page, request }) => {
+  test("its Retry sits inside the page's form and neither saves it nor says Saved", async ({ page, request }) => {
     const puts: string[] = [];
-    page.on("request", (r) => r.method() === "PUT" && r.url().includes("/settings/general") && puts.push(r.url()));
+    page.on("request", (r) => r.method() === "PUT" && r.url().includes("/settings/models") && puts.push(r.url()));
     await failRoute(request, "/claude-login", "error");
-    await gotoLive(page, "/settings/general");
+    await gotoLive(page, "/settings/models");
     await expect(claude(page).getByRole("alert")).toBeVisible({ timeout: 15_000 });
     await claude(page).getByRole("button", { name: "Retry" }).click();
     await expect(claude(page).getByRole("alert")).toContainText(SENTENCE);
@@ -304,11 +313,11 @@ test.describe("The Claude sign-in row", () => {
   test("its skeleton is as tall as the loaded row, so no heading below it moves when it answers", async ({ page, request }) => {
     await control(request, "/claude-login/reset");
     await failRoute(request, "/claude-login", "slow", 2500);
-    await page.goto("/settings/general");
-    await expect(page.locator("#workers")).toBeVisible({ timeout: 15_000 });
-    const skeleton = page.locator("[data-claude-loading]");
+    await page.goto("/settings/models");
+    await expect(page.locator("#claude-main")).toBeVisible({ timeout: 15_000 });
+    const skeleton = page.locator("[data-plan-loading]");
     await expect(skeleton).toBeVisible();
-    const heading = page.getByRole("heading", { name: "Clots", exact: true });
+    const heading = page.getByRole("heading", { name: "ChatGPT", exact: true });
     const before = { height: (await skeleton.boundingBox())!.height, y: (await heading.boundingBox())!.y };
     await expect(page.locator("[data-claude-account]")).toBeVisible({ timeout: 15_000 });
     const after = { height: (await page.locator("[data-claude-account]").locator("xpath=ancestor::ul/..").boundingBox())!.height, y: (await heading.boundingBox())!.y };

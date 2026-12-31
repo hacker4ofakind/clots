@@ -354,6 +354,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - SIGTERM and SIGINT stop turns within systemd's stop time and leave the engine running.
 - The test Clot's container gets no copy of the Claude sign-in, and one left from before is taken out at each start (`ClaudeAccount.leaveOut`). Its Claude runner is still made, for the reviewers, which run on the host.
 - The engine's state is on the Clot's summary (`GET /clots`) and in the event `clot.engine`. A refused Clot shows `failed`. A signed-out engine, or a refused sign-in, is `failed` after 30 s or at once, and turns wait; after a new sign-in the next turn finds out within 5 minutes.
+- The models above are the defaults of the `models` configuration key, which Settings, Models changes, and that page signs the engine in to ChatGPT (spec, section 7).
 - `engineTest` needs a daemon restart, and no Clot may change it. A Clot taken out of it starts a new session from the chat's last messages, and its workers start again from their briefs.
 - A new session started because the old one was `missing` has the reason `lost`, and the Clot posts one note that it starts again.
 
@@ -390,7 +391,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 ## Manual Verification Checklist
 
-**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`. Before the first check: sign the engine in to ChatGPT (`[user-only]`: `docker exec -it clots-engine sh -c 'set -a; . /engine/run/env; exec opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless'`), add a new Clot named `engine-test` with the GitHub test repository, set `"engineTest": { "clot": "engine-test" }` and restart the daemon. Unless a check says otherwise, `<clot>` is `engine-test`.
+**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`. Before the first check: add a new Clot named `engine-test` with the GitHub test repository, set `"engineTest": { "clot": "engine-test" }`, restart the daemon and sign in to ChatGPT under Settings, Models (`[user-only]`). Unless a check says otherwise, `<clot>` is `engine-test`.
 
 #### MV-1: Only the test Clot moved
 - **Steps:** 1. Send `engine-test` "Which model are you? One line." 2. Send the same to another Clot. 3. Run `docker inspect clots-engine --format '{{json .Mounts}}'`.

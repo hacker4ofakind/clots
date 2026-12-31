@@ -16,7 +16,7 @@ in order, each with its own plan:
    and widgets: sign-in, time zone, what Clots are for, a project Clot, the import with its services, and an inbox. No model
    writes these messages. The configurer that sets up services is the only model call in the flow.
 
-Existing installs do not get the chat. They import from Settings (section 4.6) and sign in from General (section 3.4).
+Existing installs do not get the chat. They import from Settings (section 4.6) and sign in from Models (section 3.4).
 
 ## 2. What stays outside the chat
 
@@ -27,7 +27,7 @@ the README and `deploy/setup-pi.sh`. `.env` keeps `CLAUDE_CODE_OAUTH_TOKEN` (the
 example's minimal form with one Clot and no repository, which is the first Clot.
 
 Signing in needs no terminal. Until there is an onboarding chat, the README's step is to open the web app and sign in from
-Settings, General. With the chat it becomes "open the web app; your first Clot walks you through the rest".
+Settings, Models. With the chat it becomes "open the web app; your first Clot walks you through the rest".
 
 ## 3. Stage 1: Claude sign-in from the web UI
 
@@ -86,14 +86,14 @@ network) is tried again after 5 minutes. The Clots stay on the copy while it las
 
 **A sign-in that stops working** is one whose renewal is refused (status 400 or 401), as after the user revokes it. Every Clot
 moves back to the `.env` token at once, the sign-in is marked "Sign-in expired", and one chat is told, once: "The Claude sign-in
-stopped working. Sign in again in Settings › General." It is the chat of the Clot whose turn found out, or the first Clot's. The
+stopped working. Sign in again in Settings › Models." It is the chat of the Clot whose turn found out, or the first Clot's. The
 daemon logs it, and it stays expired over a restart. A turn that ends in an authentication error has the sign-in renewed first;
 when the renewed one fails too, it is treated as refused. The failed turn is not retried: it ends with the usual "Something went
 wrong" note. The CLI's own error text, which says to run `/login`, is never shown as a reply. A session that began on an earlier
 copy never counts against the one in force.
 
 **A `.env` token that stops working** gets no sign-in notice. A session on the token shows, in place of the CLI's text: "The
-server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file." The usual
+server's Claude token isn't working. Sign in under Settings › Models, or replace the token in the server's `.env` file." The usual
 note follows. A worker's failure shows neither: its report to the main session is a fixed reason, and the main session's turn on
 the same token shows the message.
 
@@ -118,13 +118,13 @@ It is used in Settings (3.4), in each Clot's setup checklist (3.5) and in the on
 
 ### 3.4 Settings
 
-General gets a **Claude** section with one row. It shows "Signed in as {email}" ("Signed in" when the email is not known), "Sign-in
+Settings, Models has a **Claude** section with one row. It shows "Signed in as {email}" ("Signed in" when the email is not known), "Sign-in
 expired" or "Not signed in (Clots use the server's token)", with "One sign-in for all your Clots" under it and "Sign in" or "Sign in
 again". The button opens the Sign-in card in a dialog titled "Sign in to Claude", which closes by itself a second after
 a sign-in. Closing it during a sign-in asks "Stop signing in?" ("Keep going" or "Stop signing in"). A login already being moved into
 place cannot be stopped: the dialog closes, and the row shows the outcome once it is in.
 
-The row is in General, not Manage Clots. Manage Clots is about what a Clot is (its repository, editing and deleting it), while the
+The row is in Models, beside what the plan's models are used for, not Manage Clots. Manage Clots is about what a Clot is (its repository, editing and deleting it), while the
 sign-in is about the user's account.
 
 ### 3.5 The setup checklist
@@ -467,7 +467,7 @@ While the first Clot's container is still starting, its chat says that it is sta
 1. **Welcome and sign-in.** "Hi, I'm your first Clot. Let's get you set up. First, sign in to your Claude account. All your Clots
    will use that one sign-in." followed by the Sign-in card and, beside it in the same row, "Use the server's token for now". The
    caption under them says: "I recommend signing in. Without it your Clots can't use your claude.ai connectors or Artifacts, and they
-   run on the server's token instead of your plan's limits. You can sign in later in Settings › General." A failed sign-in keeps the
+   run on the server's token instead of your plan's limits. You can sign in later in Settings › Models." A failed sign-in keeps the
    card. When already signed in (a reload after the code, a sign-in from Settings), it shows "Continue" instead.
 2. **Time zone.** "You're in {zone}, going by your browser. I'll use that for schedules and quiet hours." with `Options`: "That's
    right" / "Change", side by side. "Change" shows a `Select` of time zones. Everywhere the chat speaks of a zone it names the city
@@ -560,7 +560,7 @@ While the first Clot's container is still starting, its chat says that it is sta
 ### 5.6 After onboarding
 
 A project Clot made in step 5 gets the existing onboarding checklist in its own chat (sign in, webhook, tools, push branch). Onboarding never
-runs again on that install. Settings covers everything it did: Claude in General, Skills and plugins, Integrations (the inbox, the
+runs again on that install. Settings covers everything it did: Claude in Models, Skills and plugins, Integrations (the inbox, the
 tools and the two account keys), and Manage Clots.
 
 ### 5.7 The account keys in Settings
@@ -630,7 +630,7 @@ no Clot tool or ask reaches them.
   reading the address from Tailscale's answers, and its live application; the account keys' checks and the restart wait.
 - **Unit (web):** the scanner against an in-memory directory handle (bounded transcript read, size limits, links skipped).
 - **e2e (fake daemon):** the whole chat for each branch, with `showDirectoryPicker` stubbed by an in-memory folder; Skills and
-  plugins and its import dialog; the Claude row in General; the checklist's sign-in step.
+  plugins and its import dialog; the Claude row in Models; the checklist's sign-in step.
 - **Live:** the sign-in's assumptions (`scripts/spike-claude-login.ts`: a copy with no refresh token works, and a running session
   picks up a replaced one); the plugin CLI check (4.3); the command-server containers (4.9) with an `npx`, a `uvx` and a `bunx` server; one
   fresh local install run end to end in Chrome, importing this machine's `~/.claude`

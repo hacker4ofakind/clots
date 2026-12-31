@@ -6,16 +6,15 @@ import { promptIdOf, RewindRefusedError } from "../agent/rewind.js";
 import { confinedTools, mainTools, toolSpecs, workerTools, type RunnableTool } from "../agent/tool-server.js";
 import { parseRateLimit } from "../agent/usage.js";
 import type { ConfinedTools } from "../audit/tools.js";
-import { WORKER_MODELS } from "../models.js";
 import { ruleRefusal } from "../permissions/gate.js";
-import type { LimitInfo, TurnActivity, WorkerModel } from "../types.js";
+import type { LimitInfo, TurnActivity } from "../types.js";
 import { EngineApiError } from "./api.js";
 import { canonical } from "./canonical.js";
 import type { EngineEvent, EngineHub, HubTurn } from "./events.js";
 import { engineFolder, type FolderKind } from "./folder.js";
 import type { LiveTurn } from "./judge.js";
 import { parsePatch } from "./patch.js";
-import type { EngineModel, EngineModels } from "./pilot.js";
+import type { EngineModel } from "./pilot.js";
 import { costOf, totalOf, type Tokens } from "./prices.js";
 import type { Requests } from "./protocol.js";
 import type { EngineSessions, EngineSessionRow } from "./sessions.js";
@@ -119,7 +118,8 @@ const AUDIT_SPECS = () => toolSpecs(confinedTools(new Proxy({}, { get: () => asy
 
 export interface EngineRunnerDeps {
   hub: EngineHub;
-  models: EngineModels;
+  /** What a turn runs on. Absent: the ChatGPT model and effort it asks for. */
+  modelOf?: (req: TurnRequest) => EngineModel;
   stopMs?: number;
 }
 
@@ -142,9 +142,7 @@ export class EngineRunner implements AgentRunner {
   }
 
   modelOf(req: TurnRequest): EngineModel {
-    if (req.role === "main") return this.d.models.main;
-    const rank = (Object.keys(WORKER_MODELS) as WorkerModel[]).find((one) => WORKER_MODELS[one] === req.model);
-    return this.d.models[rank ?? "sonnet"];
+    return this.d.modelOf?.(req) ?? { providerID: "openai", id: req.model, variant: req.effort };
   }
 
   startTurn(req: TurnRequest): TurnHandle {

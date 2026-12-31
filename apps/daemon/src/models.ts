@@ -1,25 +1,71 @@
-import type { Effort, WorkerModel } from "./types.js";
+import type { Effort, ModelName } from "./types.js";
+
+/** Whose subscription a Clot's sessions run on. */
+export type Plan = "claude" | "chatgpt";
+export const PLAN_NAMES: Record<Plan, string> = { claude: "Claude", chatgpt: "ChatGPT" };
 
 /** A change of this model must rerun `scripts/spike-judge-fork.ts`. */
 export const OPUS = "claude-opus-5-6";
 export const SONNET = "claude-sonnet-5-6";
 export const HAIKU = "claude-haiku-5-5";
 
-/** The model a worker is started with, by the name the main session gives it. */
-export const WORKER_MODELS: Record<WorkerModel, string> = { opus: OPUS, sonnet: SONNET, haiku: HAIKU };
+export const EFFORTS = ["low", "medium", "high", "xhigh"] as const satisfies Effort[];
 
-const NAMES: Record<WorkerModel, string> = { opus: "Opus 5.6", sonnet: "Sonnet 5.6", haiku: "Haiku 5.5" };
-
-/** Every turn of a main session runs at this; work that needs more is a worker's. */
-export const MAIN_EFFORT = "low" satisfies Effort;
-
-/** How a worker's model is shown to the user: "Sonnet 5.6 medium". */
-export function modelLabel(model: WorkerModel, effort: Effort): string {
-  return `${NAMES[model]} ${effort}`;
+export interface ModelInfo {
+  plan: Plan;
+  /** The provider's own ID. */
+  id: string;
+  /** How it is shown on a card: "Astra". */
+  short: string;
+  /** How it is shown where it is chosen: "GPT-6.3 Astra". */
+  name: string;
+  /** It may run a main chat, whose session is long and reads what outsiders wrote. */
+  main: boolean;
+  /** Its context window, where the main models of a plan differ in it. */
+  window?: number;
 }
 
-/** One step cheaper, for a worker's model and effort while usage is tight. Sonnet medium and Haiku stay as they are. */
-export const CHEAPER_WORKERS: [string, string][] = [
-  ["Opus medium", "Opus low"],
-  ["Opus low", "Sonnet medium"],
-];
+/** Every model that can be chosen. Each takes all of `EFFORTS`. */
+export const MODELS: Record<ModelName, ModelInfo> = {
+  opus: { plan: "claude", id: OPUS, short: "Opus 5.6", name: "Opus 5.6", main: true },
+  sonnet: { plan: "claude", id: SONNET, short: "Sonnet 5.6", name: "Sonnet 5.6", main: true },
+  haiku: { plan: "claude", id: HAIKU, short: "Haiku 5.5", name: "Haiku 5.5", main: false },
+  astra: { plan: "chatgpt", id: "gpt-6.3-astra", short: "Astra", name: "GPT-6.3 Astra", main: true, window: 400_000 },
+  sol: { plan: "chatgpt", id: "gpt-6.2-sol", short: "Sol", name: "GPT-6.2 Sol", main: true, window: 628_000 },
+  terra: { plan: "chatgpt", id: "gpt-6.1-terra", short: "Terra", name: "GPT-6.1 Terra", main: false },
+};
+export const MODEL_NAMES = Object.keys(MODELS) as [ModelName, ...ModelName[]];
+export const modelsOf = (plan: Plan): ModelName[] => MODEL_NAMES.filter((name) => MODELS[name].plan === plan);
+
+export interface ModelChoice {
+  model: ModelName;
+  effort: Effort;
+}
+
+/** What a model is chosen for: the main chat, and a worker by how hard its work is. */
+export const WORKER_ROLES = ["everyday", "light", "hard"] as const;
+export type WorkerRole = (typeof WORKER_ROLES)[number];
+export type Role = "main" | WorkerRole;
+export type RoleChoices = Record<Role, ModelChoice>;
+export type ModelSettings = Record<Plan, RoleChoices>;
+
+/** Until the user chooses (the `models` configuration key). */
+export const DEFAULT_MODELS: ModelSettings = {
+  claude: { main: { model: "opus", effort: "low" }, everyday: { model: "sonnet", effort: "medium" }, light: { model: "sonnet", effort: "low" }, hard: { model: "opus", effort: "medium" } },
+  chatgpt: { main: { model: "astra", effort: "medium" }, everyday: { model: "sol", effort: "high" }, light: { model: "sol", effort: "medium" }, hard: { model: "astra", effort: "high" } },
+};
+
+/** How a worker's model is shown to the user: "Sonnet 5.6 medium". */
+export const modelLabel = (model: ModelName, effort: Effort): string => `${MODELS[model].short} ${effort}`;
+
+/** The kind of work a model stands for, where a name of another plan has to be translated: an agent's file, or a worker from before its Clot changed plan. */
+export const roleOfModel = (model: ModelName): WorkerRole => (model === "opus" || model === "astra" ? "hard" : model === "haiku" || model === "terra" ? "light" : "everyday");
+
+/** What a new worker runs on: its role's choice, unless the user asked for a model or an effort. A text says why not. */
+export function chooseWorker(plan: Plan, choices: RoleChoices, a: { role?: WorkerRole; model?: ModelName; effort?: Effort }): ModelChoice | string {
+  const role = a.role ?? "everyday";
+  if (!WORKER_ROLES.includes(role)) return `the role is ${WORKER_ROLES.join(", ")}`;
+  if (a.effort !== undefined && !EFFORTS.includes(a.effort)) return `the effort is ${EFFORTS.join(", ")}`;
+  if (a.model !== undefined && MODELS[a.model]?.plan !== plan) return `this Clot runs on a ${PLAN_NAMES[plan]} plan, whose models are ${modelsOf(plan).join(", ")}; leave the model out and give a role`;
+  return { model: a.model ?? choices[role].model, effort: a.effort ?? choices[role].effort };
+}

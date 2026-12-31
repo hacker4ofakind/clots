@@ -22,8 +22,6 @@ export interface BookArgs {
 }
 
 export interface SpendDeps {
-  /** What a worker really runs on, where its row does not say it. */
-  label?: (w: WorkerRow) => string | undefined;
   store: Store;
   now: () => number;
   timeZone: string;
@@ -122,7 +120,7 @@ export class SpendLog {
     part("Sorting events", "triage");
     for (const row of mine.filter((r) => r.who.startsWith("worker:"))) {
       const worker = store.getWorker(row.who.slice("worker:".length));
-      const name = worker ? `Worker ${worker.id.slice(0, 8)} "${worker.title}" (${this.d.label?.(worker) ?? modelLabel(worker.model, worker.effort)})` : `Worker ${row.who.slice("worker:".length, "worker:".length + 8)}`;
+      const name = worker ? `Worker ${worker.id.slice(0, 8)} "${worker.title}" (${modelLabel(worker.model, worker.effort)})` : `Worker ${row.who.slice("worker:".length, "worker:".length + 8)}`;
       lines.push(`- ${name}: ${usd(row.usd)}`);
     }
     const daemon = sum(rows.filter((row) => row.clot === "daemon"));

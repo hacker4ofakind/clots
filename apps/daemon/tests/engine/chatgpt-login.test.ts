@@ -1,0 +1,99 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { EngineApiError } from "../../src/engine/api.js";
+import { ChatGptLogin, LOGIN_EXPIRED, LOGIN_FAILED } from "../../src/engine/chatgpt-login.js";
+import { until } from "../helpers/engine.js";
+
+let logins: string[];
+let status: string;
+let answer: { attemptID: string; url: string; instructions: string };
+let asked: string[];
+let signedIn: number;
+let login: ChatGptLogin;
+let broken: Error | undefined;
+
+beforeEach(() => {
+  logins = ["old"];
+  status = "pending";
+  answer = { attemptID: "con_1", url: "https://auth.openai.com/codex/device", instructions: "Enter code: ABCD-12345" };
+  asked = [];
+  signedIn = 0;
+  broken = undefined;
+  login = new ChatGptLogin({
+    api: async <T,>(method: string, at: string): Promise<T> => {
+      asked.push(`${method} ${at}`);
+      if (broken) throw broken;
+      if (method === "DELETE" && at.startsWith("/api/credential/")) logins = logins.filter((id) => !at.endsWith(`/${id}`));
+      if (at === "/api/integration/openai") return { data: { connections: [{ type: "env", id: "OPENAI_API_KEY" }, ...logins.map((id) => ({ type: "credential", id }))] } } as T;
+      return { data: method === "POST" ? answer : { status } } as T;
+    },
+    onSignedIn: () => void (signedIn += 1),
+    log: () => undefined,
+    pollMs: 5,
+  });
+});
+const state = () => login.attempt()?.state;
+
+describe("signing in to ChatGPT", () => {
+  it("shows the code, and the new login takes the place of the one before", async () => {
+    const first = login.start();
+    expect(first.state).toBe("starting");
+    expect(login.start().id).toBe(first.id);
+    await until(() => state() === "waiting");
+    expect(login.attempt()).toEqual({ id: first.id, state: "waiting", url: answer.url, code: "ABCD-12345" });
+    logins.push("new");
+    status = "complete";
+    await until(() => state() === "done");
+    expect(logins).toEqual(["new"]);
+    expect(signedIn).toBe(1);
+  });
+
+  it("keeps the login when the same one was renewed", async () => {
+    login.start();
+    status = "complete";
+    await until(() => state() === "done");
+    expect(logins).toEqual(["old"]);
+  });
+
+  it.each([["expired", LOGIN_EXPIRED], ["failed", LOGIN_FAILED]])("that %s leaves the login from before", async (ended, error) => {
+    login.start();
+    status = ended;
+    await until(() => state() === "failed");
+    expect(login.attempt()).toMatchObject({ error });
+    expect(logins).toEqual(["old"]);
+    expect(signedIn).toBe(0);
+  });
+
+  it("is never sent to another site", async () => {
+    answer.url = "https://auth.openai.com.example.com/";
+    login.start();
+    await until(() => state() === "failed");
+    expect(asked).toContain("DELETE /api/integration/openai/connect/oauth/con_1");
+  });
+
+  it("goes on when one look at it fails, and ends when the engine no longer knows it", async () => {
+    login.start();
+    await until(() => state() === "waiting");
+    broken = new Error("fetch failed");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(state()).toBe("waiting");
+    broken = new EngineApiError(404, "no such attempt");
+    await until(() => state() === "failed");
+  });
+
+  it("is dropped by a sign-out, and ends with the engine", async () => {
+    login.start();
+    await until(() => state() === "waiting");
+    await login.signOut();
+    expect(login.attempt()).toBeNull();
+    expect(asked).toContain("DELETE /api/integration/openai/connect/oauth/con_1");
+    login.start();
+    login.lost();
+    expect(login.attempt()).toMatchObject({ state: "failed", error: LOGIN_FAILED });
+  });
+
+  it("signs out of every login", async () => {
+    logins = ["a", "b"];
+    await login.signOut();
+    expect(logins).toEqual([]);
+  });
+});

@@ -31,7 +31,7 @@ describe("the main session's prompt", () => {
       expect(prompt).toContain("Nothing goes to another person without the user's yes.");
       expect(prompt).toContain("This chat has no interactive question tool");
       expect(prompt).toContain("Your browser looks and does not act");
-      expect(prompt).toContain("No worker runs above medium");
+      expect(prompt).toContain("Name a model or an effort only when the user asks for one");
       expect(prompt).toContain("give the reason in one line");
       expect(prompt).toContain("Your memory folder is read-only.");
       expect(prompt).toContain("Choose the narrowest useful audience");

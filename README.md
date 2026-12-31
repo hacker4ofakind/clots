@@ -86,7 +86,7 @@ sudo tailscale set --hostname=clots
 
 5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet. On a fresh install your first Clot walks you through the rest (see [Setup chat](#setup-chat)).
 
-   An install that already has chats gets no setup chat: sign in to Claude from Settings, General (or from the setup checklist of a Clot you create in the app). You sign in once and every Clot uses it: open Claude, sign in, and paste the code it shows. Until then Clots use the token from `.env`, without your claude.ai connectors or your plan's limits.
+   An install that already has chats gets no setup chat: sign in to Claude from Settings, Models (or from the setup checklist of a Clot you create in the app). You sign in once and every Clot uses it: open Claude, sign in, and paste the code it shows. Until then Clots use the token from `.env`, without your claude.ai connectors or your plan's limits.
 
 ### The public address
 
@@ -350,9 +350,22 @@ Type `/` in a chat to see them all.
 
 ## Settings
 
-Most settings can be changed in the web app (Settings: General, Manage Clots, Permissions, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates and `ui`) take effect at the next restart; the app tells you when.
+Most settings can be changed in the web app (Settings: General, Models, Manage Clots, Permissions, Integrations), and a Clot can propose changes too, which you approve. Edits to `clots.config.json` and `.env` by hand are picked up within a second. A few settings (sources, MCP servers, gates and `ui`) take effect at the next restart; the app tells you when.
 
-General also has a Claude section: who you are signed in as, or "Not signed in (Clots use the server's token)", with a button to sign in or sign in again. The one sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. To revoke it, revoke that one session at claude.ai. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
+### Models
+
+Settings, Models decides which model does which kind of work, and how hard it thinks:
+
+| Kind of work | Used for | On Claude, unless you change it |
+|---|---|---|
+| Main chat | The chat you talk to | Opus 5.6, low |
+| Everyday worker | Most work | Sonnet 5.6, medium |
+| Light worker | Known edits that need no planning | Sonnet 5.6, low |
+| Hard worker | The hardest and broadest work | Opus 5.6, medium |
+
+The Clot picks the kind of worker, and you can ask for a particular model in the chat ("use Opus for this one"). A main chat switches with its next message and reads the whole chat again once, without its cache, so a long chat costs a little extra that one time. Workers that have started keep their model. In the file this is the `models` key.
+
+The Claude section also shows who you are signed in as, or "Not signed in (Clots use the server's token)", with a button to sign in or sign in again. The one sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. To revoke it, revoke that one session at claude.ai. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
 
 `clots.config.example.json` shows every key.
 

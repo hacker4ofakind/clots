@@ -332,7 +332,7 @@ describe("a gate holding", () => {
 });
 
 describe("the line about cheaper workers", () => {
-  const TIGHT = "[Usage is tight right now (scarce mode until 18:00). When you start a worker, choose one step cheaper than you otherwise would: Opus medium → Opus low, Opus low → Sonnet medium. Sonnet medium and Haiku stay as they are.]";
+  const TIGHT = "[Usage is tight right now (scarce mode until 18:00). When you start a worker, choose everyday where you would choose hard. Everyday and light stay as they are.]";
 
   it("opens every main session turn kind while a gate holds, and none outside it", async () => {
     gate = SCARCE;

@@ -89,6 +89,20 @@
   "projectPublication": [
     { "repositoryId": "1", "target": "main", "paths": ["docs", "CLAUDE.md"], "maxFiles": 2, "maxChangedBytes": 4000 }
   ],
+  "models": {
+    "claude": {
+      "main": { "model": "opus", "effort": "low" },
+      "everyday": { "model": "sonnet", "effort": "medium" },
+      "light": { "model": "sonnet", "effort": "low" },
+      "hard": { "model": "opus", "effort": "medium" }
+    },
+    "chatgpt": {
+      "main": { "model": "astra", "effort": "medium" },
+      "everyday": { "model": "sol", "effort": "high" },
+      "light": { "model": "sol", "effort": "medium" },
+      "hard": { "model": "astra", "effort": "high" }
+    }
+  },
   "engineTest": null,
   "sources": {
     "email": [{ "account": "gmail", "shared": true, "address": "you@gmail.com", "password": "EMAIL_GMAIL_PASSWORD", "mailboxes": ["Clots"] }],

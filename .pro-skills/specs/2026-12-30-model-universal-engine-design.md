@@ -1,7 +1,8 @@
 # Clots: any model, on one engine
 
 Date: 2026-12-30
-Status: stage 1a built; 1b and stage 2 designed.
+Status: stage 1a built, with the roles and the Models page of section 7 for Claude and the ChatGPT test
+Clot; 1b and the rest of stage 2 designed.
 Parent design: `.pro-skills/specs/2026-10-10-clots-design.md`. Permission rules:
 `.pro-skills/specs/2026-12-09-clots-permission-rules-design.md`. Triage and keep-warm:
 `.pro-skills/specs/2026-12-10-clots-fewer-model-calls-design.md`. Stop and rewind:
@@ -35,8 +36,9 @@ move the daemon to Rust.
      other Clot stays on Claude Code as it is.
    - **1b.** The Clots on Claude move to the engine. The only visible change is that the
      connectors are gone. The old engine is removed after two weeks of daily use.
-2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, roles, the
-   composer picker, the Settings pages and setup for any provider.
+2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, the composer
+   picker and setup for any provider. The roles and the Models page exist before 1b, for the
+   Claude plan and the test Clot's ChatGPT plan, and this stage extends them.
 
 Each stage gets its own plan.
 
@@ -226,6 +228,11 @@ role, and each provider has a model and effort for each role.
 ### Choosing
 
 - A Clot's **main plan** is the provider of its main chat.
+- The roles are chosen per plan in Settings, Models, and apply to every Clot on that plan. A
+  worker keeps what it started with.
+- A chat's side questions, pings, review and recap run on what its last turn ran on, whose
+  cache holds the session. A chat too long for a newly chosen model's window stays on its
+  own model until its session is replaced.
 - The Clot starts a worker with a role. The tool also takes an optional model and effort,
   for when the person asked for one. The worker's card shows what ran, as in
   "Astra high", never only the role.
@@ -252,9 +259,11 @@ without a cache. From 50,000 tokens on, a dialog says so and asks. Below that th
 is immediate. The picker carries no warning of its own. Changing only the effort never
 asks.
 
-**Settings, Models.** Connected plans with their state and usage, sign in and out, API
-keys, self-hosted servers with a connection test that includes a tool call, and the model
-for each role. Each Clot can override the roles.
+**Settings, Models.** One section for each plan: its state and usage, sign in and out, and
+the model and effort for each role. A line at the top says that a changed main chat reads
+its session again without the cache. ChatGPT is signed in to with a code typed at OpenAI's
+page; closing the dialog leaves the code valid. Stage 2 adds API keys, self-hosted servers
+with a connection test that includes a tool call, and roles overridden for one Clot.
 
 **Setup.** The first step asks which provider to use and offers the sign-ins and keys. The
 chat's messages stay written in advance and name the chosen provider.

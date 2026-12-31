@@ -1,25 +1,27 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { claudeLoginStatusSchema, type ClaudeAccountState, type ClaudeLoginStatus } from "@clots/ui-api-schemas";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { claudeLoginStatusSchema, type ClaudeAccountState, type ClaudeLoginStatus, type UsageWindowView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, apiParsed } from "@/lib/api-client";
+import { usageText } from "@/lib/plan-usage";
 import { useLoad } from "@/lib/use-load";
 import { ConfirmDialog } from "../confirm-dialog";
 import { ListCard, ListRow } from "../list-card";
 import { LoadFailed } from "../load-failed";
 import { SignInCard } from "../sign-in-card";
 import { Section } from "./section";
-import { ClaudeRowSkeleton } from "./settings-skeletons";
+import { PlanRowSkeleton } from "./settings-skeletons";
 
 const stateText = (a: ClaudeAccountState): string => (a.state === "signed-in" ? (a.email === "" ? "Signed in" : `Signed in as ${a.email}`) : a.state === "expired" ? "Sign-in expired" : "Not signed in (Clots use the server's token)");
 
 /**
- * Settings, General: the Claude section. One row for the one sign-in that every Clot uses, with its state and a button that opens the
- * Sign-in card in a dialog. The button is inside General's form, so it is `type="button"`.
+ * Settings, Models: the Claude section. One row for the one sign-in that every Clot uses, with its state and a button that opens the
+ * Sign-in card in a dialog. The button is inside the page's form, so it is `type="button"`.
+ * `children` are the plan's models.
  */
-export function ClaudeSection() {
+export function ClaudeSection({ windows = [], children }: { windows?: UsageWindowView[]; children?: ReactNode }) {
   const { data, status, failure, retrying, retry, reload } = useLoad(() => apiParsed(claudeLoginStatusSchema, "/claude-login"));
   const account = data?.account;
   const [open, setOpen] = useState(false);
@@ -61,14 +63,14 @@ export function ClaudeSection() {
 
   return (
     <Section title="Claude">
-      {status === "loading" ? <ClaudeRowSkeleton /> : null}
+      {status === "loading" ? <PlanRowSkeleton /> : null}
       {status === "failed" ? <LoadFailed message={failure ?? "Couldn't load this page."} retrying={retrying} onRetry={() => void retry()} /> : null}
       {account !== undefined ? (
         <ListCard>
           <ListRow data-claude-account className="gap-3.5 py-3">
             <div className="min-w-0 flex-1">
               <p className="truncate text-ui font-[550]">{stateText(account)}</p>
-              <p className="text-label font-normal text-muted-foreground">One sign-in for all your Clots</p>
+              <p className="text-label font-normal text-muted-foreground">{["One sign-in for all your Clots", usageText(windows)].filter(Boolean).join(" · ")}</p>
             </div>
             <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
               {account.state === "signed-out" ? "Sign in" : "Sign in again"}
@@ -76,6 +78,7 @@ export function ClaudeSection() {
           </ListRow>
         </ListCard>
       ) : null}
+      {children}
       <Dialog open={open} onOpenChange={(next) => !next && (busy ? setAsking(true) : close())}>
         <DialogContent aria-describedby={undefined} className="max-w-md">
           <DialogHeader>

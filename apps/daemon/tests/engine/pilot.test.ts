@@ -5,8 +5,9 @@ import type { AgentRunner, TurnRequest, TurnResult } from "../../src/agent/runne
 import { Clot } from "../../src/clot.js";
 import { loadConfig } from "../../src/config.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
-import { EnginePilot, PILOT_MODELS, refusal, TAKEN_CLOT, type EngineState } from "../../src/engine/pilot.js";
+import { EnginePilot, refusal, TAKEN_CLOT, type EngineState } from "../../src/engine/pilot.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
+import { DEFAULT_MODELS } from "../../src/models.js";
 import { Store } from "../../src/store.js";
 import { FakeConversation } from "../helpers/conversation.js";
 import { docker, ENGINE_TESTS, engineOptions, quietly, removeEngine, scriptedProviders, shell, startWork, testName, until } from "../helpers/engine.js";
@@ -31,13 +32,9 @@ describe("the Clot that tries the engine", () => {
     expect(refusal({ id: "s", started: true }, sessions)).toBeUndefined();
   });
 
-  it("shows the models that run", () => {
-    expect(Object.values(PILOT_MODELS).map((model) => model.label)).toEqual(["Astra medium", "Astra high", "Sol high", "Sol medium"]);
-  });
-
   it("does not hold its caller up, and says why it cannot start", async () => {
     const states: EngineState[] = [];
-    const pilot = new EnginePilot({ clot: "x", sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => undefined, log: () => undefined, showAfterMs: 50 });
+    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => undefined, log: () => undefined, showAfterMs: 50 });
     const from = Date.now();
     pilot.start();
     expect(Date.now() - from).toBeLessThan(50);
@@ -51,18 +48,43 @@ describe("the Clot that tries the engine", () => {
   it("holds its turns after a refused sign-in, and tries again later", async () => {
     const states: EngineState[] = [];
     let readied = 0;
-    const pilot = new EnginePilot({ clot: "x", sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined, signInRetryMs: 20 });
+    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined, signInRetryMs: 20 });
     const inner = pilot as unknown as { signedIn: boolean; signedOut(): void; engine: object; hub: { api(): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     Object.defineProperty(inner.engine, "current", { get: () => up });
-    inner.hub.api = async () => ({ data: [{ id: PILOT_MODELS.main.id, providerID: PILOT_MODELS.main.providerID }] });
+    inner.hub.api = async () => ({ data: [{ id: "gpt-6.3-astra", providerID: "openai" }] });
     inner.hub.heard = async () => undefined;
     inner.signedIn = true;
     inner.signedOut();
     expect(pilot.ready()).toBe(false);
-    expect(states.at(-1)).toEqual({ state: "failed", reason: "it is not signed in to ChatGPT" });
+    expect(states.at(-1)).toEqual({ state: "signed-out" });
     await until(() => readied === 1);
     expect(pilot.ready()).toBe(true);
+  });
+
+  it("waits after a sign-out for a new sign-in, whatever is still listed, and goes on at once with one", async () => {
+    const states: EngineState[] = [];
+    let readied = 0;
+    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined });
+    const inner = pilot as unknown as { signedIn: boolean; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
+    const up = {};
+    let logins = ["one"];
+    Object.defineProperty(inner.engine, "current", { get: () => up });
+    inner.hub.heard = async () => undefined;
+    inner.hub.api = async (method, at) => {
+      if (at === "/api/model") return { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] };
+      if (method === "DELETE") logins = logins.filter((id) => !at.endsWith(id));
+      return { data: { connections: logins.map((id) => ({ type: "credential", id })) } };
+    };
+    inner.signedIn = true;
+    await pilot.signOut();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect([pilot.ready(), readied, logins]).toEqual([false, 0, []]);
+    expect(states).toEqual([{ state: "signed-out" }]);
+    logins = ["two"];
+    await until(() => readied === 1);
+    expect(states.at(-1)).toEqual({ state: "ready" });
+    await pilot.shutdown();
   });
 
   it("does not call an image missing when Docker did not answer", async () => {
@@ -70,7 +92,7 @@ describe("the Clot that tries the engine", () => {
     const { PATH } = process.env;
     process.env.PATH = "";
     try {
-      const pilot = new EnginePilot({ clot: "x", sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), log: (line) => lines.push(line) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined });
+      const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), log: (line) => lines.push(line) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined });
       pilot.start();
       await until(() => lines.length > 0);
       await pilot.shutdown();
@@ -176,7 +198,6 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
   let runner: ReturnType<EnginePilot["runner"]>;
   const states: EngineState[] = [];
   let ids = 0;
-  const one = (id: string) => ({ providerID: "openai", id, variant: "", label: id });
 
   beforeAll(async () => {
     model = await startScriptedModel();
@@ -188,7 +209,8 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
       sessions: store.engine,
       container: engineOptions(name, model, { providers: scriptedProviders(model, { "gpt-6.2-sol": 200_000 }), probeMs: 2_000 }),
       folders: NO_FOLDERS,
-      models: { main: one("gpt-6.2-sol"), opus: one("gpt-6.2-sol"), sonnet: one("gpt-6.2-sol"), haiku: one("gpt-6.2-sol") },
+      models: () => DEFAULT_MODELS.chatgpt,
+      modelOf: () => ({ providerID: "openai", id: "gpt-6.2-sol", variant: "" }),
       containerOf: () => work,
       tools: new ClotTools(() => ["docker", "exec", "-i", "-u", "clot", work, "node", "/usr/local/lib/clot-tools.mjs"]),
       onState: (state) => states.push(state),

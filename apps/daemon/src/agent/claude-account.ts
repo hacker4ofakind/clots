@@ -1,9 +1,9 @@
 /** What Settings shows for the Claude sign-in. `email` is empty when the CLI left a login but not whose it is. */
 export type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
 
-export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › General.";
+export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › Models.";
 /** Stands in for the CLI's own error when a session on the `.env` token cannot authenticate: its text says to run `/login`, which a Clots user cannot. */
-export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › General, or replace the token in the server's `.env` file.";
+export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › Models, or replace the token in the server's `.env` file.";
 
 /** The access token is renewed when it has less than this left. */
 const RENEW_AHEAD_MS = 30 * 60_000;

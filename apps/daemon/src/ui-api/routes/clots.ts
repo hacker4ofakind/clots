@@ -25,8 +25,6 @@ export interface ClotRouteDeps {
   now: () => number;
   /** How the engine under a Clot is, for one that runs on it. */
   engine?: (clot: string) => ClotSummary["engine"];
-  /** What a worker really runs on, where its row does not say it. */
-  workerLabel?: (w: WorkerRow) => string | undefined;
   /** A Teach recording's card, for the chat's `teach` messages. */
   teachCard?: (id: string) => TeachCard | undefined;
   /** The scripted setup chat: while it runs, its Clot takes nothing but answers to it. */
@@ -132,7 +130,7 @@ export function registerClotRoutes(api: UiApi, d: ClotRouteDeps): void {
       const view = blocks.has(row.id) ? { ...row, blocks: blocks.get(row.id) } : row;
       if (view.ref === null) return view;
       if (view.kind === "ask") return { ...view, ask: askCard(Number(view.ref)) };
-      if (view.kind === "workers") return { ...view, workers: store.workersOfTurn(view.ref).map((w) => workerView(w, d.workerLabel?.(w))) };
+      if (view.kind === "workers") return { ...view, workers: store.workersOfTurn(view.ref).map(workerView) };
       if (view.kind === "teach") {
         const card = d.teachCard?.(view.ref);
         return card ? { ...view, teach: card } : view;

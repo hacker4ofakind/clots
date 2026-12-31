@@ -1,6 +1,7 @@
 export type Effort = "low" | "medium" | "high" | "xhigh";
 /** The main session only ever runs at these. */
-export type WorkerModel = "opus" | "sonnet" | "haiku";
+/** The models a Clot can run on, by the short names the tools and the configuration use: the first three on a Claude plan, the others on a ChatGPT one. */
+export type ModelName = "opus" | "sonnet" | "haiku" | "astra" | "sol" | "terra";
 
 /** Why a session was started: the previous one filled its context, the user asked for a fresh one, or the Clot moved onto a repository. */
 /** "lost": the engine has no record of the session any more, and the seed is the chat's last messages. */

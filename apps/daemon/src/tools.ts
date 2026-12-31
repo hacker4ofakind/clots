@@ -27,7 +27,8 @@ import { tryRecipe, type Hub } from "./watch.js";
 import { checkSend, matchStanding, MAX_CHANGED_WORDS, mentionsNotify } from "./standing.js";
 import type { HandOverRequest } from "./hand-over.js";
 import type { CalendarChangeRow, Store } from "./store.js";
-import type { Effort, WorkerModel } from "./types.js";
+import type { WorkerRole } from "./models.js";
+import type { Effort, ModelName } from "./types.js";
 import type { Workers } from "./workers.js";
 import type { BrowserToolSet } from "./browser/tools.js";
 import type { Caller } from "./browser/tabs.js";
@@ -170,7 +171,7 @@ export interface DaemonTools extends SharedTools, Partial<MemoryTools>, Partial<
   watchTry?(recipe: WatchRecipe): Promise<string>;
   watch(a: { action: "set" | "remove"; file: RuleScope; recipe?: WatchRecipe; name?: string }): Promise<string>;
   webhook(a: { action: "set" | "remove"; file: RuleScope; recipe?: WebhookRecipe; name?: string }): Promise<string>;
-  startSession(a: { title: string; brief: string; model: WorkerModel; effort: Effort }): Promise<string>;
+  startSession(a: { title: string; brief: string; role?: WorkerRole; model?: ModelName; effort?: Effort }): Promise<string>;
   messageWorker(a: { id: string; text: string }): Promise<string>;
   stopWorker(a: { id: string }): Promise<string>;
   /** Only where GitHub can be asked. */

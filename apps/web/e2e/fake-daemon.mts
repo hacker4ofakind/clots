@@ -46,6 +46,7 @@ import { createFakeAudit } from "./fake-audit.mts";
 import { createFakeMemory } from "./fake-memory.mts";
 import { createFakeProject } from "./fake-project.mts";
 import { createFakeSetup } from "./fake-setup.mts";
+import { registerFakeChatGpt } from "./fake-chatgpt.mts";
 import { registerFakeClaudeLogin } from "./fake-claude-login.mts";
 import { registerFakeImport } from "./fake-import.mts";
 import { reaches, registerFakeOnboarding } from "./fake-onboarding.mts";
@@ -258,6 +259,7 @@ configStore.watch();
 const permissionRules = new PermissionRules(() => configStore.current.permissions, (clot) => excludedRules(store.setup, clot));
 const permissionEdits = new PermissionEdits({ config: configStore, store });
 registerPermissionRoutes(api, { rules: permissionRules, edits: permissionEdits, clots: () => NAMES, exclusions: () => store.setup.overlays("permission").map((o) => ({ rule: o.baseId, clot: o.layer })) });
+const fakeChatGpt = registerFakeChatGpt(api, { config: configStore }, async (engine) => void (await bus.emit("clot.engine", { clot: "Truecast", engine })));
 registerSettingsRoutes(api, {
   config: configStore,
   announce: () => undefined,
@@ -519,6 +521,7 @@ const control = http.createServer(async (req, res) => {
   });
   else if (url.startsWith("/project/")) out = (await fakeProject.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   else if (url.startsWith("/improve/")) out = (await fakeMemory.control(url, data, clots)) ?? { error: "no such control" };
+  else if (url.startsWith("/chatgpt/")) out = fakeChatGpt.control(url, data);
   else if (url.startsWith("/setup/")) out = (await fakeSetup.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   else if (url.startsWith("/audit/")) out = (await fakeAudit.control(url, data, () => fakeMemory.reset())) ?? { error: "no such control" };
   // An event for a Clot, as a source would deliver one: { clot, title }.

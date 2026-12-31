@@ -1,11 +1,12 @@
 import type { RunnerOptions } from "../agent/runner.js";
-import type { WorkerModel } from "../types.js";
+import { MODELS, WORKER_ROLES, type ModelChoice, type RoleChoices, type WorkerRole } from "../models.js";
 import { EngineApiError } from "./api.js";
+import { ChatGptLogin } from "./chatgpt-login.js";
 import { ClotTools } from "./clot-tools.js";
 import { EngineContainer, PROBE_FOLDER, type EngineStateName } from "./container.js";
 import { EngineHub } from "./events.js";
 import { EngineFolders, type FoldersOptions } from "./folder.js";
-import { EngineRunner } from "./runner.js";
+import { EngineRunner, type EngineRunnerDeps } from "./runner.js";
 import type { EngineSessions } from "./sessions.js";
 
 /** A model of the engine, with how hard it thinks. */
@@ -14,26 +15,14 @@ export interface EngineModel {
   id: string;
   /** "" for a model that has no such choice. */
   variant: string;
-  /** How it is shown: "Astra high". */
-  label: string;
 }
 
-const openai = (id: string, variant: string, name: string): EngineModel => ({ providerID: "openai", id, variant, label: `${name} ${variant}` });
+export const engineModel = ({ model, effort }: ModelChoice): EngineModel => ({ providerID: "openai", id: MODELS[model].id, variant: effort });
 
-/** The test Clot's models, by the names the tools use today. The effort a call names is not looked at. */
-export const PILOT_MODELS: Record<"main" | WorkerModel, EngineModel> = {
-  main: openai("gpt-6.3-astra", "medium", "Astra"),
-  opus: openai("gpt-6.3-astra", "high", "Astra"),
-  sonnet: openai("gpt-6.2-sol", "high", "Sol"),
-  haiku: openai("gpt-6.2-sol", "medium", "Sol"),
-};
-export type EngineModels = typeof PILOT_MODELS;
-
-export type EngineState = { state: "off" | "ready" | "restarting" | "failed"; reason?: string };
+/** `signed-out`: it runs, and its turns wait for a sign-in to ChatGPT. */
+export type EngineState = { state: "off" | "ready" | "restarting" | "failed" | "signed-out"; reason?: string };
 
 export const TAKEN_CLOT = "Choose a new Clot for the engine test.";
-const SIGNED_OUT = "it is not signed in to ChatGPT";
-export const SIGN_IN = "docker exec -it clots-engine sh -c 'set -a; . /engine/run/env; exec opencode --server http://127.0.0.1:4096 auth login openai --method chatgpt-headless'";
 /** An outage shorter than this is not shown. */
 const SHOW_AFTER_MS = 5_000;
 const SIGN_IN_POLL_MS = 5_000;
@@ -45,7 +34,10 @@ export interface PilotOptions {
   sessions: EngineSessions;
   container: ConstructorParameters<typeof EngineContainer>[0];
   folders: Omit<FoldersOptions, "source" | "write" | "models">;
-  models?: EngineModels;
+  /** What is chosen for each kind of work, read at each use. */
+  models(): RoleChoices;
+  /** What turns run on, for tests. */
+  modelOf?: EngineRunnerDeps["modelOf"];
   /** The docker name of a Clot's container and its helper, for tests. */
   containerOf?: (clot: string) => string;
   tools?: ClotTools;
@@ -63,23 +55,34 @@ export class EnginePilot {
   readonly clot: string;
   readonly hub: EngineHub;
   private engine: EngineContainer;
-  private models: EngineModels;
+  /** Signing in to ChatGPT from the app. */
+  readonly login: ChatGptLogin;
   private now: EngineState = { state: "ready" };
   private signedIn = false;
+  /** Signed out from the app: a model still listed for a moment says nothing, only a new sign-in does. */
+  private left = false;
   private showing: NodeJS.Timeout | undefined;
   private asking: NodeJS.Timeout | undefined;
 
   constructor(private o: PilotOptions) {
     this.clot = o.clot;
-    this.models = o.models ?? PILOT_MODELS;
     const tools = o.tools ?? new ClotTools();
     this.engine = new EngineContainer({ log: o.log, ...o.container, onState: (state, reason) => this.changed(state, reason) });
-    const folders = new EngineFolders({ ...o.folders, source: tools, write: (folder, files) => this.engine.writeFolder(folder, files), models: this.models });
+    const folders = new EngineFolders({ ...o.folders, source: tools, write: (folder, files) => this.engine.writeFolder(folder, files), models: () => Object.fromEntries(WORKER_ROLES.map((role) => [role, engineModel(o.models()[role])])) as Record<WorkerRole, EngineModel> });
     this.hub = new EngineHub({ engine: this.engine, sessions: o.sessions, folders, tools, container: o.containerOf, log: o.log });
+    this.login = new ChatGptLogin({
+      api: (method, at, body) => this.hub.api(method, at, { ...(body === undefined ? {} : { body }), folder: PROBE_FOLDER }),
+      onSignedIn: () => {
+        this.left = false;
+        void this.lookForSignIn();
+      },
+      log: (line) => this.log(line),
+    });
     this.engine.onUp(() => void this.lookForSignIn());
     this.engine.onDown(() => {
       this.signedIn = false;
       clearTimeout(this.asking);
+      this.login.lost();
     });
   }
 
@@ -103,11 +106,26 @@ export class EnginePilot {
   }
 
   runner(options: RunnerOptions): EngineRunner {
-    return new EngineRunner({ ...options, onAuthError: () => this.signedOut() }, { hub: this.hub, models: this.models });
+    return new EngineRunner({ ...options, onAuthError: () => this.signedOut() }, { hub: this.hub, ...(this.o.modelOf ? { modelOf: this.o.modelOf } : {}) });
   }
 
-  label(model: WorkerModel): string {
-    return this.models[model].label;
+  /** Whether the engine is up, signed in or not: it can be signed in to. */
+  up(): boolean {
+    return this.engine.current !== undefined;
+  }
+
+  /** Signs out of ChatGPT: turns wait until someone signs in again. */
+  async signOut(): Promise<void> {
+    this.left = true;
+    try {
+      await this.login.signOut();
+    } catch (error) {
+      this.left = false;
+      throw error;
+    }
+    this.signedIn = false;
+    this.show({ state: "signed-out" });
+    void this.lookForSignIn();
   }
 
   private show(state: EngineState): void {
@@ -119,7 +137,7 @@ export class EnginePilot {
   }
 
   private outage(): void {
-    if (this.showing !== undefined || this.now.state !== "ready") return;
+    if (this.showing !== undefined || (this.now.state !== "ready" && this.now.state !== "signed-out")) return;
     this.showing = setTimeout(() => this.show({ state: "restarting" }), this.o.showAfterMs ?? SHOW_AFTER_MS);
   }
 
@@ -133,7 +151,7 @@ export class EnginePilot {
     clearTimeout(this.asking);
     const engine = this.engine.current;
     if (!engine) return;
-    const listed = async () => (await this.hub.api<{ data: { id: string; providerID: string }[] }>("GET", "/api/model", { folder: PROBE_FOLDER })).data.some((one) => one.id === this.models.main.id && one.providerID === this.models.main.providerID);
+    const listed = async () => (await this.hub.api<{ data: { id: string; providerID: string }[] }>("GET", "/api/model", { folder: PROBE_FOLDER })).data.some((one) => one.providerID === "openai") && (!this.left || (await this.login.connections()).length > 0);
     const told = Date.now();
     let said = false;
     const look = async (): Promise<void> => {
@@ -142,6 +160,7 @@ export class EnginePilot {
         await this.hub.heard().catch(() => undefined);
         if (this.engine.current !== engine) return;
         this.signedIn = true;
+        this.left = false;
         this.show({ state: "ready" });
         this.o.onReady();
         return;
@@ -149,8 +168,8 @@ export class EnginePilot {
       // The models are listed some seconds after the start: only then is their absence a sign.
       if (!said && Date.now() - told > 30_000) {
         said = true;
-        this.log(`${SIGNED_OUT}. Sign in with: ${SIGN_IN}`);
-        this.show({ state: "failed", reason: SIGNED_OUT });
+        this.log("it is not signed in to ChatGPT. Sign in under Settings › Models.");
+        this.show({ state: "signed-out" });
       }
       this.asking = setTimeout(() => void look(), said ? SIGN_IN_POLL_MS : 500);
     };
@@ -166,10 +185,10 @@ export class EnginePilot {
   }
 
   private signedOut(): void {
-    this.log(`its ChatGPT sign-in was refused. Sign in again with: ${SIGN_IN}`);
+    this.log("its ChatGPT sign-in was refused. Sign in again under Settings › Models.");
     if (!this.signedIn) return;
     this.signedIn = false;
-    this.show({ state: "failed", reason: SIGNED_OUT });
+    this.show({ state: "signed-out" });
     // Nothing tells of a new sign-in, and a refused one is still listed: after a while the next turn finds out.
     clearTimeout(this.asking);
     this.asking = setTimeout(() => void this.lookForSignIn(), this.o.signInRetryMs ?? SIGN_IN_RETRY_MS);
@@ -179,6 +198,7 @@ export class EnginePilot {
   async shutdown(): Promise<void> {
     clearTimeout(this.showing);
     clearTimeout(this.asking);
+    this.login.lost();
     await Promise.race([this.hub.endAll(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
     this.hub.close();
     this.engine.detach();

@@ -34,6 +34,8 @@ import { ConfigStore } from "./config-store.js";
 import { registerSettingsRoutes } from "./ui-api/routes/settings.js";
 import { registerIntegrationRoutes } from "./ui-api/routes/integrations.js";
 import { registerClaudeLoginRoutes } from "./ui-api/routes/claude-login.js";
+import { registerModelRoutes } from "./ui-api/routes/models.js";
+import type { Plan } from "./models.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
 import { registerGithubSuggestRoutes } from "./ui-api/routes/github-suggest.js";
 import { ClotCreator, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
@@ -119,7 +121,6 @@ import { askEmail, emailKind, type SendRequest } from "./asks/email.js";
 import { askChoice, choiceKind } from "./asks/choice.js";
 import { askMerge, mergeKind, withdrawMerges, type MergePayload } from "./asks/merge.js";
 import { memoryKind } from "./asks/memory.js";
-import type { WorkerModel } from "./types.js";
 import { EnginePilot, refusal as engineRefusal, type EngineState } from "./engine/pilot.js";
 import { mayRead, type EngineRunner } from "./engine/runner.js";
 import { askRule, ruleKind } from "./asks/rule.js";
@@ -361,7 +362,7 @@ meter.onChange(() => {
   if (meter.rolloverWindow() !== undefined) for (const clot of clots.values()) clot.kick();
 });
 
-const spend = new SpendLog({ store, label: (w) => workerLabel(w), now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter, plan: (clot) => (onEngine(clot) ? pilot!.hub.plan : undefined) });
+const spend = new SpendLog({ store, now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter, plan: (clot) => (onEngine(clot) ? pilot!.hub.plan : undefined) });
 
 /** Follows the drafts the Clots save, and before each turn tells the Clot which the user sent or deleted. Made before the Clots start, so that their first turns already check; it follows the mail accounts as they change. */
 const drafts = new DraftTracker({ store, accounts: config.sources.email, lookup: draftFates, timeZone: config.timeZone, now: () => Date.now(), log: (text, error) => console.warn(text, error) });
@@ -548,13 +549,13 @@ let pilot: EnginePilot | undefined;
 let pilotRefused: string | undefined;
 const onEngine = (clot: string): boolean => pilot?.clot === clot;
 const engineRunners = new Map<string, EngineRunner>();
-/** What a worker really runs on, when that is not what the model it was started with says. */
-const workerLabel = (w: { clot: string; model: WorkerModel }): string | undefined => (onEngine(w.clot) ? pilot!.label(w.model) : undefined);
+const planOf = (clot: string): Plan => (onEngine(clot) ? "chatgpt" : "claude");
 const engineStateOf = (clot: string): EngineState | undefined => (onEngine(clot) ? pilot!.state() : pilotRefused !== undefined && config.engineTest?.clot === clot ? { state: "failed", reason: pilotRefused } : undefined);
 
 const workers = new Workers({
   store,
-  engine: { has: onEngine, ready: () => pilot?.ready() ?? false, label: (model) => pilot!.label(model) },
+  engine: { has: onEngine, ready: () => pilot?.ready() ?? false },
+  models: (clot) => ({ plan: planOf(clot), choices: config.models[planOf(clot)] }),
   // A worker's tools are its main session's shared ones, made for the turn that started it.
   promptNote: () => composioNote(config.sources.composio),
   tools: (ctx) => makeSharedTools(toolDeps, ctx),
@@ -1098,10 +1099,10 @@ const onboarding = new OnboardingChat({
   },
   log: (text) => console.log(text),
 });
-registerClotRoutes(ui, { store, conv, asks, engine: engineStateOf, workerLabel, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
+registerClotRoutes(ui, { store, conv, asks, engine: engineStateOf, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
 registerOnboardingRoutes(ui, onboarding);
 registerPermissionRoutes(ui, { rules: permissionRules, edits: permissionEdits, clots: () => names, exclusions: () => store.setup.overlays("permission").map((o) => ({ rule: o.baseId, clot: o.layer })) });
-registerWorkerRoutes(ui, { store, label: workerLabel, workers: { stop: (clot, id) => workers.stop(clot, id) } });
+registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
 registerTeachRoutes(ui, { teach, names: () => names });
@@ -1299,6 +1300,20 @@ const creator: ClotCreator = new ClotCreator({
   },
 });
 registerClaudeLoginRoutes(ui, { login: claudeLogin, account });
+registerModelRoutes(ui, {
+  config: configStore,
+  announce: announceConfig,
+  claudeWindows: () => {
+    const { fiveHour, sevenDay } = meter.snapshot();
+    return [...(fiveHour ? [{ minutes: 300, percent: fiveHour.percent, resetsAt: fiveHour.resetsAt / 1000 }] : []), ...(sevenDay ? [{ minutes: 10_080, percent: sevenDay.percent, resetsAt: sevenDay.resetsAt / 1000 }] : [])];
+  },
+  chatgpt: () => {
+    if (!pilot) return pilotRefused === undefined || config.engineTest === null ? undefined : { clot: config.engineTest.clot, refused: pilotRefused };
+    const on = pilot;
+    const open = () => on.hub.plan.filter((one) => one.resetsAt * 1000 > Date.now()).map((one) => ({ ...(one.minutes === undefined ? {} : { minutes: one.minutes }), percent: one.usedPercent, resetsAt: one.resetsAt }));
+    return { clot: on.clot, state: () => on.state(), up: () => on.up(), ready: () => on.ready(), windows: open, login: on.login, signOut: () => on.signOut() };
+  },
+});
 registerGithubSuggestRoutes(ui, { token: githubToken });
 registerClotAdminRoutes(ui, {
   creator,
@@ -1418,8 +1433,10 @@ if (config.engineTest !== null) {
   else {
     const window = Number(process.env.CLOTS_TEST_WORKER_WINDOW);
     if (window > 0) console.warn(`[engine] CLOTS_TEST_WORKER_WINDOW is set: workers' models are told a window of ${window} tokens, so they are compacted early. This is for tests only.`);
+    store.nameEngineWorkers(clot);
     pilot = new EnginePilot({
       clot,
+      models: () => config.models.chatgpt,
       sessions: store.engine,
       container: { state: { get: () => store.getState("engine"), set: (value) => store.setState("engine", value) } },
       folders: {
@@ -1512,6 +1529,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     ...(engineRunner ? {} : { gate }),
     held: () => onboarding.running(c.name) || (engineRunner !== undefined && !pilot!.ready()),
     onEngine: engineRunner !== undefined,
+    mainModel: () => config.models[planOf(c.name)].main,
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
     widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
     rolloverPercent: config.rolloverPercent,

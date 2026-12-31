@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Clot, type ClotDeps } from "../src/clot.js";
 import type { DaemonTools, TurnContext } from "../src/tools.js";
+import type { ModelChoice } from "../src/models.js";
 import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
 import type { AgentRunner, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
@@ -131,6 +132,46 @@ beforeEach(async () => {
   extra = {};
   clot = build();
   await clot.init();
+});
+
+describe("what the chat runs on", () => {
+  let main: ModelChoice;
+  const made = () => runner.calls.map((call) => `${call.model} ${call.effort}`);
+  beforeEach(() => {
+    main = { model: "opus", effort: "low" };
+    extra = { mainModel: () => main };
+    clot = build();
+  });
+
+  it("is what is chosen when a message comes, while what only reads the session stays on what holds its cache", async () => {
+    await clot.onMessage(msg("one"));
+    main = { model: "sonnet", effort: "high" };
+    await clot.side("a question");
+    await clot.keepWarm();
+    await clot.onMessage(msg("two"));
+    await clot.side("another");
+    expect(made()).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low", "claude-opus-5-6 low", "claude-sonnet-5-6 high", "claude-sonnet-5-6 high"]);
+  });
+
+  it("does not move a session onto a model whose window it nearly fills", async () => {
+    main = { model: "sol", effort: "medium" };
+    await clot.onMessage(msg("one"));
+    const { id } = store.activeSession("graphite")!;
+    store.setContext(id, { tokens: 350_000, window: 628_000 });
+    main = { model: "astra", effort: "medium" };
+    await clot.onMessage(msg("two"));
+    store.setContext(id, { tokens: 50_000, window: 628_000 });
+    await clot.onMessage(msg("three"));
+    expect(runner.calls.map((call) => call.model)).toEqual(["gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.3-astra"]);
+  });
+
+  it("takes a session from before this was kept to have run on the default", async () => {
+    await clot.onMessage(msg("one"));
+    (store as unknown as { db: { exec(sql: string): void } }).db.exec("UPDATE sessions SET ran_model = NULL, ran_effort = NULL");
+    main = { model: "sonnet", effort: "xhigh" };
+    await clot.side("a question");
+    expect(made().at(-1)).toBe("claude-opus-5-6 low");
+  });
 });
 
 describe("which prompts count as typed by the user", () => {

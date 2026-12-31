@@ -25,7 +25,15 @@ test.describe("the engine's banner", () => {
       await expect(banner).toHaveText(/can't start/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
+      await control(request, "/engine", { clot: "Truecast", engine: { state: "signed-out" } });
+      const signedOut = page.getByRole("status").filter({ hasText: "Not signed in to ChatGPT. Messages will wait." });
+      await expect(signedOut).toBeVisible();
+      // A phone has no settings to be sent to.
+      const phone = page.viewportSize()!.width < 768;
+      await expect(signedOut.getByRole("link", { name: "Sign in" })).toBeVisible({ visible: !phone });
+      await expect(signedOut.getByText("Sign in on a computer")).toBeVisible({ visible: phone });
       await control(request, "/engine", { clot: "Truecast", engine: { state: "ready" } });
+      await expect(signedOut).toHaveCount(0);
       await expect(banner).toHaveCount(0);
     });
   }

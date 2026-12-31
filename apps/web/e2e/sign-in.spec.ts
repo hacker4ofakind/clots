@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { control } from "./helpers";
 
-// Signing in to Claude from Settings, General and from a Clot's setup checklist, against the fake daemon: the real login and routes over
+// Signing in to Claude from Settings, Models and from a Clot's setup checklist, against the fake daemon: the real login and routes over
 // a fake CLI. A code that starts with "good" signs in as owner@example.com; any other is rejected as the CLI rejects it.
 
 const NOT_SIGNED_IN = "Not signed in (Clots use the server's token)";
@@ -16,15 +16,15 @@ const dialog = (page: Page) => page.getByRole("dialog", { name: "Sign in to Clau
 const field = (page: Page) => page.getByLabel("Paste the code");
 const finish = (page: Page) => page.getByRole("button", { name: "Finish", exact: true });
 
-/** Opens the sign-in from General and presses "Sign in with Claude", until the code field is there. */
+/** Opens the sign-in from Models and presses "Sign in with Claude", until the code field is there. */
 async function startSignIn(page: Page) {
   await row(page).getByRole("button", { name: /^Sign in/ }).click();
   await dialog(page).getByRole("button", { name: "Sign in with Claude" }).click();
   await expect(field(page)).toBeVisible();
 }
 
-test("General has one Claude row for all Clots, and a full sign-in changes it", async ({ page }) => {
-  await page.goto("/settings/general");
+test("Models has one Claude row for all Clots, and a full sign-in changes it", async ({ page }) => {
+  await page.goto("/settings/models");
   await expect(page.getByRole("heading", { name: "Claude", exact: true })).toBeVisible();
   await expect(row(page)).toHaveCount(1);
   await expect(row(page)).toContainText(NOT_SIGNED_IN);
@@ -47,7 +47,7 @@ test("General has one Claude row for all Clots, and a full sign-in changes it", 
 
 test("Sign in again opens at the button with who is signed in above it, and a wrong code keeps the working login", async ({ page, request }) => {
   await control(request, "/claude-login/signed-in");
-  await page.goto("/settings/general");
+  await page.goto("/settings/models");
   await expect(row(page)).toContainText(SIGNED_IN);
   await row(page).getByRole("button", { name: "Sign in again" }).click();
   await expect(dialog(page).getByText(SIGNED_IN)).toBeVisible();
@@ -65,7 +65,7 @@ test("Sign in again opens at the button with who is signed in above it, and a wr
 });
 
 test("closing during a sign-in asks Stop signing in?", async ({ page }) => {
-  await page.goto("/settings/general");
+  await page.goto("/settings/models");
   await startSignIn(page);
   const first = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
 
@@ -90,7 +90,7 @@ test("the dialog stays until the stop is answered, so the next one starts afresh
     await held;
     await route.continue();
   });
-  await page.goto("/settings/general");
+  await page.goto("/settings/models");
   await startSignIn(page);
   const first = await dialog(page).getByRole("link", { name: "Open Claude" }).getAttribute("href");
   await page.keyboard.press("Escape");
@@ -106,7 +106,7 @@ test("the dialog stays until the stop is answered, so the next one starts afresh
 });
 
 test("stopping too late, as the login is moved into place, still updates the row once it is done", async ({ page }) => {
-  await page.goto("/settings/general");
+  await page.goto("/settings/models");
   await startSignIn(page);
   await field(page).fill("good-slow#state");
   await finish(page).click();
@@ -119,7 +119,7 @@ test("stopping too late, as the login is moved into place, still updates the row
 });
 
 test("Finish is disabled when the field is empty and while the code is checked", async ({ page }) => {
-  await page.goto("/settings/general");
+  await page.goto("/settings/models");
   await startSignIn(page);
   await expect(finish(page)).toBeDisabled();
   await field(page).fill("good-code#state");
@@ -132,10 +132,10 @@ test("Finish is disabled when the field is empty and while the code is checked",
   await expect(dialog(page).getByText(SIGNED_IN)).toBeVisible();
 });
 
-test("Enter in the code field finishes the sign-in and does not save General", async ({ page }) => {
+test("Enter in the code field finishes the sign-in and does not save the page", async ({ page }) => {
   const puts: string[] = [];
-  page.on("request", (r) => r.method() === "PUT" && r.url().includes("/settings/general") && puts.push(r.url()));
-  await page.goto("/settings/general");
+  page.on("request", (r) => r.method() === "PUT" && r.url().includes("/settings/models") && puts.push(r.url()));
+  await page.goto("/settings/models");
   await startSignIn(page);
   await field(page).fill("wrong#code");
   await field(page).press("Enter");
