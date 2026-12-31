@@ -60,6 +60,8 @@ export interface TurnContext {
   handoff?: string;
   /** A chat turn only: the user's own message that started it, and any they fed into it since. The one text the write reviewer may trust. */
   userText?: string;
+  /** Of that, what the user typed: a widget's or a Clapboard's answer holds words the Clot wrote. */
+  typedText?: string;
   /**
    * Set for a worker's turn. Its kind, event and digest are then those of the main-session turn that started it, so the tools hold it
    * to what that turn could do: a worker an event turn started may answer that event, and only one the user's message started acts
@@ -480,7 +482,7 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         const events = (ctx.digest ?? (ctx.event === undefined ? [] : [ctx.event])).map((event) => event.id);
         // A model or an effort is the user's to ask for: what their own message does not name is what the role is set to.
         const { model, effort, ...plain } = a;
-        const asked = ctx.kind === "chat" && !ctx.outsider ? namedByUser(ctx.userText ?? "", { model, effort }) : {};
+        const asked = ctx.kind === "chat" && !ctx.outsider ? namedByUser(ctx.typedText ?? "", { model, effort }) : {};
         const unasked = [model, effort].filter((one) => one !== undefined && one !== asked.model && one !== asked.effort);
         const text = await d.workers.start(ctx.clot, { ...plain, ...asked, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
         return unasked.length === 0 ? text : `${text} (Left out: ${unasked.join(" and ")}, which the user's message does not name. The worker runs on what its role is set to.)`;

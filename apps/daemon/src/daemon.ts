@@ -225,6 +225,7 @@ for (const s of skippedAccounts) console.error(`[config] sources.composio entry 
 fs.mkdirSync("data", { recursive: true });
 const store = new Store("data/clots.db");
 store.tellSessions("told:worker-roles", ROLES_NOTE);
+store.nameEngineWorkers(config.engineTest?.clot);
 let onEvent: (event: ClotEvent) => void = () => undefined;
 /**
  * Hands a stored event on: to the pipeline, or nowhere when its source already knew it goes no
@@ -1434,7 +1435,6 @@ if (config.engineTest !== null) {
   else {
     const window = Number(process.env.CLOTS_TEST_WORKER_WINDOW);
     if (window > 0) console.warn(`[engine] CLOTS_TEST_WORKER_WINDOW is set: workers' models are told a window of ${window} tokens, so they are compacted early. This is for tests only.`);
-    store.nameEngineWorkers();
     pilot = new EnginePilot({
       clot,
       models: () => config.models.chatgpt,

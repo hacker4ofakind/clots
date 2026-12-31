@@ -112,6 +112,34 @@ describe("the Clot that tries the engine", () => {
     await pilot.shutdown();
   });
 
+  it("is not made ready by an engine that comes up again during a sign-out", async () => {
+    let readied = 0;
+    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => void (readied += 1), log: () => undefined });
+    const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
+    const up = {};
+    let removed!: () => void;
+    let logins = ["one"];
+    Object.defineProperty(inner.engine, "current", { get: () => up });
+    inner.hub.heard = async () => undefined;
+    inner.hub.api = async (method, at) => {
+      if (at === "/api/model") return { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] };
+      if (method === "DELETE") {
+        await new Promise<void>((resolve) => (removed = resolve));
+        logins = [];
+      }
+      return { data: { connections: logins.map((id) => ({ type: "credential", id, method: "oauth" })) } };
+    };
+    const out = pilot.signOut();
+    await until(() => removed !== undefined);
+    await inner.lookForSignIn();
+    expect(readied).toBe(0);
+    removed();
+    await out;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect([pilot.ready(), readied]).toEqual([false, 0]);
+    await pilot.shutdown();
+  });
+
   it("does not call an image missing when Docker did not answer", async () => {
     const lines: string[] = [];
     const { PATH } = process.env;

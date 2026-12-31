@@ -160,6 +160,10 @@ describe("what the chat runs on", () => {
     await clot.onMessage(msg("two"));
     await clot.side("a question");
     expect(made().at(-1)).toBe("claude-opus-5-6 low");
+    // A ping that works says nothing of the turn that did not.
+    await clot.keepWarm();
+    await clot.side("another");
+    expect(made().slice(-2)).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low"]);
   });
 
   it("does not move a session onto a model whose window it nearly fills", async () => {
@@ -180,6 +184,20 @@ describe("what the chat runs on", () => {
     main = { model: "sonnet", effort: "xhigh" };
     await clot.side("a question");
     expect(made().at(-1)).toBe("claude-opus-5-6 low");
+  });
+});
+
+describe("what the user typed", () => {
+  it("is told apart from what a widget sent for them", async () => {
+    const contexts: TurnContext[] = [];
+    extra = { makeTools: (context) => (contexts.push(context), {} as DaemonTools) };
+    clot = build();
+    for (const [text, data] of [["use Opus", undefined], ["Chosen: Opus", { composed: true }]] as const) {
+      const m = msg(text);
+      store.conversation.add({ id: m.id, clot: "graphite", sessionId: "sess-1", kind: "user", text, data, createdAt: now.getTime() });
+      await clot.onMessage(m);
+    }
+    expect(contexts.map((context) => [context.userText, context.typedText])).toEqual([["use Opus", "use Opus"], ["Chosen: Opus", undefined]]);
   });
 });
 

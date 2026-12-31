@@ -838,14 +838,14 @@ export class Store {
   }
 
   /**
-   * Workers that ran on the engine before their rows said on what: they had Claude's names, and ran on these. Done once; one that
-   * has no session of the engine's ran on Claude, or never.
+   * Workers of the Clot on the engine from before their rows said what they ran on: they had Claude's names, and ran on these. Done
+   * once, before any turn: from then on a row says what ran. One with no session of the engine's ran on Claude, or never.
    */
-  nameEngineWorkers(): void {
+  nameEngineWorkers(clot: string | undefined): void {
     if (this.getState("named:engine-workers") !== undefined) return;
-    this.db
-      .prepare("UPDATE workers SET effort = CASE model WHEN 'haiku' THEN 'medium' ELSE 'high' END, model = CASE model WHEN 'opus' THEN 'astra' ELSE 'sol' END WHERE model IN ('opus', 'sonnet', 'haiku') AND id IN (SELECT session_id FROM engine_sessions)")
-      .run();
+    if (clot !== undefined) this.db
+      .prepare("UPDATE workers SET role = CASE model WHEN 'opus' THEN 'hard' WHEN 'haiku' THEN 'light' ELSE 'everyday' END, effort = CASE model WHEN 'haiku' THEN 'medium' ELSE 'high' END, model = CASE model WHEN 'opus' THEN 'astra' ELSE 'sol' END WHERE clot = ? AND model IN ('opus', 'sonnet', 'haiku') AND id IN (SELECT session_id FROM engine_sessions)")
+      .run(clot);
     this.setState("named:engine-workers", "done");
   }
 

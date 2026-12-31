@@ -57,9 +57,14 @@ it("names once what the engine's earlier workers ran on, and leaves those that r
   add("b", "sonnet", true);
   add("c", "haiku", true);
   add("d", "opus", false);
-  store.nameEngineWorkers();
+  store.createWorker({ id: "f", clot: "y", title: "t", brief: "b", model: "opus", effort: "low", branch: "b", base: null, worktree: "/w", urgent: false });
+  store.engine.begin("f", "y");
+  store.nameEngineWorkers("x");
   add("e", "haiku", true);
-  store.nameEngineWorkers();
+  store.nameEngineWorkers("x");
+  // Of a Clot that has left the engine: its rows are Claude's.
+  expect(store.getWorker("f")).toMatchObject({ model: "opus", effort: "low" });
+  expect(["a", "b", "c", "d"].map((id) => store.getWorker(id)!.role)).toEqual(["hard", "everyday", "light", null]);
   expect(Object.fromEntries(labels())).toEqual({ a: "Astra high", b: "Sol high", c: "Sol medium", d: "Opus 5.6 low", e: "Haiku 5.5 low" });
 });
 

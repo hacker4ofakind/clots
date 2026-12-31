@@ -299,7 +299,10 @@ export class Clot {
       // Refused once the turn's input has closed; the message then stays pending for the next turn.
       const images = this.imagesOf(m.id);
       if (!this.live.push(`${MIDTURN_PREFIX}\n${text}`, images.length === 0 ? undefined : images, promptIdOf(m.id), this.typed(m.id))) return;
-      if (this.liveContext) this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${text}`.trim();
+      if (this.liveContext) {
+        this.liveContext.userText = `${this.liveContext.userText ?? ""}\n\n${text}`.trim();
+        if (this.typed(m.id)) this.liveContext.typedText = `${this.liveContext.typedText ?? ""}\n\n${text}`.trim();
+      }
       store.setInboxStatus(m.id, "running");
       return;
     }
@@ -344,8 +347,8 @@ export class Clot {
     };
   }
 
-  /** What the latest turn of the chat was given to run on: the session's own once the model has answered. */
-  private chosen?: { session: string; choice: ModelChoice };
+  /** What the live turn of the chat was given to run on: the session's own once the model has answered. */
+  private chosen?: ModelChoice;
 
   /** What the session's cache is held by: what its last turn ran on, else what is chosen now. */
   private warm(session: SessionRow): ModelChoice {
@@ -377,7 +380,7 @@ export class Clot {
     const { window } = MODELS[wanted.model];
     const fits = !session.started || window === undefined || ((session.contextTokens ?? 0) / window) * 100 < this.d.rolloverPercent;
     const choice = fits ? wanted : this.warm(session);
-    this.chosen = { session: session.id, choice };
+    this.chosen = choice;
     return this.asked(choice);
   }
 
@@ -683,10 +686,11 @@ export class Clot {
   }
 
   /** Keeps the context a turn of the session left, for the budget of an audit. */
-  private measured(sessionId: string, result: TurnResult): void {
+  /** `ran` is what a turn of the chat was given to run on; the others run on what the session has. */
+  private measured(sessionId: string, result: TurnResult, ran?: ModelChoice): void {
     if (!(result.ok || result.responded === true || result.contextPercent > 0)) return;
     this.d.store.setContext(sessionId, result.context);
-    if (this.chosen?.session === sessionId) this.d.store.setRanOn(sessionId, this.chosen.choice);
+    if (ran) this.d.store.setRanOn(sessionId, ran);
   }
 
   /**
@@ -1079,7 +1083,9 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     await this.widgets?.finish().catch((error) => console.error(`[${name}] settling the turn's widgets failed:`, error));
     this.widgets = undefined;
     this.touch(result);
-    if (!notStarted) this.measured(session.id, result);
+    const ran = this.chosen;
+    this.chosen = undefined;
+    if (!notStarted) this.measured(session.id, result, ran);
     await this.bookMain(session.id, result.totalCostUsd, "the turn's");
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
       await conv.postActivity(name, result.activity).catch(() => undefined);
@@ -1440,7 +1446,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     this.liveKind = "chat";
     // The user's own words: the one text a write the Clot asks for may be judged against.
-    const context: TurnContext = { clot: name, kind: "chat", turnId: randomUUID(), outsider: row.outsider, userText: text };
+    const context: TurnContext = { clot: name, kind: "chat", turnId: randomUUID(), outsider: row.outsider, userText: text, ...(this.typed(row.id) ? { typedText: text } : {}) };
     this.liveContext = context;
     const images = this.imagesOf(row.id);
     this.live = this.begin({

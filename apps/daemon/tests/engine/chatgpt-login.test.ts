@@ -146,6 +146,20 @@ describe("signing in to ChatGPT", () => {
     expect(login.start().state).toBe("starting");
   });
 
+  it("stays closed to a new sign-in until every sign-out asked for is over", async () => {
+    let answerNow!: () => void;
+    slow = new Promise((resolve) => (answerNow = resolve));
+    login.start();
+    await until(() => asked.some((one) => one.startsWith("POST")));
+    const outs = [login.signOut(), login.signOut()];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(() => login.start()).toThrow(SigningOutError);
+    answerNow();
+    await Promise.all(outs);
+    expect(login.signingOut).toBe(false);
+    expect(logins).toEqual([]);
+  });
+
   it("tries again to end an attempt that a failed sign-out left", async () => {
     login.start();
     await until(() => state() === "waiting");

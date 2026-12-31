@@ -53,6 +53,53 @@ test("a choice made while a save is on its way stays, and is not saved yet", asy
   await expect(page.getByRole("alertdialog", { name: "Leave without saving?" })).toBeVisible();
 });
 
+test("a choice taken back while its save is on its way stays taken back, even when the page reloads its data first", async ({ page }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  let saved = () => {};
+  const applied = new Promise<void>((resolve) => (saved = resolve));
+  await page.route("**/api/d/settings/models", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    // The daemon has it, and the page hears of that before it hears the answer.
+    const response = await route.fetch();
+    saved();
+    await held;
+    await route.fulfill({ response });
+  });
+  await gotoLive(page, "/settings/models");
+  await pick(page, claude(page), "Light worker, model", "Haiku 5.5");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await pick(page, claude(page), "Light worker, model", "Sonnet 5.6");
+  await applied;
+  const reloaded = page.waitForResponse((r) => r.url().endsWith("/settings/models") && r.request().method() === "GET");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await reloaded;
+  answer();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(claude(page).getByRole("combobox", { name: "Light worker, model" })).toHaveText("Sonnet 5.6");
+});
+
+test("the answer to a save from before a sign-out does not sign the row in again", async ({ page, request }) => {
+  await control(request, "/chatgpt/set", { state: "signed-in" });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/d/settings/models", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.goto("/settings/models");
+  await pick(page, claude(page), "Light worker, model", "Haiku 5.5");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await row(page).getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("alertdialog", { name: "Sign out of ChatGPT?" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(row(page)).toContainText("Not signed in");
+  answer();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(row(page)).toContainText("Not signed in");
+});
+
 test("a main chat is offered no model that runs workers only", async ({ page }) => {
   await page.goto("/settings/models");
   await claude(page).getByRole("combobox", { name: "Main chat, model" }).click();

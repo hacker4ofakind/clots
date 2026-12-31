@@ -42,7 +42,8 @@ const active = (attempt: ChatGptLoginAttempt): boolean => attempt.state === "sta
  */
 export class ChatGptLogin {
   private entry: Entry | undefined;
-  private leaving = false;
+  /** The sign-out under way, which every further one joins. */
+  private leaving: Promise<void> | undefined;
   /** Attempts of the engine's that are to be ended: until they are, their code still signs in. */
   private stale = new Set<string>();
 
@@ -180,13 +181,17 @@ export class ChatGptLogin {
   }
 
   /** Ends a running attempt, so that it cannot sign in again behind this, and removes every ChatGPT login the engine holds. */
-  async signOut(): Promise<void> {
-    this.leaving = true;
-    try {
-      await this.cancel();
-      if (!(await this.clear((now) => now))) throw new Error("some ChatGPT logins are still there");
-    } finally {
-      this.leaving = false;
-    }
+  signOut(): Promise<void> {
+    return (this.leaving ??= this.leave().finally(() => (this.leaving = undefined)));
+  }
+
+  /** Whether a sign-out is under way: what is still listed then is on its way out. */
+  get signingOut(): boolean {
+    return this.leaving !== undefined;
+  }
+
+  private async leave(): Promise<void> {
+    await this.cancel();
+    if (!(await this.clear((now) => now))) throw new Error("some ChatGPT logins are still there");
   }
 }

@@ -125,7 +125,7 @@ export class EnginePilot {
       await this.login.signOut();
     } catch (error) {
       this.left = false;
-      if (!this.signedIn) void this.lookForSignIn();
+      if (!this.signedIn && !this.login.signingOut) void this.lookForSignIn();
       throw error;
     }
     this.signedIn = false;
@@ -155,6 +155,8 @@ export class EnginePilot {
   private async lookForSignIn(): Promise<void> {
     clearTimeout(this.asking);
     const mine = (this.looks += 1);
+    // The engine may have come up again meanwhile: whoever signs out looks once that is over.
+    if (this.login.signingOut) return;
     const engine = this.engine.current;
     const over = () => this.engine.current !== engine || this.looks !== mine;
     if (!engine) return;

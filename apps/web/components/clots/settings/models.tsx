@@ -29,6 +29,7 @@ export function ModelSettings() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const savedNow = useRef<PlanModels>(undefined);
+  const submitting = useRef(false);
 
   // The form is the page's own copy to edit. An answer that comes later replaces what was not edited.
   // Its own state: an answer about the sign-in must not bring back the page as it was when it was asked for.
@@ -37,6 +38,8 @@ export function ModelSettings() {
     setChatgpt(page.chatgpt);
     const before = savedNow.current;
     savedNow.current = page.models;
+    // While a save is out this answer may be from before it or after it: the save's own end sorts the form out.
+    if (submitting.current) return;
     setForm((f) => (f && before ? rebaseEdits(f, before, page.models) : page.models));
   }, []);
   const { data, setData, status, failure, retrying, retry, reload } = useLoad(() => apiParsed(modelsPageSchema, "/settings/models"), { onData });
@@ -67,21 +70,26 @@ export function ModelSettings() {
   if (!form || !data || !chatgpt) return <ModelsSkeleton />;
 
   const save = async () => {
+    const baseline = data.models;
+    submitting.current = true;
     setSaving(true);
     setErrors({});
     try {
       const page = await apiParsed(modelsPageSchema, "/settings/models", { method: "PUT", body: form });
       savedNow.current = page.models;
       setData(page);
-      setChatgpt(page.chatgpt);
+      // Its word on the sign-in may be older than the page's: that is left as it is.
       // What was changed while the save was on its way stays, not saved yet.
       setForm((now) => (now ? rebaseEdits(now, form, page.models) : page.models));
       toast("Saved");
     } catch (error) {
+      const latest = savedNow.current;
+      if (latest) setForm((now) => (now ? rebaseEdits(now, baseline, latest) : latest));
       const fields = error instanceof ApiFailure && error.status === 400 ? (error.body as { errors?: Record<string, string> } | null)?.errors : undefined;
       if (fields) setErrors(Object.fromEntries(Object.entries(fields).map(([field, reason]) => [field, readableReason(reason)])));
       if (!fields || !Object.keys(fields).some((field) => /^(claude|chatgpt)\./.test(field))) toast(fields ? readableReason(Object.values(fields)[0] ?? "") : readableError(error, "Could not save. Try again."));
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
