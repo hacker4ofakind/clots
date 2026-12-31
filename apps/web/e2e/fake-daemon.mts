@@ -259,7 +259,7 @@ configStore.watch();
 const permissionRules = new PermissionRules(() => configStore.current.permissions, (clot) => excludedRules(store.setup, clot));
 const permissionEdits = new PermissionEdits({ config: configStore, store });
 registerPermissionRoutes(api, { rules: permissionRules, edits: permissionEdits, clots: () => NAMES, exclusions: () => store.setup.overlays("permission").map((o) => ({ rule: o.baseId, clot: o.layer })) });
-const fakeChatGpt = registerFakeChatGpt(api, { config: configStore }, async (engine) => void (await bus.emit("clot.engine", { clot: "Truecast", engine })));
+const fakeChatGpt = registerFakeChatGpt(api, { config: configStore }, async (engine) => void (await bus.emit("clot.engine", { clot: "Truecast", engine })), () => void bus.emit("usage.changed", {}));
 registerSettingsRoutes(api, {
   config: configStore,
   announce: () => undefined,

@@ -36,6 +36,13 @@ beforeEach(async () => {
         if (attempt?.id === id && attempt.state === "waiting") attempt = { id, state: "checking" };
         return attempt!;
       },
+      whileClosed: async (job) => {
+        if (attempt) {
+          cancels.push(attempt.id);
+          attempt = null;
+        }
+        return job();
+      },
       cancel: (id) => {
         cancels.push(id);
         if (attempt?.id === id) attempt = null;

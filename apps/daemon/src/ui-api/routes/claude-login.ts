@@ -1,10 +1,10 @@
 import { claudeLoginCancelSchema, claudeLoginCodeSchema, type ClaudeLoginStatus } from "@clots/ui-api-schemas";
 import type { ClaudeAccount } from "../../agent/claude-account.js";
-import type { ClaudeLogin } from "../../agent/claude-login.js";
+import { LoginClosedError, type ClaudeLogin } from "../../agent/claude-login.js";
 import { ApiError, parseBody, type UiApi } from "../server.js";
 
 export interface ClaudeLoginRouteDeps {
-  login: Pick<ClaudeLogin, "attempt" | "start" | "submitCode" | "cancel">;
+  login: Pick<ClaudeLogin, "attempt" | "start" | "submitCode" | "cancel" | "whileClosed">;
   account: Pick<ClaudeAccount, "state" | "prepare" | "signOut">;
 }
 
@@ -20,7 +20,12 @@ export function registerClaudeLoginRoutes(api: UiApi, d: ClaudeLoginRouteDeps): 
       console.error("[claude] the sign-in could not be started:", error);
       throw new ApiError(503, "The sign-in couldn't start. Check that Docker is running on the server.");
     });
-    d.login.start();
+    try {
+      d.login.start();
+    } catch (error) {
+      if (error instanceof LoginClosedError) throw new ApiError(409, "It is still signing out. Try again in a moment.");
+      throw error;
+    }
     return status();
   });
 
@@ -31,9 +36,7 @@ export function registerClaudeLoginRoutes(api: UiApi, d: ClaudeLoginRouteDeps): 
   });
 
   api.route("POST", "/claude-login/sign-out", async () => {
-    const attempt = d.login.attempt();
-    if (attempt) d.login.cancel(attempt.id);
-    const notice = await d.account.signOut().catch((error) => {
+    const notice = await d.login.whileClosed(() => d.account.signOut()).catch((error) => {
       console.error("[claude] signing out failed:", error instanceof Error ? error.message : error);
       throw new ApiError(502, "Couldn't sign out. Try again.");
     });

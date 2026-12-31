@@ -73,13 +73,23 @@ describe("what the user's words ask for", () => {
   it.each([
     ["Fix the login test", {}],
     ["Use Opus for this", { model: "opus" }],
+    ["an Opus worker please", { model: "opus" }],
+    ["Opus", { model: "opus" }],
     ["do it at high effort", { effort: "high" }],
     ["claude-opus-5-6, high", all],
-    ["the opuscule is highly rated", {}],
-    ["extra high please", {}],
+    ["start a light worker on Opus at high effort", all],
+    ["effort: high", { effort: "high" }],
+    ["Don't use Opus for this", {}],
+    ["don’t run it on opus", {}],
+    ["use Sonnet instead of Opus here, thanks", {}],
+    ["not at high effort", {}],
+    ["fix the high priority bug", {}],
+    ["Audio with the opus codec stutters on Android", {}],
+    ["the opuscule is highly rated by everyone", {}],
+    ["extra high effort please", {}],
   ])("%s", (text, asked) => expect(namedByUser(text, all)).toEqual(asked));
   it("knows extra high by either name", () => {
-    for (const text of ["extra high", "xhigh"]) expect(namedByUser(text, { effort: "xhigh" })).toEqual({ effort: "xhigh" });
+    for (const text of ["extra high effort", "opus xhigh"]) expect(namedByUser(text, { effort: "xhigh" })).toEqual({ effort: "xhigh" });
   });
 });
 

@@ -78,11 +78,19 @@ describe("Settings, Models", () => {
   });
 
   it("refuses a choice that cannot run, beside its field, and keeps the file", async () => {
-    const res = await call("/settings/models", "PUT", { claude: { main: { model: "haiku", effort: "low" } } });
+    const res = await call("/settings/models", "PUT", { ...DEFAULT_MODELS, claude: { ...DEFAULT_MODELS.claude, main: { model: "haiku", effort: "low" } } });
     expect(res.status).toBe(400);
     expect(res.body.errors["claude.main.model"]).toBe("That model can run workers only.");
     expect(store.current.models).toEqual(DEFAULT_MODELS);
   });
+});
+
+it("refuses a page that leaves something out, which would go back to its default", async () => {
+  const chosen = { ...DEFAULT_MODELS, claude: { ...DEFAULT_MODELS.claude, hard: { model: "opus", effort: "xhigh" } } };
+  await call("/settings/models", "PUT", chosen);
+  const { hard: _hard, ...claude } = DEFAULT_MODELS.claude;
+  for (const body of [{}, { claude: DEFAULT_MODELS.claude }, { ...DEFAULT_MODELS, claude }]) expect((await call("/settings/models", "PUT", body)).status).toBe(400);
+  expect(store.current.models).toEqual(chosen);
 });
 
 describe("the ChatGPT plan", () => {

@@ -359,6 +359,7 @@ const keeper = new CacheKeeper({
   ping: (name) => clots.get(name)?.keepWarm() ?? Promise.resolve(),
 });
 meter.onChange(() => {
+  void bus.emit("usage.changed", {});
   ticker.recheck();
   // An idle Clot has nothing else to make it look: it starts its fresh session now.
   if (meter.rolloverWindow() !== undefined) for (const clot of clots.values()) clot.kick();
@@ -1449,6 +1450,7 @@ if (config.engineTest !== null) {
         ...(window > 0 ? { workerWindow: window } : {}),
       },
       onState: (engine) => void bus.emit("clot.engine", { clot, engine }),
+      onUsage: () => void bus.emit("usage.changed", {}),
       // The chat first, the workers a few seconds apart.
       onReady: () => {
         clots.get(clot)?.kick();

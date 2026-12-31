@@ -1,5 +1,5 @@
 import { type ChatGptStatus, type EngineStateView, type ModelsPage, type UsageWindowView } from "@clots/ui-api-schemas";
-import { ModelsSchema } from "../../config.js";
+import { AllModelsSchema } from "../../config.js";
 import type { ConfigStore } from "../../config-store.js";
 import { EFFORTS, MODEL_NAMES, MODELS } from "../../models.js";
 import { SigningOutError, type ChatGptLogin } from "../../engine/chatgpt-login.js";
@@ -54,7 +54,7 @@ export function registerModelRoutes(api: UiApi, d: ModelRouteDeps): void {
   api.route("GET", "/settings/models", () => page());
 
   api.route("PUT", "/settings/models", async (req) => {
-    const parsed = ModelsSchema.safeParse(req.body);
+    const parsed = AllModelsSchema.safeParse(req.body);
     if (!parsed.success) return refused(parsed.error);
     const result = await d.config.save({ models: parsed.data });
     if (!result.ok) return new ApiResult(400, { errors: result.errors });

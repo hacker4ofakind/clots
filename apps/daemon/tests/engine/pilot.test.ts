@@ -49,10 +49,10 @@ describe("the Clot that tries the engine", () => {
     const states: EngineState[] = [];
     let readied = 0;
     const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined, signInRetryMs: 20 });
-    const inner = pilot as unknown as { signedIn: boolean; signedOut(): void; engine: object; hub: { api(): Promise<unknown>; heard(): Promise<void> } };
+    const inner = pilot as unknown as { signedIn: boolean; signedOut(): void; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     Object.defineProperty(inner.engine, "current", { get: () => up });
-    inner.hub.api = async () => ({ data: [{ id: "gpt-6.3-astra", providerID: "openai" }] });
+    inner.hub.api = async (_method: string, at: string) => (at === "/api/model" ? { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] } : { data: { connections: [{ type: "credential", id: "one", method: "oauth" }] } });
     inner.hub.heard = async () => undefined;
     inner.signedIn = true;
     inner.signedOut();
@@ -147,17 +147,44 @@ describe("the Clot that tries the engine", () => {
     const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: { chatGptEmail(): Promise<string | undefined> }; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void>; readPlan(frame: string): void } };
     const up = {};
     Object.defineProperty(inner.engine, "current", { get: () => up });
+    let logins = ["one"];
     inner.engine.chatGptEmail = async () => "owner@example.com";
     inner.hub.heard = async () => undefined;
-    inner.hub.api = async (_method, at) => (at === "/api/model" ? { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] } : { data: { connections: [] } });
+    inner.hub.api = async (_method, at) => (at === "/api/model" ? { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] } : { data: { connections: logins.map((id) => ({ type: "credential", id, method: "oauth" })) } });
     await inner.lookForSignIn();
     await until(() => pilot.email());
     const window = { usedPercent: 22, resetsAt: 4_000_000_000, minutes: 10_080 };
     inner.hub.readPlan(JSON.stringify({ rate_limits: { primary: { used_percent: 22, reset_at: window.resetsAt, window_minutes: 10_080 } } }));
     const after = make();
     expect([after.email(), after.hub.plan]).toEqual(["owner@example.com", [window]]);
+    logins = [];
     await pilot.signOut();
     expect([pilot.email(), pilot.hub.plan, make().email()]).toEqual([undefined, [], undefined]);
+    await pilot.shutdown();
+  });
+
+  it("is not signed in by an API key, and drops an email that comes after another sign-in", async () => {
+    let connections: object[] = [{ type: "credential", id: "key", method: "key" }];
+    let readied = 0;
+    const emails: ((email: string) => void)[] = [];
+    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => void (readied += 1), log: () => undefined });
+    const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: { chatGptEmail(): Promise<string> }; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
+    const up = {};
+    Object.defineProperty(inner.engine, "current", { get: () => up });
+    inner.engine.chatGptEmail = () => new Promise((resolve) => void emails.push(resolve));
+    inner.hub.heard = async () => undefined;
+    inner.hub.api = async (_method, at) => (at === "/api/model" ? { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] } : { data: { connections } });
+    await inner.lookForSignIn();
+    expect([pilot.ready(), readied]).toEqual([false, 0]);
+    connections = [{ type: "credential", id: "one", method: "oauth" }];
+    await inner.lookForSignIn();
+    await inner.lookForSignIn();
+    expect(pilot.ready()).toBe(true);
+    emails[1]!("new@example.com");
+    await until(() => pilot.email());
+    emails[0]!("old@example.com");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(pilot.email()).toBe("new@example.com");
     await pilot.shutdown();
   });
 

@@ -7,6 +7,8 @@ const AT = "/api/integration/openai";
 const METHOD = "chatgpt-headless";
 const PAGE = "https://auth.openai.com/";
 const POLL_MS = 2_000;
+/** A code is good for ten minutes. The engine says when it ran out; this is for when it cannot be asked. */
+const CODE_MS = 11 * 60_000;
 /** The engine finds its integrations some seconds after its start. */
 const FOUND_MS = 20_000;
 const TRIES = 4;
@@ -20,6 +22,7 @@ export interface ChatGptLoginDeps {
   onSignedIn(): void;
   log(line: string): void;
   pollMs?: number;
+  codeMs?: number;
 }
 
 interface Entry {
@@ -27,6 +30,7 @@ interface Entry {
   /** The engine's own ID of it, once it has one. */
   engineId?: string;
   timer?: NodeJS.Timeout;
+  until?: number;
   /** Settled once its start is over, whichever way. */
   started?: Promise<void>;
 }
@@ -96,11 +100,18 @@ export class ChatGptLogin {
       throw new Error("OpenAI's answer held no code, or a page of another site");
     }
     entry.attempt = { id: entry.attempt.id, state: "waiting", url: data.url, code };
+    entry.until = Date.now() + (this.d.codeMs ?? CODE_MS);
     this.poll(entry, before);
   }
 
   private poll(entry: Entry, before: string[]): void {
     entry.timer = setTimeout(async () => {
+      if (!this.runs(entry)) return;
+      if (Date.now() > entry.until!) {
+        this.end(entry, LOGIN_EXPIRED);
+        // One that cannot be ended now is ended with the next sign-out or attempt.
+        return void this.drop(entry).catch(() => undefined);
+      }
       try {
         const { data } = await this.d.api<{ data: { status: string } }>("GET", `${AT}/connect/oauth/${entry.engineId}`);
         if (!this.runs(entry)) return;

@@ -135,13 +135,20 @@ export class ClaudeAccount {
   signOut(): Promise<string | undefined> {
     return this.serial(async () => {
       await this.o.home.ensure();
-      const ended = await this.o.home.remove();
-      this.forced = false;
+      let failure: unknown;
+      const ended = await this.o.home.remove().catch((error) => {
+        failure = error;
+        return true;
+      });
       await this.read();
+      // The login may be gone though the rest of the cleaning failed: then the Clots' copies go too.
+      if (failure !== undefined && this.state().state === "signed-in") throw failure;
+      if (failure !== undefined) this.failed("cleaning up after the sign-out was not finished", failure);
+      this.forced = false;
       await this.handAll();
       if (!ended) this.o.log?.("[claude] signed out here, but the login could not be ended with Anthropic");
       const left = [...this.toClear];
-      const said = [ended ? "" : "Anthropic couldn't be reached to end the session: end it at claude.ai too.", left.length === 0 ? "" : `A copy couldn't be removed from ${left.join(", ")} yet. Clots keeps trying.`].filter((one) => one !== "");
+      const said = [ended ? "" : "Anthropic couldn't be reached to end the session: end it at claude.ai too.", left.length === 0 ? "" : `A copy couldn't be removed from ${left.join(", ")} yet. Clots keeps trying.`, failure === undefined ? "" : "Some leftover files couldn't be cleaned up. The next sign-in replaces them."].filter((one) => one !== "");
       return said.length === 0 ? undefined : `Signed out. ${said.join(" ")}`;
     });
   }

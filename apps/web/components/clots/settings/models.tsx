@@ -34,22 +34,39 @@ export function ModelSettings() {
   // The form is the page's own copy to edit. An answer that comes later replaces what was not edited.
   // Its own state: an answer about the sign-in must not bring back the page as it was when it was asked for.
   const [chatgpt, setChatgpt] = useState<ChatGptStatus>();
-  const onData = useCallback((page: { models: PlanModels; chatgpt: ChatGptStatus }) => {
-    setChatgpt(page.chatgpt);
+  const told = useRef(0);
+  const onStatus = useCallback((next: ChatGptStatus) => {
+    told.current += 1;
+    setChatgpt(next);
+  }, []);
+  /** An answer for the form came while a save was out. */
+  const missed = useRef(false);
+  const onData = useCallback((page: { models: PlanModels; chatgpt: ChatGptStatus; asked: number }) => {
+    // One asked for before the sign-in was last heard of says nothing new of it.
+    if (page.asked === told.current) setChatgpt(page.chatgpt);
     const before = savedNow.current;
     savedNow.current = page.models;
     // While a save is out this answer may be from before it or after it: the save's own end sorts the form out.
-    if (submitting.current) return;
+    if (submitting.current) {
+      missed.current = true;
+      return;
+    }
     setForm((f) => (f && before ? rebaseEdits(f, before, page.models) : page.models));
   }, []);
-  const { data, setData, status, failure, retrying, retry, reload } = useLoad(() => apiParsed(modelsPageSchema, "/settings/models"), { onData });
+  const { data, setData, status, failure, retrying, retry, reload } = useLoad(
+    async () => {
+      const asked = told.current;
+      return { ...(await apiParsed(modelsPageSchema, "/settings/models")), asked };
+    },
+    { onData },
+  );
 
   useEffect(
     () =>
       subscribe((e) => {
         // A hand edit is told of even when it could not be used, and again once the file is right.
         const data = e.type === "config.changed" ? (e.data as { fromFile?: boolean; keys?: string[] }) : undefined;
-        if (e.type === "clot.engine" || data?.fromFile || data?.keys?.includes("models")) void reload();
+        if (e.type === "clot.engine" || e.type === "usage.changed" || data?.fromFile || data?.keys?.includes("models")) void reload();
       }),
     [subscribe, reload],
   );
@@ -77,7 +94,7 @@ export function ModelSettings() {
     try {
       const page = await apiParsed(modelsPageSchema, "/settings/models", { method: "PUT", body: form });
       savedNow.current = page.models;
-      setData(page);
+      setData({ ...page, asked: told.current });
       // Its word on the sign-in may be older than the page's: that is left as it is.
       // What was changed while the save was on its way stays, not saved yet.
       setForm((now) => (now ? rebaseEdits(now, form, page.models) : page.models));
@@ -90,6 +107,9 @@ export function ModelSettings() {
       if (!fields || !Object.keys(fields).some((field) => /^(claude|chatgpt)\./.test(field))) toast(fields ? readableReason(Object.values(fields)[0] ?? "") : readableError(error, "Could not save. Try again."));
     } finally {
       submitting.current = false;
+      // It may have held something newer than the save, such as a hand edit: asked again, now that the form can take it.
+      if (missed.current) void reload();
+      missed.current = false;
       setSaving(false);
     }
   };
@@ -117,7 +137,7 @@ export function ModelSettings() {
         </p>
       ) : null}
       <ClaudeSection windows={data.claudeWindows}>{rows("claude")}</ClaudeSection>
-      <ChatGptSection status={chatgpt} onStatus={setChatgpt}>
+      <ChatGptSection status={chatgpt} onStatus={onStatus}>
         {chatgpt.state === "unused" ? null : rows("chatgpt")}
       </ChatGptSection>
       <ConfirmDialog open={leave.pending} onOpenChange={(open) => !open && leave.cancel()} title="Leave without saving?" description="Your changes to these settings will be lost." confirmLabel="Discard changes" cancelLabel="Keep editing" onConfirm={leave.proceed} />

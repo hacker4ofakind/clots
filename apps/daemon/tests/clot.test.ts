@@ -16,6 +16,7 @@ interface Step {
   ok?: boolean;
   limit?: { resetsAt: number };
   hold?: boolean;
+  answeredBy?: { id: string; effort?: string };
   activity?: TurnActivity;
   /** Something the turn does while it runs, such as calling one of its tools. */
   act?: (req: TurnRequest) => Promise<void> | void;
@@ -53,6 +54,7 @@ class FakeRunner implements AgentRunner {
         ok: step.ok ?? true,
         limit: step.limit,
         activity: step.activity,
+        ...(step.answeredBy ? { answeredBy: step.answeredBy } : {}),
       };
     })();
     return {
@@ -164,6 +166,15 @@ describe("what the chat runs on", () => {
     await clot.keepWarm();
     await clot.side("another");
     expect(made().slice(-2)).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low"]);
+  });
+
+  it("is what gave an answer that was there before the turn began", async () => {
+    await clot.onMessage(msg("one"));
+    main = { model: "sonnet", effort: "high" };
+    runner.script = [{ answeredBy: { id: "claude-opus-5-6", effort: "medium" } }];
+    await clot.onMessage(msg("two"));
+    await clot.side("a question");
+    expect(made().at(-1)).toBe("claude-opus-5-6 medium");
   });
 
   it("does not move a session onto a model whose window it nearly fills", async () => {

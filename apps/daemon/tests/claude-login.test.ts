@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ClaudeLogin, extractLoginUrl, type LoginExec, type LoginProcess } from "../src/agent/claude-login.js";
+import { ClaudeLogin, extractLoginUrl, LoginClosedError, type LoginExec, type LoginProcess } from "../src/agent/claude-login.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/claude-login/${name}`, import.meta.url), "utf8");
 const URL_PROMPT = fixture("url-prompt.txt");
@@ -484,4 +484,34 @@ describe("ClaudeLogin", () => {
     expect(calls.join("\n")).toContain("sign-in URL captured");
     expect(calls.join("\n")).not.toContain("https://");
   });
+
+  it("lets a sign-out wait for a login being moved into place, and starts none beside it", async () => {
+    const s = setup();
+    let release!: (moved: boolean) => void;
+    vi.mocked(s.exec.moveAttemptCredentials).mockImplementation(() => new Promise<boolean>((resolve) => (release = resolve)));
+    await toWaiting(s);
+    s.login.submitCode(s.login.attempt()!.id, CODE);
+    s.procs[0]!.exit(0);
+    await settle();
+    const order: string[] = [];
+    s.onSignedIn.mockImplementation(async () => (order.push("signed in"), "owner@example.com"));
+    const out = s.login.whileClosed(async () => void order.push("signed out"));
+    await settle();
+    expect(order).toEqual([]);
+    expect(() => s.login.start()).toThrow(LoginClosedError);
+    release(true);
+    await settle();
+    await out;
+    expect(order).toEqual(["signed in", "signed out"]);
+    expect(s.login.start().state).toBe("starting");
+  });
+
+  it("ends a sign-in that still waits for its code when someone signs out", async () => {
+    const s = setup();
+    await toWaiting(s);
+    await s.login.whileClosed(async () => undefined);
+    expect(s.login.attempt()).toBeNull();
+    expect(s.procs[0]!.killed).toBe(1);
+  });
+
 });

@@ -29,6 +29,8 @@ export const UI_EVENT_TYPES = [
   "clot.closing",
   /** The engine under the Clot that tries it changed: ready, restarting, or failed and why. */
   "clot.engine",
+  /** How much of a plan is used was read again; carries nothing. */
+  "usage.changed",
   "ask.opened",
   "ask.updated",
   "ask.closed",

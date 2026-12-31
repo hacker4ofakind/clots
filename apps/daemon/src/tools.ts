@@ -485,7 +485,7 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         const asked = ctx.kind === "chat" && !ctx.outsider ? namedByUser(ctx.typedText ?? "", { model, effort }) : {};
         const unasked = [model, effort].filter((one) => one !== undefined && one !== asked.model && one !== asked.effort);
         const text = await d.workers.start(ctx.clot, { ...plain, ...asked, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
-        return unasked.length === 0 ? text : `${text} (Left out: ${unasked.join(" and ")}, which the user's message does not name. The worker runs on what its role is set to.)`;
+        return unasked.length === 0 ? text : `${text} (Left out: ${unasked.join(" and ")}, which the user's message does not plainly ask for. The worker runs on what its role is set to.)`;
       }),
     messageWorker: async ({ id, text }) => gate(ctx, "messageWorker", async () => (d.workers ? d.workers.message(ctx.clot, id, text, ctx.outsider) : "Refused: workers are not available.")),
     stopWorker: async ({ id }) => gate(ctx, "stopWorker", async () => (d.workers ? d.workers.stop(ctx.clot, id) : "Refused: workers are not available.")),

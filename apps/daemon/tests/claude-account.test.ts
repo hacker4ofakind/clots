@@ -118,6 +118,18 @@ describe("ClaudeAccount", () => {
     expect(s.writes).toHaveLength(writes);
   });
 
+  it("takes the copies out when the login is gone though the rest of the cleaning failed", async () => {
+    const s = setup();
+    await s.ready("Home");
+    vi.mocked(s.home.remove).mockImplementationOnce(async () => {
+      delete s.stored.login;
+      throw new Error("disk full");
+    });
+    expect(await s.account.signOut()).toContain("leftover files");
+    expect(s.account.state()).toEqual({ state: "signed-out" });
+    expect(s.held).toEqual({ Home: null });
+  });
+
   it("stays signed in when the login could not be removed", async () => {
     const s = setup();
     await s.ready("Home");

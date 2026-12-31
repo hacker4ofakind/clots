@@ -99,6 +99,69 @@ test("the answer to a save from before a sign-out does not sign the row in again
   await expect(row(page)).toContainText("Not signed in");
 });
 
+test("a reading of the plan's use shows on the open page, beside an edit that is not saved", async ({ page, request }) => {
+  await control(request, "/chatgpt/set", { state: "signed-in" });
+  await gotoLive(page, "/settings/models");
+  await pick(page, claude(page), "Light worker, model", "Haiku 5.5");
+  await expect(row(page)).toContainText("5-hour usage 8%");
+  await control(request, "/chatgpt/usage", { percent: 31 });
+  await expect(row(page)).toContainText("5-hour usage 31%");
+  await expect(claude(page).getByRole("combobox", { name: "Light worker, model" })).toHaveText("Haiku 5.5");
+});
+
+test("a page load asked for before a sign-out does not sign the row in again", async ({ page, request }) => {
+  await control(request, "/chatgpt/set", { state: "signed-in" });
+  await gotoLive(page, "/settings/models");
+  await expect(row(page)).toContainText("Signed in as");
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  let first = true;
+  let caught = () => {};
+  const old = new Promise<void>((resolve) => (caught = resolve));
+  await page.route("**/api/d/settings/models", async (route) => {
+    const response = await route.fetch();
+    if (!first) return route.fulfill({ status: 500, body: "{}" });
+    first = false;
+    caught();
+    await held;
+    await route.fulfill({ response });
+  });
+  await control(request, "/chatgpt/usage", { percent: 9 });
+  await old;
+  await row(page).getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("alertdialog", { name: "Sign out of ChatGPT?" }).getByRole("button", { name: "Sign out" }).click();
+  await expect(row(page)).toContainText("Not signed in");
+  const answered = page.waitForResponse((r) => r.url().endsWith("/settings/models") && r.status() === 200);
+  answer();
+  await answered;
+  await page.waitForTimeout(300);
+  await expect(row(page)).toContainText("Not signed in");
+});
+
+test("a hand edit made while a save's answer is on its way is not lost", async ({ page, request }) => {
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  let saved = () => {};
+  const applied = new Promise<void>((resolve) => (saved = resolve));
+  await page.route("**/api/d/settings/models", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    const response = await route.fetch();
+    saved();
+    await held;
+    await route.fulfill({ response });
+  });
+  await gotoLive(page, "/settings/models");
+  await pick(page, claude(page), "Light worker, model", "Haiku 5.5");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await applied;
+  const reloaded = page.waitForResponse((r) => r.url().endsWith("/settings/models") && r.request().method() === "GET");
+  await control(request, "/config-write", { patch: { models: { claude: { light: { model: "haiku", effort: "low" }, hard: { model: "opus", effort: "xhigh" } } } } });
+  await reloaded;
+  answer();
+  await expect(claude(page).getByRole("combobox", { name: "Hard worker, effort" })).toHaveText("Extra high");
+  await expect(claude(page).getByRole("combobox", { name: "Light worker, model" })).toHaveText("Haiku 5.5");
+});
+
 test("a main chat is offered no model that runs workers only", async ({ page }) => {
   await page.goto("/settings/models");
   await claude(page).getByRole("combobox", { name: "Main chat, model" }).click();

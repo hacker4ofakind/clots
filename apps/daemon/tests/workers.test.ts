@@ -722,7 +722,7 @@ describe("the main session's worker tools", () => {
 
   it("runs a worker on a model or an effort only when the user's message names it", async () => {
     const ask = (userText: string) => makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false, userText, typedText: userText }).startSession({ title: "Fix W", brief: "b", model: "opus", effort: "xhigh" });
-    expect(await ask("fix it")).toContain("Left out: opus and xhigh, which the user's message does not name.");
+    expect(await ask("fix it")).toContain("Left out: opus and xhigh, which the user's message does not plainly ask for.");
     expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
     // Words a widget sent are the Clot's own.
     await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false, userText: "Chosen: Opus" }).startSession({ title: "Fix V", brief: "b", model: "opus" });

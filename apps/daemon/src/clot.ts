@@ -15,7 +15,7 @@ import { formatEvent, linkTo } from "./events/format.js";
 import { handoffData, handoverText, replyText } from "./handoff-note.js";
 import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
-import { DEFAULT_MODELS, MODELS, type ModelChoice } from "./models.js";
+import { DEFAULT_MODELS, EFFORTS, MODEL_NAMES, MODELS, type ModelChoice } from "./models.js";
 import type { Handoff } from "./pipeline.js";
 import { AUDIT_MS, DISCOVERY_MS, MIN_AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
 import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
@@ -357,6 +357,12 @@ export class Clot {
     const { plan } = MODELS[wanted.model];
     const ran = session.ranOn ?? DEFAULT_MODELS[plan].main;
     return MODELS[ran.model]?.plan === plan ? ran : wanted;
+  }
+
+  /** The choice an answer that was already there came from; undefined for a model that is not in the table. */
+  private choiceOf(by: { id: string; effort?: string }, session: SessionRow): ModelChoice | undefined {
+    const model = MODEL_NAMES.find((name) => MODELS[name].id === by.id);
+    return model && { model, effort: EFFORTS.find((one) => one === by.effort) ?? this.warm(session).effort };
   }
 
   private asked({ model, effort }: ModelChoice) {
@@ -1085,7 +1091,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.touch(result);
     const ran = this.chosen;
     this.chosen = undefined;
-    if (!notStarted) this.measured(session.id, result, ran);
+    if (!notStarted) this.measured(session.id, result, result.answeredBy ? this.choiceOf(result.answeredBy, session) : ran);
     await this.bookMain(session.id, result.totalCostUsd, "the turn's");
     if (result.activity && result.activity.files.length + result.activity.commands.length > 0) {
       await conv.postActivity(name, result.activity).catch(() => undefined);

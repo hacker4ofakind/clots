@@ -22,9 +22,11 @@ const modelChoice = (plan: Plan, role: Role) =>
     .strictObject({
       model: z.enum(modelsOf(plan), `Choose a model of the ${PLAN_NAMES[plan]} plan.`).refine((name) => role !== "main" || MODELS[name].main, "That model can run workers only."),
       effort: z.enum(EFFORTS, `The effort is ${EFFORTS.join(", ")}.`),
-    })
-    .default(DEFAULT_MODELS[plan][role]);
-const roleChoices = (plan: Plan) => z.strictObject({ main: modelChoice(plan, "main"), everyday: modelChoice(plan, "everyday"), light: modelChoice(plan, "light"), hard: modelChoice(plan, "hard") }).prefault({});
+    });
+const rolesOf = <T>(of: (role: Role) => T) => ({ main: of("main"), everyday: of("everyday"), light: of("light"), hard: of("hard") });
+const roleChoices = (plan: Plan) => z.strictObject(rolesOf((role) => modelChoice(plan, role).default(DEFAULT_MODELS[plan][role]))).prefault({});
+/** The same with nothing left out, for a page that sends all of it: what is missing must not go back to its default. */
+export const AllModelsSchema = z.strictObject({ claude: z.strictObject(rolesOf((role) => modelChoice("claude", role))), chatgpt: z.strictObject(rolesOf((role) => modelChoice("chatgpt", role))) });
 /** The model and effort for each kind of work, for each plan. */
 export const ModelsSchema = z.strictObject({ claude: roleChoices("claude"), chatgpt: roleChoices("chatgpt") }).prefault({});
 

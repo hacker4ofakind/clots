@@ -65,13 +65,32 @@ export const ROLES_NOTE =
 /** The kind of work a model stands for, where a name of another plan has to be translated: an agent's file, or a worker from before its Clot changed plan. */
 export const roleOfModel = (model: ModelName): WorkerRole => (model === "opus" || model === "astra" ? "hard" : model === "haiku" || model === "terra" ? "light" : "everyday");
 
-/** Of the model and effort a tool call names, those the user's own words name too: a Clot may not pass over what the user has set. */
+const EFFORT_WORDS: Record<Effort, string> = { low: "low", medium: "medium", high: "(?<!extra[ -])high", xhigh: "(?:xhigh|extra[ -]high)" };
+/** Words that take back what follows them. */
+const NOT = /(?:\b(?:not|no|never|without|avoid|except|than|instead of)|n['’]t)(?:\s+[\w-]+){0,2}\s+$/iu;
+
+/**
+ * Of the model and effort a tool call names, those the user's own words ask for: a Clot may not pass over what the user has set. Only a
+ * plain request counts ("use Opus", "on Haiku at high effort"). Where the words could mean something else the role's choice stays, and the
+ * Clot is told, so it can ask.
+ */
 export function namedByUser(text: string, a: { model?: ModelName; effort?: Effort }): { model?: ModelName; effort?: Effort } {
-  const says = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, "iu").test(text);
-  return {
-    ...(a.model !== undefined && says(a.model) ? { model: a.model } : {}),
-    ...(a.effort !== undefined && says(a.effort === "xhigh" ? "xhigh|extra[ -]high" : a.effort === "high" ? "(?<!extra[ -])high" : a.effort) ? { effort: a.effort } : {}),
-  };
+  const says = (pattern: string) => [...text.matchAll(new RegExp(pattern, "giu"))].some((match) => !NOT.test(text.slice(0, match.index)));
+  const name = (model: string) => `(?<![\\p{L}\\p{N}])(?:claude[ -]|gpt-[\\d.]+[ -])?${model}(?![\\p{L}\\p{N}])(?:[ -]\\d[\\d.-]*)?`;
+  const model = a.model;
+  const alone = text.trim().split(/\s+/).length <= 3;
+  const wantsModel =
+    model !== undefined &&
+    (says(`\\b(?:use|using|with|on|via|try|want|pick|choose|run|prefer|let|have|to)\\s+(?:an?\\s+|the\\s+)?${name(model)}(?!\\s+(?:bug|issue|error|file|codec|format|support|test|page|docs)\\b)`) ||
+      says(`${name(model)}(?:\\s+(?:worker|please|for (?:this|that|it))\\b|[ ,]+(?:at |on )?(?:low|medium|high|xhigh|extra[ -]high)\\b)`) ||
+      (alone && says(name(model))));
+  const word = a.effort && EFFORT_WORDS[a.effort];
+  const wantsEffort =
+    word !== undefined &&
+    (says(`\\b${word}\\s+(?:effort|reasoning|thinking)\\b`) ||
+      says(`\\beffort\\s*(?:of|to|at|on|:|=)?\\s*${word}\\b`) ||
+      MODEL_NAMES.some((one) => says(`${name(one)}[ ,]+(?:at |on )?${word}\\b`)));
+  return { ...(wantsModel ? { model } : {}), ...(wantsEffort ? { effort: a.effort } : {}) };
 }
 
 /** What a new worker runs on: its role's choice, unless the user asked for a model or an effort. A text says why not. */

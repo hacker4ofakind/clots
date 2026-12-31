@@ -95,6 +95,7 @@ export function registerFakeClaudeLogin(api: UiApi) {
       start: () => current.login.start(),
       submitCode: (id, code) => current.login.submitCode(id, code),
       cancel: (id) => current.login.cancel(id),
+      whileClosed: (job) => current.login.whileClosed(job),
     },
     account: { state: () => current.account.state(), prepare: () => current.account.prepare(), signOut: () => current.account.signOut() },
   });

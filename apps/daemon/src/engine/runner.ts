@@ -41,7 +41,7 @@ interface StoredMessage {
   finish?: string;
   metadata?: { shellID?: string; childID?: string; state?: string };
   tokens?: Tokens;
-  model?: { id: string; providerID: string };
+  model?: { id: string; providerID: string; variant?: string };
   outcome?: "succeeded" | "failed" | "interrupted";
   error?: SessionFailure;
   time?: { completed?: number };
@@ -254,7 +254,7 @@ async function modelListed(hub: EngineHub, folder: string, model: EngineModel, s
     const { data } = await hub.api<{ data: { id: string; providerID: string; limit: { context: number } }[] }>("GET", "/api/model", { folder, signal });
     const found = data.find((one) => one.id === model.id && one.providerID === model.providerID);
     if (found) return found.limit;
-    if (Date.now() > end) throw new Error(`the engine does not offer ${model.id}: is it signed in?`);
+    if (Date.now() > end) throw new Error(`the ChatGPT plan does not offer ${model.id}: choose another model under Settings › Models`);
     await wait(500);
   }
 }
@@ -407,7 +407,7 @@ class EngineTurn implements HubTurn {
     clearTimeout(this.killTimer);
     // A cleanup that hangs holds up nobody.
     await Promise.race([this.leave().catch((error) => console.error(`[${this.o.clot}] clearing up after a turn failed: ${problem(error)}`)), wait(this.stopping ? 1_000 : 5_000)]);
-    if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.model, this.tokens), wait(2_000)]);
+    if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.result.answeredBy ? { ...this.model, id: this.result.answeredBy.id } : this.model, this.tokens), wait(2_000)]);
     if (this.sessions.get(this.sessionId)) result.totalCostUsd = this.sessions.cost(this.sessionId);
     const lost = [...this.undelivered.values(), ...this.early.map((one) => one.promptId), ...this.failed].filter((id) => id !== undefined);
     if (lost.length > 0) result.undelivered = [...new Set(lost)];
@@ -497,6 +497,9 @@ class EngineTurn implements HubTurn {
     this.tell(after);
     if (!wasAnswered(after)) return "cut off";
     this.result.ok = this.result.responded = true;
+    // Answered before this turn began, by what ran then.
+    const { model } = after.filter((message) => message.type === "assistant" && message.model !== undefined).at(-1) ?? {};
+    if (model) this.result.answeredBy = { id: model.id, ...(model.variant === undefined ? {} : { effort: model.variant }) };
     return "answered";
   }
 

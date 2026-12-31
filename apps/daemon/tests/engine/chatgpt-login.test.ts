@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EngineApiError } from "../../src/engine/api.js";
 import { ChatGptLogin, LEFT_BEHIND, LOGIN_EXPIRED, LOGIN_FAILED, SigningOutError } from "../../src/engine/chatgpt-login.js";
 import { until } from "../helpers/engine.js";
@@ -37,8 +37,11 @@ beforeEach(() => {
     onSignedIn: () => void (signedIn += 1),
     log: () => undefined,
     pollMs: 5,
+    codeMs: 200,
   });
 });
+// None goes on into the next test.
+afterEach(() => login.lost());
 const state = () => login.attempt()?.state;
 
 describe("signing in to ChatGPT", () => {
@@ -86,6 +89,17 @@ describe("signing in to ChatGPT", () => {
     expect(state()).toBe("waiting");
     broken = new EngineApiError(404, "no such attempt");
     await until(() => state() === "failed");
+  });
+
+  it("runs out by itself when the engine cannot be asked, and gives way to a new code", async () => {
+    const { id } = login.start();
+    await until(() => state() === "waiting");
+    broken = new Error("fetch failed");
+    await until(() => state() === "failed");
+    expect(login.attempt()).toMatchObject({ error: LOGIN_EXPIRED });
+    broken = undefined;
+    expect(login.start().id).not.toBe(id);
+    login.lost();
   });
 
   it("is dropped by a sign-out, and ends with the engine", async () => {

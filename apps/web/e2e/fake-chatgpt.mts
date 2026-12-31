@@ -1,7 +1,8 @@
 /**
  * The ChatGPT plan for the end-to-end tests: the real sign-in and routes over a stand-in for the engine's API. No Clot is on the plan
- * until a test says so with `/chatgpt/set` ({ state: "signed-in" | "signed-out" | "starting" | "failed" | "unused", reason? }). An
- * attempt gets a code of its own and waits until `/chatgpt/finish` ({ status: "complete" | "expired" | "failed" }).
+ * until a test says so with `/chatgpt/set` ({ state: "signed-in" | "signed-out" | "starting" | "failed" | "unused", reason? }).
+ * `/chatgpt/usage` ({ percent }) is a turn telling how much of the plan is used. An attempt gets a code of its own and waits until
+ * `/chatgpt/finish` ({ status: "complete" | "expired" | "failed" }).
  */
 import { ChatGptLogin } from "@clots/daemon/engine/chatgpt-login.js";
 import { registerModelRoutes, type ModelRouteDeps } from "@clots/daemon/ui-api/routes/models.js";
@@ -9,11 +10,12 @@ import type { UiApi } from "@clots/daemon/ui-api/server.js";
 
 type State = "signed-in" | "signed-out" | "starting" | "failed" | "unused";
 
-export function registerFakeChatGpt(api: UiApi, d: Pick<ModelRouteDeps, "config">, changed: (engine: { state: "ready" | "signed-out" }) => Promise<void>) {
+export function registerFakeChatGpt(api: UiApi, d: Pick<ModelRouteDeps, "config">, changed: (engine: { state: "ready" | "signed-out" }) => Promise<void>, usageRead: () => void) {
   let state: State = "unused";
   let reason: string | undefined;
   let logins: string[] = [];
   let attempts = 0;
+  let percent = 8;
   let status = "pending";
   const make = () =>
     new ChatGptLogin({
@@ -51,7 +53,7 @@ export function registerFakeChatGpt(api: UiApi, d: Pick<ModelRouteDeps, "config"
             up: () => state === "signed-in" || state === "signed-out",
             ready: () => state === "signed-in",
             email: () => "owner@example.com",
-            windows: () => (state === "signed-in" ? [{ minutes: 300, percent: 8, resetsAt: 4_000_000_000 }] : []),
+            windows: () => (state === "signed-in" ? [{ minutes: 300, percent, resetsAt: 4_000_000_000 }] : []),
             login: { attempt: () => login.attempt(), start: () => login.start() },
             signOut: async () => {
               await login.signOut();
@@ -61,12 +63,16 @@ export function registerFakeChatGpt(api: UiApi, d: Pick<ModelRouteDeps, "config"
           },
   });
   return {
-    control: (url: string, data: { state?: State; reason?: string; status?: string }) => {
+    control: (url: string, data: { state?: State; reason?: string; status?: string; percent?: number }) => {
       if (url === "/chatgpt/set") {
         state = data.state ?? "unused";
         reason = data.reason;
         logins = state === "signed-in" ? ["cred_0"] : [];
         login = make();
+        percent = 8;
+      } else if (url === "/chatgpt/usage") {
+        percent = data.percent ?? 8;
+        usageRead();
       } else if (url === "/chatgpt/finish") status = data.status ?? "complete";
       else return { error: "no such control" };
       return { ok: true };

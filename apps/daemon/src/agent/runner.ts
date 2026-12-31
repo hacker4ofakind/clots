@@ -173,6 +173,8 @@ export interface TurnResult {
   totalCostUsd?: number;
   /** The session's context after the turn, in tokens, and the model's window. Undefined when it could not be read. */
   context?: { tokens: number; window: number };
+  /** Set when the answer was there before the turn began, after an outage: the model and effort that gave it. */
+  answeredBy?: { id: string; effort?: string };
   /** What this call alone cost, for a side question whose runner knows it; `totalCostUsd` is then not set. */
   ownCostUsd?: number;
   /** An outage of the runner's cut the turn off, or kept it from starting: it is run again and is no failure. */

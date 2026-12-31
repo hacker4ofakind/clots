@@ -363,7 +363,7 @@ Settings, Models decides which model does which kind of work, and how hard it th
 | Light worker | Known edits that need no planning | Sonnet 5.6, low |
 | Hard worker | The hardest and broadest work | Opus 5.6, medium |
 
-The Clot picks the kind of worker, and you can ask for a particular model or effort by naming it in your message ("use Opus for this one"). A main chat switches with its next message and reads the whole chat again once, without its cache, so a long chat costs a little extra that one time. Workers that have started keep their model. In the file this is the `models` key.
+The Clot picks the kind of worker, and you can ask for a particular model or effort by asking for it in your message ("use Opus for this one", "at high effort"). A main chat switches with its next message and reads the whole chat again once, without its cache, so a long chat costs a little extra that one time. Workers that have started keep their model. In the file this is the `models` key.
 
 Each plan's section also shows who you are signed in as and how much of the plan is used, with buttons to sign in, sign in again and sign out. Signed out of Claude, your Clots use the server's token. The Claude sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. Signing out ends it, and the app says so if something could not be finished, such as a server that is offline at that moment. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
 

@@ -45,6 +45,8 @@ export interface PilotOptions {
   account?: { get(): string | undefined; set(value: string): void };
   /** The state changed, for the web app. */
   onState(state: EngineState): void;
+  /** The plan said how much of it is used. */
+  onUsage?(): void;
   /** Turns can start again. */
   onReady(): void;
   log?: (line: string) => void;
@@ -62,8 +64,6 @@ export class EnginePilot {
   private now: EngineState = { state: "ready" };
   private signedIn = false;
   private emailOf: string | undefined;
-  /** Signed out from the app: a model still listed for a moment says nothing, only a new sign-in does. */
-  private left = false;
   /** Counts the looks for a sign-in: an earlier one, or one from before a sign-out, says nothing any more. */
   private looks = 0;
   private showing: NodeJS.Timeout | undefined;
@@ -82,19 +82,20 @@ export class EnginePilot {
     } catch {
       // Known again with the next sign-in and turn.
     }
-    this.hub.onPlan = () => this.keepAccount();
+    this.hub.onPlan = () => {
+      this.keepAccount();
+      o.onUsage?.();
+    };
     this.login = new ChatGptLogin({
       api: (method, at, body) => this.hub.api(method, at, { ...(body === undefined ? {} : { body }), folder: PROBE_FOLDER }),
-      onSignedIn: () => {
-        this.left = false;
-        void this.lookForSignIn();
-      },
+      onSignedIn: () => void this.lookForSignIn(),
       log: (line) => this.log(line),
     });
     this.engine.onUp(() => void this.lookForSignIn());
     this.engine.onDown(() => {
       this.signedIn = false;
       clearTimeout(this.asking);
+      this.looks += 1;
       this.login.lost();
     });
   }
@@ -133,8 +134,11 @@ export class EnginePilot {
 
   /** Looks whose login it is. Another account's use is not this one's. */
   private async readAccount(): Promise<void> {
+    const mine = this.looks;
     const email = await this.engine.chatGptEmail().catch(() => undefined);
-    if (email === undefined || email === this.emailOf || !this.signedIn) return;
+    // Of a sign-in, or an engine, that has been replaced since.
+    if (this.looks !== mine || !this.signedIn) return;
+    if (email === undefined || email === this.emailOf) return;
     if (this.emailOf !== undefined) this.hub.plan = [];
     this.emailOf = email;
     this.keepAccount();
@@ -149,13 +153,11 @@ export class EnginePilot {
 
   /** Signs out of ChatGPT: turns wait until someone signs in again. */
   async signOut(): Promise<void> {
-    this.left = true;
     this.looks += 1;
     clearTimeout(this.asking);
     try {
       await this.login.signOut();
     } catch (error) {
-      this.left = false;
       if (!this.signedIn && !this.login.signingOut) void this.lookForSignIn();
       throw error;
     }
@@ -194,7 +196,7 @@ export class EnginePilot {
     const engine = this.engine.current;
     const over = () => this.engine.current !== engine || this.looks !== mine;
     if (!engine) return;
-    const listed = async () => (await this.hub.api<{ data: { id: string; providerID: string }[] }>("GET", "/api/model", { folder: PROBE_FOLDER })).data.some((one) => one.providerID === "openai") && (!this.left || (await this.login.connections()).length > 0);
+    const listed = async () => (await this.hub.api<{ data: { id: string; providerID: string }[] }>("GET", "/api/model", { folder: PROBE_FOLDER })).data.some((one) => one.providerID === "openai") && (this.o.modelOf !== undefined || (await this.login.connections()).length > 0);
     const told = Date.now();
     let said = false;
     const look = async (): Promise<void> => {
@@ -205,7 +207,6 @@ export class EnginePilot {
         await this.hub.heard().catch(() => undefined);
         if (over()) return;
         this.signedIn = true;
-        this.left = false;
         this.show({ state: "ready" });
         void this.readAccount();
         this.o.onReady();
