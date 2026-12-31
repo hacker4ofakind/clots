@@ -1,4 +1,5 @@
-import { CONTINUE_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
+import { randomUUID } from "node:crypto";
+import { CONTINUE_TEXT, GO_ON_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
 import type { AgentRunner, CallGate, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
 import { modelLabel, WORKER_MODELS } from "./models.js";
@@ -86,11 +87,25 @@ export interface WorkersDeps {
   timeZone?: string;
   /** The spend log: books a worker turn's cost. */
   book?: (a: BookArgs) => Promise<void>;
+  /** The Clots whose sessions run on the engine. */
+  engine?: {
+    has(clot: string): boolean;
+    /** Whether turns can start on it now; `wake` is called once they can again. */
+    ready(): boolean;
+    /** What really runs for a model and effort a tool named. */
+    label(model: WorkerModel): string;
+  };
 }
+
+/** What a main session is told of a worker that went on from a summary of its own work. */
+export const compactedLine = (times: number): string =>
+  `[This worker's context was compacted ${times === 1 ? "once" : `${times} times`} since its last report. It went on from a summary, so check details from before that against the branch or the pull request.]`;
 
 /** A live turn, from the moment it takes a place. The handle is set once the worktree is ready. */
 interface Slot {
   handle?: TurnHandle;
+  /** What was pushed into the running turn: one that never reaches the session waits for the next. */
+  pushed: { id: string; text: string }[];
   done?: Promise<unknown>;
   place: number;
   buffer: ReportBuffer;
@@ -105,6 +120,8 @@ interface Slot {
  * and what a worker reports goes back to the main session as an inbox row.
  */
 export class Workers {
+  /** The Clots on the engine whose own plan is spent, until when: nobody else waits for it. */
+  private spent = new Map<string, number>();
   private live = new Map<string, Slot>();
   /** Workers whose turn ends, or has ended, because they wait on the user (a browser ask, the user's control): no report goes to the main session for that turn. */
   private waiting = new Set<string>();
@@ -161,7 +178,7 @@ export class Workers {
     // The card goes up with the first worker of a turn, before any of them can say anything.
     if (a.turnId !== undefined) await this.d.announce(clot, a.turnId).catch(() => undefined);
     store.queueWorker(id);
-    const label = modelLabel(a.model, a.effort);
+    const label = this.label(clot, a.model, a.effort);
     const short = shortId(id);
 
     // Under a gate a worker the daemon did not mark as allowed waits in the queue until the gate lifts.
@@ -169,7 +186,8 @@ export class Workers {
       const why = describeGate(this.gate(), this.d.timeZone ?? "UTC", this.d.now());
       return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.${made}`;
     }
-    if (this.canStartNow()) {
+    if (this.heldByEngine(clot)) return `Queued worker ${short} on branch ${branch}: it starts when the engine is ready.${made}`;
+    if (this.canStartNow(clot)) {
       const failure = await this.begin(store.getWorker(id)!);
       if (failure !== undefined) return `Not started: ${failure}.${made}`;
       return `Started worker ${short} on branch ${branch}. Its report reaches you as a turn of its own.${made}`;
@@ -194,8 +212,7 @@ export class Workers {
     if (outsider && !w.outsider) this.d.store.setWorker(w.id, { outsider: true });
     // A worker's message carries its sender on its first line; the main session's gets its own when the turn is built.
     const stored = from === undefined ? text : `${fromWorker(shortId(from.id), from.title)}\n${text}`;
-    const handle = this.live.get(w.id)?.handle;
-    if (handle?.push(from === undefined ? `${FROM_MAIN}\n${text}` : stored)) return `Delivered to worker ${shortId(w.id)}, into its running turn.`;
+    if (this.push(w.id, from === undefined ? `${FROM_MAIN}\n${text}` : stored, stored)) return `Delivered to worker ${shortId(w.id)}, into its running turn.`;
     this.d.store.addWorkerMessage(w.id, stored);
     if (this.d.store.getWorker(w.id)!.status === "idle") {
       this.d.store.queueWorker(w.id);
@@ -273,7 +290,7 @@ export class Workers {
     }
     const note = `${FROM_DAEMON}\n${text}`;
     const { turnSeq } = w;
-    if (this.live.get(id)?.handle?.push(note)) {
+    if (this.push(id, note, note)) {
       this.waiting.delete(id);
       this.endsWaiting.delete(id);
       return turnSeq;
@@ -287,6 +304,24 @@ export class Workers {
       this.dispatch();
     }
     return turnSeq + 1;
+  }
+
+  /** What a worker whose session is gone gets to go on from. */
+  private startAgainNote(w: WorkerRow): string {
+    // The last row it sent: a turn that waited or was cut off sends none.
+    let last: string | undefined;
+    for (let seq = w.turnSeq; seq > 0 && last === undefined; seq -= 1) last = this.d.store.inboxText(`worker:${w.id}:${seq}`);
+    const place = [w.branch === null ? "" : `Your branch is ${w.branch}`, w.prUrl === null ? "" : `your pull request is ${w.prUrl}`].filter((part) => part !== "").join(", and ");
+    return `${FROM_DAEMON}\nThe record of your session was lost, so you start again from this. Your brief was:\n${w.brief}${last === undefined ? "" : `\n\nWhat you last sent the main session:\n${last}`}${place === "" ? "" : `\n\n${place}.`} Look at the state of your work before you go on.`;
+  }
+
+  /** Puts a message into the worker's running turn, if it takes one. `stored` is what waits for the next turn should it not arrive. */
+  private push(workerId: string, text: string, stored: string): boolean {
+    const slot = this.live.get(workerId);
+    const id = randomUUID();
+    if (!slot?.handle?.push(text, undefined, id)) return false;
+    slot.pushed.push({ id, text: stored });
+    return true;
   }
 
   /** Whether a running worker turn of the Clot carries an outsider's text. */
@@ -363,6 +398,11 @@ export class Workers {
       if (!this.d.teach?.owns(w.id)) this.tellMain(w, `worker:${w.id}:failed`, `[Worker ${shortId(w.id)}, "${w.title}", could not be resumed: its worktree is gone. Its branch is kept. Sent by the daemon.]`);
     }
     await this.reconcile();
+    // Here and not in `recover`: which Clot runs on the engine is known only once the Clots have started.
+    for (const w of [...store.workersWithStatus("queued"), ...store.workersWithStatus("idle")]) {
+      const until = this.onEngine(w.clot) ? store.getClot(w.clot)?.pausedUntil : undefined;
+      if (until && until * 1000 > this.d.now()) this.holdSpent(w.clot, until);
+    }
     if (this.pausedUntil !== null) this.setWake(this.pausedUntil);
     this.d.every(HOUR, () => void this.reconcile().then(() => this.expire()));
     this.ready = true;
@@ -374,16 +414,48 @@ export class Workers {
   lines(clot: string): string[] {
     return this.d.store
       .listedWorkers(clot)
-      .map((w) => `- ${shortId(w.id)} "${w.title}": ${w.status}, ${modelLabel(w.model, w.effort)}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
+      .map((w) => `- ${shortId(w.id)} "${w.title}": ${w.status}, ${this.label(w.clot, w.model, w.effort)}, branch ${w.branch ?? "none"}, pull request ${w.prUrl ?? "none yet"}`);
   }
 
   private gate(): GateState {
     return this.d.gate?.() ?? { holds: null };
   }
 
+  private onEngine(clot: string): boolean {
+    return this.d.engine?.has(clot) === true;
+  }
+
+  private label(clot: string, model: WorkerModel, effort: Effort): string {
+    return this.onEngine(clot) ? this.d.engine!.label(model) : modelLabel(model, effort);
+  }
+
+  /** Its engine is not there, or its plan is spent: the worker waits, and nothing of it is used up. */
+  private heldByEngine(clot: string): boolean {
+    return this.onEngine(clot) && (!this.d.engine!.ready() || (this.spent.get(clot) ?? 0) > this.d.now());
+  }
+
+  /** The engine is there again: its workers start a few seconds apart. */
+  engineBack(): void {
+    this.pacing = true;
+    this.dispatch();
+  }
+
+  /** Keeps the workers of one Clot on the engine until its plan's limit ends. */
+  holdSpent(clot: string, resetsAt: number): void {
+    const until = resetsAt * 1000;
+    if ((this.spent.get(clot) ?? 0) >= until) return;
+    this.spent.set(clot, until);
+    this.d.after(Math.max(0, until - this.d.now()), () => {
+      if (this.spent.get(clot) !== until) return;
+      this.spent.delete(clot);
+      for (const w of this.d.store.workersWithStatus("idle")) if (w.clot === clot && w.interrupted) this.d.store.queueWorker(w.id);
+      this.dispatch();
+    });
+  }
+
   /** A gate holds, and the worker may not start under it. A follow-up to a worker that already has a place is never held. */
   private heldByGate(w: WorkerRow): boolean {
-    return this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
+    return !this.onEngine(w.clot) && this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
   }
 
   /**
@@ -423,13 +495,18 @@ export class Workers {
     this.dispatch();
   }
 
-  private canStartNow(): boolean {
-    return this.ready && !this.paused() && this.live.size < this.d.limit && !this.pacing;
+  private canStartNow(clot: string): boolean {
+    return this.ready && !this.pausedFor(clot) && this.live.size < this.d.limit && !this.pacing;
   }
 
   /** Whether the account's usage limit is in force for the workers. */
   isPaused(): boolean {
     return this.paused();
+  }
+
+  /** The account's limit is Claude's: a Clot on the engine has its own. */
+  private pausedFor(clot: string): boolean {
+    return !this.onEngine(clot) && this.paused();
   }
 
   private paused(): boolean {
@@ -467,8 +544,7 @@ export class Workers {
     try {
       do {
         this.again = false;
-        if (this.paused()) break;
-        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.heldByGate(w) && !this.branchHeld(w));
+        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.pausedFor(w.clot) && !this.heldByGate(w) && !this.branchHeld(w) && !this.heldByEngine(w.clot));
         if (queue.length === 0) this.pacing = false;
         for (const w of queue) {
           if (this.live.size >= this.d.limit) break;
@@ -504,7 +580,7 @@ export class Workers {
     const used = new Set([...this.live.values()].map((s) => s.place));
     let place = 0;
     while (used.has(place)) place += 1;
-    const slot: Slot = { place, buffer: new ReportBuffer(), lastStep: w.lastStep, timedOut: false, cancel: [] };
+    const slot: Slot = { place, buffer: new ReportBuffer(), lastStep: w.lastStep, timedOut: false, cancel: [], pushed: [] };
     this.live.set(w.id, slot);
     store.setWorker(w.id, { status: "running" });
 
@@ -542,11 +618,14 @@ export class Workers {
     if (await cancelled(false)) return undefined;
 
     const first = worker.turnSeq === 0 && !worker.started;
-    const resume = worker.started || (await this.d.container.sessionExists(w.clot, w.id).catch(() => false));
+    // Of a Clot that left the engine: Claude Code has no record of the session, so the worker begins again from its brief.
+    const left = !this.onEngine(w.clot) && worker.started && store.engine.get(w.id) !== undefined && !(await this.d.container.sessionExists(w.clot, w.id).catch(() => true));
+    const resume = !left && (worker.started || (!this.onEngine(w.clot) && (await this.d.container.sessionExists(w.clot, w.id).catch(() => false))));
     if (await cancelled(false)) return undefined;
     const missing = await this.behind(worker);
     if (await cancelled(false)) return undefined;
-    const messages = store.takeWorkerMessages(w.id);
+    const waiting = store.takeWorkerMessages(w.id);
+    const messages = left ? [this.startAgainNote(worker), ...waiting] : waiting;
     const seq = worker.turnSeq + 1;
     store.setWorker(w.id, { asked: null, interrupted: false, turnSeq: seq, idleSince: null });
     const repo = this.d.repoOf(w.clot);
@@ -557,7 +636,7 @@ export class Workers {
     slot.handle = this.d.runnerFor(w.clot).startTurn({
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
-      prompt: workerPrompt({ interrupted: worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: CONTINUE_TEXT }),
+      prompt: workerPrompt({ interrupted: !left && worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: this.onEngine(w.clot) ? GO_ON_TEXT : CONTINUE_TEXT }),
       effort: worker.effort,
       model: WORKER_MODELS[worker.model],
       cwd: worker.worktree,
@@ -618,15 +697,41 @@ export class Workers {
     // A global memory the worker wrote spreads, or is asked about when it carries outsider text, as one from a main-session turn does.
     await this.d.memory?.afterTurn(w.clot, { outsider: w.outsider }).catch((error) => console.error(`[${w.clot}] checking global memories after worker ${id} failed:`, error));
     try {
+      if (result.compactions) store.setWorker(id, { compactions: w.compactions + result.compactions });
       if (w.status !== "running") return;
+
+      const unsent = new Set(result.undelivered ?? []);
+      const lost = slot.pushed.filter(({ id }) => unsent.has(id)).map(({ text }) => text);
+
+      if (result.interrupted && !slot.timedOut) {
+        // An outage, not a failure: what it was to read goes back, unless its session has it, and it runs again when it can.
+        const reached = result.responded === true;
+        for (const message of reached ? lost : [...messages, ...lost]) store.addWorkerMessage(id, message);
+        store.setWorker(id, { status: "idle", interrupted: reached || w.interrupted, started: w.started || reached, ...(reached ? {} : { turnSeq: seq - 1 }) });
+        store.queueWorker(id);
+        return;
+      }
+      if (result.missing) {
+        // Its session is gone from the engine: a new one gets what it needs to go on.
+        for (const message of [this.startAgainNote(w), ...messages, ...lost]) store.addWorkerMessage(id, message);
+        store.setWorker(id, { status: "idle", interrupted: false, started: false });
+        store.queueWorker(id);
+        return;
+      }
       const started = w.started || result.responded === true || result.ok;
       const name = `"${w.title}"`;
       const rowId = `worker:${id}:${seq}`;
+      const unheard = !result.limit && !slot.timedOut && !result.ok && !result.responded;
+      // What never reached the session is read by the next turn, and with it what this one was to read and did not.
+      for (const message of unheard ? [...messages, ...lost] : lost) store.addWorkerMessage(id, message);
 
       if (result.limit) {
         store.setWorker(id, { status: "idle", interrupted: true, started, idleSince: this.d.now() });
-        const first = this.pausedUntil === null || !this.paused();
-        this.onLimit(result.limit.resetsAt);
+        const alone = this.onEngine(w.clot);
+        const first = alone ? (this.spent.get(w.clot) ?? 0) <= this.d.now() : this.pausedUntil === null || !this.paused();
+        // The engine's plan is that Clot's alone: the others' workers go on.
+        if (alone) this.holdSpent(w.clot, result.limit.resetsAt);
+        else this.onLimit(result.limit.resetsAt);
         if (first) await this.d.pause(w.clot, result.limit.resetsAt);
         // After the pause, so the Clot does not start a turn into the limit. The row waits for the reset, and the worker carries on by itself then.
         if (!this.d.teach?.owns(id)) this.tellMain(w, rowId, `[Worker ${shortId(id)}, ${name}, was cut off by the usage limit. It carries on by itself after the reset at ${this.clock(result.limit.resetsAt * 1000)}. Sent by the daemon.]`);
@@ -635,7 +740,6 @@ export class Workers {
 
       if (!result.ok && !slot.timedOut && !result.responded) {
         // Nothing came back: Docker, the container or the spawn. Tried again later, with what it was to read.
-        for (const message of messages) store.addWorkerMessage(id, message);
         const retries = w.retries + 1;
         if (retries <= RETRY_MS.length) {
           // The turn did not happen: the next one is the same turn again, with the same brief.
@@ -713,7 +817,7 @@ ${WORKER_WIDGET_LINE}`;
     const session = store.activeSession(w.clot);
     store.inTransaction(() => {
       store.setWorker(w.id, change);
-      if (session) store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider, handoffId: store.getWorker(w.id)!.handoffId });
+      if (session) this.enqueueFor(w.id, rowId, text);
     });
     this.d.kick(w.clot);
   }
@@ -722,8 +826,17 @@ ${WORKER_WIDGET_LINE}`;
   private tellMain(w: WorkerRow, rowId: string, text: string): void {
     const { store } = this.d;
     if (!store.activeSession(w.clot)) return;
-    store.enqueue({ id: rowId, clot: w.clot, text, receivedAt: this.d.now(), kind: "worker", workerId: w.id, outsider: store.getWorker(w.id)!.outsider, handoffId: store.getWorker(w.id)!.handoffId });
+    store.inTransaction(() => this.enqueueFor(w.id, rowId, text));
     this.d.kick(w.clot);
+  }
+
+  /** The row itself, in the caller's transaction. It says, once, when the worker's context was compacted since the last one. */
+  private enqueueFor(id: string, rowId: string, text: string): void {
+    const { store } = this.d;
+    const now = store.getWorker(id)!;
+    const told = now.compactions === 0 ? text : text.replace(/^.*/, (heading) => `${heading}\n${compactedLine(now.compactions)}`);
+    const stored = store.enqueue({ id: rowId, clot: now.clot, text: told, receivedAt: this.d.now(), kind: "worker", workerId: id, outsider: now.outsider, handoffId: now.handoffId });
+    if (stored && now.compactions > 0) store.setWorker(id, { compactions: 0 });
   }
 
   private clock(ms: number): string {

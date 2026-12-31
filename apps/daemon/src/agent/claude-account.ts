@@ -98,6 +98,15 @@ export class ClaudeAccount {
     });
   }
 
+  /** A Clot whose sessions do not run on Claude: its container holds no login, and none that an earlier start left there. */
+  leaveOut(clot: string): Promise<void> {
+    return this.serial(async () => {
+      this.clots.delete(clot);
+      this.o.ownLogins.delete(clot);
+      await this.o.writeCopy(clot, null);
+    });
+  }
+
   /** The Clot is gone. */
   detach(clot: string): void {
     this.clots.delete(clot);

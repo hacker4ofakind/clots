@@ -14,17 +14,17 @@ const oneLine = (text: string): string => {
  * What the worker card shows of a worker. Its status folds the daemon's own into what the card says: waiting for a
  * place, running, its pull request opened (whatever happened to the worker after), stopped with no pull request, done with no pull request, or failed.
  */
-export function workerView(w: WorkerRow): WorkerView {
+export function workerView(w: WorkerRow, label = modelLabel(w.model, w.effort)): WorkerView {
   const status = w.status === "queued" ? "queued" : w.status === "running" ? "running" : w.status === "failed" ? "failed" : w.prUrl !== null ? "pr-open" : w.status === "stopped" ? "stopped" : "done";
   // A running worker that has opened its pull request is working on it still; the card links to it either way.
-  return { id: w.id, title: w.title, brief: oneLine(w.brief), model: modelLabel(w.model, w.effort).replace(/ (low|medium|high|xhigh)$/, ""), effort: w.effort, status, ...(w.prUrl === null ? {} : { pr: w.prUrl }) };
+  return { id: w.id, title: w.title, brief: oneLine(w.brief), model: label.replace(/ (low|medium|high|xhigh)$/, ""), effort: (/ (low|medium|high|xhigh)$/.exec(label)?.[1] as WorkerView["effort"]) ?? w.effort, status, ...(w.prUrl === null ? {} : { pr: w.prUrl }) };
 }
 
-export function registerWorkerRoutes(api: UiApi, d: { store: Store; /** Stops a worker the way the main session's stop_worker does. Absent: the route answers 503. */ workers?: { stop(clot: string, id: string): Promise<string> } }): void {
+export function registerWorkerRoutes(api: UiApi, d: { store: Store; /** What a worker really runs on, where its row does not say it. */ label?: (w: WorkerRow) => string | undefined; /** Stops a worker the way the main session's stop_worker does. Absent: the route answers 503. */ workers?: { stop(clot: string, id: string): Promise<string> } }): void {
   api.route("GET", "/turns/:id/workers", (req) => {
     const workers = d.store.workersOfTurn(req.params.id!);
     if (workers.length === 0) throw new ApiError(404, "There are no workers for that turn.");
-    return { turnId: req.params.id!, clot: workers[0]!.clot, workers: workers.map(workerView) };
+    return { turnId: req.params.id!, clot: workers[0]!.clot, workers: workers.map((w) => workerView(w, d.label?.(w))) };
   });
 
   /** The user's stop button on a worker's row. A worker already stopped or closed answers 200 with the "already" message. */

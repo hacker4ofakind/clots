@@ -53,6 +53,23 @@ describe("the audit's budget", () => {
     expect(full.guard.exhausted).toBe(true);
   });
 
+  it("expects of a request it is told of late what came before it, the prompt and what was given back", async () => {
+    const plan = planBudget({ tokens: 100_000, window: 200_000, summary: true })!;
+    const guard = new TurnGuard(plan, 0);
+    guard.admits(2000);
+    expect(guard.expect()).toBe(102_000);
+    const begin = () => guard.observe({ type: "message_start", message: { usage: { input_tokens: guard.expect() } } });
+    for (let request = 1; request <= 4; request += 1) {
+      begin();
+      guard.observe(block("tool_use"));
+      guard.observe(delta("tool_use", plan.maxOutput));
+      await guard.fit("x".repeat(1000));
+      guard.measured(101_000 + request * 500, 100);
+      expect(guard.afterBatch(), `request ${request}`).toBe(true);
+      expect(guard.expect()).toBe(101_000 + request * 500 + 100 + 500 + 200);
+    }
+  });
+
   it("counts what a turn adds from its first request, however much smaller that is than the session was", () => {
     const guard = new TurnGuard(planBudget({ tokens: 100_000, window: 200_000, summary: true })!);
     expect(guard.admits(2000)).toBe(true);

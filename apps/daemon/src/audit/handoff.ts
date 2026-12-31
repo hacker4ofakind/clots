@@ -8,7 +8,7 @@ import type { AuditOutcome, Handoff } from "./store.js";
  * before the next starts, so a restart goes on where it was. The Clot's drain runs it, which keeps the session its own.
  */
 
-export const HANDOFF_TEXT: Record<SeedReason, { notice: string; failed: string; intro: string }> = {
+export const HANDOFF_TEXT: Record<Exclude<SeedReason, "lost">, { notice: string; failed: string; intro: string }> = {
   context: {
     notice: "This session is full. Writing a recap for the next one...",
     failed: "The recap could not be written. This session stays open; I'll try again after the next message.",

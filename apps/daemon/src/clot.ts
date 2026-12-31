@@ -28,7 +28,6 @@ import type { BookArgs } from "./spend.js";
 import type { InboxRow, SessionRow, Store, WorkerRow } from "./store.js";
 import type { StandingMatch } from "./standing.js";
 import type { DaemonTools, TurnContext, TurnKind } from "./tools.js";
-import type { SeedReason } from "./types.js";
 import { discussionOf, type Discussion, type Irreversible } from "@clots/ui-api-schemas";
 import type { MessageRow } from "./conversation/store.js";
 
@@ -82,6 +81,8 @@ export interface ClotDeps {
   gate?: () => GateState;
   /** Whether nothing of this Clot's queue may start now (onboarding holds it); `kick` once it may. Absent: never held. */
   held?: () => boolean;
+  /** The Clot runs on the engine. Absent: on Claude Code. */
+  onEngine?: boolean;
   /** The spend log: books each turn's cost, and answers `/spend`. */
   spend?: { book(a: BookArgs): Promise<void>; report(clot: string): Promise<string> };
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
@@ -135,6 +136,11 @@ export class RewindError extends Error {
 /** How long a rewind waits for the running turn to end before it gives up, with nothing removed. */
 const REWIND_WAIT_MS = 30_000;
 
+/** How much of the chat a session gets whose predecessor was lost, in characters. */
+const LOST_SEED = 8_000;
+/** The chat message of a piece of text, by the runner's own lasting key for it. */
+const textId = (key: string): string => promptIdOf(`text:${key}`);
+
 /** How long a turn held for its memory waits before it is tried again. */
 const MEMORY_RETRY_MS = 30_000;
 
@@ -149,6 +155,8 @@ const SIDE_STOP_MS = 15_000;
 export class Clot {
   private live?: TurnHandle;
   /** The row the running turn is for. */
+  /** The input of the latest turn. */
+  private lastRow: string | undefined;
   private liveRow?: InboxRow;
   /** A rewind is under way: the drain loop starts nothing, and a stopped turn leaves no note. */
   private holdDrain = false;
@@ -209,6 +217,10 @@ export class Clot {
 
     // A rewind the daemon went down in the middle of is finished first, before anything is requeued.
     await this.recoverRewind().catch((error) => console.error(`[${name}] finishing an interrupted rewind failed:`, error));
+
+    // A Clot taken off the engine has a session there that Claude Code cannot resume.
+    const kept = store.activeSession(name)!;
+    if (!this.d.onEngine && kept.started && store.engine.get(kept.id)) await this.startAfresh("I run on another engine now, so I'm starting a new session from our last messages. My files and memory are as they were.");
 
     // A command answered without a turn that a stop caught runs again first, and replays what it had done.
     for (const row of store.requeueCommands(name)) {
@@ -371,7 +383,8 @@ export class Clot {
     }
     // The turn's calls that need the user's say are put to them, carrying the turn's outsider mark.
     const gate = this.liveRow === undefined ? undefined : this.d.calls?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
-    return this.d.runner.startTurn(gate === undefined ? req : { ...req, calls: gate });
+    const row = this.liveRow === undefined ? {} : { rowId: this.liveRow.id };
+    return this.d.runner.startTurn({ ...req, ...row, ...(gate === undefined ? {} : { calls: gate }) });
   }
 
   /** Whether the session is being replaced, and nothing but its handoff may run. */
@@ -758,7 +771,8 @@ export class Clot {
     // A turn may have ended between the fork reading the transcript and its beginning: a total below the later figure cannot hold it.
     // Where it could hold either, the later one is taken: then the call is booked short by at most that turn, never over.
     const forkBase = atBegin !== undefined && result.totalCostUsd !== undefined && atBegin > result.totalCostUsd ? before : atBegin;
-    await this.d.spend?.book({ clot: name, who: "triage", total: result.totalCostUsd, ...(forkBase === undefined ? {} : { forkBase }) }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
+    const cost = result.ownCostUsd === undefined ? { total: result.totalCostUsd, ...(forkBase === undefined ? {} : { forkBase }) } : { total: result.ownCostUsd };
+    await this.d.spend?.book({ clot: name, who: "triage", ...cost }).catch((error) => console.error(`[${name}] booking a side session's cost failed:`, error));
     if (result.limit) {
       this.d.onLimit?.(result.limit.resetsAt);
       await this.pauseFor(result.limit.resetsAt);
@@ -1001,6 +1015,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.stopRequested = false;
     this.turnNotStarted = false;
     this.liveRow = row;
+    this.lastRow = row.id;
     conv.setState(name, "working");
     // Between turns, so the daemon never writes in the memory folder while the Clot may be writing there too.
     this.preparing = this.d.beforeTurn?.(name).catch((error) => console.error(`[${name}] syncing global memories failed:`, error));
@@ -1039,6 +1054,10 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     // The session exists on disk once any model response has come back.
     if (result.ok || result.contextPercent > 0) store.markSessionStarted(session.id);
+    if ((result.interrupted || result.missing) && !stopped) return this.again(result.missing === true);
+    // What was pushed into the turn and never reached the session waits for the next one.
+    const lost = new Set(result.undelivered ?? []);
+    if (lost.size > 0) for (const id of store.runningInputs(name)) if (id !== row.id && lost.has(promptIdOf(id))) store.setInboxStatus(id, "pending");
     store.setInterrupted(session.id, false);
     // What the input was told of memory is done with only when the input was: both in one. So is the handoff it calls for,
     // which a stop must not lose once the input is recorded as done.
@@ -1096,6 +1115,30 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
     await this.reportBack(row, false);
     return true;
+  }
+
+  /**
+   * The runner's outage cut the turn off, or kept it from starting, or its session is gone: the input runs again when it can, and nothing
+   * is posted as a failure. A session that is gone gives way to a new one that starts from the chat's last messages.
+   */
+  private async again(gone: boolean): Promise<boolean> {
+    const { store, conv, name } = this.d;
+    store.requeueRunning(name);
+    if (this.lastRow !== undefined) store.improvements.release(this.lastRow);
+    this.streams.clear();
+    this.streamed.clear();
+    conv.setState(name, "idle");
+    if (gone) await this.startAfresh("The record of my session was lost, so I'm starting a new one from our last messages. My files and memory are as they were.");
+    return true;
+  }
+
+  /** A new session in the stead of one that cannot be gone on with, which starts from the chat's last messages. */
+  private async startAfresh(note: string): Promise<void> {
+    const { store, conv, name } = this.d;
+    const said = store.conversation.list(name, undefined, 60).filter((m) => m.kind === "user" || m.kind === "clot").slice(0, 30).reverse();
+    const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
+    store.createSession({ id: this.d.newId(), clot: name, seed: lines === "" ? null : lines.slice(-LOST_SEED), seedReason: "lost" });
+    await conv.post(name, note, { kind: "note" }).catch(() => undefined);
   }
 
   /** Leaves the input waiting while this Clot's memory cannot be brought up to date, says so once, and tries again later. */
@@ -1160,7 +1203,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
         if (this.widgets?.rewriting) return;
         let id = this.streams.get(key);
         if (id === undefined) {
-          id = this.d.newId();
+          id = this.d.runner.stableKeys ? textId(key) : this.d.newId();
           this.streams.set(key, id);
         }
         this.streamed.set(id, (this.streamed.get(id) ?? "") + delta);
@@ -1316,7 +1359,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   private sayIn(): (text: string, key?: string) => void {
     return (text, key) => {
       this.turnTexts.add(text.trim());
-      const id = key === undefined ? undefined : this.streams.get(key);
+      // A runner whose keys last says the same text under the same ID after a restart: the chat has it once.
+      const id = key === undefined ? undefined : (this.streams.get(key) ?? (this.d.runner.stableKeys ? textId(key) : undefined));
       if (key !== undefined) this.streams.delete(key);
       if (id !== undefined) this.streamed.delete(id);
       const widgets = this.widgets;
@@ -1505,11 +1549,12 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     if (deadline - this.d.now().getTime() < MIN_AUDIT_MS || this.stopRequested) return undefined;
     const context: ConfinedContext = { clot: name, mode: "audit", outsider: h.outsider, snapshot: await support.snapshot(name), claims: await support.inventory.claim(h, WEEKLY_ITEMS, project), active, ...(project ? { project: { sha: project.sha } } : {}) };
     const tools = confinedTools(support, context);
-    const guard = new TurnGuard(budget);
+    const chain = this.d.runner.unasked ?? CHAIN;
+    const guard = new TurnGuard(budget, chain);
     const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
     const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
     const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
-    const room = budget.usable - overhead - (1 + CHAIN) * (budget.maxOutput + 200);
+    const room = budget.usable - overhead - (1 + chain) * (budget.maxOutput + 200);
     const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h, project), weekly: context.claims, evidence: messages.slice(-10), decisions }, support.inspector !== undefined);
     if (!guard.admits(estimateTokens(prompt) + overhead)) return undefined;
     return {
@@ -1581,7 +1626,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       if (!active() || !this.discussable(about) || this.stopRequested) return this.queueDiscussion(row.id);
       const context: ConfinedContext = { clot: name, mode: "discussion", outsider: false, snapshot, claims: [], active, discussion: { proposal: about.proposal, revision: about.revision, messageId: row.id } };
       const tools = confinedTools(support, context);
-      const guard = new TurnGuard(budget);
+      const guard = new TurnGuard(budget, this.d.runner.unasked);
       const p = store.improvements.latest(about.proposal)!;
       const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0];
       // A file the rules deny now is not read to the model, though the owner still sees the card.
@@ -1690,7 +1735,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   }
 
   /** The turn of the session being replaced that writes its recap. `notice` is posted once it has started. */
-  private async writeRecap(reason: SeedReason, notice: string, extra?: string, confined = false): Promise<RecapResult> {
+  private async writeRecap(reason: HandoffCause | "move", notice: string, extra?: string, confined = false): Promise<RecapResult> {
     const { store, conv, name } = this.d;
     const old = store.activeSession(name)!;
     const parts: string[] = [];

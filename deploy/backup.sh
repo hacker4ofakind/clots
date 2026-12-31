@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 
 IMAGE=clots-clot:dev
+ENGINE_IMAGE=clots-engine:dev
 KEEP=7
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -24,7 +25,21 @@ moves() {
   sqlite3 data/clots.db "SELECT coalesce((SELECT value FROM state WHERE key = 'setup:moving'), ''), coalesce((SELECT value FROM state WHERE key = 'setup:moves'), '0')"
 }
 
+# The engine's database, when a Clot runs on it: before the daemon's, which may then name a session the copy lacks but never the other way
+# round. Its logins are taken out inside the engine's container, so none is ever in a file here.
+copy_engine() {
+  grep -qx clots-engine-data <<< "$(docker volume ls --format '{{.Name}}')" || return 0
+  if [ "$(docker inspect -f '{{.State.Running}}' clots-engine 2>/dev/null || true)" = true ]; then
+    docker exec clots-engine node /opt/clots/backup.mjs > "$work/engine.db"
+  elif docker image inspect "$ENGINE_IMAGE" >/dev/null 2>&1; then
+    docker run --rm --network none -v clots-engine-data:/engine/data "$ENGINE_IMAGE" node /opt/clots/backup.mjs > "$work/engine.db"
+  else
+    echo "The engine's volume is there but its image is not: its sessions are not in this backup." >&2
+  fi
+}
+
 copy_all() {
+  copy_engine
   # The online backup API: consistent while the daemon runs in WAL mode.
   sqlite3 data/clots.db ".backup '$work/clots.db'"
   # Only the copy is marked, never the live database. The daemon that first opens a restored copy sees it, and holds back every

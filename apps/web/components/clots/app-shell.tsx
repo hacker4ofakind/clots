@@ -1,7 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { WarningCircleIcon } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon, WarningCircleIcon } from "@phosphor-icons/react";
+import type { EngineStateView } from "@clots/ui-api-schemas";
 import { useViewport } from "@/lib/viewport";
 import { useAppState } from "./app-state";
 import { PushClient } from "./notifications-row";
@@ -17,6 +18,24 @@ export function ConnectionBanner() {
     <div role="alert" className="flex items-center justify-center gap-2 border-b bg-calling-soft px-4 py-2 text-body text-calling-ink">
       <WarningCircleIcon size={18} weight="bold" aria-hidden />
       Can&apos;t reach the Clots daemon. Retrying…
+    </div>
+  );
+}
+
+/** What the page of a Clot on the engine says while its engine is away. The composer stays on: messages wait. */
+export function EngineBanner({ engine }: { engine: EngineStateView | undefined }) {
+  if (engine?.state === "restarting") {
+    return (
+      <div role="status" className="flex items-center justify-center gap-2 border-b bg-muted px-4 py-2 text-body text-muted-foreground">
+        <ArrowsClockwiseIcon size={16} aria-hidden />
+        Restarting the engine. Messages will wait.
+      </div>
+    );
+  }
+  if (engine?.state !== "failed") return null;
+  return (
+    <div role="status" className="border-b bg-calling-soft px-4 py-2 text-center text-body text-calling-ink">
+      The engine can&apos;t start: {(engine.reason ?? "the reason is not known").replace(/\.$/, "")}. Check the server log.
     </div>
   );
 }

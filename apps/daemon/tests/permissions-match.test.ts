@@ -1,3 +1,4 @@
+import { DELETES, NO_DELETES } from "./helpers/lock-cases.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PERMISSIONS, defaultEntry } from "../src/permissions/defaults.js";
 import { applyRules, denyText } from "../src/permissions/gate.js";
@@ -14,82 +15,9 @@ const native = (rule: string, tool: string, input: Record<string, unknown>) => m
 const bash = (rule: string, command: string) => native(rule, "Bash", { command });
 
 describe("Delete", () => {
-  it.each([
-    "rm -rf ~/exports/x",
-    "rm ~/a",
-    "rm -- -rf /etc/hosts",
-    "rmdir /var/tmp/old",
-    "unlink /home/clot/notes",
-    "shred -u /home/clot/key",
-    "/bin/rm -rf /home/clot",
-    "FOO=1 rm ~/a",
-    "sudo rm /etc/hosts",
-    "timeout 5 rm ~/a",
-    "cd ~ && rm -rf exports",
-    "cd /home/clot; rm exports/a",
-    "ls && rm ~/a",
-    "true || rm ~/a",
-    "echo hi | rm ~/a",
-    "sleep 1 &\nrm ~/a",
-    "rm ../w2/file",
-    "rm -rf ../../../home",
-    'bash -c "rm ~/a"',
-    "sh -c 'cd /etc && rm hosts'",
-    "zsh -ec \"rm ~/a\"",
-    "eval 'rm ~/a'",
-    "echo $(rm ~/a)",
-    "echo `rm ~/a`",
-    "rm $(cat list)",
-    "rm $FILE",
-    'rm -rf "$HOME/exports"',
-    "rm ${DIR}/a",
-    "X=rm; $X ~/a",
-    "for f in ~/a ~/b; do rm \"$f\"; done",
-    "if true; then rm ~/a; fi",
-    "(cd /etc && rm hosts)",
-    "{ rm ~/a; }",
-    "find ~ -name x -delete",
-    "find /var/log -type f -exec rm {} \\;",
-    "find /etc -exec rm -f {} +",
-    "ls | xargs rm",
-    "git -C /home/clot/other clean -fdx",
-    "git clean -fdx /home/clot/other",
-    "cd /home/clot && git clean -fd",
-    "rm /home/clot/*.log",
-    "rm ~/exports/{a,b}",
-    "rm -rf ~other/x",
-    "cd $SOMEWHERE && rm x",
-    "popd && rm x",
-    "rm ~/a 2>/dev/null",
-    "rm 'unclosed",
-  ])("matches %s", (command) => expect(deletes(command)).toBe(true));
+  it.each(DELETES)("matches %s", (command) => expect(deletes(command)).toBe(true));
 
-  it.each([
-    "rm -rf node_modules",
-    "rm ./dist/a.js",
-    `rm -rf ${WORKTREE}/build`,
-    "rm /tmp/a",
-    "rm -rf /tmp/build/*",
-    "rm -rf build/*",
-    "cd sub && rm a",
-    'd=$(mktemp -d) && rm -rf "$d"',
-    "t=$(mktemp); rm ${t}",
-    'd="$(mktemp -d)"; rm -rf "$d/x"',
-    "git clean -fdx",
-    "git clean -n /home/clot",
-    "find . -name '*.pyc' -delete",
-    "find /tmp -mtime +1 -delete",
-    "find ~ -name x",
-    "ls ~",
-    "echo rm ~/a",
-    "echo 'rm -rf /'",
-    'git commit -m "remove: rm ~/a"',
-    "cat <<'EOF' > notes.txt\nrm -rf ~\nEOF",
-    "grep -r rm . > /home/clot/out",
-    "npm run rm-cache",
-    "# rm ~/a",
-    "git rm src/a.ts",
-  ])("leaves %s", (command) => expect(deletes(command)).toBe(false));
+  it.each(NO_DELETES)("leaves %s", (command) => expect(deletes(command)).toBe(false));
 
   it("resolves against the command's working directory", () => {
     expect(deletes("rm a", "/home/clot")).toBe(true);

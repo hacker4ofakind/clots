@@ -22,13 +22,13 @@ export function applyRules(rules: ResolvedRules, calls: DaemonCall[]): RuleHit {
 }
 
 /** A tool use as each of the things the rules know it as. `own` is the name of the session's daemon server. */
-export function callsOf(toolName: string, input: Record<string, unknown>, o: { cwd: string; worktree?: string; own?: string }): DaemonCall[] {
+export function callsOf(toolName: string, input: Record<string, unknown>, o: { cwd: string; root?: string; worktree?: string; own?: string; alone?: boolean }): DaemonCall[] {
   if (toolName.startsWith("mcp__")) {
     const own = o.own === undefined ? undefined : `mcp__${o.own}__`;
     return [{ kind: "connector", name: toolName }, ...(own !== undefined && toolName.startsWith(own) ? [{ kind: "clots" as const, tool: toolName.slice(own.length) }] : [])];
   }
   const command = (toolName === "Bash" || toolName === "Monitor") && typeof input.command === "string" ? input.command : undefined;
-  return [{ kind: "tool", tool: toolName, input, cwd: o.cwd }, ...(command === undefined ? [] : [{ kind: "bash" as const, command, cwd: o.cwd, worktree: o.worktree }])];
+  return [{ kind: "tool", tool: toolName, input, cwd: o.cwd, ...(o.root === undefined ? {} : { root: o.root }), ...(o.alone ? { alone: true } : {}) }, ...(command === undefined ? [] : [{ kind: "bash" as const, command, cwd: o.cwd, worktree: o.worktree }])];
 }
 
 /** One session's turn, as the rules need it. `granted` keeps the ids of the calls a yes let through: a yes is taken once. */
@@ -36,6 +36,8 @@ export interface TurnRules {
   rules: ResolvedRules;
   gate?: CallGate;
   granted: Set<string>;
+  /** Set where no Claude Code matches its own forms of rules: the daemon's reading is then the only one. */
+  alone?: boolean;
 }
 
 const NOT_FROM_HERE = "Refused: a permission rule asks before this, and it cannot be put to the user from this turn.";
@@ -53,13 +55,14 @@ async function allowedOrAsked(turn: TurnRules, name: string, args: Record<string
 
 /**
  * The rules' say before a call runs: a deny of any form, and an ask that Claude Code will not put itself (a daemon form's, and anything
- * run by Monitor). Returns the refusal, or undefined for the call to go on.
+ * run by Monitor). Returns the refusal, or undefined for the call to go on. `also` is the call as it would be with its links followed: a
+ * rule that covers either covers the call.
  */
-export async function ruleRefusal(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; worktree?: string; own?: string; callId?: string }): Promise<Verdict | undefined> {
-  const calls = callsOf(toolName, input, o);
+export async function ruleRefusal(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; root?: string; worktree?: string; own?: string; callId?: string; also?: Record<string, unknown> }): Promise<Verdict | undefined> {
+  const calls = [input, ...(o.also ? [o.also] : [])].flatMap((one) => callsOf(toolName, one, { ...o, alone: turn.alone }));
   const hit = applyRules(turn.rules, calls);
   if (hit?.action === "deny") return { ok: false, reason: denyText(hit.entry) };
-  const mine = toolName === "Monitor" ? turn.rules.ask : turn.rules.ask.filter((r) => r.parsed.form !== "native");
+  const mine = turn.alone || toolName === "Monitor" ? turn.rules.ask : turn.rules.ask.filter((r) => r.parsed.form !== "native");
   const ask = applyRules({ deny: [], ask: mine }, calls);
   if (!ask) return undefined;
   const verdict = await allowedOrAsked(turn, toolName, input, o.cwd, o.callId, ask.entry);

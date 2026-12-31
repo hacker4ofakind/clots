@@ -1,6 +1,6 @@
 import { describeGate, type GateState, type Reading } from "./gates.js";
 import { modelLabel } from "./models.js";
-import type { Store } from "./store.js";
+import type { Store, WorkerRow } from "./store.js";
 import { clockLabel, hhmm, shortDay, weekStart } from "./time.js";
 
 /** What a booked call was: the main session, triage (side sessions and the permission reviewers), one worker or the sweep. `regrounding` and `routing` are in stored rows only. */
@@ -22,6 +22,8 @@ export interface BookArgs {
 }
 
 export interface SpendDeps {
+  /** What a worker really runs on, where its row does not say it. */
+  label?: (w: WorkerRow) => string | undefined;
   store: Store;
   now: () => number;
   timeZone: string;
@@ -31,9 +33,12 @@ export interface SpendDeps {
   post: (clot: string, text: string) => Promise<void>;
   /** What the scarce and lead-in gates say now. */
   gate: () => GateState;
+  /** The windows of the ChatGPT plan a Clot runs on, as last told; undefined for a Clot on Claude, whose gates and usage are shown. */
+  plan?: (clot: string) => { usedPercent: number; resetsAt: number; minutes?: number }[] | undefined;
   meter: { refresh(maxAgeMs: number): Promise<void>; fiveHour(): Reading | undefined; sevenDay(): Reading | undefined };
 }
 
+const windowName = (minutes: number | undefined): string => (minutes === undefined ? "" : minutes === 300 ? "five-hour window " : minutes === 10_080 ? "seven-day window " : minutes % 1440 === 0 ? `${minutes / 1440}-day window ` : `${Math.round(minutes / 60)}-hour window `);
 const usd = (amount: number) => `$${amount.toFixed(2)}`;
 const FIVE_MINUTES = 5 * 60_000;
 const REFRESH_CEILING_MS = 15_000;
@@ -99,7 +104,8 @@ export class SpendLog {
   /** The text of `/spend` for one Clot. */
   async report(clot: string): Promise<string> {
     const { store } = this.d;
-    await Promise.race([this.d.meter.refresh(FIVE_MINUTES), new Promise<void>((resolve) => setTimeout(resolve, REFRESH_CEILING_MS).unref())]).catch(() => undefined);
+    const plan = this.d.plan?.(clot);
+    if (plan === undefined) await Promise.race([this.d.meter.refresh(FIVE_MINUTES), new Promise<void>((resolve) => setTimeout(resolve, REFRESH_CEILING_MS).unref())]).catch(() => undefined);
     const now = this.d.now();
     const start = this.weekStart(now);
     const rows = store.spendSince(start);
@@ -116,7 +122,7 @@ export class SpendLog {
     part("Sorting events", "triage");
     for (const row of mine.filter((r) => r.who.startsWith("worker:"))) {
       const worker = store.getWorker(row.who.slice("worker:".length));
-      const name = worker ? `Worker ${worker.id.slice(0, 8)} "${worker.title}" (${modelLabel(worker.model, worker.effort)})` : `Worker ${row.who.slice("worker:".length, "worker:".length + 8)}`;
+      const name = worker ? `Worker ${worker.id.slice(0, 8)} "${worker.title}" (${this.d.label?.(worker) ?? modelLabel(worker.model, worker.effort)})` : `Worker ${row.who.slice("worker:".length, "worker:".length + 8)}`;
       lines.push(`- ${name}: ${usd(row.usd)}`);
     }
     const daemon = sum(rows.filter((row) => row.clot === "daemon"));
@@ -124,8 +130,11 @@ export class SpendLog {
     const all = sum(rows.filter((row) => row.clot !== "daemon" && row.clot !== "sweep"));
     lines.push(`All Clots: ${usd(all)}.${daemon > 0 ? ` Clots itself: ${usd(daemon)}.` : ""}${sweep > 0 ? ` Sweep: ${usd(sweep)}.` : ""}`);
 
-    lines.push(`Gate: ${describeGate(this.d.gate(), this.d.timeZone, now)}.`);
-    lines.push(this.usageLine(now));
+    if (plan === undefined) lines.push(`Gate: ${describeGate(this.d.gate(), this.d.timeZone, now)}.`, this.usageLine(now));
+    else {
+      const open = plan.filter((window) => window.resetsAt * 1000 > now);
+      lines.push(open.length === 0 ? "ChatGPT plan: usage reading unavailable." : `ChatGPT plan: ${open.map((window) => `${windowName(window.minutes)}${Math.round(window.usedPercent)}%, resets ${clockLabel(window.resetsAt * 1000, now, this.d.timeZone)}`).join("; ")}.`);
+    }
     return lines.join("\n");
   }
 

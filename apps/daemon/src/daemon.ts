@@ -24,7 +24,7 @@ import { Projects } from "./improvements/project/proposals.js";
 import { Publisher, type PublicationAsk } from "./improvements/project/publisher.js";
 import { Receipts } from "./improvements/project/receipts.js";
 import { CLOT_SYSTEM_PROMPT, composioNote, NO_REPO_SYSTEM_PROMPT } from "./agent/prompts.js";
-import { SdkRunner } from "./agent/runner.js";
+import { type RunnerOptions, SdkRunner } from "./agent/runner.js";
 import { Clot } from "./clot.js";
 import { applyChangeLive, check, configValue, getAt, missingEnvKeys, parseKey } from "./config-edit.js";
 import { configKind, restartKind } from "./asks/config.js";
@@ -119,6 +119,9 @@ import { askEmail, emailKind, type SendRequest } from "./asks/email.js";
 import { askChoice, choiceKind } from "./asks/choice.js";
 import { askMerge, mergeKind, withdrawMerges, type MergePayload } from "./asks/merge.js";
 import { memoryKind } from "./asks/memory.js";
+import type { WorkerModel } from "./types.js";
+import { EnginePilot, refusal as engineRefusal, type EngineState } from "./engine/pilot.js";
+import { mayRead, type EngineRunner } from "./engine/runner.js";
 import { askRule, ruleKind } from "./asks/rule.js";
 import { CalendarUndo } from "./calendar-undo.js";
 import { DraftTracker } from "./drafts.js";
@@ -358,7 +361,7 @@ meter.onChange(() => {
   if (meter.rolloverWindow() !== undefined) for (const clot of clots.values()) clot.kick();
 });
 
-const spend = new SpendLog({ store, now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter });
+const spend = new SpendLog({ store, label: (w) => workerLabel(w), now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter, plan: (clot) => (onEngine(clot) ? pilot!.hub.plan : undefined) });
 
 /** Follows the drafts the Clots save, and before each turn tells the Clot which the user sent or deleted. Made before the Clots start, so that their first turns already check; it follows the mail accounts as they change. */
 const drafts = new DraftTracker({ store, accounts: config.sources.email, lookup: draftFates, timeZone: config.timeZone, now: () => Date.now(), log: (text, error) => console.warn(text, error) });
@@ -539,8 +542,19 @@ const browserFor = {
   removeChecks: async (clot: string, id: string) => void (await containerExec(clot, ["rm", "-rf", `/home/clot/checks/${id}`]).catch(() => undefined)),
 };
 
+/** The engine, under the one Clot that tries it; undefined when none does, and then nothing of it exists. */
+let pilot: EnginePilot | undefined;
+/** Why the Clot named for the test does not run on the engine. */
+let pilotRefused: string | undefined;
+const onEngine = (clot: string): boolean => pilot?.clot === clot;
+const engineRunners = new Map<string, EngineRunner>();
+/** What a worker really runs on, when that is not what the model it was started with says. */
+const workerLabel = (w: { clot: string; model: WorkerModel }): string | undefined => (onEngine(w.clot) ? pilot!.label(w.model) : undefined);
+const engineStateOf = (clot: string): EngineState | undefined => (onEngine(clot) ? pilot!.state() : pilotRefused !== undefined && config.engineTest?.clot === clot ? { state: "failed", reason: pilotRefused } : undefined);
+
 const workers = new Workers({
   store,
+  engine: { has: onEngine, ready: () => pilot?.ready() ?? false, label: (model) => pilot!.label(model) },
   // A worker's tools are its main session's shared ones, made for the turn that started it.
   promptNote: () => composioNote(config.sources.composio),
   tools: (ctx) => makeSharedTools(toolDeps, ctx),
@@ -553,7 +567,7 @@ const workers = new Workers({
   browser: browserFor,
   // A Teach writer: its first turn is a dry run, and its report goes to its card, never to the main session.
   teach: { owns: (id) => teach.owns(id), report: (id, outcome) => teach.report(id, outcome), workerStopped: (id) => teach.workerStopped(id) },
-  runnerFor: (clot) => runners.get(clot)!,
+  runnerFor: (clot) => engineRunners.get(clot) ?? runners.get(clot)!,
   container: {
     defaultBranch: (clot) => defaultBranch(containerName(clot)),
     addWorktree: (clot, o) => addWorktree(containerName(clot), { ...o, githubToken: githubToken() }),
@@ -1084,10 +1098,10 @@ const onboarding = new OnboardingChat({
   },
   log: (text) => console.log(text),
 });
-registerClotRoutes(ui, { store, conv, asks, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
+registerClotRoutes(ui, { store, conv, asks, engine: engineStateOf, workerLabel, tailnetHost: tailnetHost(), config: () => config, clots: () => clots, names: () => names, now: () => Date.now(), teachCard: (id) => teach.card(id), onboarding });
 registerOnboardingRoutes(ui, onboarding);
 registerPermissionRoutes(ui, { rules: permissionRules, edits: permissionEdits, clots: () => names, exclusions: () => store.setup.overlays("permission").map((o) => ({ rule: o.baseId, clot: o.layer })) });
-registerWorkerRoutes(ui, { store, workers: { stop: (clot, id) => workers.stop(clot, id) } });
+registerWorkerRoutes(ui, { store, label: workerLabel, workers: { stop: (clot, id) => workers.stop(clot, id) } });
 registerClapboardRoutes(ui, { store, names: () => names, img: new ImgProxy({ dir: "data/img-cache", log: (text) => console.log(text) }), fs: dockerFs });
 registerFileRoutes(ui, { files: store.files, names: () => names });
 registerTeachRoutes(ui, { teach, names: () => names });
@@ -1124,6 +1138,8 @@ async function removeClotLive(name: string): Promise<void> {
   if (definition >= 0) definitions.splice(definition, 1);
   clots.delete(name);
   runners.delete(name);
+  engineRunners.delete(name);
+  pilotOptions.delete(name);
   repoOf.delete(name);
   account.detach(name);
   importer.sync.forget(name);
@@ -1309,7 +1325,7 @@ configStore.onChange(["clots"], async (next, prev) => {
     const c = next.clots.find((x) => x.name === name)!;
     const definition = definitions.find((x) => x.name === name);
     if (definition !== undefined) definition.testCommand = c.testCommand;
-    runners.get(name)?.setTestCommand(c.testCommand);
+    runners.get(name)?.setTestCommand(c.testCommand); engineRunners.get(name)?.setTestCommand(c.testCommand);
   }
   // A repository changed by hand leaves the workspace on the old one: the Edit page in Manage Clots re-clones, and marks the Clot as being built while it does.
   for (const name of change.repoChanged.filter((n) => !creator.building.has(n))) console.warn(`[${name}] its repoUrl was changed in the file: the workspace still holds the old repository. Use Edit in Settings > Manage Clots to move it to the new one.`);
@@ -1393,6 +1409,43 @@ try {
 /** The Clots share one GitHub account; its login is what marks an event as caused by a Clot. */
 const repoToClot = new Map<string, string>();
 
+/** Each Clot's options for a runner of the engine, which its folder is made by too. */
+const pilotOptions = new Map<string, RunnerOptions>();
+if (config.engineTest !== null) {
+  const { clot } = config.engineTest;
+  pilotRefused = definitions.some((c) => c.name === clot) ? engineRefusal(store.activeSession(clot), store.engine) : `there is no Clot named ${clot}`;
+  if (pilotRefused !== undefined) console.warn(`[engine] not started: ${pilotRefused}`);
+  else {
+    const window = Number(process.env.CLOTS_TEST_WORKER_WINDOW);
+    if (window > 0) console.warn(`[engine] CLOTS_TEST_WORKER_WINDOW is set: workers' models are told a window of ${window} tokens, so they are compacted early. This is for tests only.`);
+    pilot = new EnginePilot({
+      clot,
+      sessions: store.engine,
+      container: { state: { get: () => store.getState("engine"), set: (value) => store.setState("engine", value) } },
+      folders: {
+        pluginDirs: (name) => importer.pluginDirs(name),
+        userRules: (name) => rulesPrompt(setup.guidance.rules(name)),
+        mayRead: (name, file) => mayRead(pilotOptions.get(name)!, file),
+        warn: (name, warnings) => warnings.forEach((text) => console.warn(`[${name}] ${text}`)),
+        ...(window > 0 ? { workerWindow: window } : {}),
+      },
+      onState: (engine) => void bus.emit("clot.engine", { clot, engine }),
+      // The chat first, the workers a few seconds apart.
+      onReady: () => {
+        clots.get(clot)?.kick();
+        workers.engineBack();
+      },
+    });
+    // Beside the daemon's own start, which it never holds up.
+    pilot.start();
+    const tidy = () => void pilot!.tidy((id) => store.usesSession(id)).catch((error) => console.error("[engine] deleting old sessions failed:", error));
+    setTimeout(tidy, 10 * 60_000).unref();
+    setInterval(tidy, 24 * 60 * 60_000).unref();
+    const stopping = pilot;
+    for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => void stopping.shutdown().finally(() => process.exit(0)));
+  }
+}
+
 async function startClot(c: (typeof definitions)[number]): Promise<void> {
   console.log(`[${c.name}] preparing container`);
   const login = await ensureContainer({ clot: c.name, image: config.image, repoUrl: c.repoUrl, githubToken: githubToken() });
@@ -1413,10 +1466,11 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   // A session a `docker exec` kept alive past the last daemon must not run beside the one resumed now.
   await killStrayClaude(containerName(c.name));
   // Nothing waits between this and the runner being kept, so a sign-in made meanwhile reaches it.
-  await account.attach(c.name);
+  // On the engine no session of its own is Claude's, and its commands run where the login would be: the container gets none.
+  await (onEngine(c.name) ? account.leaveOut(c.name) : account.attach(c.name));
   const ownLogin = ownLogins.has(c.name);
-  console.log(`[${c.name}] signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`);
-  const runner = new SdkRunner({
+  console.log(`[${c.name}] ${onEngine(c.name) ? "runs on the engine, with no Claude sign-in in its container" : `signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`}`);
+  const options: RunnerOptions = {
     clot: c.name,
     env: sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),
     testCommand: c.testCommand,
@@ -1430,29 +1484,38 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     afterTool: (toolName, toolInput) => clapboards.afterTool(c.name, toolName, toolInput),
     clapboardPathOk: (path) => clapboards.pathOk(c.name, path),
     permissions: { rules: () => permissionRules.forClot(c.name), native: () => permissionRules.native(c.name), live: liveQueries },
-  });
+  };
+  // The reviewers and all else outside a Clot's sessions stay on Claude, for the Clot on the engine too.
+  const runner = new SdkRunner(options);
   runners.set(c.name, runner);
+  const { env: _env, onRateLimit: _meter, ...shared } = options;
+  const engineOptions: RunnerOptions = { ...shared, env: { get GH_TOKEN() { return githubToken(); } } };
+  pilotOptions.set(c.name, engineOptions);
+  const engineRunner = onEngine(c.name) ? pilot!.runner(engineOptions) : undefined;
+  if (engineRunner) engineRunners.set(c.name, engineRunner);
   let started = false;
   const clot = new Clot({
     name: c.name,
     store,
     conv,
-    runner,
+    runner: engineRunner ?? runner,
     audit,
     workerLines: (name) => workers.lines(name),
     workers: { stop: (clot, id) => workers.stop(clot, id) },
     asks: { withdraw: (id, reason) => asks.withdraw(id, reason) },
-    onLimit: (resetsAt) => workers.onLimit(resetsAt),
+    onLimit: (resetsAt) => (onEngine(c.name) ? workers.holdSpent(c.name, resetsAt) : workers.onLimit(resetsAt)),
     // The pipeline may not exist yet for a pause that ran out while the daemon was down: its own resume takes those up.
     onResume: (name) => void late.pipeline?.judgeWaiting(name),
     keepWarmLog: (name, text) => console.log(`[${name}] keep-warm: ${text}`),
     timeZone: config.timeZone,
-    gate,
-    held: () => onboarding.running(c.name),
+    // Claude's usage says nothing of a Clot on another plan.
+    ...(engineRunner ? {} : { gate }),
+    held: () => onboarding.running(c.name) || (engineRunner !== undefined && !pilot!.ready()),
+    onEngine: engineRunner !== undefined,
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
     widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
     rolloverPercent: config.rolloverPercent,
-    usageRollover: () => meter.rolloverWindow(),
+    ...(engineRunner ? {} : { usageRollover: () => meter.rolloverWindow() }),
     now: () => new Date(),
     newId: randomUUID,
     schedule: (ms, fn) => void setTimeout(fn, ms),

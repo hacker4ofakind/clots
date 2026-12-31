@@ -2,3 +2,4 @@
 deploy/* text eol=lf
 apps/daemon/docker/browser/* text eol=lf
 apps/daemon/tests/fixtures/claude-login/* -text
+apps/daemon/engine/** text eol=lf

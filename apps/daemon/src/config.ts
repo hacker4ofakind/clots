@@ -209,6 +209,8 @@ const FileSchema = z.object({
   permissions: z.unknown().optional(),
   // Where approved small changes to a project's guidance may go straight to a branch. Only the user writes this.
   projectPublication: ProjectPublicationSchema,
+  // The one Clot whose sessions run on the engine, to try it. Only the user writes this.
+  engineTest: z.strictObject({ clot: z.string().min(1) }).nullable().default(null),
 });
 
 /** One repository and branch whose approved small changes may be committed directly, and how small. */
@@ -320,6 +322,8 @@ export interface Config {
   permissions: unknown[];
   /** The user's own yes to committing small approved project changes directly; empty means none may. */
   projectPublication: PublicationPolicy[];
+  /** The Clot that tries the engine; null for none, and then there is no engine. */
+  engineTest: { clot: string } | null;
 }
 
 function secret(env: Record<string, string | undefined>, key: string): string {
@@ -604,5 +608,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     mcpServers,
     permissions: Array.isArray(file.permissions) ? file.permissions : file.permissions === undefined ? [] : [file.permissions],
     projectPublication: file.projectPublication,
+    engineTest: file.engineTest,
   };
 }
