@@ -306,6 +306,15 @@ export class Workers {
     return turnSeq + 1;
   }
 
+  /** What a worker whose session is gone gets to go on from. */
+  private startAgainNote(w: WorkerRow): string {
+    // The last row it sent: a turn that waited or was cut off sends none.
+    let last: string | undefined;
+    for (let seq = w.turnSeq; seq > 0 && last === undefined; seq -= 1) last = this.d.store.inboxText(`worker:${w.id}:${seq}`);
+    const place = [w.branch === null ? "" : `Your branch is ${w.branch}`, w.prUrl === null ? "" : `your pull request is ${w.prUrl}`].filter((part) => part !== "").join(", and ");
+    return `${FROM_DAEMON}\nThe record of your session was lost, so you start again from this. Your brief was:\n${w.brief}${last === undefined ? "" : `\n\nWhat you last sent the main session:\n${last}`}${place === "" ? "" : `\n\n${place}.`} Look at the state of your work before you go on.`;
+  }
+
   /** Puts a message into the worker's running turn, if it takes one. `stored` is what waits for the next turn should it not arrive. */
   private push(workerId: string, text: string, stored: string): boolean {
     const slot = this.live.get(workerId);
@@ -394,10 +403,6 @@ export class Workers {
       if (this.onEngine(w.clot)) {
         const until = w.interrupted ? store.getClot(w.clot)?.pausedUntil : undefined;
         if (until) this.holdSpent(w.clot, until);
-      } else if (w.started && store.engine.get(w.id)) {
-        // The Clot left the engine: Claude Code has no record of this session, so the worker begins again from its brief.
-        store.setWorker(w.id, { started: false, interrupted: false, turnSeq: 0 });
-        store.addWorkerMessage(w.id, `${FROM_DAEMON}\nThe record of your earlier session is not available, so you start again from your brief. Look at the state of your work before you go on.`);
       }
     }
     if (this.pausedUntil !== null) this.setWake(this.pausedUntil);
@@ -615,11 +620,14 @@ export class Workers {
     if (await cancelled(false)) return undefined;
 
     const first = worker.turnSeq === 0 && !worker.started;
-    const resume = worker.started || (!this.onEngine(w.clot) && (await this.d.container.sessionExists(w.clot, w.id).catch(() => false)));
+    // Of a Clot that left the engine: Claude Code has no record of the session, so the worker begins again from its brief.
+    const left = !this.onEngine(w.clot) && worker.started && store.engine.get(w.id) !== undefined && !(await this.d.container.sessionExists(w.clot, w.id).catch(() => true));
+    const resume = !left && (worker.started || (!this.onEngine(w.clot) && (await this.d.container.sessionExists(w.clot, w.id).catch(() => false))));
     if (await cancelled(false)) return undefined;
     const missing = await this.behind(worker);
     if (await cancelled(false)) return undefined;
-    const messages = store.takeWorkerMessages(w.id);
+    const waiting = store.takeWorkerMessages(w.id);
+    const messages = left ? [this.startAgainNote(worker), ...waiting] : waiting;
     const seq = worker.turnSeq + 1;
     store.setWorker(w.id, { asked: null, interrupted: false, turnSeq: seq, idleSince: null });
     const repo = this.d.repoOf(w.clot);
@@ -630,7 +638,7 @@ export class Workers {
     slot.handle = this.d.runnerFor(w.clot).startTurn({
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
-      prompt: workerPrompt({ interrupted: worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: this.onEngine(w.clot) ? GO_ON_TEXT : CONTINUE_TEXT }),
+      prompt: workerPrompt({ interrupted: !left && worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: this.onEngine(w.clot) ? GO_ON_TEXT : CONTINUE_TEXT }),
       effort: worker.effort,
       model: WORKER_MODELS[worker.model],
       cwd: worker.worktree,
@@ -707,10 +715,7 @@ export class Workers {
       }
       if (result.missing) {
         // Its session is gone from the engine: a new one gets what it needs to go on.
-        const last = store.inboxText(`worker:${id}:${seq - 1}`);
-        const place = [w.branch === null ? "" : `Your branch is ${w.branch}`, w.prUrl === null ? "" : `your pull request is ${w.prUrl}`].filter((part) => part !== "").join(", and ");
-        const note = `${FROM_DAEMON}\nThe record of your session was lost, so you start again from this. Your brief was:\n${w.brief}${last === undefined ? "" : `\n\nWhat you last sent the main session:\n${last}`}${place === "" ? "" : `\n\n${place}.`} Look at the state of your work before you go on.`;
-        for (const message of [note, ...messages, ...lost]) store.addWorkerMessage(id, message);
+        for (const message of [this.startAgainNote(w), ...messages, ...lost]) store.addWorkerMessage(id, message);
         store.setWorker(id, { status: "idle", interrupted: false, started: false });
         store.queueWorker(id);
         return;
