@@ -286,8 +286,9 @@ export function loginHome(image: () => string): LoginHome {
     markExpired: async () => void (await run("docker", ["exec", "-u", "clot", LOGIN_CONTAINER, "touch", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS })),
     remove: async () => {
       // The CLI ends the login with Anthropic. Without a network it cannot, and the login is removed here all the same.
-      await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, LOGIN_CONTAINER, "claude", "auth", "logout"], { timeout: EXEC_TIMEOUT_MS }).catch(() => undefined);
+      const ended = await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, LOGIN_CONTAINER, "claude", "auth", "logout"], { timeout: EXEC_TIMEOUT_MS }).then(() => true, () => false);
       await node(LOGIN_CONTAINER, REMOVE_LOGIN_SCRIPT, [HOME]);
+      return ended;
     },
   };
 }

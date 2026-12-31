@@ -866,7 +866,7 @@ export const claudeLoginAttemptSchema = z.discriminatedUnion("state", [
 ]);
 export type ClaudeLoginAttempt = z.infer<typeof claudeLoginAttemptSchema>;
 
-export const claudeLoginStatusSchema = z.object({ account: claudeAccountStateSchema, attempt: claudeLoginAttemptSchema.nullable() });
+export const claudeLoginStatusSchema = z.object({ account: claudeAccountStateSchema, attempt: claudeLoginAttemptSchema.nullable(), /** What a sign-out could not finish. */ notice: z.string().optional() });
 export type ClaudeLoginStatus = z.infer<typeof claudeLoginStatusSchema>;
 
 /** The code claude.ai shows after sign-in. It goes to the login's stdin and nowhere else: never logged, stored or put in an event. */

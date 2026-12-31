@@ -35,7 +35,9 @@ export function ClaudeSection({ windows = [], children }: { windows?: UsageWindo
 
   const signOut = async () => {
     try {
-      setData(await apiParsed(claudeLoginStatusSchema, "/claude-login/sign-out", { method: "POST", body: {} }));
+      const next = await apiParsed(claudeLoginStatusSchema, "/claude-login/sign-out", { method: "POST", body: {} });
+      setData(next);
+      if (next.notice) toast(next.notice, { duration: 15_000 });
     } catch (error) {
       toast(readableError(error, "Couldn't sign out. Try again."));
     }

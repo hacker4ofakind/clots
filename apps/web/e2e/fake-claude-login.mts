@@ -66,7 +66,10 @@ export function registerFakeClaudeLogin(api: UiApi) {
     const signIn = () => void (held = { credentials: { accessToken: "fake", expiresAt: Date.now() + 8 * 60 * 60_000 }, account: { emailAddress: "owner@example.com" } });
     const account = new ClaudeAccount({
       ownLogins: new Set<string>(),
-      home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined, remove: async () => void (held = undefined) },
+      home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined, remove: async () => {
+        held = undefined;
+        return true;
+      } },
       writeCopy: async () => undefined,
       runnerOf: () => undefined,
       envFor: () => ({}),

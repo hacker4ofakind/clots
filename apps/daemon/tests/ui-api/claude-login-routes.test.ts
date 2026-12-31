@@ -49,6 +49,7 @@ beforeEach(async () => {
       signOut: async () => {
         if (dockerDown) throw new Error("no docker");
         account = { state: "signed-out" };
+        return "Signed out. More.";
       },
     },
   });
@@ -68,7 +69,7 @@ describe("the Claude sign-in routes", () => {
     dockerDown = true;
     expect(await call("POST", "/claude-login/sign-out", {})).toMatchObject({ status: 502, body: { error: "Couldn't sign out. Try again." } });
     dockerDown = false;
-    expect(await call("POST", "/claude-login/sign-out", {})).toMatchObject({ status: 200, body: { account: { state: "signed-out" }, attempt: null } });
+    expect(await call("POST", "/claude-login/sign-out", {})).toMatchObject({ status: 200, body: { account: { state: "signed-out" }, attempt: null, notice: "Signed out. More." } });
     expect(cancels).toEqual(["a1"]);
   });
 

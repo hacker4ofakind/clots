@@ -25,8 +25,8 @@ export interface LoginHome {
   /** Exchanges the refresh token for a new access token. `rejected`: the login is dead. `failed`: it could not be asked. */
   renew(): Promise<"renewed" | "rejected" | "failed">;
   markExpired(): Promise<void>;
-  /** Ends the login with Anthropic where it can be reached, and removes it. */
-  remove(): Promise<void>;
+  /** Removes the login. False when it could not be ended with Anthropic too. */
+  remove(): Promise<boolean>;
 }
 
 /**
@@ -44,6 +44,8 @@ export interface LoginHome {
  */
 export class ClaudeAccount {
   private readonly clots = new Set<string>();
+  /** The Clots whose container may still hold a copy that is to go: tried again until it is out. */
+  private readonly toClear = new Set<string>();
   private status: "unread" | ClaudeAccountState["state"] = "unread";
   private copy?: LoginCopy;
   /** When the login may next be read or renewed, and when a missing copy may next be handed out: each backs off on its own. */
@@ -104,6 +106,7 @@ export class ClaudeAccount {
   leaveOut(clot: string): Promise<void> {
     return this.serial(async () => {
       this.clots.delete(clot);
+      this.toClear.delete(clot);
       this.o.ownLogins.delete(clot);
       await this.o.writeCopy(clot, null);
     });
@@ -112,6 +115,7 @@ export class ClaudeAccount {
   /** The Clot is gone. */
   detach(clot: string): void {
     this.clots.delete(clot);
+    this.toClear.delete(clot);
     this.o.ownLogins.delete(clot);
   }
 
@@ -127,14 +131,18 @@ export class ClaudeAccount {
     });
   }
 
-  /** Signs out: the login is removed, and every Clot goes on with the token from `.env`. */
-  signOut(): Promise<void> {
+  /** Signs out: the login is removed, and every Clot goes on with the token from `.env`. Says what was not finished, if anything. */
+  signOut(): Promise<string | undefined> {
     return this.serial(async () => {
       await this.o.home.ensure();
-      await this.o.home.remove();
+      const ended = await this.o.home.remove();
       this.forced = false;
       await this.read();
       await this.handAll();
+      if (!ended) this.o.log?.("[claude] signed out here, but the login could not be ended with Anthropic");
+      const left = [...this.toClear];
+      const said = [ended ? "" : "Anthropic couldn't be reached to end the session: end it at claude.ai too.", left.length === 0 ? "" : `A copy couldn't be removed from ${left.join(", ")} yet. Clots keeps trying.`].filter((one) => one !== "");
+      return said.length === 0 ? undefined : `Signed out. ${said.join(" ")}`;
     });
   }
 
@@ -153,6 +161,11 @@ export class ClaudeAccount {
         return;
       }
       if (this.now() < this.handFrom) return;
+      if (this.status !== "signed-in") {
+        for (const clot of [...this.toClear]) await this.hand(clot);
+        if (this.toClear.size > 0) this.handFrom = this.now() + RETRY_MS;
+        return;
+      }
       // Only the Clots that are missing it: handing it to the others again would discount their running sessions' failures.
       for (const clot of this.clots) if (!this.o.ownLogins.has(clot)) await this.hand(clot);
       if (this.o.ownLogins.size < this.clots.size) this.handFrom = this.now() + RETRY_MS;
@@ -173,6 +186,7 @@ export class ClaudeAccount {
   private due(): boolean {
     const renewable = this.now() >= this.renewFrom;
     if (this.status === "unread") return renewable;
+    if (this.status !== "signed-in") return this.toClear.size > 0 && this.now() >= this.handFrom;
     return this.status === "signed-in" && ((this.expiring() && renewable) || (this.o.ownLogins.size < this.clots.size && this.now() >= this.handFrom));
   }
 
@@ -230,6 +244,8 @@ export class ClaudeAccount {
     }
     // The Clot may have been removed while its copy was written.
     if (!this.clots.has(clot)) return;
+    if (!written && this.status !== "unread" && this.copy === undefined) this.toClear.add(clot);
+    else this.toClear.delete(clot);
     const usable = written && this.copy !== undefined && this.copy.credentials.expiresAt > this.now();
     if (usable) this.o.ownLogins.add(clot);
     else this.o.ownLogins.delete(clot);

@@ -33,11 +33,11 @@ export function registerClaudeLoginRoutes(api: UiApi, d: ClaudeLoginRouteDeps): 
   api.route("POST", "/claude-login/sign-out", async () => {
     const attempt = d.login.attempt();
     if (attempt) d.login.cancel(attempt.id);
-    await d.account.signOut().catch((error) => {
+    const notice = await d.account.signOut().catch((error) => {
       console.error("[claude] signing out failed:", error instanceof Error ? error.message : error);
       throw new ApiError(502, "Couldn't sign out. Try again.");
     });
-    return status();
+    return { ...status(), ...(notice === undefined ? {} : { notice }) };
   });
 
   api.route("POST", "/claude-login/cancel", (req) => {
