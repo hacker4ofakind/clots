@@ -520,3 +520,7 @@ Found, and not of this stage:
 - A worker can write outside its worktree, into the main checkout, on both engines: Claude workers run with `bypassPermissions`, and the guard both share (`guardCommand`) looks only at gh, git and mail.
 - The activity line "Ran ..." comes when a call is made, before its verdict, and a call that became an ask counts as a command run. Both come from code that Claude Code's runner shares or repeats (`ActivityCollector` drops only answers with "Refused:").
 - The lint timeout of 500 ms is unchanged from master and includes the start of the checker's thread, about 100 ms on an idle laptop. Two were seen while the machine was busy; a check in a warm thread takes under 1 ms.
+
+## Differences after review rounds
+
+- **Task 3, file rules on shell lines** (security review of the pushed branch). `filesIn` looks into wrappers and `sh -c`/`eval` lines as `namesIn` does (`runsOf`), counts a file in every folder the line's `cd`s could leave it in, and reads `>|` as a redirection. It returns null when a line's folders are more than 64, which every file rule covers.
