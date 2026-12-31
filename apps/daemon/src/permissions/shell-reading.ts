@@ -15,7 +15,11 @@ const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_
  */
 export function commandsIn(line: string, budget = { left: 2_000 }): string[] {
   const found = new Set<string>();
-  const readings = new Set([line, line.replace(/\\\n/g, "")]);
+  const joined = line.replace(/\\\n/g, "");
+  const readings = new Set([line, joined]);
+  // `>|` is one redirection and not a pipe, and after an escaped `<` or `>` a `&` ends the command.
+  if (joined.includes(">|")) readings.add(joined.replaceAll(">|", "> "));
+  if (/\\[<>]&/.test(joined)) readings.add(joined.replace(/(\\[<>])&/g, "$1;"));
   // Where a word ends after these is easily misjudged, and with it what begins a comment.
   if (/#/.test(line) && /\(\(|\$\{/.test(line)) readings.add(line.replaceAll("#", " "));
   for (const reading of readings) {
@@ -230,6 +234,22 @@ function wordsOf(command: string): { words: string[]; from: string[]; to: string
 /** Commands that run the command among their arguments. */
 const WRAPPERS = new Set(["env", "command", "nohup", "nice", "ionice", "time", "timeout", "stdbuf", "setsid", "sudo", "doas", "xargs", "exec", "builtin", "watch", "strace", "chroot"]);
 
+/** What one command may run: the words of each command among its own, and the lines it hands to a shell. */
+function runsOf(words: string[]): { runs: string[][]; lines: string[] } {
+  while (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[0] ?? "")) words = words.slice(1);
+  const runs = [words];
+  const first = path.posix.basename(words[0] ?? "");
+  // Which of a wrapper's words are its options' values is not known: the command may begin at any of them. An option
+  // that stands first is one of a wrapper already taken off.
+  if (WRAPPERS.has(first) || first.startsWith("-")) for (let from = 1; from < words.length; from++) runs.push(words.slice(from));
+  const lines = runs.flatMap((run) => {
+    const name = path.posix.basename(run[0] ?? "");
+    if (/^(?:ba|z|da|k)?sh$/.test(name) && run.some((word) => /^-[a-z]*c[a-z]*$/.test(word))) return run.slice(1);
+    return name === "eval" ? [run.slice(1).join(" ")] : [];
+  });
+  return { runs, lines: [...new Set(lines)] };
+}
+
 /**
  * Every way a line's commands can be named: as written, and as their plain words, so that neither a quote nor a second space, a path
  * before the name or a wrapper with options makes another command of it.
@@ -238,39 +258,51 @@ export function namesIn(line: string, depth = 0): string[] {
   const names = new Set<string>();
   for (const command of commandsIn(line)) {
     names.add(command);
-    let { words } = wordsOf(command);
-    const add = (some: string[]) => {
-      if (some.length === 0) return;
-      names.add(some.join(" "));
-      names.add([path.posix.basename(some[0]!), ...some.slice(1)].join(" "));
-    };
-    while (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[0] ?? "")) words = words.slice(1);
-    add(words);
-    const name = path.posix.basename(words[0] ?? "");
-    // Which of a wrapper's words are its options' values is not known: the command may begin at any of them. An option
-    // that stands first is one of a wrapper already taken off.
-    if (WRAPPERS.has(name) || name.startsWith("-")) for (let from = 1; from < words.length; from++) add(words.slice(from));
-    const inner = /^(?:ba|z|da|k)?sh$/.test(name) && words.some((word) => /^-[a-z]*c[a-z]*$/.test(word)) ? words.slice(1) : name === "eval" ? [words.slice(1).join(" ")] : [];
-    if (depth < 4) for (const text of inner) for (const one of namesIn(text, depth + 1)) names.add(one);
+    const { runs, lines } = runsOf(wordsOf(command).words);
+    for (const run of runs) {
+      if (run.length === 0) continue;
+      names.add(run.join(" "));
+      names.add([path.posix.basename(run[0]!), ...run.slice(1)].join(" "));
+    }
+    if (depth < 4) for (const text of lines) for (const one of namesIn(text, depth + 1)) names.add(one);
   }
   return [...names];
 }
 
-/** The files a line names to read and to write, as absolute paths where the line spells them out. */
-export function filesIn(line: string, cwd: string): { read: string[]; write: string[] } {
+/** More folders than this a line could be in are not followed. */
+const FOLDERS = 64;
+
+/**
+ * The files a line names to read and to write, as absolute paths where the line spells them out. Whether a `cd` took, and how far
+ * it reaches, is not known, and a command said twice is looked at once, so every file counts in every folder the line could be in.
+ * Null when those are too many to follow.
+ */
+export function filesIn(line: string, cwd: string): { read: string[]; write: string[] } | null {
   const read = new Set<string>();
   const write = new Set<string>();
-  let folder = cwd;
-  const at = (file: string) => path.posix.resolve(folder, file.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, "/home/clot"));
-  for (const command of commandsIn(line)) {
-    const { words, from, to } = wordsOf(command);
-    for (const file of from) read.add(at(file));
-    for (const file of to) write.add(at(file));
-    const name = path.posix.basename(words[0] ?? "");
-    const args = words.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[A-Za-z-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
-    if (name === "cd" && args[0] !== undefined) folder = at(args[0]);
-    if (SHOW.has(name)) for (const file of args) read.add(at(file));
-    if (WRITE.has(name) || (name === "sed" && words.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)))) for (const file of args) write.add(at(file));
-  }
-  return { read: [...read], write: [...write] };
+  const folders = new Set([cwd]);
+  const paths = (file: string) => [...folders].map((folder) => path.posix.resolve(folder, file.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, "/home/clot")));
+  const note = (into: Set<string>, files: string[]) => {
+    for (const file of files) into.add(file);
+  };
+  const look = (text: string, depth: number): boolean => {
+    for (const command of commandsIn(text)) {
+      const { words, from, to } = wordsOf(command);
+      note(read, from);
+      note(write, to);
+      const { runs, lines } = runsOf(words);
+      for (const run of runs) {
+        const name = path.posix.basename(run[0] ?? "");
+        const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[A-Za-z-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
+        if (name === "cd" || name === "pushd") for (const folder of paths(args[0] ?? "~")) folders.add(folder);
+        if (folders.size > FOLDERS) return false;
+        if (SHOW.has(name)) note(read, args);
+        if (WRITE.has(name) || (name === "sed" && run.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)))) note(write, args);
+      }
+      if (depth < 4 && !lines.every((inner) => look(inner, depth + 1))) return false;
+    }
+    return true;
+  };
+  if (!look(line, 0)) return null;
+  return { read: [...read].flatMap(paths), write: [...write].flatMap(paths) };
 }

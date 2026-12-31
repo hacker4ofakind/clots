@@ -116,6 +116,7 @@ function matchesBeyond(rule: ParsedRule, tool: string, input: Record<string, unk
     if (names.includes(UNREADABLE)) return true;
     if (rule.tool === "Bash") return spec !== undefined && matchesCommand(spec, command, names);
     const files = filesIn(command, cwd);
+    if (files === null) return true;
     return (rule.tool === "Read" ? [...files.read, ...files.write] : files.write).some((file) => matchesFile(spec!, file, root));
   }
   if (rule.tool !== "Read" || !FILE_TOOLS.Edit!.includes(tool)) return false;
