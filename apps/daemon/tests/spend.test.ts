@@ -16,6 +16,7 @@ const MIN = 60_000;
 // Monday 2026-11-09 10:00 UTC; the week started that day at 00:00 UTC.
 const MONDAY = Date.UTC(2026, 10, 9, 10, 0);
 
+let plan: { usedPercent: number; resetsAt: number; minutes?: number }[] | undefined;
 function make(over: { weeklyWarnUsd?: number | undefined; timeZone?: string } = {}) {
   return new SpendLog({
     store,
@@ -27,6 +28,7 @@ function make(over: { weeklyWarnUsd?: number | undefined; timeZone?: string } = 
       posted.push({ clot, text });
     },
     gate: () => gate,
+    plan: () => plan,
     meter: { refresh: async () => void (refreshes += 1), fiveHour: () => five, sevenDay: () => seven },
   });
 }
@@ -38,6 +40,7 @@ beforeEach(() => {
   posted = [];
   failPost = false;
   gate = { holds: null };
+  plan = undefined;
   five = undefined;
   seven = undefined;
   refreshes = 0;
@@ -214,6 +217,17 @@ describe("/spend", () => {
     expect(text).not.toContain("Re-grounding");
     expect(text).not.toContain("Daemon");
     expect(text).not.toContain("Sweep");
+  });
+
+  it("shows the ChatGPT plan of a Clot that runs on it, and nothing of Claude's", async () => {
+    seven = { percent: 31, resetsAt: Date.UTC(2026, 10, 12, 9, 0), readAt: clock };
+    plan = [{ usedPercent: 6.2, resetsAt: Date.UTC(2026, 10, 12, 9, 0) / 1000, minutes: 10_080 }];
+    const text = await make().report("encryptify");
+    expect(text.split("\n").at(-1)).toBe("ChatGPT plan: seven-day window 6%, resets Thu 09:00.");
+    expect(text).not.toMatch(/Gate|31%/);
+    expect(refreshes).toBe(0);
+    plan = [];
+    expect(await make().report("encryptify")).toContain("ChatGPT plan: usage reading unavailable.");
   });
 
   it("names a lead-in by the window's percentage", async () => {

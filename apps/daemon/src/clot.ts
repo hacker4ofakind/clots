@@ -1538,11 +1538,12 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     if (deadline - this.d.now().getTime() < MIN_AUDIT_MS || this.stopRequested) return undefined;
     const context: ConfinedContext = { clot: name, mode: "audit", outsider: h.outsider, snapshot: await support.snapshot(name), claims: await support.inventory.claim(h, WEEKLY_ITEMS, project), active, ...(project ? { project: { sha: project.sha } } : {}) };
     const tools = confinedTools(support, context);
-    const guard = new TurnGuard(budget);
+    const chain = this.d.runner.unasked ?? CHAIN;
+    const guard = new TurnGuard(budget, chain);
     const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
     const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
     const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
-    const room = budget.usable - overhead - (1 + CHAIN) * (budget.maxOutput + 200);
+    const room = budget.usable - overhead - (1 + chain) * (budget.maxOutput + 200);
     const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h, project), weekly: context.claims, evidence: messages.slice(-10), decisions }, support.inspector !== undefined);
     if (!guard.admits(estimateTokens(prompt) + overhead)) return undefined;
     return {
@@ -1614,7 +1615,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       if (!active() || !this.discussable(about) || this.stopRequested) return this.queueDiscussion(row.id);
       const context: ConfinedContext = { clot: name, mode: "discussion", outsider: false, snapshot, claims: [], active, discussion: { proposal: about.proposal, revision: about.revision, messageId: row.id } };
       const tools = confinedTools(support, context);
-      const guard = new TurnGuard(budget);
+      const guard = new TurnGuard(budget, this.d.runner.unasked);
       const p = store.improvements.latest(about.proposal)!;
       const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0];
       // A file the rules deny now is not read to the model, though the owner still sees the card.

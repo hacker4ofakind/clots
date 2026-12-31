@@ -361,7 +361,7 @@ meter.onChange(() => {
   if (meter.rolloverWindow() !== undefined) for (const clot of clots.values()) clot.kick();
 });
 
-const spend = new SpendLog({ store, label: (w) => workerLabel(w), now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter });
+const spend = new SpendLog({ store, label: (w) => workerLabel(w), now: () => Date.now(), timeZone: config.timeZone, weeklyWarnUsd: config.spend.weeklyWarnUsd, post: (clot, text) => postLive(clot, text), gate, meter, plan: (clot) => (onEngine(clot) ? pilot!.hub.plan : undefined) });
 
 /** Follows the drafts the Clots save, and before each turn tells the Clot which the user sent or deleted. Made before the Clots start, so that their first turns already check; it follows the mail accounts as they change. */
 const drafts = new DraftTracker({ store, accounts: config.sources.email, lookup: draftFates, timeZone: config.timeZone, now: () => Date.now(), log: (text, error) => console.warn(text, error) });
@@ -1466,9 +1466,10 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   // A session a `docker exec` kept alive past the last daemon must not run beside the one resumed now.
   await killStrayClaude(containerName(c.name));
   // Nothing waits between this and the runner being kept, so a sign-in made meanwhile reaches it.
-  await account.attach(c.name);
+  // On the engine no session of its own is Claude's, and its commands run where the login would be: the container gets none.
+  await (onEngine(c.name) ? account.leaveOut(c.name) : account.attach(c.name));
   const ownLogin = ownLogins.has(c.name);
-  console.log(`[${c.name}] signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`);
+  console.log(`[${c.name}] ${onEngine(c.name) ? "runs on the engine, with no Claude sign-in in its container" : `signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`}`);
   const options: RunnerOptions = {
     clot: c.name,
     env: sessionEnv({ claudeToken: config.claudeToken, githubToken: githubToken(), ownLogin }),

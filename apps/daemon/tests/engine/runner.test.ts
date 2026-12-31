@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CUT_OFF_TEXT } from "../../src/agent/prompts.js";
 import { promptIdOf, RewindRefusedError } from "../../src/agent/rewind.js";
 import type { MainTurnRequest, RunnerOptions, TurnHandle, TurnResult, WorkerTurnRequest } from "../../src/agent/runner.js";
 import { planBudget, TurnGuard } from "../../src/audit/budget.js";
@@ -226,6 +227,19 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
     expect(asked).toBe(3);
   });
 
+  it("tells a later turn nothing of what the hook had an earlier one write", async () => {
+    const id = session();
+    let asked = 0;
+    await run(main(id, "first", { rowId: "h1", onStop: async () => ((asked += 1) === 1 ? "CORRECT IT" : undefined) }));
+    const { seen, hooks } = watch();
+    await run(main(id, "second", { ...hooks, rowId: "h2", onStop: async () => undefined }));
+    expect(seen.texts).toEqual(["ECHO second"]);
+    // Nor when the row is taken up again: its own reply is told, the corrected part is in its place already.
+    const again = watch();
+    await run(main(id, "first", { ...again.hooks, rowId: "h1" }));
+    expect(again.seen.texts).not.toContain("ECHO CORRECT IT");
+  });
+
   it("rewinds past events, the hook's words and a subagent's notice, and starts again at the first message", async () => {
     const id = session();
     await run(main(id, "KEEP this", { rowId: "r1", promptId: promptIdOf("r1") }));
@@ -327,6 +341,25 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       expect(about("after the review").at(-1)!.body.max_output_tokens).not.toBe(budget.maxOutput);
     });
 
+    it("reads for several rounds within its budget, and ends by itself", async () => {
+      const id = session();
+      const before = await run(main(id, "some context"));
+      const budget = planBudget({ tokens: before.context!.tokens, window: 200_000, summary: true })!;
+      const guard = new TurnGuard(budget, runner().unasked);
+      // As long as a real review's opening is.
+      const opening = "words to read ".repeat(300);
+      expect(guard.admits(2_000)).toBe(true);
+      const count = model.requests.length;
+      const look = calls({ name: "mcp__clots_audit__memory_inspect", args: { command: "cat x" } });
+      const { seen, hooks } = watch();
+      const result = await run(main(id, `${opening} ${look} ${look} ${look} DONE`, { ...hooks, confined: { tools: { inspect: async () => "a line of a memory\n".repeat(60), memoryHistory: async () => "" } as never, guard } }));
+      expect(guard.exhausted).toBe(false);
+      expect(result.ok).toBe(true);
+      expect(model.requests.length - count).toBe(4);
+      expect(seen.texts.at(-1)).toContain("DONE");
+      expect(result.context!.tokens).toBeLessThanOrEqual(budget.limit);
+    });
+
     it("asks for nothing by itself after a reply that was cut off", async () => {
       const id = session();
       await run(main(id, "short"));
@@ -354,7 +387,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       daemon();
       await engine.start();
       expect((await run(main(id, "SLOW 60000 CUT-OFF", { ...hooks, rowId: "c" }))).ok).toBe(true);
-      expect(model.requests.at(-1)!.prompt).toContain("Your previous turn was cut off");
+      expect(model.requests.at(-1)!.prompt).toBe(CUT_OFF_TEXT);
       expect(about("CUT-OFF").at(-1)!.body.input.filter((item: { role?: string }) => item.role === "user" && JSON.stringify(item).includes("CUT-OFF"))).toHaveLength(1);
 
       const count = model.requests.length;
@@ -365,7 +398,18 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       expect(model.requests.length).toBe(count + 1);
       // Under the same keys, so that the chat has them once.
       expect(told.seen.keys).toEqual(again.seen.keys);
-      expect(seen.texts.length).toBeGreaterThan(0);
+      // The reply it was cut off in is written again, so the part there was is not told.
+      expect(seen.texts).toEqual([`ECHO ${CUT_OFF_TEXT}`]);
+    });
+
+    it("tells nothing of a reply that a stopping daemon cuts off", async () => {
+      const id = session();
+      const { seen, hooks } = watch();
+      const turn = runner().startTurn(main(id, "SLOW 60000 STOPPING", { ...hooks, rowId: "e" }));
+      await until(() => Object.keys(seen.deltas).length > 0);
+      await hub.endAll();
+      expect(await turn.done).toMatchObject({ ok: false, interrupted: true });
+      expect(seen.texts).toEqual([]);
     });
 
     it("says that it was one when the engine dies, and goes on after it", async () => {
@@ -378,7 +422,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       expect((await run(main(id, "x", { rowId: "down" }))).interrupted).toBe(true);
       await until(() => engine.current, 60_000);
       expect((await run(main(id, "SLOW 60000 DYING", { rowId: "d" }))).ok).toBe(true);
-      expect(model.requests.at(-1)!.prompt).toContain("Your previous turn was cut off");
+      expect(model.requests.at(-1)!.prompt).toBe(CUT_OFF_TEXT);
     }, 120_000);
 
     it("says that a session is gone when the engine has none", async () => {

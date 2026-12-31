@@ -47,6 +47,22 @@ describe("the Clot that tries the engine", () => {
     expect(states.at(-1)!.reason).toContain("the image clots-no-such-image:x is missing");
     await pilot.shutdown();
   }, 20_000);
+
+  it("does not call an image missing when Docker did not answer", async () => {
+    const lines: string[] = [];
+    const { PATH } = process.env;
+    process.env.PATH = "";
+    try {
+      const pilot = new EnginePilot({ clot: "x", sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), log: (line) => lines.push(line) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined });
+      pilot.start();
+      await until(() => lines.length > 0);
+      await pilot.shutdown();
+    } finally {
+      process.env.PATH = PATH;
+    }
+    expect(lines[0]).toContain("it did not start");
+    expect(lines[0]).not.toContain("is missing");
+  });
 });
 
 /** A Clot over a runner whose turns the test decides. */

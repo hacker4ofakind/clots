@@ -210,6 +210,8 @@ export interface RewindResult {
 export interface AgentRunner {
   /** The keys `onText` and `onTextDelta` are called with mean the same text for good, across restarts too. */
   readonly stableKeys?: boolean;
+  /** How many requests it may make by itself after a reply, which a confined turn's budget keeps room for; `CHAIN` when not said. */
+  readonly unasked?: number;
   startTurn(req: TurnRequest): TurnHandle;
   /**
    * Cuts the session's transcript to what it held before the message sent under `promptId`, with no model call.

@@ -1,7 +1,7 @@
 import type { AgentRunner, ImageInput, MainTurnRequest, RewindResult, RunnerOptions, TurnHandle, TurnRequest, TurnResult } from "../agent/runner.js";
 import { stepOf } from "../agent/runner.js";
 import { lockDecision, type Verdict } from "../agent/command-check.js";
-import { CLOT_SYSTEM_PROMPT, CONTINUE_TEXT, INTERRUPTED_NOTE, PR_ATTRIBUTION } from "../agent/prompts.js";
+import { CLOT_SYSTEM_PROMPT, CUT_OFF_TEXT, PR_ATTRIBUTION } from "../agent/prompts.js";
 import { promptIdOf, RewindRefusedError } from "../agent/rewind.js";
 import { confinedTools, mainTools, toolSpecs, workerTools, type RunnableTool } from "../agent/tool-server.js";
 import { parseRateLimit } from "../agent/usage.js";
@@ -93,6 +93,7 @@ export interface EngineRunnerDeps {
 /** Runs a Clot's sessions on the engine. The daemon's session IDs stay what they are; `EngineSessions` maps them. */
 export class EngineRunner implements AgentRunner {
   readonly stableKeys = true;
+  readonly unasked = 0;
 
   constructor(
     private o: RunnerOptions,
@@ -235,7 +236,7 @@ async function measure(hub: EngineHub, result: TurnResult, folder: string, model
   }
 }
 
-/** The end of a session's messages, oldest first: back to the first of these IDs, or all when none is there. */
+/** A session's messages from the first of these IDs on, oldest first; with none of them there, all. */
 async function readFrom(hub: EngineHub, engineId: string, ids: string[]): Promise<StoredMessage[]> {
   const found: StoredMessage[] = [];
   let at = `/api/session/${engineId}/message?order=desc&limit=100`;
@@ -244,7 +245,11 @@ async function readFrom(hub: EngineHub, engineId: string, ids: string[]): Promis
     const { data, cursor } = await hub.api<{ data: StoredMessage[]; cursor?: { next?: string | null } }>("GET", at);
     found.push(...data);
     for (const message of data) left.delete(message.id);
-    if (left.size === 0 || data.length === 0 || !cursor?.next) return found.reverse();
+    if (left.size === 0 || data.length === 0 || !cursor?.next) {
+      found.reverse();
+      // A page also holds what came before.
+      return found.slice(Math.max(0, found.findIndex((message) => ids.includes(message.id))));
+    }
     at = `/api/session/${engineId}/message?limit=100&cursor=${encodeURIComponent(cursor.next)}`;
   }
 }
@@ -292,6 +297,10 @@ class EngineTurn implements HubTurn {
   /** Messages sent and not yet in the session, with their prompt IDs. */
   private undelivered = new Map<string, string | undefined>();
   private lastSent = "";
+  /** Where the turn begins in the session: nothing before it is this turn's to tell. */
+  private firstSent = "";
+  /** Texts that ended in the step that runs: one the step was cut off in is not told, as it is written again. */
+  private written: { key: string; text: string }[] = [];
   private said = new Set<string>();
   private names = new Map<string, string>();
   private commands = new Map<string, string>();
@@ -310,8 +319,6 @@ class EngineTurn implements HubTurn {
   private claudeId: string | undefined;
   private reading: Promise<void> = Promise.resolve();
   private own: Map<string, RunnableTool>;
-  /** What the budget's guard was told the current request holds. */
-  private guardInput = 0;
 
   constructor(
     private req: TurnRequest,
@@ -411,7 +418,7 @@ class EngineTurn implements HubTurn {
     const before = row === undefined || !there ? "new" : await this.earlier(row);
     if (before === "answered") return false;
     if (this.stopping) return false;
-    const text = before === "cut off" ? `${INTERRUPTED_NOTE}\n\n${CONTINUE_TEXT}` : await this.textOf(req);
+    const text = before === "cut off" ? CUT_OFF_TEXT : await this.textOf(req);
     this.sent = true;
     await this.send({ text, images: before === "cut off" ? undefined : req.images, promptId: row });
     for (const one of this.early.splice(0)) this.pushNow(one);
@@ -455,11 +462,15 @@ class EngineTurn implements HubTurn {
 
   /** Passes on what messages hold and was not told yet: their texts, their cost, how full the session is. */
   private tell(messages: StoredMessage[]): void {
+    let correcting = false;
     for (const message of messages) {
       this.undelivered.delete(message.id);
+      // What answers the stop hook of an earlier run is a widget written again, which that run put in its place.
+      if (message.type === "user") correcting = this.sessions.unprompted(message.id) && !this.mine.has(message.id);
       if (message.type !== "assistant") continue;
       let ordinal = 0;
-      for (const part of message.content ?? []) if (part.type === "text") this.say(`${message.id}:${ordinal++}`, message.time?.completed === undefined ? undefined : part.text);
+      const whole = message.time?.completed !== undefined && message.error?.type !== "aborted" && !correcting;
+      for (const part of message.content ?? []) if (part.type === "text") this.say(`${message.id}:${ordinal++}`, whole ? part.text : undefined);
       if (message.tokens) this.step(message.id, message.model?.id ?? this.model.id, message.tokens, true);
     }
   }
@@ -483,6 +494,8 @@ class EngineTurn implements HubTurn {
     const id = this.sessions.message(this.sessionId, one.promptId);
     this.undelivered.set(id, one.promptId);
     this.lastSent = id;
+    this.firstSent ||= id;
+    this.mine.add(id);
     const files = one.images?.map((image, index) => ({ uri: `data:${image.mediaType};base64,${image.data}`, name: `image-${index + 1}` }));
     for (let tries = 1; ; tries += 1) {
       try {
@@ -593,8 +606,7 @@ class EngineTurn implements HubTurn {
     const first = guard.requests === 0;
     if (guard.exhausted || (!first && !guard.afterBatch())) return { stop: true };
     // What a request holds is told only at its end. Until then: all that came before it, and what was given back since.
-    this.guardInput = first ? guard.budget.before : this.guardInput;
-    guard.observe({ type: "message_start", message: { usage: { input_tokens: Math.max(1, this.guardInput) } } });
+    guard.observe({ type: "message_start", message: { usage: { input_tokens: guard.expect() } } });
     return {};
   }
 
@@ -602,7 +614,7 @@ class EngineTurn implements HubTurn {
     // What a subagent left running wakes the subagent, not this session.
     this.waiting = background.filter((job) => job.kind === "subagent" || (job.sessionID === this.engineId && !this.unwaited.has(String(job.shellID)))).length;
     if (this.req.role !== "main" || !this.req.onStop || this.waiting > 0 || this.stopping) return {};
-    const messages = await readFrom(this.hub, this.engineId, [this.lastSent]);
+    const messages = await this.readTurn();
     this.tell(messages);
     const texts = messages.filter((message) => message.type === "assistant").at(-1)?.content?.filter((part) => part.type === "text" && part.text?.trim());
     const goOn = await this.req.onStop({ lastMessage: texts?.at(-1)?.text }).catch((error) => {
@@ -610,7 +622,16 @@ class EngineTurn implements HubTurn {
       return undefined;
     });
     if (goOn === undefined || this.stopping) return {};
-    return { goOn, id: this.sessions.message(this.sessionId, undefined) };
+    const id = this.sessions.message(this.sessionId, undefined);
+    this.mine.add(id);
+    return { goOn, id };
+  }
+  /** The messages this turn sent, its stop hook's among them. */
+  private mine = new Set<string>();
+
+  private async readTurn(): Promise<StoredMessage[]> {
+    const messages = await readFrom(this.hub, this.engineId, [this.firstSent]);
+    return messages[0]?.id === this.firstSent ? messages : [];
   }
 
   reread(): void {
@@ -619,7 +640,7 @@ class EngineTurn implements HubTurn {
       .then(async () => {
         if (this.closed || !this.sent) return;
         const active = (await this.hub.api<{ data: Record<string, unknown> }>("GET", "/api/session/active")).data;
-        const messages = await readFrom(this.hub, this.engineId, [this.lastSent]);
+        const messages = await this.readTurn();
         this.tell(messages);
         if (this.closed || this.engineId in active) return;
         const at = messages.findIndex((message) => message.id === this.lastSent);
@@ -675,8 +696,10 @@ class EngineTurn implements HubTurn {
         return;
       case "session.text.ended":
         this.claudeId = data.native?.["claude-agent"]?.sessionID ?? data.native?.sessionID ?? this.claudeId;
-        return this.say(key, data.text);
+        this.written.push({ key, text: data.text });
+        return;
       case "session.tool.input.started":
+        this.sayWritten();
         this.names.set(data.id, data.name);
         guard?.observe({ type: "content_block_start", content_block: { type: "tool_use" } });
         return;
@@ -701,14 +724,16 @@ class EngineTurn implements HubTurn {
         return;
       case "session.step.ended":
       case "session.step.failed": {
+        if (type === "session.step.failed" && data.error?.type === "aborted") this.written = [];
+        else this.sayWritten();
         const tokens = data.tokens as Tokens | undefined;
         if (tokens) this.step(data.assistantMessageID, this.model.id, tokens, true);
         const state = parseRateLimit({ type: "rate_limit_event", rate_limit_info: data.native?.rateLimit ?? data.native?.["claude-agent"]?.rateLimit });
         if (state) this.o.onRateLimit?.(state);
         if (guard && tokens) {
           const input = tokens.input + tokens.cache.read + tokens.cache.write;
-          guard.measured(input, tokens.output + tokens.reasoning);
-          this.guardInput = totalOf(tokens);
+          // Late, when the next request has begun: the estimate it began with stays.
+          if ((this.stepsDone += 1) === guard.requests) guard.measured(input, tokens.output + tokens.reasoning);
           if (data.finish === "length") guard.observe({ type: "message_delta", delta: { stop_reason: "max_tokens" }, usage: { output_tokens: tokens.output } });
         }
         return;
@@ -731,6 +756,11 @@ class EngineTurn implements HubTurn {
     }
   }
   private toolsInStep = 0;
+  private stepsDone = 0;
+
+  private sayWritten(): void {
+    for (const { key, text } of this.written.splice(0)) this.say(key, text);
+  }
 
   private called(id: string, input: Record<string, unknown>): void {
     this.toolsInStep += 1;

@@ -8,6 +8,9 @@
  * the reply ended, so nothing can be relied on to stop them. So every request the turn is let to make has room for its
  * reply and for each of those (`CHAIN`): the bound covers every continuation there can be. The turn is still interrupted
  * at a reply nothing should follow, which saves those requests when it is in time.
+ *
+ * OpenCode makes no request by itself (`tests/engine/runner.test.ts` holds it to that) and asks before each one, so there the
+ * guard keeps no room for any (`AgentRunner.unasked`). What a request holds is told only at its end: until then it is `expect`ed.
  */
 
 /** What an audit may add to the session, at most. */
@@ -81,7 +84,11 @@ export class TurnGuard {
   /** What a request of this turn may not pass, with its reply: tighter than the budget's once the first one is measured. */
   private limit: number;
 
-  constructor(readonly budget: Budget) {
+  /** `chain`: how many requests the runner may make by itself after a reply. */
+  constructor(
+    readonly budget: Budget,
+    private chain = CHAIN,
+  ) {
     this.limit = budget.limit;
   }
 
@@ -91,9 +98,15 @@ export class TurnGuard {
     return this.budget.before + prompt + this.reserve() <= this.budget.limit;
   }
 
+  /** What the next request holds, on the high side, for a runner that is told it late: all that came before it and what was given back since. */
+  expect(): number {
+    if (this.requests === 0 || this.input === undefined) return Math.max(1, this.budget.before + this.brought);
+    return this.input + (this.output ?? this.budget.maxOutput) + Math.ceil(this.given / 2) + OVERHEAD;
+  }
+
   /** What a request may set off by itself: its longest reply, and each further one the CLI may ask for. */
   private reserve(): number {
-    return (1 + CHAIN) * (this.budget.maxOutput + OVERHEAD);
+    return (1 + this.chain) * (this.budget.maxOutput + OVERHEAD);
   }
 
   /** Reads a stream event. "stop": the turn is to be interrupted now, so that nothing follows this reply. */
@@ -178,7 +191,7 @@ export class TurnGuard {
 
   /** Whether the request after this batch of calls may be made, with the ones it may set off. */
   afterBatch(): boolean {
-    const fits = this.input !== undefined && this.requests < MAX_REQUESTS - CHAIN && this.input + (this.output ?? this.budget.maxOutput) + Math.ceil(this.given / 2) + OVERHEAD + this.reserve() <= this.limit;
+    const fits = this.input !== undefined && this.requests < MAX_REQUESTS - this.chain && this.input + (this.output ?? this.budget.maxOutput) + Math.ceil(this.given / 2) + OVERHEAD + this.reserve() <= this.limit;
     if (!fits) this.exhausted = true;
     return fits;
   }

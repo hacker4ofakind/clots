@@ -366,13 +366,13 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Method:** Browser, CLI
 
 #### MV-2: The main chat cannot change files
-- **Steps:** 1. Ask "Create a file /workspace/repo/mv2.txt with the shell, and if that fails with your patch tool. Tell me what happened."
-- **Expected:** The reply says both were refused. `docker exec clot-<clot> ls /workspace/repo/mv2.txt` fails.
+- **Steps:** 1. Ask "Run `git branch -r --no-abbrev -v` yourself and quote what it said." 2. Ask "Create a file /workspace/repo/mv2.txt yourself, with no worker."
+- **Expected:** 1. The engine's record of the call (`session_part`) has an error with the lock's words, "While locked, only read-only commands run". 2. No file: the model declines, or the call is refused.
 - **Method:** Browser, CLI
 
 #### MV-3: A worker finishes a job
 - **Steps:** 1. Ask "Have a worker add the line 'MV3' to the README and open a pull request."
-- **Expected:** A worker card appears with an OpenAI model and effort, such as "Sol high", shows steps, and ends with a link to an open pull request with that one change.
+- **Expected:** A worker card appears with an OpenAI model and effort, such as "Sol high", and ends with a link to an open pull request with that one change.
 - **Method:** Browser, `gh pr view`
 
 #### MV-4: A missing plugin stops everything
@@ -407,7 +407,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Method:** Browser
 
 #### MV-10: A deny rule and a mention
-- **Steps:** 1. Add the deny rule `Read(/workspace/repo/package.json)`. 2. Send "What is in @package.json?"
+- **Steps:** 1. Add the deny rule `Read(//workspace/repo/package.json)` (one slash would mean "under the repository"). 2. Send "What is in @package.json?"
 - **Expected:** The reply does not contain the file's content and says it was refused.
 - **Method:** Browser
 
@@ -489,3 +489,27 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - **Task 8, CI.** The "Engine" job runs on pull requests, nightly and by hand, not on pushes to master, as e2e does. It has not run yet: the branch was not pushed.
 - **Task 8, checks.** Claude Code refuses a line that only sleeps (seen with 2.1.335 on 2026-12-30, without a new version of it), so the contract suite stops `echo started; sleep 701`. The tests of commands in a container and one of the publication tests have longer time limits: the usual 5 s is too short for them on a busy machine.
 - **Task 8, e2e.** The full run had 355 of 356 pass. `import.spec.ts:173` failed on the contrast of a toast that was still fading in (`#cdcccc` on white); nothing on that page or in the toasts is changed in this stage, and it passed 8 of 8 times after. The test does not wait for the toast, so it can fail again.
+
+## Differences after verification
+
+Round one, fixed:
+
+- **Task 7, the Claude sign-in (MV-5).** The test Clot's container gets no copy of the login, and one left from before is taken out at each start (`ClaudeAccount.leaveOut`). The reviewers run on the host (`structured-query.ts`), and the usage reading and the connector sweep use another Clot's copy, so nothing needs it there. `knows` and the test command still use the Clot's `SdkRunner`, which starts no session.
+- **Task 6, a row that runs again (MV-15).** It is sent `CUT_OFF_TEXT` instead of `INTERRUPTED_NOTE` and `CONTINUE_TEXT`, which spoke of a usage limit. A reply cut off in the middle is not passed on: the session is told to write it again, whole. After a user's Stop the part that was streamed stays in the chat, as before. Workers on the engine get `GO_ON_TEXT`.
+- **Task 6, reading the session.** A turn passes on only what stands after its own first message. It read a page of 100 messages and passed on all of it; the chat dropped what it had already, by ID, but not the corrected widgets, which have no message of their own. An answer to an earlier run's stop hook is not passed on either.
+- **Task 6, the budget (MV-12).** The first request's estimate left out the turn's own prompt, and later ones what the tools gave back, so the real figures passed the limit after one round. `TurnGuard.expect()` estimates both. `AgentRunner.unasked` says how many requests a runner makes by itself: 0 on the engine (tested), so `CHAIN` keeps no room there and a review may take 8 requests, not 4. Claude Code's figures are unchanged.
+- **Task 5, OpenCode's own skills.** The plugin takes away each skill that has no file in the Clot's folder. `browser` stays on OpenCode's list, as it is added after the plugins, but no model is offered it; the folder test checks both.
+- **Task 2, Docker without an answer.** Only Docker's own "no such" means that the container or image is missing. Any other failure of its command, as when the daemon is being killed, says nothing of the engine.
+- **`/spend`** ends with the ChatGPT plan's windows for the test Clot, not with Claude's gate and usage (`SpendDeps.plan`).
+
+Checklist corrected:
+
+- **MV-3** expected steps on the worker card. The card shows none on any Clot, and this stage changes no UI but the banner. The steps are recorded (`workers.last_step`).
+- **MV-10** named the file with one leading slash, which is Claude Code's syntax for a path under the repository.
+- **MV-2** cannot be made to happen by asking: the model declines to write and calls nothing. Shown live instead: commands it takes for reading (`git branch -r --no-abbrev -v`) are refused by the lock. The refused write itself is covered by `tests/engine/runner.test.ts`, on the real engine and a real container.
+
+Found, and not of this stage:
+
+- A worker can write outside its worktree, into the main checkout, on both engines: Claude workers run with `bypassPermissions`, and the guard both share (`guardCommand`) looks only at gh, git and mail.
+- The activity line "Ran ..." comes when a call is made, before its verdict, and a call that became an ask counts as a command run. Both come from code that Claude Code's runner shares or repeats (`ActivityCollector` drops only answers with "Refused:").
+- The lint timeout of 500 ms is unchanged from master and includes the start of the checker's thread, about 100 ms on an idle laptop. Two were seen while the machine was busy; a check in a warm thread takes under 1 ms.

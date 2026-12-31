@@ -202,6 +202,11 @@ describe.skipIf(!ENGINE_TESTS)("in the real engine", { timeout: 60_000 }, () => 
     const body = JSON.stringify(last().body);
     expect(body).toContain("HOME-SKILL");
     expect(body).not.toContain("linked");
+    // Nor any that OpenCode brings. Its "browser" is on its list, added after every plugin's say, but no model is told of it.
+    for (const own of ["opencode", "report", "browser"]) expect(body).not.toMatch(new RegExp(`<(id|name)>${own}</`, "i"));
+    expect(body.match(/<skill>/g)).toHaveLength(1);
+    const listed = (await stage.api("GET", "/api/skill", undefined, path)).data as { id: string }[];
+    expect(listed.map((skill) => skill.id).sort()).toEqual(["browser", "same"]);
     expect(body).toContain("Your files are in a container of your own");
   });
 

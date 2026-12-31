@@ -151,6 +151,9 @@ export const INTERRUPTED_NOTE = `[Your previous turn was cut off before it finis
 export const MIDTURN_PREFIX = "[sent while you were working]";
 
 export const CONTINUE_TEXT = "(The usage limit has reset. Continue where you left off.)";
+/** Said to a session on the engine, whose turn goes on after an outage or a restart. */
+export const GO_ON_TEXT = "(Continue where you left off.)";
+export const CUT_OFF_TEXT = `[Your turn was cut off before it finished, and goes on now. Check the state of your work, then continue where you left off. A reply you were still writing did not reach the user: write it again, whole.]`;
 
 const RECAP_OPENING: Record<Exclude<SeedReason, "lost">, string> = {
   context: "This session is about to be replaced by a fresh one that will know only what you write now.",

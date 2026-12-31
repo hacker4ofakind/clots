@@ -117,6 +117,11 @@ export class EngineSessions {
     return this.db.prepare("SELECT 1 FROM engine_messages WHERE message_id = ?").get(messageId) !== undefined;
   }
 
+  /** Whether a message is one the daemon sent for no prompt: what a stop hook had to say. */
+  unprompted(messageId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM engine_messages WHERE message_id = ? AND prompt_id IS NULL").get(messageId) !== undefined;
+  }
+
   /** A message that never reached the session. */
   drop(messageId: string): void {
     this.db.prepare("DELETE FROM engine_messages WHERE message_id = ?").run(messageId);

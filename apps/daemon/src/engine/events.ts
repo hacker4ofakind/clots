@@ -44,6 +44,8 @@ export interface PlanWindow {
   usedPercent: number;
   /** Unix seconds. */
   resetsAt: number;
+  /** How long the window is. */
+  minutes?: number;
 }
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -196,8 +198,8 @@ export class EngineHub {
 
   private readPlan(frame: string): void {
     try {
-      const { rate_limits: limits } = JSON.parse(frame) as { rate_limits?: Record<string, { used_percent?: number; reset_at?: number } | null> };
-      this.plan = Object.values(limits ?? {}).flatMap((one) => (typeof one?.used_percent === "number" && typeof one.reset_at === "number" ? [{ usedPercent: one.used_percent, resetsAt: one.reset_at }] : []));
+      const { rate_limits: limits } = JSON.parse(frame) as { rate_limits?: Record<string, { used_percent?: number; reset_at?: number; window_minutes?: number } | null> };
+      this.plan = Object.values(limits ?? {}).flatMap((one) => (typeof one?.used_percent === "number" && typeof one.reset_at === "number" ? [{ usedPercent: one.used_percent, resetsAt: one.reset_at, ...(typeof one.window_minutes === "number" ? { minutes: one.window_minutes } : {}) }] : []));
     } catch {
       // Another form of the frame than the one known: the plan's use is then not known.
     }

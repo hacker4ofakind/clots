@@ -1,4 +1,5 @@
 // The Clots plugin for OpenCode: no tool call runs unless the daemon judged that exact call.
+import { existsSync } from "node:fs";
 import { owner } from "./channel.js";
 import { inContainer, replaceTools, shellHook } from "./tools.js";
 
@@ -51,6 +52,11 @@ export default {
           return ticket;
         },
       });
+    });
+
+    // OpenCode's own skills are about OpenCode. The daemon gives a folder those of its Clot, and loads no other.
+    await ctx.skill.transform((editor) => {
+      for (const { id } of [...editor.list()]) if (!existsSync(`${folder}/.opencode/skills/${id}/SKILL.md`)) editor.remove(id);
     });
 
     await ctx.session.hook("experimental.step", (event) => void running.add(event.sessionID));

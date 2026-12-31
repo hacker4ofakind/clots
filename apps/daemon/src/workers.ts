@@ -1,4 +1,4 @@
-import { CONTINUE_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
+import { CONTINUE_TEXT, GO_ON_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
 import type { AgentRunner, CallGate, TurnHandle, TurnResult } from "./agent/runner.js";
 import { describeGate, type GateState } from "./gates.js";
 import { modelLabel, WORKER_MODELS } from "./models.js";
@@ -608,7 +608,7 @@ export class Workers {
     slot.handle = this.d.runnerFor(w.clot).startTurn({
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
-      prompt: workerPrompt({ interrupted: worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: CONTINUE_TEXT }),
+      prompt: workerPrompt({ interrupted: worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: this.onEngine(w.clot) ? GO_ON_TEXT : CONTINUE_TEXT }),
       effort: worker.effort,
       model: WORKER_MODELS[worker.model],
       cwd: worker.worktree,

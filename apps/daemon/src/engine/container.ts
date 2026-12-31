@@ -76,6 +76,8 @@ export interface EngineContainerOptions {
 }
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** Docker's own word that there is no such thing. Any other failure of its command says nothing of the container or the image. */
+const isAbsent = (error: unknown): boolean => /no such (object|container|image)/i.test(String((error as { stderr?: unknown }).stderr ?? ""));
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -169,9 +171,12 @@ export class EngineContainer {
   suspect(): void {
     const engine = this.engine;
     if (!engine || this.stopped) return;
-    void this.inspect().then((found) => {
-      if (this.engine === engine && found?.running !== true) this.wentDown("its container ended");
-    });
+    void this.inspect().then(
+      (found) => {
+        if (this.engine === engine && found?.running !== true) this.wentDown("its container ended");
+      },
+      () => undefined,
+    );
   }
 
   private log(line: string): void {
@@ -201,15 +206,15 @@ export class EngineContainer {
   }
 
   private async inspect(): Promise<{ running: boolean; image: string; port?: string } | undefined> {
-    const { stdout } = await run("docker", ["inspect", "-f", '{{.State.Running}} {{.Image}} {{with index .NetworkSettings.Ports "4096/tcp"}}{{(index . 0).HostPort}}{{end}}', this.name]).catch(() => ({ stdout: "" }));
+    const { stdout } = await run("docker", ["inspect", "-f", '{{.State.Running}} {{.Image}} {{with index .NetworkSettings.Ports "4096/tcp"}}{{(index . 0).HostPort}}{{end}}', this.name]).catch((error) => (isAbsent(error) ? { stdout: "" } : Promise.reject(error)));
     const [running, image, port] = stdout.trim().split(" ");
     return image === undefined ? undefined : { running: running === "true", image, ...(port ? { port } : {}) };
   }
 
   private async imageId(): Promise<string> {
     const image = this.o.image ?? ENGINE_IMAGE;
-    const { stdout } = await run("docker", ["image", "inspect", "-f", "{{.Id}}", image]).catch(() => {
-      throw new Error(`the image ${image} is missing: run \`pnpm run image\``);
+    const { stdout } = await run("docker", ["image", "inspect", "-f", "{{.Id}}", image]).catch((error) => {
+      throw isAbsent(error) ? new Error(`the image ${image} is missing: run \`pnpm run image\``) : error;
     });
     return stdout.trim();
   }
@@ -374,7 +379,8 @@ export class EngineContainer {
     const probe = async () => {
       const mine = () => this.engine === engine && !this.stopped;
       if (!mine()) return;
-      const alive = (await this.inspect())?.running === true;
+      // Docker may fail to answer while the engine does.
+      const alive = await this.inspect().then((found) => found?.running === true, () => true);
       const hello = alive ? await this.bridge.ask(PROBE_FOLDER, "hello", { startId: engine.startId }, every).then((value) => helloSchema.parse(value)).catch(() => undefined) : undefined;
       if (!mine()) return;
       failed = hello ? 0 : failed + 1;

@@ -213,6 +213,20 @@ describe("ClaudeAccount", () => {
     expect(s.held.Home).toBe("access-2");
   });
 
+  it("leaves a Clot on another engine without a login, and takes out the one it had", async () => {
+    const s = setup();
+    await s.ready("Home", "Pilot");
+    await s.account.leaveOut("Pilot");
+    expect(s.held).toEqual({ Home: "access-1", Pilot: null });
+    await s.account.onSignedIn();
+    s.advance(24 * HOUR);
+    await s.account.keepFresh();
+    expect(s.held.Pilot).toBeNull();
+    expect([...s.ownLogins]).toEqual(["Home"]);
+    s.down.add("Pilot");
+    await expect(s.account.leaveOut("Pilot")).rejects.toThrow();
+  });
+
   it("forgets a Clot that is removed", async () => {
     const s = setup();
     await s.ready("Home", "Test");
