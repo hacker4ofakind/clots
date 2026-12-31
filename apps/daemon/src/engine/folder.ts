@@ -49,7 +49,7 @@ interface Loaded {
   skills: Map<string, SkillEntry>;
   /** The calls an agent is held to, by Claude Code's names; undefined for one without a limit. */
   agents: Map<string, AgentTools | undefined>;
-  commands: Map<string, string>;
+  commands: Map<string, { file: string; text: string }>;
 }
 
 /** OpenCode 2.7.0's own agents that can run as a subagent. */
@@ -127,7 +127,7 @@ export class EngineFolders {
         if (scoped.length > 0) warnings.push(`The agent ${name} may use ${scoped.join(", ")} only in part, which cannot be held to here: it does not get ${scoped.length === 1 ? "it" : "them"}.`);
         next.agents.set(id, tools);
         files[`.opencode/agents/${id}.md`] = markdown({ name: id, description: line(front.description) ?? name, mode: "subagent", ...(model ? { model: { providerID: model.providerID, model: model.id, variant: model.variant } } : {}) }, bodyOf(item.text));
-      } else if (!next.commands.has(name)) next.commands.set(name, bodyOf(item.text));
+      } else if (!next.commands.has(name)) next.commands.set(name, { file: `${item.folder}/${item.name}.md`, text: bodyOf(item.text) });
     }
     next.digest = createHash("sha256").update(JSON.stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)))).digest("hex");
     if (this.loaded.get(at)?.digest !== next.digest) await this.o.write(at, files);
@@ -246,7 +246,11 @@ export class EngineFolders {
     const command = called && loaded?.commands.get(called[1]!);
     const skill = called && !command ? [...(loaded?.skills.values() ?? [])].find((one) => one.name === called[1]) : undefined;
     let text = message;
-    if (called && command) text = fill(command, called[2] ?? "");
+    if (called && command) {
+      // Its file under the rules as they are now, as a skill's is.
+      const now = await this.read(clot, command.file);
+      text = "refused" in now ? `${message}\n\nThe command's file is not shown. ${now.refused}` : fill("text" in now && now.path === command.file ? bodyOf(now.text) : command.text, called[2] ?? "");
+    }
     else if (called && skill) text = `Use the skill ${engineId(skill.name)}.${called[2] ? ` ${called[2]}` : ""}`;
     const notes: string[] = [];
     const seen = new Set<string>();

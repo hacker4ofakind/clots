@@ -524,3 +524,9 @@ Found, and not of this stage:
 ## Differences after review rounds
 
 - **Task 3, file rules on shell lines** (security review of the pushed branch). `filesIn` looks into wrappers and `sh -c`/`eval` lines as `namesIn` does (`runsOf`), counts a file in every folder the line's `cd`s could leave it in, and reads `>|` as a redirection. One walk of the line serves both, with one work budget; past it, past four shells within shells, or past 64 folders, every rule covers the line. A `cd` in a loop counts once: how often a loop runs cannot be read from the line.
+- **Task 2, answers kept.** The plugin says `got` when an answer arrives; the daemon drops it then, or after 10 minutes (`keptMs`).
+- **Task 5, typed commands.** A command keeps its file's path, and the `Read` rules are asked again when it is typed, as for a skill.
+- **Task 6, workers.** A message pushed into a running turn that never reaches the session is read by the next one. Claude's usage limit holds only Claude's workers. The plan's hold across a restart is restored in `startUp`, once the pilot exists.
+- **Task 7, a refused sign-in.** The engine shows `failed` and turns wait. A new sign-in cannot be told from the model list, so after 5 minutes the next turn finds out.
+- **Task 7, leaving the engine.** A Clot taken out of `engineTest` starts a new session from the chat's last messages, and its workers start again from their briefs (`Clot`'s `onEngine`).
+- **Task 4, a patch that moves a file** keeps the file's mode.

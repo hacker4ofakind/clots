@@ -143,6 +143,16 @@ describe("a message the person typed", () => {
     expect(await folders.typed("x", "main", "/unknown x", "/workspace/repo")).toBe("/unknown x");
   });
 
+  it("does not write out a command whose file a rule keeps back", async () => {
+    items = [item("command", "fix", "Fix it with KEPT-BACK", "", "/workspace/repo/.claude/commands")];
+    denied.add("/workspace/repo/.claude/commands/fix.md");
+    const folders = make();
+    await folders.sync("x");
+    const text = await folders.typed("x", "main", "/fix now", "/workspace/repo");
+    expect(text).toContain("The command's file is not shown. Refused by the permission rule X.");
+    expect(text).not.toContain("KEPT-BACK");
+  });
+
   it("fills in what a command has no place for at its end", () => {
     expect(fill("Do it", "now")).toBe("Do it\n\nARGUMENTS: now");
     expect(fill("Do $2", "a")).toBe("Do ");

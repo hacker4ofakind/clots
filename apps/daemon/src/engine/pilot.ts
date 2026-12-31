@@ -37,6 +37,8 @@ export const SIGN_IN = "docker exec -it clots-engine opencode --server http://12
 /** An outage shorter than this is not shown. */
 const SHOW_AFTER_MS = 5_000;
 const SIGN_IN_POLL_MS = 5_000;
+/** How long turns wait after a refused sign-in. */
+const SIGN_IN_RETRY_MS = 5 * 60_000;
 
 export interface PilotOptions {
   clot: string;
@@ -53,6 +55,7 @@ export interface PilotOptions {
   onReady(): void;
   log?: (line: string) => void;
   showAfterMs?: number;
+  signInRetryMs?: number;
 }
 
 /** The engine under the one Clot that tries it. It is started beside the daemon and never holds it up. */
@@ -164,6 +167,12 @@ export class EnginePilot {
 
   private signedOut(): void {
     this.log(`its ChatGPT sign-in was refused. Sign in again with: ${SIGN_IN}`);
+    if (!this.signedIn) return;
+    this.signedIn = false;
+    this.show({ state: "failed", reason: SIGNED_OUT });
+    // Nothing tells of a new sign-in, and a refused one is still listed: after a while the next turn finds out.
+    clearTimeout(this.asking);
+    this.asking = setTimeout(() => void this.lookForSignIn(), this.o.signInRetryMs ?? SIGN_IN_RETRY_MS);
   }
 
   /** The daemon stops: its turns are ended, to be taken up again, and the engine goes on. */

@@ -84,6 +84,8 @@ export type AskKind = "hello" | "tools" | "session" | "generate";
 export const fromPlugin = z.discriminatedUnion("t", [
   z.object({ t: z.literal("req"), id: z.string(), folder: z.string(), kind: z.enum(Object.keys(requestSchemas) as [RequestKind, ...RequestKind[]]), payload: z.unknown() }),
   z.object({ t: z.literal("seen"), id: z.string(), count: z.number().int().nonnegative() }),
+  // The answer arrived: it is not asked for again.
+  z.object({ t: z.literal("got"), id: z.string() }),
   z.object({ t: z.literal("resume"), id: z.string(), count: z.number().int().nonnegative() }),
   z.object({ t: z.literal("ans"), id: z.string(), value: z.unknown().optional(), error: z.string().optional() }),
 ]);

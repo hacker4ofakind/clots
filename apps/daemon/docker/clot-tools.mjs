@@ -609,7 +609,10 @@ async function patch({ hunks }, { cwd, real }) {
     const done = [];
     for (const step of steps) {
       try {
+        // What moves keeps its mode: a script stays one that runs.
+        const mode = step.content !== undefined && step.remove ? (await fs.stat(step.remove).catch(() => undefined))?.mode : undefined;
         if (step.content !== undefined) await put(step.file, step.content, judgedOf(real, step.file));
+        if (mode !== undefined) await fs.chmod(step.file, mode & 0o7777);
         // A move onto the same file by another name (a link) must not remove what was just written.
         if (step.remove && !(step.content !== undefined && (await realOf(step.remove)) === (await realOf(step.file)))) await fs.rm(step.remove);
       } catch (error) {

@@ -81,6 +81,8 @@ export interface ClotDeps {
   gate?: () => GateState;
   /** Whether nothing of this Clot's queue may start now (onboarding holds it); `kick` once it may. Absent: never held. */
   held?: () => boolean;
+  /** The Clot runs on the engine. Absent: on Claude Code. */
+  onEngine?: boolean;
   /** The spend log: books each turn's cost, and answers `/spend`. */
   spend?: { book(a: BookArgs): Promise<void>; report(clot: string): Promise<string> };
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
@@ -215,6 +217,10 @@ export class Clot {
 
     // A rewind the daemon went down in the middle of is finished first, before anything is requeued.
     await this.recoverRewind().catch((error) => console.error(`[${name}] finishing an interrupted rewind failed:`, error));
+
+    // A Clot taken off the engine has a session there that Claude Code cannot resume.
+    const kept = store.activeSession(name)!;
+    if (!this.d.onEngine && kept.started && store.engine.get(kept.id)) await this.startAfresh("I run on another engine now, so I'm starting a new session from our last messages. My files and memory are as they were.");
 
     // A command answered without a turn that a stop caught runs again first, and replays what it had done.
     for (const row of store.requeueCommands(name)) {
@@ -1122,12 +1128,17 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     this.streams.clear();
     this.streamed.clear();
     conv.setState(name, "idle");
-    if (!gone) return true;
+    if (gone) await this.startAfresh("The record of my session was lost, so I'm starting a new one from our last messages. My files and memory are as they were.");
+    return true;
+  }
+
+  /** A new session in the stead of one that cannot be gone on with, which starts from the chat's last messages. */
+  private async startAfresh(note: string): Promise<void> {
+    const { store, conv, name } = this.d;
     const said = store.conversation.list(name, undefined, 60).filter((m) => m.kind === "user" || m.kind === "clot").slice(0, 30).reverse();
     const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
     store.createSession({ id: this.d.newId(), clot: name, seed: lines === "" ? null : lines.slice(-LOST_SEED), seedReason: "lost" });
-    await conv.post(name, "The record of my session was lost, so I'm starting a new one from our last messages. My files and memory are as they were.", { kind: "note" }).catch(() => undefined);
-    return true;
+    await conv.post(name, note, { kind: "note" }).catch(() => undefined);
   }
 
   /** Leaves the input waiting while this Clot's memory cannot be brought up to date, says so once, and tries again later. */

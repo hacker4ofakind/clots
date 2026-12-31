@@ -93,7 +93,8 @@ export function limitOf(error: SessionFailure, plan: { usedPercent: number; rese
   const seconds = Math.floor(now / 1000);
   let body: Record<string, any> = {};
   try {
-    body = JSON.parse(error.response?.body ?? "{}") as Record<string, any>;
+    const said: unknown = JSON.parse(error.response?.body ?? "{}");
+    if (typeof said === "object" && said !== null) body = said as Record<string, any>;
   } catch {
     // Words only.
   }
@@ -451,6 +452,8 @@ class EngineTurn implements HubTurn {
     if (before === "answered") return false;
     if (this.stopping) return false;
     const text = before === "cut off" ? CUT_OFF_TEXT : await this.textOf(req);
+    // Stopped while a file it names was read: nothing is sent.
+    if (this.stopping) return false;
     this.sent = true;
     await this.send({ text, images: before === "cut off" ? undefined : req.images, promptId: row });
     for (const one of this.early.splice(0)) this.pushNow(one);

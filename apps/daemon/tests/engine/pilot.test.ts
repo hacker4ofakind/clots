@@ -48,6 +48,23 @@ describe("the Clot that tries the engine", () => {
     await pilot.shutdown();
   }, 20_000);
 
+  it("holds its turns after a refused sign-in, and tries again later", async () => {
+    const states: EngineState[] = [];
+    let readied = 0;
+    const pilot = new EnginePilot({ clot: "x", sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined, signInRetryMs: 20 });
+    const inner = pilot as unknown as { signedIn: boolean; signedOut(): void; engine: object; hub: { api(): Promise<unknown>; heard(): Promise<void> } };
+    const up = {};
+    Object.defineProperty(inner.engine, "current", { get: () => up });
+    inner.hub.api = async () => ({ data: [{ id: PILOT_MODELS.main.id, providerID: PILOT_MODELS.main.providerID }] });
+    inner.hub.heard = async () => undefined;
+    inner.signedIn = true;
+    inner.signedOut();
+    expect(pilot.ready()).toBe(false);
+    expect(states.at(-1)).toEqual({ state: "failed", reason: "it is not signed in to ChatGPT" });
+    await until(() => readied === 1);
+    expect(pilot.ready()).toBe(true);
+  });
+
   it("does not call an image missing when Docker did not answer", async () => {
     const lines: string[] = [];
     const { PATH } = process.env;

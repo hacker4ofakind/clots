@@ -15,6 +15,8 @@ export interface BridgeOptions {
   log?: (line: string) => void;
   /** How long a verdict may take before the call is refused. */
   judgeMs?: number;
+  /** How long an answer is kept whose arrival is not told of. */
+  keptMs?: number;
   /** How long an answer of the plugin may take. */
   askMs?: number;
   retryMs?: number;
@@ -39,6 +41,7 @@ interface Kept {
 }
 
 const JUDGE_MS = 10 * 60_000;
+const KEPT_MS = 10 * 60_000;
 const MAX_LINE = 64 * 1024 * 1024;
 export const NO_VERDICT = "Refused: the daemon did not answer in time.";
 export const NOT_JUDGED = "Refused: the daemon could not judge this call.";
@@ -174,6 +177,7 @@ export class Bridge {
       if (message.error !== undefined) waiting.reject(new Error(message.error));
       else waiting.resolve(message.value);
     } else if (message.t === "seen") this.arrived(message.id, message.count);
+    else if (message.t === "got") this.release(message.id);
     else if (message.t === "resume") this.resume(message.id, message.count);
     else void this.handle(message);
   }
@@ -209,7 +213,13 @@ export class Bridge {
     }
     if (entry.over.signal.aborted) return;
     entry.answer = answer;
+    // One whose arrival is never told of is not held for ever.
+    setTimeout(() => this.release(id), this.o.keptMs ?? KEPT_MS).unref();
     this.send(answer);
+  }
+
+  private release(id: string): void {
+    if (this.kept.get(id)?.answer) this.kept.delete(id);
   }
 
   private async judge(id: string, folder: string, request: Requests["judge"]["in"]): Promise<void> {

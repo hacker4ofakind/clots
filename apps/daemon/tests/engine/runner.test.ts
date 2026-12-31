@@ -25,6 +25,7 @@ describe("a limit's end", () => {
     expect(limitOf(error({}), [{ usedPercent: 100, resetsAt: 1_000_500 }, { usedPercent: 3, resetsAt: 1_900_000 }], now)).toEqual({ resetsAt: 1_000_500 });
     expect(limitOf(error({ response: { body: "words" } }), [], now)).toEqual({ resetsAt: 1_018_000 });
     expect(limitOf({ type: "provider.auth", message: "" }, [], now)).toBeUndefined();
+    expect(limitOf(error({ response: { body: "null" } }), [], now)).toEqual({ resetsAt: 1_018_000 });
   });
 });
 

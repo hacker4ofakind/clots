@@ -32,7 +32,8 @@ class FakeRunner implements AgentRunner {
     };
     this.turns.push(live);
     return {
-      push: (text, _images, _promptId, typed) => {
+      push: (text, _images, promptId, typed) => {
+        if (promptId) ids_pushed.push(promptId);
         if (typed) live.typed = true;
         if (live.acceptPushes) live.pushes.push(text);
         return live.acceptPushes;
@@ -51,6 +52,7 @@ class FakeRunner implements AgentRunner {
 }
 
 const ended = new Set<Live>();
+const ids_pushed: string[] = [];
 function finishTurn(t: Live, result: Partial<TurnResult> = {}): void {
   ended.add(t);
   t.end(result);
@@ -1029,6 +1031,44 @@ describe("workers on the engine", () => {
     await workers.start("graphite", { ...fix, gateOk: false });
     expect(runner.turns).toHaveLength(1);
     expect(workers.lines("graphite")[0]).toContain("running, Astra high, branch");
+  });
+
+  it("read again what was pushed into a turn that never got it", async () => {
+    await workers.start("graphite", fix);
+    await workers.message("graphite", "00000001", "Also b.ts.");
+    await workers.message("graphite", "00000001", "And c.ts.");
+    finishTurn(runner.turns[0], { undelivered: [ids_pushed.at(-1)!] });
+    await settle();
+    expect(runner.turns[1].req.prompt).toContain("And c.ts.");
+    expect(runner.turns[1].req.prompt).not.toContain("b.ts");
+  });
+
+  it("go on when Claude's limit holds the others, and keep their plan's limit across a restart", async () => {
+    workers.onLimit(clock / 1000 + 3600);
+    await workers.start("graphite", fix);
+    await workers.start("shop", { ...fix, gateOk: true });
+    expect(runner.turns).toHaveLength(1);
+    const until = clock / 1000 + 600;
+    finishTurn(runner.turns[0], { ok: false, responded: true, limit: { resetsAt: until } });
+    await settle();
+    store.upsertClot("graphite");
+    store.setPausedUntil("graphite", until);
+    await rebuild({ engine: engine() });
+    await advance(60_000);
+    expect(runner.turns).toHaveLength(1);
+  });
+
+  it("begin again from their brief once the Clot has left the engine", async () => {
+    await workers.start("graphite", fix);
+    finishTurn(runner.turns[0]);
+    await settle();
+    const id = store.workersOf("graphite")[0].id;
+    store.engine.begin(id, "graphite");
+    await rebuild({});
+    await advance(60_000);
+    const req = runner.turns.at(-1)!.req;
+    expect(req.role === "worker" && req.newSessionId).toBe(id);
+    expect(req.prompt).toContain(fix.brief);
   });
 
   it("wait while the engine is away, with nothing used up, and start when it is back", async () => {

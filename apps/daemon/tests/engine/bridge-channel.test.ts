@@ -44,6 +44,25 @@ const open = (o: Partial<BridgeOptions> = {}) => {
 afterEach(() => bridge.close());
 
 describe("answers", () => {
+  it("are kept until their arrival is told of, and not for ever", async () => {
+    const { plugin } = open({ keptMs: 40 });
+    let runs = 0;
+    bridge.on("after", async () => ((runs += 1), {}));
+    const after = (id: string) => plugin.request(id, "after", { ...call("a"), ok: true });
+    const answers = (id: string) => plugin.got.filter((m) => m.t === "res" && m.id === id).length;
+    after("1");
+    await until(() => answers("1") === 1);
+    after("1");
+    await until(() => answers("1") === 2);
+    expect(runs).toBe(1);
+    plugin.say({ t: "got", id: "1" });
+    after("1");
+    await until(() => runs === 2);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    after("1");
+    await until(() => runs === 3);
+  });
+
   it("gives two requests at once their own answers, whichever is ready first", async () => {
     const { plugin } = open();
     bridge.on("judge", async ({ callId }) => {

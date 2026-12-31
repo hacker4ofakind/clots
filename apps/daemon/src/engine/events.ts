@@ -218,7 +218,9 @@ export class EngineHub {
   }
 
   private async listen(engine: Engine, signal: AbortSignal, first: () => void): Promise<void> {
-    for (let again = false; !signal.aborted; again = true) {
+    // Not the number of the try: the first one can fail before the engine ever says it is connected.
+    let settled = false;
+    while (!signal.aborted) {
       try {
         const response = await fetch(new URL("/api/event", engine.url), { headers: engineHeaders(engine.password), signal });
         if (!response.ok || !response.body) throw new Error(`the event stream answered ${response.status}`);
@@ -232,8 +234,11 @@ export class EngineHub {
             if (data === "") continue;
             const event = JSON.parse(data) as EngineEvent;
             if (event.type === "server.connected") {
-              if (again) for (const turn of this.running.values()) turn.reread();
-              else await this.settleOld(first);
+              if (settled) for (const turn of this.running.values()) turn.reread();
+              else {
+                await this.settleOld(first);
+                settled = true;
+              }
             } else this.dispatch(event);
           }
         }

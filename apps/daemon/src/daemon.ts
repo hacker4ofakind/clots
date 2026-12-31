@@ -1511,6 +1511,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     // Claude's usage says nothing of a Clot on another plan.
     ...(engineRunner ? {} : { gate }),
     held: () => onboarding.running(c.name) || (engineRunner !== undefined && !pilot!.ready()),
+    onEngine: engineRunner !== undefined,
     spend: { book: (a) => spend.book(a), report: (name) => spend.report(name) },
     widgets: { check: checkWidgets, snapshot: (clot, path, kind) => snapshotFile({ clot, path, fs: dockerFs, store: store.files, image: kind === "image" }) },
     rolloverPercent: config.rolloverPercent,

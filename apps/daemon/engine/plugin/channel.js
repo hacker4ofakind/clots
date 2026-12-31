@@ -128,6 +128,7 @@ class Owner {
       request.chain = request.chain.then(() => request.onPiece?.(message.value)).then(() => this.write({ t: "seen", id: message.id, count: seen }));
     } else if (message.t === "res") {
       this.waiting.delete(message.id);
+      this.write({ t: "got", id: message.id });
       void request.chain.then(() => (message.error === undefined ? request.resolve(message.value) : request.reject(new Error(message.error))));
     }
   }
