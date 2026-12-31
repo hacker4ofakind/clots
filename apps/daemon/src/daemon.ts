@@ -35,7 +35,7 @@ import { registerSettingsRoutes } from "./ui-api/routes/settings.js";
 import { registerIntegrationRoutes } from "./ui-api/routes/integrations.js";
 import { registerClaudeLoginRoutes } from "./ui-api/routes/claude-login.js";
 import { registerModelRoutes } from "./ui-api/routes/models.js";
-import type { Plan } from "./models.js";
+import { ROLES_NOTE, type Plan } from "./models.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
 import { registerGithubSuggestRoutes } from "./ui-api/routes/github-suggest.js";
 import { ClotCreator, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
@@ -224,6 +224,7 @@ for (const s of skippedAccounts) console.error(`[config] sources.composio entry 
 // starts up, which can take as long as finishing a turn that a restart cut off.
 fs.mkdirSync("data", { recursive: true });
 const store = new Store("data/clots.db");
+store.tellSessions("told:worker-roles", ROLES_NOTE);
 let onEvent: (event: ClotEvent) => void = () => undefined;
 /**
  * Hands a stored event on: to the pipeline, or nowhere when its source already knew it goes no

@@ -819,6 +819,20 @@ export class Store {
     this.workerChanged(id);
   }
 
+  /** The Clots whose session has begun and goes on. */
+  clotsInSession(): string[] {
+    return (this.db.prepare("SELECT DISTINCT clot FROM sessions WHERE active = 1 AND started = 1").all() as { clot: string }[]).map((row) => row.clot);
+  }
+
+  /** Tells the sessions that began under earlier instructions of a change to them, once. */
+  tellSessions(key: string, note: string): void {
+    if (this.getState(key) !== undefined) return;
+    this.inTransaction(() => {
+      for (const clot of this.clotsInSession()) this.addNote(clot, note);
+      this.setState(key, "told");
+    });
+  }
+
   /**
    * Workers of the Clot on the engine from before their rows said what they ran on: they had Claude's names, and ran on these.
    */

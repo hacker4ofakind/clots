@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { chooseWorker, DEFAULT_MODELS, modelLabel, MODELS, MODEL_NAMES } from "../src/models.js";
+import { chooseWorker, DEFAULT_MODELS, modelLabel, MODELS, MODEL_NAMES, ROLES_NOTE } from "../src/models.js";
 import { costOf } from "../src/engine/prices.js";
 import { Store } from "../src/store.js";
 
@@ -54,4 +54,17 @@ it("names what the engine's earlier workers ran on, and leaves other Clots' alon
   store.nameEngineWorkers("x");
   store.nameEngineWorkers("x");
   expect(["a", "b", "c", "d"].map((id) => store.getWorker(id)!).map((w) => modelLabel(w.model, w.effort))).toEqual(["Astra high", "Sol high", "Sol medium", "Opus 5.6 low"]);
+});
+
+it("tells the sessions that began under the earlier instructions of the roles, once, and no new one", () => {
+  const store = new Store(":memory:");
+  for (const clot of ["old", "new"]) {
+    store.upsertClot(clot);
+    store.createSession({ id: `s-${clot}`, clot, seed: null });
+  }
+  store.markSessionStarted("s-old");
+  store.tellSessions("told:worker-roles", ROLES_NOTE);
+  store.tellSessions("told:worker-roles", ROLES_NOTE);
+  expect(store.notes("old").map((note) => note.text)).toEqual([ROLES_NOTE]);
+  expect(store.notes("new")).toEqual([]);
 });

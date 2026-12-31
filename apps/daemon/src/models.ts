@@ -58,6 +58,10 @@ export const DEFAULT_MODELS: ModelSettings = {
 /** How a worker's model is shown to the user: "Sonnet 5.6 medium". */
 export const modelLabel = (model: ModelName, effort: Effort): string => `${MODELS[model].short} ${effort}`;
 
+/** For a session that began when its instructions still had it name a worker's model: it keeps those until it is replaced. */
+export const ROLES_NOTE =
+  "How workers are started has changed, and this replaces what your instructions say of choosing a worker's model and effort. Give start_session a role: everyday for most work, light for a known edit with no planning, hard for the hardest and broadest problems. The user has set in Settings, Models what each role runs on. Leave model and effort out unless the user asks for one in the message you are answering.";
+
 /** The kind of work a model stands for, where a name of another plan has to be translated: an agent's file, or a worker from before its Clot changed plan. */
 export const roleOfModel = (model: ModelName): WorkerRole => (model === "opus" || model === "astra" ? "hard" : model === "haiku" || model === "terra" ? "light" : "everyday");
 

@@ -35,6 +35,20 @@ beforeEach(() => {
 afterEach(() => store.close());
 
 describe("the config store", () => {
+  it("says a file is right again when a bad edit is taken back", async () => {
+    const good = fs.readFileSync(file, "utf8");
+    write({ ...base, models: { claude: { light: { model: "nope", effort: "low" } } } });
+    await store.reload();
+    expect(store.error).toBeDefined();
+    fs.writeFileSync(file, good);
+    await store.reload();
+    expect(store.error).toBeUndefined();
+    expect(changed.at(-1)).toEqual({ keys: [], needsRestart: [], fromFile: true });
+    const told = changed.length;
+    await store.reload();
+    expect(changed).toHaveLength(told);
+  });
+
   it("saves a change atomically, keeps the old file as a backup, and applies it at once", async () => {
     const applied: number[] = [];
     store.onChange(["maxWorkers"], (next) => void applied.push(next.maxWorkers));

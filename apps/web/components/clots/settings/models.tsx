@@ -41,7 +41,9 @@ export function ModelSettings() {
   useEffect(
     () =>
       subscribe((e) => {
-        if (e.type === "clot.engine" || (e.type === "config.changed" && ((e.data as { keys?: string[] }).keys ?? []).includes("models"))) void reload();
+        // A hand edit is told of even when it could not be used, and again once the file is right.
+        const data = e.type === "config.changed" ? (e.data as { fromFile?: boolean; keys?: string[] }) : undefined;
+        if (e.type === "clot.engine" || data?.fromFile || data?.keys?.includes("models")) void reload();
       }),
     [subscribe, reload],
   );

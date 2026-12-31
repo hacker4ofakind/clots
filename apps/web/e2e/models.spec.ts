@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { control, expectNoSeriousViolations } from "./helpers";
+import { control, expectNoSeriousViolations, gotoLive } from "./helpers";
 
 // Settings, Models: what each kind of work runs on, and signing in to ChatGPT with a code.
 
@@ -50,6 +50,20 @@ test("leaving with a choice that is not saved asks first", async ({ page }) => {
   await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Schedule" }).click();
   await page.getByRole("alertdialog", { name: "Leave without saving?" }).getByRole("button", { name: "Keep editing" }).click();
   await expect(claude(page).getByRole("combobox", { name: "Light worker, model" })).toHaveText("Haiku 5.5");
+});
+
+test("a hand edit shows without a reload, a bad one says so, and putting it right clears that", async ({ page, request }) => {
+  await gotoLive(page, "/settings/models");
+  const light = claude(page).getByRole("combobox", { name: "Light worker, model" });
+  await expect(light).toHaveText("Sonnet 5.6");
+  await control(request, "/config-write", { patch: { models: { claude: { light: { model: "haiku", effort: "low" } } } } });
+  await expect(light).toHaveText("Haiku 5.5");
+  const problem = page.getByRole("alert").filter({ hasText: "could not be used" });
+  await control(request, "/config-write", { patch: { models: { claude: { light: { model: "nope", effort: "low" } } } } });
+  await expect(problem).toBeVisible();
+  await expect(light).toHaveText("Haiku 5.5");
+  await control(request, "/config-write", { patch: { models: { claude: { light: { model: "haiku", effort: "low" } } } } });
+  await expect(problem).toHaveCount(0);
 });
 
 test("with no Clot on ChatGPT the section says how to try it, and offers nothing else", async ({ page }) => {
