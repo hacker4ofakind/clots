@@ -50,6 +50,7 @@ export function registerFakeChatGpt(api: UiApi, d: Pick<ModelRouteDeps, "config"
             state: () => (state === "failed" ? { state: "failed", reason } : { state: state === "signed-out" ? "signed-out" : "ready" }),
             up: () => state === "signed-in" || state === "signed-out",
             ready: () => state === "signed-in",
+            email: () => "owner@example.com",
             windows: () => (state === "signed-in" ? [{ minutes: 300, percent: 8, resetsAt: 4_000_000_000 }] : []),
             login: { attempt: () => login.attempt(), start: () => login.start() },
             signOut: async () => {

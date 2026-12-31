@@ -119,8 +119,8 @@ It is used in Settings (3.4), in each Clot's setup checklist (3.5) and in the on
 ### 3.4 Settings
 
 Settings, Models has a **Claude** section with one row. It shows "Signed in as {email}" ("Signed in" when the email is not known), "Sign-in
-expired" or "Not signed in (Clots use the server's token)", with "One sign-in for all your Clots" under it and "Sign in" or "Sign in
-again". The button opens the Sign-in card in a dialog titled "Sign in to Claude", which closes by itself a second after
+expired" or "Not signed in", and under it how much of the plan is used, or "Your Clots use the server's token". "Sign in" or "Sign in
+again" is at its right, with "Sign out" beside it, which asks first and removes the login. The sign-in button opens the Sign-in card in a dialog titled "Sign in to Claude", which closes by itself a second after
 a sign-in. Closing it during a sign-in asks "Stop signing in?" ("Keep going" or "Stop signing in"). A login already being moved into
 place cannot be stopped: the dialog closes, and the row shows the outcome once it is in.
 

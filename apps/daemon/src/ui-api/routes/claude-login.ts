@@ -5,7 +5,7 @@ import { ApiError, parseBody, type UiApi } from "../server.js";
 
 export interface ClaudeLoginRouteDeps {
   login: Pick<ClaudeLogin, "attempt" | "start" | "submitCode" | "cancel">;
-  account: Pick<ClaudeAccount, "state" | "prepare">;
+  account: Pick<ClaudeAccount, "state" | "prepare" | "signOut">;
 }
 
 /** Signing in to Claude, once for every Clot: one attempt at a time, driven by the Sign-in card. The code in a request body is never logged (the server logs no bodies). */
@@ -27,6 +27,16 @@ export function registerClaudeLoginRoutes(api: UiApi, d: ClaudeLoginRouteDeps): 
   api.route("POST", "/claude-login/code", (req) => {
     const body = parseBody(claudeLoginCodeSchema, req.body);
     d.login.submitCode(body.attemptId, body.code);
+    return status();
+  });
+
+  api.route("POST", "/claude-login/sign-out", async () => {
+    const attempt = d.login.attempt();
+    if (attempt) d.login.cancel(attempt.id);
+    await d.account.signOut().catch((error) => {
+      console.error("[claude] signing out failed:", error instanceof Error ? error.message : error);
+      throw new ApiError(502, "Couldn't sign out. Try again.");
+    });
     return status();
   });
 

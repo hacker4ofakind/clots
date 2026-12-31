@@ -161,6 +161,21 @@ else if (o) {
 process.stdout.write(JSON.stringify(out));
 `;
 
+/** Argument: the home folder. Removes the login, a renewal's leftover and whose it was; the rest of the CLI's own file stays. */
+export const REMOVE_LOGIN_SCRIPT = `${MOVE_LOGIN}
+const home = process.argv[1];
+fs.rmSync(path.join(home, ".claude", ".credentials.json"), { force: true });
+fs.rmSync(path.join(home, ".claude-login-renew"), { recursive: true, force: true });
+fs.rmSync(path.join(home, ".claude", ".clots-expired"), { force: true });
+const file = path.join(home, ".claude.json");
+const current = readJson(file);
+if (current && current.oauthAccount) {
+  delete current.oauthAccount;
+  fs.writeFileSync(file + ".tmp", JSON.stringify(current, null, 2), { mode: 0o600 });
+  fs.renameSync(file + ".tmp", file);
+}
+`;
+
 /**
  * Arguments: the home folder and the CLI as a JSON array. Exchanges the refresh token (`claude auth login` takes it from the environment)
  * into a folder of its own and moves the result into place, printing "renewed", "rejected" or "failed". The exchange replaces the token,
@@ -269,5 +284,10 @@ export function loginHome(image: () => string): LoginHome {
       return word === "renewed" || word === "rejected" ? word : "failed";
     },
     markExpired: async () => void (await run("docker", ["exec", "-u", "clot", LOGIN_CONTAINER, "touch", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS })),
+    remove: async () => {
+      // The CLI ends the login with Anthropic. Without a network it cannot, and the login is removed here all the same.
+      await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, LOGIN_CONTAINER, "claude", "auth", "logout"], { timeout: EXEC_TIMEOUT_MS }).catch(() => undefined);
+      await node(LOGIN_CONTAINER, REMOVE_LOGIN_SCRIPT, [HOME]);
+    },
   };
 }

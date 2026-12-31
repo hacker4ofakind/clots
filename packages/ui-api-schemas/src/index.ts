@@ -894,6 +894,8 @@ export const chatGptStatusSchema = z.object({
   state: z.enum(["unused", "starting", "failed", "signed-in", "signed-out"]),
   /** The Clot that runs on it. */
   clot: z.string().optional(),
+  /** Whose sign-in it is, when that is known. */
+  email: z.string().optional(),
   reason: z.string().optional(),
   windows: z.array(usageWindowSchema),
   attempt: chatGptLoginAttemptSchema.nullable(),

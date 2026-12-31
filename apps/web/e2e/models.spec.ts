@@ -24,7 +24,6 @@ const pick = async (page: Page, plan: Page | ReturnType<typeof claude>, field: s
 test("a model and an effort are chosen, saved and still there after a reload", async ({ page }) => {
   await page.goto("/settings/models");
   await expect(claude(page).getByRole("combobox", { name: "Main chat, model" })).toHaveText("Opus 5.6");
-  await expect(page.locator("[data-claude-account]")).toContainText("5-hour usage 23%, weekly 41%");
   await pick(page, claude(page), "Main chat, model", "Sonnet 5.6");
   await pick(page, claude(page), "Hard worker, effort", "Extra high");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -157,7 +156,7 @@ test("signing in shows a code, survives closing the dialog, and ends signed in",
   await control(request, "/chatgpt/finish", { status: "complete" });
   await expect(dialog(page).getByText("Signed in", { exact: true })).toBeVisible();
   await expect(dialog(page)).toHaveCount(0, { timeout: 5000 });
-  await expect(row(page)).toContainText("Used by Truecast · 5-hour usage 8%");
+  await expect(row(page)).toContainText("Signed in as owner@example.com5-hour usage 8%");
   await expect(row(page).getByRole("button", { name: "Sign in again" })).toBeVisible();
 });
 

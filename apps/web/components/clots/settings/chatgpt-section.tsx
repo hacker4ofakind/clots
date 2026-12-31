@@ -8,21 +8,20 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { apiParsed } from "@/lib/api-client";
-import { usageText } from "@/lib/plan-usage";
 import { readableError } from "@/lib/readable-error";
 import { ConfirmDialog } from "../confirm-dialog";
-import { ListCard, ListRow } from "../list-card";
+import { PlanRow, signedInAs, usageLine } from "./plan-row";
 import { Section } from "./section";
 
 const POLL_MS = 1500;
 const PAGE = "https://auth.openai.com/";
 
 function texts(status: ChatGptStatus): { title: string; line: string } {
-  const by = status.clot === undefined ? "" : `Used by ${status.clot}`;
   if (status.state === "unused") return { title: "Not in use", line: "To try it with one Clot, name a new Clot as engineTest in clots.config.json and restart Clots." };
   if (status.state === "failed") return { title: "The engine can't start", line: status.reason ?? "The reason is not known. Check the server log." };
-  if (status.state === "starting") return { title: "Starting the engine…", line: by };
-  return { title: status.state === "signed-in" ? "Signed in" : "Not signed in", line: [by, status.state === "signed-in" ? usageText(status.windows) : ""].filter(Boolean).join(" · ") };
+  if (status.state === "signed-in") return { title: signedInAs(status.email), line: usageLine(status.windows) };
+  const waits = `${status.clot ?? "Its Clot"} waits`;
+  return status.state === "starting" ? { title: "Starting the engine…", line: `${waits} until it runs` } : { title: "Not signed in", line: `${waits} until you sign in` };
 }
 
 /** Settings, Models: the ChatGPT plan, signed in to with a code typed at OpenAI's page. `children` are its models. */
@@ -42,24 +41,7 @@ export function ChatGptSection({ status, onStatus, children }: { status: ChatGpt
 
   return (
     <Section title="ChatGPT">
-      <ListCard>
-        <ListRow data-chatgpt-account className="gap-3.5 py-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-ui font-[550]">{title}</p>
-            <p className="text-label font-normal text-muted-foreground">{line}</p>
-          </div>
-          {signedIn ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => setLeaving(true)}>
-              Sign out
-            </Button>
-          ) : null}
-          {status.state === "unused" || status.state === "failed" ? null : (
-            <Button type="button" variant="outline" size="sm" disabled={status.state === "starting"} onClick={() => setOpen(true)}>
-              {signedIn ? "Sign in again" : "Sign in"}
-            </Button>
-          )}
-        </ListRow>
-      </ListCard>
+      <PlanRow data-chatgpt-account title={title} line={line} signedIn={signedIn} canSignIn={status.state !== "unused" && status.state !== "failed"} disabled={status.state === "starting"} onSignIn={() => setOpen(true)} onSignOut={() => setLeaving(true)} />
       {children}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent aria-describedby={undefined} className="max-w-md">

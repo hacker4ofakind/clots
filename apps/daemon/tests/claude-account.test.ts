@@ -23,6 +23,10 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
     markExpired: vi.fn(async () => {
       stored.expired = true;
     }),
+    remove: vi.fn(async () => {
+      delete stored.login;
+      delete stored.expired;
+    }),
   };
   /** What each Clot's container holds, and the ones that cannot be written to. */
   const held: Record<string, string | null> = {};
@@ -74,6 +78,27 @@ describe("ClaudeAccount", () => {
     expect(s.held).toEqual({ Home: "access-1", Test: "access-1" });
     expect([...s.ownLogins]).toEqual(["Home", "Test"]);
     expect(s.envs.Test).toEqual([LOGIN_ENV]);
+  });
+
+  it("signs every Clot out, which then runs on the token", async () => {
+    const s = setup();
+    await s.ready("Home", "Test");
+    await s.account.signOut();
+    expect(s.account.state()).toEqual({ state: "signed-out" });
+    expect(s.held).toEqual({ Home: null, Test: null });
+    expect(s.ownLogins.size).toBe(0);
+    expect(s.envs.Test!.at(-1)).toEqual(TOKEN_ENV);
+    // The user did it: nothing is said in a chat.
+    expect(s.posts).toEqual([]);
+  });
+
+  it("stays signed in when the login could not be removed", async () => {
+    const s = setup();
+    await s.ready("Home");
+    vi.mocked(s.home.remove).mockRejectedValueOnce(new Error("docker is down"));
+    await expect(s.account.signOut()).rejects.toThrow();
+    expect(s.account.state().state).toBe("signed-in");
+    expect(s.held).toEqual({ Home: "access-1" });
   });
 
   it("takes any login out of a Clot's container when nobody is signed in", async () => {

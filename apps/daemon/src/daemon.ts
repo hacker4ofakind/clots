@@ -1313,7 +1313,7 @@ registerModelRoutes(ui, {
     if (!pilot) return pilotRefused === undefined || config.engineTest === null ? undefined : { clot: config.engineTest.clot, refused: pilotRefused };
     const on = pilot;
     const open = () => on.hub.plan.filter((one) => one.resetsAt * 1000 > Date.now()).map((one) => ({ ...(one.minutes === undefined ? {} : { minutes: one.minutes }), percent: one.usedPercent, resetsAt: one.resetsAt }));
-    return { clot: on.clot, state: () => on.state(), up: () => on.up(), ready: () => on.ready(), windows: open, login: on.login, signOut: () => on.signOut() };
+    return { clot: on.clot, state: () => on.state(), up: () => on.up(), ready: () => on.ready(), windows: open, email: () => on.email(), login: on.login, signOut: () => on.signOut() };
   },
 });
 registerGithubSuggestRoutes(ui, { token: githubToken });
@@ -1438,6 +1438,7 @@ if (config.engineTest !== null) {
     pilot = new EnginePilot({
       clot,
       models: () => config.models.chatgpt,
+      account: { get: () => store.getState("chatgpt-account"), set: (value) => store.setState("chatgpt-account", value) },
       sessions: store.engine,
       container: { state: { get: () => store.getState("engine"), set: (value) => store.setState("engine", value) } },
       folders: {

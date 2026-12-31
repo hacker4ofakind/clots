@@ -13,6 +13,7 @@ export interface ChatGptDeps {
   up(): boolean;
   ready(): boolean;
   windows(): UsageWindowView[];
+  email(): string | undefined;
   login: Pick<ChatGptLogin, "attempt" | "start">;
   signOut(): Promise<void>;
 }
@@ -33,7 +34,8 @@ export function registerModelRoutes(api: UiApi, d: ModelRouteDeps): void {
     if ("refused" in at) return { state: "failed", clot: at.clot, reason: at.refused, windows: [], attempt: null };
     const now = at.state();
     const state = now.state === "failed" ? "failed" : at.ready() ? "signed-in" : at.up() && now.state === "signed-out" ? "signed-out" : "starting";
-    return { state, clot: at.clot, ...(state === "failed" && now.reason !== undefined ? { reason: now.reason } : {}), windows: at.windows(), attempt: at.login.attempt() };
+    const email = state === "signed-in" ? at.email() : undefined;
+    return { state, clot: at.clot, ...(email === undefined ? {} : { email }), ...(state === "failed" && now.reason !== undefined ? { reason: now.reason } : {}), windows: at.windows(), attempt: at.login.attempt() };
   };
   const engine = (): ChatGptDeps => {
     const at = d.chatgpt();

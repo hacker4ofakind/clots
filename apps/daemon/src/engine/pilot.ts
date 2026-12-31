@@ -41,6 +41,8 @@ export interface PilotOptions {
   /** The docker name of a Clot's container and its helper, for tests. */
   containerOf?: (clot: string) => string;
   tools?: ClotTools;
+  /** Where what is known of the ChatGPT account is kept, for after a restart. Absent: nowhere. */
+  account?: { get(): string | undefined; set(value: string): void };
   /** The state changed, for the web app. */
   onState(state: EngineState): void;
   /** Turns can start again. */
@@ -59,6 +61,7 @@ export class EnginePilot {
   readonly login: ChatGptLogin;
   private now: EngineState = { state: "ready" };
   private signedIn = false;
+  private emailOf: string | undefined;
   /** Signed out from the app: a model still listed for a moment says nothing, only a new sign-in does. */
   private left = false;
   /** Counts the looks for a sign-in: an earlier one, or one from before a sign-out, says nothing any more. */
@@ -72,6 +75,14 @@ export class EnginePilot {
     this.engine = new EngineContainer({ log: o.log, ...o.container, onState: (state, reason) => this.changed(state, reason) });
     const folders = new EngineFolders({ ...o.folders, source: tools, write: (folder, files) => this.engine.writeFolder(folder, files), models: () => Object.fromEntries(WORKER_ROLES.map((role) => [role, engineModel(o.models()[role])])) as Record<WorkerRole, EngineModel> });
     this.hub = new EngineHub({ engine: this.engine, sessions: o.sessions, folders, tools, container: o.containerOf, log: o.log });
+    try {
+      const kept = JSON.parse(o.account?.get() ?? "{}") as { email?: string; plan?: EngineHub["plan"] };
+      this.emailOf = kept.email;
+      this.hub.plan = Array.isArray(kept.plan) ? kept.plan : [];
+    } catch {
+      // Known again with the next sign-in and turn.
+    }
+    this.hub.onPlan = () => this.keepAccount();
     this.login = new ChatGptLogin({
       api: (method, at, body) => this.hub.api(method, at, { ...(body === undefined ? {} : { body }), folder: PROBE_FOLDER }),
       onSignedIn: () => {
@@ -111,6 +122,26 @@ export class EnginePilot {
     return new EngineRunner({ ...options, onAuthError: () => this.signedOut() }, { hub: this.hub, ...(this.o.modelOf ? { modelOf: this.o.modelOf } : {}) });
   }
 
+  /** Whose ChatGPT account it is signed in to, when that is known. */
+  email(): string | undefined {
+    return this.emailOf;
+  }
+
+  private keepAccount(): void {
+    this.o.account?.set(JSON.stringify({ ...(this.emailOf === undefined ? {} : { email: this.emailOf }), plan: this.hub.plan }));
+  }
+
+  /** Looks whose login it is. Another account's use is not this one's. */
+  private async readAccount(): Promise<void> {
+    const email = await this.engine.chatGptEmail().catch(() => undefined);
+    if (email === undefined || email === this.emailOf || !this.signedIn) return;
+    if (this.emailOf !== undefined) this.hub.plan = [];
+    this.emailOf = email;
+    this.keepAccount();
+    // Told again though the state is the same: the page shows whose it is.
+    this.o.onState(this.now);
+  }
+
   /** Whether the engine is up, signed in or not: it can be signed in to. */
   up(): boolean {
     return this.engine.current !== undefined;
@@ -129,6 +160,9 @@ export class EnginePilot {
       throw error;
     }
     this.signedIn = false;
+    this.emailOf = undefined;
+    this.hub.plan = [];
+    this.keepAccount();
     this.show({ state: "signed-out" });
     void this.lookForSignIn();
   }
@@ -173,6 +207,7 @@ export class EnginePilot {
         this.signedIn = true;
         this.left = false;
         this.show({ state: "ready" });
+        void this.readAccount();
         this.o.onReady();
         return;
       }

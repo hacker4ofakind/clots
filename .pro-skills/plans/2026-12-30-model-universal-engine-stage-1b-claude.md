@@ -125,6 +125,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - The engine mounts `clots-claude-home` at `/home/clot`, only while Claude runs on it, and is made anew when that or its memory limit changes.
 - Signing in from the app runs the same `claude auth login` steps, in `clots-engine` (the container's name in `login-container.ts` becomes a parameter). The renewal, the copies and `keepFresh` are not used on the engine: Claude Code renews its own login.
 - With no sign-in, `CLAUDE_CODE_OAUTH_TOKEN` from `.env` goes to the engine, through the `run/env` file written at each start. Signing in restarts the engine without it, between turns. When a sign-in dies, the engine restarts with the token, the failed turn runs again and today's message is posted once. Commands already never see the token (`commandEnv` in `events.ts`).
+- Signing out (`ClaudeAccount.signOut`, `LoginHome.remove`) runs `claude auth logout` in `clots-engine` and restarts the engine on the token.
 - Settings, Models shows the same states as today, read from `claude auth status`.
 - "Is anyone signed in" comes from the account's state, not from `ownLogins`, which is empty on the engine: `canReadUsage` of the gate ticker and the usage meter's `read` depend on it.
 - Usage for quiet hours: from each turn's metadata, and when that is old, by today's `readUsage` run against the engine container.

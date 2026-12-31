@@ -4,13 +4,35 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MOVE_CREDENTIALS_SCRIPT, moveAttemptCredentials, READ_LOGIN_SCRIPT, removeAttemptFolder, RENEW_SCRIPT, WRITE_COPY_SCRIPT } from "../src/agent/login-container.js";
+import { MOVE_CREDENTIALS_SCRIPT, moveAttemptCredentials, READ_LOGIN_SCRIPT, REMOVE_LOGIN_SCRIPT, removeAttemptFolder, RENEW_SCRIPT, WRITE_COPY_SCRIPT } from "../src/agent/login-container.js";
 
 describe("attempt folder arguments", () => {
   it("refuses a path that is not a login attempt folder", async () => {
     await expect(removeAttemptFolder("clot-x", "/home/clot/.claude")).rejects.toThrow();
     await expect(removeAttemptFolder("clot-x", "/home/clot/.claude-login-a/../../..")).rejects.toThrow();
     await expect(moveAttemptCredentials("clot-x", "/etc")).rejects.toThrow();
+  });
+});
+
+describe("REMOVE_LOGIN_SCRIPT", () => {
+  it("removes the login, a renewal's leftover and whose it was, and nothing else; also when there is none", () => {
+    const home = mkdtempSync(join(tmpdir(), "clots-login-"));
+    const run = () => execFileSync(process.execPath, ["-e", REMOVE_LOGIN_SCRIPT, home], { stdio: "pipe" });
+    try {
+      run();
+      mkdirSync(join(home, ".claude"));
+      mkdirSync(join(home, ".claude-login-renew"));
+      writeFileSync(join(home, ".claude-login-renew", ".credentials.json"), "x");
+      writeFileSync(join(home, ".claude", ".credentials.json"), "x");
+      writeFileSync(join(home, ".claude", ".clots-expired"), "");
+      writeFileSync(join(home, ".claude", "settings.json"), "{}");
+      writeFileSync(join(home, ".claude.json"), JSON.stringify({ machineID: "m", oauthAccount: { emailAddress: "a@b.c" } }));
+      run();
+      expect([".claude/.credentials.json", ".claude/.clots-expired", ".claude-login-renew", ".claude/settings.json"].map((file) => existsSync(join(home, file)))).toEqual([false, false, false, true]);
+      expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"))).toEqual({ machineID: "m" });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

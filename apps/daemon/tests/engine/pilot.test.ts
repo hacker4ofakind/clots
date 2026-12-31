@@ -140,6 +140,27 @@ describe("the Clot that tries the engine", () => {
     await pilot.shutdown();
   });
 
+  it("keeps whose account it is and how much is used across a restart, and forgets both with a sign-out", async () => {
+    let kept: string | undefined;
+    const make = () => new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, account: { get: () => kept, set: (value) => void (kept = value) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined, log: () => undefined });
+    const pilot = make();
+    const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: { chatGptEmail(): Promise<string | undefined> }; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void>; readPlan(frame: string): void } };
+    const up = {};
+    Object.defineProperty(inner.engine, "current", { get: () => up });
+    inner.engine.chatGptEmail = async () => "owner@example.com";
+    inner.hub.heard = async () => undefined;
+    inner.hub.api = async (_method, at) => (at === "/api/model" ? { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] } : { data: { connections: [] } });
+    await inner.lookForSignIn();
+    await until(() => pilot.email());
+    const window = { usedPercent: 22, resetsAt: 4_000_000_000, minutes: 10_080 };
+    inner.hub.readPlan(JSON.stringify({ rate_limits: { primary: { used_percent: 22, reset_at: window.resetsAt, window_minutes: 10_080 } } }));
+    const after = make();
+    expect([after.email(), after.hub.plan]).toEqual(["owner@example.com", [window]]);
+    await pilot.signOut();
+    expect([pilot.email(), pilot.hub.plan, make().email()]).toEqual([undefined, [], undefined]);
+    await pilot.shutdown();
+  });
+
   it("does not call an image missing when Docker did not answer", async () => {
     const lines: string[] = [];
     const { PATH } = process.env;

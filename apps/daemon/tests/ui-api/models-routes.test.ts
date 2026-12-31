@@ -44,6 +44,7 @@ beforeEach(async () => {
       state: () => at.state,
       up: () => at.up,
       ready: () => at.ready,
+      email: () => "owner@example.com",
       windows: () => [{ minutes: 300, percent: 8, resetsAt: 1 }],
       login: { attempt: () => null, start: () => (did.push("start"), { id: "a", state: "starting" }) },
       signOut: async () => {
@@ -88,7 +89,7 @@ describe("the ChatGPT plan", () => {
   const state = async () => chatGptStatusSchema.parse((await call("/chatgpt-login")).body);
 
   it("says how it stands", async () => {
-    expect(await state()).toMatchObject({ state: "signed-in", clot: "x", windows: [{ percent: 8 }] });
+    expect(await state()).toMatchObject({ state: "signed-in", clot: "x", email: "owner@example.com", windows: [{ percent: 8 }] });
     engine = { state: { state: "signed-out" }, up: true, ready: false };
     expect((await state()).state).toBe("signed-out");
     engine = { state: { state: "ready" }, up: false, ready: false };

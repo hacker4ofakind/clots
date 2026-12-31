@@ -46,6 +46,10 @@ beforeEach(async () => {
       prepare: async () => {
         if (dockerDown) throw new Error("no docker");
       },
+      signOut: async () => {
+        if (dockerDown) throw new Error("no docker");
+        account = { state: "signed-out" };
+      },
     },
   });
   const server = await api.listen(0);
@@ -58,6 +62,16 @@ beforeEach(async () => {
 afterEach(() => api.close());
 
 describe("the Claude sign-in routes", () => {
+  it("sign out, ending a sign-in under way, and say so when that failed", async () => {
+    account = { state: "signed-in", email: "a@b.c" };
+    attempt = { id: "a1", state: "starting" };
+    dockerDown = true;
+    expect(await call("POST", "/claude-login/sign-out", {})).toMatchObject({ status: 502, body: { error: "Couldn't sign out. Try again." } });
+    dockerDown = false;
+    expect(await call("POST", "/claude-login/sign-out", {})).toMatchObject({ status: 200, body: { account: { state: "signed-out" }, attempt: null } });
+    expect(cancels).toEqual(["a1"]);
+  });
+
   it("gives the one account and attempt", async () => {
     expect((await call("GET", "/claude-login")).body).toEqual({ account: { state: "signed-out" }, attempt: null });
     account = { state: "signed-in", email: "owner@example.com" };

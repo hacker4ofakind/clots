@@ -25,6 +25,8 @@ export interface LoginHome {
   /** Exchanges the refresh token for a new access token. `rejected`: the login is dead. `failed`: it could not be asked. */
   renew(): Promise<"renewed" | "rejected" | "failed">;
   markExpired(): Promise<void>;
+  /** Ends the login with Anthropic where it can be reached, and removes it. */
+  remove(): Promise<void>;
 }
 
 /**
@@ -122,6 +124,17 @@ export class ClaudeAccount {
       await this.handAll();
       const state = this.state();
       return state.state === "signed-in" && state.email !== "" ? state.email : undefined;
+    });
+  }
+
+  /** Signs out: the login is removed, and every Clot goes on with the token from `.env`. */
+  signOut(): Promise<void> {
+    return this.serial(async () => {
+      await this.o.home.ensure();
+      await this.o.home.remove();
+      this.forced = false;
+      await this.read();
+      await this.handAll();
     });
   }
 

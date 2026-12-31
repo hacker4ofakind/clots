@@ -63,6 +63,8 @@ export class EngineHub {
   readonly hands: EngineHands;
   /** The latest windows of the ChatGPT plan. */
   plan: PlanWindow[] = [];
+  /** Told when the plan said how much of it is used. */
+  onPlan: () => void = () => undefined;
   private running = new Map<string, HubTurn>();
   private relations = new Map<string, Promise<{ parent?: string; agent?: string }>>();
   private stream: AbortController | undefined;
@@ -203,6 +205,7 @@ export class EngineHub {
     try {
       const { rate_limits: limits } = JSON.parse(frame) as { rate_limits?: Record<string, { used_percent?: number; reset_at?: number; window_minutes?: number } | null> };
       this.plan = Object.values(limits ?? {}).flatMap((one) => (typeof one?.used_percent === "number" && typeof one.reset_at === "number" ? [{ usedPercent: one.used_percent, resetsAt: one.reset_at, ...(typeof one.window_minutes === "number" ? { minutes: one.window_minutes } : {}) }] : []));
+      this.onPlan();
     } catch {
       // Another form of the frame than the one known: the plan's use is then not known.
     }

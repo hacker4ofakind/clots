@@ -365,7 +365,7 @@ Settings, Models decides which model does which kind of work, and how hard it th
 
 The Clot picks the kind of worker, and you can ask for a particular model or effort by naming it in your message ("use Opus for this one"). A main chat switches with its next message and reads the whole chat again once, without its cache, so a long chat costs a little extra that one time. Workers that have started keep their model. In the file this is the `models` key.
 
-The Claude section also shows who you are signed in as, or "Not signed in (Clots use the server's token)", with a button to sign in or sign in again. The one sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. To revoke it, revoke that one session at claude.ai. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
+Each plan's section also shows who you are signed in as and how much of the plan is used, with buttons to sign in, sign in again and sign out. Signed out of Claude, your Clots use the server's token. The Claude sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. Signing out ends it; if the server is offline at that moment, revoke the session at claude.ai too. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
 
 `clots.config.example.json` shows every key.
 

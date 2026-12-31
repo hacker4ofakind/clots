@@ -4,7 +4,7 @@ import { control } from "./helpers";
 // Signing in to Claude from Settings, Models and from a Clot's setup checklist, against the fake daemon: the real login and routes over
 // a fake CLI. A code that starts with "good" signs in as owner@example.com; any other is rejected as the CLI rejects it.
 
-const NOT_SIGNED_IN = "Not signed in (Clots use the server's token)";
+const NOT_SIGNED_IN = "Not signed in";
 const SIGNED_IN = "Signed in as owner@example.com";
 
 test.beforeEach(async ({ request }) => {
@@ -28,7 +28,7 @@ test("Models has one Claude row for all Clots, and a full sign-in changes it", a
   await expect(page.getByRole("heading", { name: "Claude", exact: true })).toBeVisible();
   await expect(row(page)).toHaveCount(1);
   await expect(row(page)).toContainText(NOT_SIGNED_IN);
-  await expect(row(page)).toContainText("One sign-in for all your Clots");
+  await expect(row(page)).toContainText("Your Clots use the server's token");
   await row(page).getByRole("button", { name: "Sign in", exact: true }).click();
   await dialog(page).getByRole("button", { name: "Sign in with Claude" }).click();
   const open = dialog(page).getByRole("link", { name: "Open Claude" });
@@ -62,6 +62,21 @@ test("Sign in again opens at the button with who is signed in above it, and a wr
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await expect(row(page)).toContainText(SIGNED_IN);
+});
+
+test("signing out asks first, and the Clots go on with the server's token", async ({ page, request }) => {
+  await control(request, "/claude-login/signed-in");
+  await page.goto("/settings/models");
+  await expect(row(page)).toContainText("5-hour usage 23%, weekly 41%");
+  await row(page).getByRole("button", { name: "Sign out" }).click();
+  const ask = page.getByRole("alertdialog", { name: "Sign out of Claude?" });
+  await expect(ask).toContainText("Your Clots go on with the server's token");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(row(page)).toContainText(SIGNED_IN);
+  await row(page).getByRole("button", { name: "Sign out" }).click();
+  await ask.getByRole("button", { name: "Sign out" }).click();
+  await expect(row(page)).toContainText(NOT_SIGNED_IN);
+  await expect(row(page).getByRole("button", { name: "Sign out" })).toHaveCount(0);
 });
 
 test("closing during a sign-in asks Stop signing in?", async ({ page }) => {
