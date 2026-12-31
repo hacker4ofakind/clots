@@ -68,7 +68,7 @@ export function registerFakeClaudeLogin(api: UiApi) {
       ownLogins: new Set<string>(),
       home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined, remove: async () => {
         held = undefined;
-        return true;
+        return { ended: true, clean: true };
       } },
       writeCopy: async () => undefined,
       runnerOf: () => undefined,

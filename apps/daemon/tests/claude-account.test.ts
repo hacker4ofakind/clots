@@ -26,7 +26,7 @@ function setup(o: { signedIn?: boolean; expired?: boolean; expiresIn?: number } 
     remove: vi.fn(async () => {
       delete stored.login;
       delete stored.expired;
-      return true;
+      return { ended: true, clean: true };
     }),
   };
   /** What each Clot's container holds, and the ones that cannot be written to. */
@@ -99,7 +99,7 @@ describe("ClaudeAccount", () => {
     s.down.add("Test");
     vi.mocked(s.home.remove).mockImplementationOnce(async () => {
       delete s.stored.login;
-      return false;
+      return { ended: false, clean: true };
     });
     const notice = await s.account.signOut();
     expect(notice).toContain("end it at claude.ai too");
@@ -118,23 +118,29 @@ describe("ClaudeAccount", () => {
     expect(s.writes).toHaveLength(writes);
   });
 
-  it("takes the copies out when the login is gone though the rest of the cleaning failed", async () => {
+  it("takes the copies out when only a leftover stays, claims nothing it does not know, and removes the leftover later", async () => {
     const s = setup();
     await s.ready("Home");
     vi.mocked(s.home.remove).mockImplementationOnce(async () => {
       delete s.stored.login;
-      throw new Error("disk full");
+      return { ended: false, clean: false };
     });
-    expect(await s.account.signOut()).toContain("leftover files");
-    expect(s.account.state()).toEqual({ state: "signed-out" });
+    const notice = await s.account.signOut();
+    expect(notice).toContain("end it at claude.ai too");
+    expect(notice).toContain("leftover of the sign-in");
     expect(s.held).toEqual({ Home: null });
+    await s.account.keepFresh();
+    expect(s.home.remove).toHaveBeenCalledTimes(2);
+    s.advance(HOUR);
+    await s.account.keepFresh();
+    expect(s.home.remove).toHaveBeenCalledTimes(2);
   });
 
   it("stays signed in when the login could not be removed", async () => {
     const s = setup();
     await s.ready("Home");
-    vi.mocked(s.home.remove).mockRejectedValueOnce(new Error("docker is down"));
-    await expect(s.account.signOut()).rejects.toThrow();
+    vi.mocked(s.home.remove).mockResolvedValueOnce({ ended: false, clean: false });
+    await expect(s.account.signOut()).rejects.toThrow("still there");
     expect(s.account.state().state).toBe("signed-in");
     expect(s.held).toEqual({ Home: "access-1" });
   });

@@ -25,8 +25,8 @@ export interface LoginHome {
   /** Exchanges the refresh token for a new access token. `rejected`: the login is dead. `failed`: it could not be asked. */
   renew(): Promise<"renewed" | "rejected" | "failed">;
   markExpired(): Promise<void>;
-  /** Removes the login. False when it could not be ended with Anthropic too. */
-  remove(): Promise<boolean>;
+  /** Removes the login. `ended`: Anthropic ended it too. `clean`: no token of it is left here. Neither is claimed when it is not known. */
+  remove(): Promise<{ ended: boolean; clean: boolean }>;
 }
 
 /**
@@ -46,6 +46,8 @@ export class ClaudeAccount {
   private readonly clots = new Set<string>();
   /** The Clots whose container may still hold a copy that is to go: tried again until it is out. */
   private readonly toClear = new Set<string>();
+  /** A sign-out left something of the login in its home: tried again until it is gone. */
+  private unclean = false;
   private status: "unread" | ClaudeAccountState["state"] = "unread";
   private copy?: LoginCopy;
   /** When the login may next be read or renewed, and when a missing copy may next be handed out: each backs off on its own. */
@@ -123,6 +125,7 @@ export class ClaudeAccount {
   onSignedIn(): Promise<string | undefined> {
     return this.serial(async () => {
       this.forced = false;
+      this.unclean = false;
       this.renewFrom = 0;
       await this.read();
       await this.handAll();
@@ -135,20 +138,15 @@ export class ClaudeAccount {
   signOut(): Promise<string | undefined> {
     return this.serial(async () => {
       await this.o.home.ensure();
-      let failure: unknown;
-      const ended = await this.o.home.remove().catch((error) => {
-        failure = error;
-        return true;
-      });
+      const { ended, clean } = await this.o.home.remove();
       await this.read();
-      // The login may be gone though the rest of the cleaning failed: then the Clots' copies go too.
-      if (failure !== undefined && this.state().state === "signed-in") throw failure;
-      if (failure !== undefined) this.failed("cleaning up after the sign-out was not finished", failure);
+      if (!clean && this.state().state === "signed-in") throw new Error("the login is still there");
+      this.unclean = !clean;
       this.forced = false;
       await this.handAll();
       if (!ended) this.o.log?.("[claude] signed out here, but the login could not be ended with Anthropic");
       const left = [...this.toClear];
-      const said = [ended ? "" : "Anthropic couldn't be reached to end the session: end it at claude.ai too.", left.length === 0 ? "" : `A copy couldn't be removed from ${left.join(", ")} yet. Clots keeps trying.`, failure === undefined ? "" : "Some leftover files couldn't be cleaned up. The next sign-in replaces them."].filter((one) => one !== "");
+      const said = [ended ? "" : "Anthropic couldn't be reached to end the session: end it at claude.ai too.", left.length === 0 ? "" : `A copy couldn't be removed from ${left.join(", ")} yet. Clots keeps trying.`, clean ? "" : "A leftover of the sign-in is still on the server. Clots keeps trying to remove it."].filter((one) => one !== "");
       return said.length === 0 ? undefined : `Signed out. ${said.join(" ")}`;
     });
   }
@@ -170,7 +168,8 @@ export class ClaudeAccount {
       if (this.now() < this.handFrom) return;
       if (this.status !== "signed-in") {
         for (const clot of [...this.toClear]) await this.hand(clot);
-        if (this.toClear.size > 0) this.handFrom = this.now() + RETRY_MS;
+        if (this.unclean) this.unclean = !(await this.o.home.remove().catch(() => ({ clean: false }))).clean;
+        if (this.unclean || this.toClear.size > 0) this.handFrom = this.now() + RETRY_MS;
         return;
       }
       // Only the Clots that are missing it: handing it to the others again would discount their running sessions' failures.
@@ -193,7 +192,7 @@ export class ClaudeAccount {
   private due(): boolean {
     const renewable = this.now() >= this.renewFrom;
     if (this.status === "unread") return renewable;
-    if (this.status !== "signed-in") return this.toClear.size > 0 && this.now() >= this.handFrom;
+    if (this.status !== "signed-in") return (this.unclean || this.toClear.size > 0) && this.now() >= this.handFrom;
     return this.status === "signed-in" && ((this.expiring() && renewable) || (this.o.ownLogins.size < this.clots.size && this.now() >= this.handFrom));
   }
 

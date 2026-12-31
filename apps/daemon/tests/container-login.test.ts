@@ -17,9 +17,9 @@ describe("attempt folder arguments", () => {
 describe("REMOVE_LOGIN_SCRIPT", () => {
   it("removes the login, a renewal's leftover and whose it was, and nothing else; also when there is none", () => {
     const home = mkdtempSync(join(tmpdir(), "clots-login-"));
-    const run = () => execFileSync(process.execPath, ["-e", REMOVE_LOGIN_SCRIPT, home], { stdio: "pipe" });
+    const run = () => execFileSync(process.execPath, ["-e", REMOVE_LOGIN_SCRIPT, home], { stdio: "pipe" }).toString();
     try {
-      run();
+      expect(run()).toBe("clean");
       mkdirSync(join(home, ".claude"));
       mkdirSync(join(home, ".claude-login-renew"));
       writeFileSync(join(home, ".claude-login-renew", ".credentials.json"), "x");
@@ -27,7 +27,11 @@ describe("REMOVE_LOGIN_SCRIPT", () => {
       writeFileSync(join(home, ".claude", ".clots-expired"), "");
       writeFileSync(join(home, ".claude", "settings.json"), "{}");
       writeFileSync(join(home, ".claude.json"), JSON.stringify({ machineID: "m", oauthAccount: { emailAddress: "a@b.c" } }));
-      run();
+      // What cannot be written does not keep a token here.
+      mkdirSync(join(home, ".claude.json.tmp"));
+      expect(run()).toBe("clean");
+      rmSync(join(home, ".claude.json.tmp"), { recursive: true });
+      expect(run()).toBe("clean");
       expect([".claude/.credentials.json", ".claude/.clots-expired", ".claude-login-renew", ".claude/settings.json"].map((file) => existsSync(join(home, file)))).toEqual([false, false, false, true]);
       expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"))).toEqual({ machineID: "m" });
     } finally {

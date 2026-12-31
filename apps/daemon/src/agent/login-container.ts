@@ -161,19 +161,26 @@ else if (o) {
 process.stdout.write(JSON.stringify(out));
 `;
 
-/** Argument: the home folder. Removes the login, a renewal's leftover and whose it was; the rest of the CLI's own file stays. */
+/**
+ * Argument: the home folder. Removes the login, a renewal's leftover and whose it was; the rest of the CLI's own file stays. Each step is
+ * tried whatever became of the one before. Prints "clean" only when no token is left.
+ */
 export const REMOVE_LOGIN_SCRIPT = `${MOVE_LOGIN}
 const home = process.argv[1];
-fs.rmSync(path.join(home, ".claude", ".credentials.json"), { force: true });
-fs.rmSync(path.join(home, ".claude-login-renew"), { recursive: true, force: true });
-fs.rmSync(path.join(home, ".claude", ".clots-expired"), { force: true });
-const file = path.join(home, ".claude.json");
-const current = readJson(file);
-if (current && current.oauthAccount) {
+const attempt = (step) => { try { step(); } catch {} };
+const credentials = path.join(home, ".claude", ".credentials.json"), renewal = path.join(home, ".claude-login-renew");
+attempt(() => fs.rmSync(credentials, { force: true }));
+attempt(() => fs.rmSync(renewal, { recursive: true, force: true }));
+attempt(() => fs.rmSync(path.join(home, ".claude", ".clots-expired"), { force: true }));
+attempt(() => {
+  const file = path.join(home, ".claude.json");
+  const current = readJson(file);
+  if (!current || !current.oauthAccount) return;
   delete current.oauthAccount;
   fs.writeFileSync(file + ".tmp", JSON.stringify(current, null, 2), { mode: 0o600 });
   fs.renameSync(file + ".tmp", file);
-}
+});
+process.stdout.write(fs.existsSync(credentials) || fs.existsSync(renewal) ? "left" : "clean");
 `;
 
 /**
@@ -287,8 +294,8 @@ export function loginHome(image: () => string): LoginHome {
     remove: async () => {
       // The CLI ends the login with Anthropic. Without a network it cannot, and the login is removed here all the same.
       const ended = await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, LOGIN_CONTAINER, "claude", "auth", "logout"], { timeout: EXEC_TIMEOUT_MS }).then(() => true, () => false);
-      await node(LOGIN_CONTAINER, REMOVE_LOGIN_SCRIPT, [HOME]);
-      return ended;
+      const said = await node(LOGIN_CONTAINER, REMOVE_LOGIN_SCRIPT, [HOME]).catch(() => "unknown");
+      return { ended, clean: said === "clean" };
     },
   };
 }
