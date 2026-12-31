@@ -173,6 +173,17 @@ export class ClaudeLogin {
     }
   }
 
+  /** Runs a job with no sign-in beside it, unless one is under way: then nothing is done. */
+  async ifIdle<T>(job: () => Promise<T>): Promise<T | undefined> {
+    if (this.entry && !this.entry.finished) return undefined;
+    this.closed += 1;
+    try {
+      return await job();
+    } finally {
+      this.closed -= 1;
+    }
+  }
+
   private async launch(entry: Entry): Promise<void> {
     try {
       // What a crashed daemon left running would answer the new URL's code too.

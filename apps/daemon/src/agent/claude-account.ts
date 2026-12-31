@@ -21,7 +21,7 @@ export interface LoginCopy {
 export interface LoginHome {
   ensure(): Promise<void>;
   /** `login` is absent when nobody is signed in. `expired`: the refresh token was rejected. */
-  read(): Promise<{ expired?: boolean; login?: LoginCopy }>;
+  read(): Promise<{ expired?: boolean; login?: LoginCopy; /** Nobody is signed in, but files that may hold a token are there. */ leftover?: boolean }>;
   /** Exchanges the refresh token for a new access token. `rejected`: the login is dead. `failed`: it could not be asked. */
   renew(): Promise<"renewed" | "rejected" | "failed">;
   markExpired(): Promise<void>;
@@ -46,7 +46,7 @@ export class ClaudeAccount {
   private readonly clots = new Set<string>();
   /** The Clots whose container may still hold a copy that is to go: tried again until it is out. */
   private readonly toClear = new Set<string>();
-  /** A sign-out left something of the login in its home: tried again until it is gone. */
+  /** Nobody is signed in, but something of a login is still in its home, as read there: removing it is tried until it is gone. */
   private unclean = false;
   private status: "unread" | ClaudeAccountState["state"] = "unread";
   private copy?: LoginCopy;
@@ -70,6 +70,8 @@ export class ClaudeAccount {
       envFor: (ownLogin: boolean) => Record<string, string>;
       /** `clot` is the one whose turn found the login dead, when a turn did. */
       post: (clot: string | undefined, text: string) => void;
+      /** Runs a removal with no sign-in beside it, or not at all while one is under way. Absent: none ever is. */
+      ifNoneSigningIn?: <T>(job: () => Promise<T>) => Promise<T | undefined>;
       /** The daemon's log. */
       log?: (text: string) => void;
       now?: () => number;
@@ -125,7 +127,6 @@ export class ClaudeAccount {
   onSignedIn(): Promise<string | undefined> {
     return this.serial(async () => {
       this.forced = false;
-      this.unclean = false;
       this.renewFrom = 0;
       await this.read();
       await this.handAll();
@@ -141,7 +142,7 @@ export class ClaudeAccount {
       const { ended, clean } = await this.o.home.remove();
       await this.read();
       if (!clean && this.state().state === "signed-in") throw new Error("the login is still there");
-      this.unclean = !clean;
+      if (!clean) this.unclean = true;
       this.forced = false;
       await this.handAll();
       if (!ended) this.o.log?.("[claude] signed out here, but the login could not be ended with Anthropic");
@@ -168,7 +169,11 @@ export class ClaudeAccount {
       if (this.now() < this.handFrom) return;
       if (this.status !== "signed-in") {
         for (const clot of [...this.toClear]) await this.hand(clot);
-        if (this.unclean) this.unclean = !(await this.o.home.remove().catch(() => ({ clean: false }))).clean;
+        if (this.unclean) {
+          const remove = () => this.o.home.remove();
+          const done = await (this.o.ifNoneSigningIn ? this.o.ifNoneSigningIn(remove) : remove()).catch(() => undefined);
+          if (done?.clean) this.unclean = false;
+        }
         if (this.unclean || this.toClear.size > 0) this.handFrom = this.now() + RETRY_MS;
         return;
       }
@@ -204,6 +209,7 @@ export class ClaudeAccount {
     await this.o.home.ensure();
     const stored = await this.o.home.read();
     this.copy = stored.expired ? undefined : stored.login;
+    this.unclean = stored.leftover === true;
     this.status = stored.expired ? "expired" : stored.login ? "signed-in" : "signed-out";
   }
 

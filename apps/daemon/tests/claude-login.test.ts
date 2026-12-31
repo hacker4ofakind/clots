@@ -506,6 +506,19 @@ describe("ClaudeLogin", () => {
     expect(s.login.start().state).toBe("starting");
   });
 
+  it("does a job only while nobody is signing in, and lets nobody start beside it", async () => {
+    const s = setup();
+    let release!: () => void;
+    const job = vi.fn(() => new Promise<string>((resolve) => (release = () => resolve("done"))));
+    const run = s.login.ifIdle(job);
+    expect(() => s.login.start()).toThrow(LoginClosedError);
+    release();
+    expect(await run).toBe("done");
+    await toWaiting(s);
+    expect(await s.login.ifIdle(job)).toBeUndefined();
+    expect(job).toHaveBeenCalledTimes(1);
+  });
+
   it("ends a sign-in that still waits for its code when someone signs out", async () => {
     const s = setup();
     await toWaiting(s);

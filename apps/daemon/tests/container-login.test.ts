@@ -22,6 +22,10 @@ describe("REMOVE_LOGIN_SCRIPT", () => {
       expect(run()).toBe("clean");
       mkdirSync(join(home, ".claude"));
       mkdirSync(join(home, ".claude-login-renew"));
+      mkdirSync(join(home, ".claude-login-abc123"));
+      writeFileSync(join(home, ".claude-login-abc123", ".credentials.json"), "x");
+      const read = () => JSON.parse(execFileSync(process.execPath, ["-e", READ_LOGIN_SCRIPT, home], { stdio: "pipe" }).toString());
+      expect(read()).toEqual({ leftover: true });
       writeFileSync(join(home, ".claude-login-renew", ".credentials.json"), "x");
       writeFileSync(join(home, ".claude", ".credentials.json"), "x");
       writeFileSync(join(home, ".claude", ".clots-expired"), "");
@@ -32,7 +36,8 @@ describe("REMOVE_LOGIN_SCRIPT", () => {
       expect(run()).toBe("clean");
       rmSync(join(home, ".claude.json.tmp"), { recursive: true });
       expect(run()).toBe("clean");
-      expect([".claude/.credentials.json", ".claude/.clots-expired", ".claude-login-renew", ".claude/settings.json"].map((file) => existsSync(join(home, file)))).toEqual([false, false, false, true]);
+      expect([".claude/.credentials.json", ".claude/.clots-expired", ".claude-login-renew", ".claude-login-abc123", ".claude/settings.json"].map((file) => existsSync(join(home, file)))).toEqual([false, false, false, false, true]);
+      expect(read()).toEqual({});
       expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"))).toEqual({ machineID: "m" });
     } finally {
       rmSync(home, { recursive: true, force: true });

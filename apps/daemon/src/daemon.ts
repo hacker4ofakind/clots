@@ -395,6 +395,7 @@ const account = new ClaudeAccount({
     if (to !== undefined) void say(to, text);
   },
   log: (text) => console.log(text),
+  ifNoneSigningIn: (job) => claudeLogin.ifIdle(job),
 });
 // CLOTS_DEV_LOGIN_TIMEOUTS_MS="urlMs,finishMs,checkingMs" shortens the sign-in's limits, to check a timeout without waiting 10 minutes.
 const devLoginTimeouts = process.env.CLOTS_DEV_LOGIN_TIMEOUTS_MS?.split(",").map(Number);

@@ -113,6 +113,8 @@ const ATTEMPT_DIR = /^\/home\/clot\/\.claude-login-[a-z0-9]+$/;
 const MOVE_LOGIN = `
 const fs = require("fs"), path = require("path");
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; } };
+// Folders a sign-in or a renewal worked in: each may hold a whole login.
+const workFolders = (home) => { try { return fs.readdirSync(home).filter((name) => /^\\.claude-login-[a-z0-9]+$/.test(name)).map((name) => path.join(home, name)); } catch (e) { return e.code === "ENOENT" ? [] : [home]; } };
 const oauthOf = (dir) => {
   const o = (readJson(path.join(dir, ".credentials.json")) || {}).claudeAiOauth;
   return o && typeof o.accessToken === "string" && o.accessToken !== "" && typeof o.refreshToken === "string" && o.refreshToken !== "" ? o : undefined;
@@ -157,20 +159,20 @@ else if (o) {
   for (const key of ["accessToken", "expiresAt", "scopes", "subscriptionType", "rateLimitTier"]) if (o[key] !== undefined) credentials[key] = o[key];
   const account = (readJson(path.join(home, ".claude.json")) || {}).oauthAccount;
   out = { login: account ? { credentials, account } : { credentials } };
-}
+} else if (fs.existsSync(path.join(dir, ".credentials.json")) || workFolders(home).length > 0) out = { leftover: true };
 process.stdout.write(JSON.stringify(out));
 `;
 
 /**
- * Argument: the home folder. Removes the login, a renewal's leftover and whose it was; the rest of the CLI's own file stays. Each step is
+ * Argument: the home folder. Removes the login, what sign-ins and renewals left and whose it was; the rest of the CLI's own file stays. Each step is
  * tried whatever became of the one before. Prints "clean" only when no token is left.
  */
 export const REMOVE_LOGIN_SCRIPT = `${MOVE_LOGIN}
 const home = process.argv[1];
 const attempt = (step) => { try { step(); } catch {} };
-const credentials = path.join(home, ".claude", ".credentials.json"), renewal = path.join(home, ".claude-login-renew");
+const credentials = path.join(home, ".claude", ".credentials.json");
 attempt(() => fs.rmSync(credentials, { force: true }));
-attempt(() => fs.rmSync(renewal, { recursive: true, force: true }));
+for (const folder of workFolders(home)) if (folder !== home) attempt(() => fs.rmSync(folder, { recursive: true, force: true }));
 attempt(() => fs.rmSync(path.join(home, ".claude", ".clots-expired"), { force: true }));
 attempt(() => {
   const file = path.join(home, ".claude.json");
@@ -180,7 +182,7 @@ attempt(() => {
   fs.writeFileSync(file + ".tmp", JSON.stringify(current, null, 2), { mode: 0o600 });
   fs.renameSync(file + ".tmp", file);
 });
-process.stdout.write(fs.existsSync(credentials) || fs.existsSync(renewal) ? "left" : "clean");
+process.stdout.write(fs.existsSync(credentials) || workFolders(home).length > 0 ? "left" : "clean");
 `;
 
 /**
