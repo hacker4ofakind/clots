@@ -724,7 +724,9 @@ describe("the main session's worker tools", () => {
     store.insertEvent({ id: "e1", source: "github", account: "github", kind: "issue_opened", place: "o/r", actor: "a", title: "t", body: "", url: "", ref: "1", subject: "issue:1", automated: false, outsider: false, receivedAt: 0 });
     store.recordTriage("e1", "x", true, true);
     const spy = vi.spyOn(workers, "start");
-    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "sonnet", effort: "medium" });
+    await makeTools(toolDeps(), { clot: "graphite", kind: "event", event: store.getEvent("e1")!, outsider: false }).startSession({ title: "Fix X", brief: "b", model: "opus", effort: "xhigh" });
+    // A model is the user's to ask for: here the worker runs on what its role is set to.
+    expect(store.workersOf("graphite").at(-1)).toMatchObject({ model: "sonnet", effort: "medium" });
     await makeTools(toolDeps(), { clot: "graphite", kind: "chat", outsider: false }).startSession({ title: "Fix Y", brief: "b", model: "sonnet", effort: "medium" });
     expect(spy.mock.calls.map((c) => c[1].urgent)).toEqual([true, false]);
   });

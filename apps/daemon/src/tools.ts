@@ -478,7 +478,10 @@ export function makeTools(d: ToolDeps, ctx: TurnContext): DaemonTools {
         // Decided here, from the turn that asked, never by the model: under a gate only the user's own turns and urgent events may start a worker.
         // The worker works for the same turn: it gets its kind and events, so its tools hold it to what the turn could do.
         const events = (ctx.digest ?? (ctx.event === undefined ? [] : [ctx.event])).map((event) => event.id);
-        return d.workers.start(ctx.clot, { ...a, urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
+        // A model or an effort is the user's to ask for: in a turn that is not their own the worker gets what its role is set to.
+        const { model, effort, ...plain } = a;
+        const own = ctx.kind === "chat" && !ctx.outsider;
+        return d.workers.start(ctx.clot, { ...plain, ...(own ? { model, effort } : {}), urgent, gateOk: urgent || ctx.kind === "chat", outsider: ctx.outsider, turnId: ctx.turnId, handoffId: ctx.handoff, origin: { kind: ctx.kind, events } });
       }),
     messageWorker: async ({ id, text }) => gate(ctx, "messageWorker", async () => (d.workers ? d.workers.message(ctx.clot, id, text, ctx.outsider) : "Refused: workers are not available.")),
     stopWorker: async ({ id }) => gate(ctx, "stopWorker", async () => (d.workers ? d.workers.stop(ctx.clot, id) : "Refused: workers are not available.")),

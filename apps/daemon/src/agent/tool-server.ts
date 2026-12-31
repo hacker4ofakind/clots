@@ -356,7 +356,7 @@ function mainToolList(tools: DaemonTools) {
           title: z.string().describe("3 to 80 characters. It names the branch, and the user sees it in the progress lines."),
           brief: z.string().describe("The worker's instructions, at most 20,000 characters."),
           role: z.enum(WORKER_ROLES).default("everyday").describe("The kind of work."),
-          model: z.enum(MODEL_NAMES).optional().describe("Only when the user asked for this model. opus, sonnet and haiku run on a Claude plan; astra, sol and terra on a ChatGPT one."),
+          model: z.enum(MODEL_NAMES).optional().describe("Only when the user asked for this model in this turn; in other turns it is ignored. opus, sonnet and haiku run on a Claude plan; astra, sol and terra on a ChatGPT one."),
           effort: z.enum(EFFORTS).optional().describe("Only when the user asked for this effort."),
         },
         (a) => reply(() => tools.startSession(a)),

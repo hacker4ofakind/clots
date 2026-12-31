@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { EngineApiError } from "../../src/engine/api.js";
-import { ChatGptLogin, LOGIN_EXPIRED, LOGIN_FAILED } from "../../src/engine/chatgpt-login.js";
+import { ChatGptLogin, LEFT_BEHIND, LOGIN_EXPIRED, LOGIN_FAILED } from "../../src/engine/chatgpt-login.js";
 import { until } from "../helpers/engine.js";
 
 let logins: string[];
@@ -10,6 +10,8 @@ let asked: string[];
 let signedIn: number;
 let login: ChatGptLogin;
 let broken: Error | undefined;
+/** How many deletions of a login fail before one works. */
+let stuck: number;
 
 beforeEach(() => {
   logins = ["old"];
@@ -18,10 +20,12 @@ beforeEach(() => {
   asked = [];
   signedIn = 0;
   broken = undefined;
+  stuck = 0;
   login = new ChatGptLogin({
     api: async <T,>(method: string, at: string): Promise<T> => {
       asked.push(`${method} ${at}`);
       if (broken) throw broken;
+      if (method === "DELETE" && at.startsWith("/api/credential/") && stuck-- > 0) throw new Error("busy");
       if (method === "DELETE" && at.startsWith("/api/credential/")) logins = logins.filter((id) => !at.endsWith(`/${id}`));
       if (at === "/api/integration/openai") return { data: { connections: [{ type: "env", id: "OPENAI_API_KEY" }, ...logins.map((id) => ({ type: "credential", id }))] } } as T;
       return { data: method === "POST" ? answer : { status } } as T;
@@ -89,6 +93,40 @@ describe("signing in to ChatGPT", () => {
     login.start();
     login.lost();
     expect(login.attempt()).toMatchObject({ state: "failed", error: LOGIN_FAILED });
+    // Its code may still be on the way: it stays ended.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(state()).toBe("failed");
+  });
+
+  it("tries again to remove the login from before, and says so when it cannot", async () => {
+    login.start();
+    logins.push("new");
+    status = "complete";
+    stuck = 2;
+    await until(() => state() === "done");
+    expect(logins).toEqual(["new"]);
+    login.start();
+    logins.push("newer");
+    stuck = 100;
+    await until(() => state() === "failed");
+    expect(login.attempt()).toMatchObject({ error: LEFT_BEHIND });
+    // It is signed in all the same.
+    expect(signedIn).toBe(2);
+  });
+
+  it("does not say it signed out while a login is left", async () => {
+    stuck = 100;
+    await expect(login.signOut()).rejects.toThrow("still there");
+  });
+
+  it("is not signed in again by an attempt that ends during a sign-out", async () => {
+    login.start();
+    await until(() => state() === "waiting");
+    logins.push("new");
+    status = "complete";
+    await login.signOut();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect([logins, signedIn, login.attempt()]).toEqual([[], 0, null]);
   });
 
   it("signs out of every login", async () => {

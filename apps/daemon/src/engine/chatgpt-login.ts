@@ -9,8 +9,10 @@ const PAGE = "https://auth.openai.com/";
 const POLL_MS = 2_000;
 /** The engine finds its integrations some seconds after its start. */
 const FOUND_MS = 20_000;
+const TRIES = 4;
 
 export const LOGIN_FAILED = "Sign-in didn't finish. Try again.";
+export const LEFT_BEHIND = "Signed in, but the earlier sign-in could not be removed. Sign out, then sign in again.";
 export const LOGIN_EXPIRED = "The code ran out. Get a new one.";
 
 export interface ChatGptLoginDeps {
@@ -62,20 +64,25 @@ export class ChatGptLogin {
     this.entry = entry;
     void this.run(entry).catch((error) => {
       this.d.log(`the ChatGPT sign-in failed: ${error instanceof Error ? error.message : String(error)}`);
-      this.end(entry, LOGIN_FAILED);
+      if (this.runs(entry)) this.end(entry, LOGIN_FAILED);
     });
     return entry.attempt;
   }
 
+  /** Whether this attempt is still the one under way: it may have been ended while a call of it was out. */
+  private runs(entry: Entry): boolean {
+    return this.entry === entry && active(entry.attempt);
+  }
+
   private async run(entry: Entry): Promise<void> {
     const before = await this.connections();
-    if (this.entry !== entry) return;
+    if (!this.runs(entry)) return;
     const { data } = await this.d.api<{ data: { attemptID: string; url: string; instructions: string } }>("POST", `${AT}/connect/oauth`, { methodID: METHOD });
     entry.engineId = data.attemptID;
-    if (this.entry !== entry) return this.drop(entry);
+    if (!this.runs(entry)) return this.drop(entry);
     const code = /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/.exec(data.instructions)?.[0];
     if (code === undefined || !data.url.startsWith(PAGE)) {
-      this.drop(entry);
+      await this.drop(entry).catch(() => undefined);
       throw new Error("OpenAI's answer held no code, or a page of another site");
     }
     entry.attempt = { id: entry.attempt.id, state: "waiting", url: data.url, code };
@@ -86,15 +93,18 @@ export class ChatGptLogin {
     entry.timer = setTimeout(async () => {
       try {
         const { data } = await this.d.api<{ data: { status: string } }>("GET", `${AT}/connect/oauth/${entry.engineId}`);
-        if (this.entry !== entry || !active(entry.attempt)) return;
+        if (!this.runs(entry)) return;
         if (data.status === "pending") return this.poll(entry, before);
         if (data.status !== "complete") return this.end(entry, data.status === "expired" ? LOGIN_EXPIRED : LOGIN_FAILED);
-        await this.replace(before);
-        entry.attempt = { id: entry.attempt.id, state: "done" };
+        const clean = await this.replace(before);
+        // Signed out meanwhile: the sign-out has removed this login too.
+        if (!this.runs(entry)) return;
+        if (!clean) this.end(entry, LEFT_BEHIND);
+        else entry.attempt = { id: entry.attempt.id, state: "done" };
         this.d.onSignedIn();
       } catch (error) {
         // An attempt the engine no longer knows has ended; another failure of the call is tried again.
-        if (this.entry !== entry || !active(entry.attempt)) return;
+        if (!this.runs(entry)) return;
         if (error instanceof EngineApiError && error.status === 404) this.end(entry, LOGIN_FAILED);
         else this.poll(entry, before);
       }
@@ -102,14 +112,29 @@ export class ChatGptLogin {
   }
 
   /** The new login takes the place of those from before it: a second account must not stay behind, unseen. */
-  private async replace(before: string[]): Promise<void> {
-    const now = await this.connections().catch(() => []);
-    if (!now.some((id) => !before.includes(id))) return;
-    for (const id of before) await this.remove(id).catch((error) => this.d.log(`an earlier ChatGPT login could not be removed: ${error instanceof Error ? error.message : String(error)}`));
+  private replace(before: string[]): Promise<boolean> {
+    return this.clear((now) => (now.some((id) => !before.includes(id)) ? now.filter((id) => before.includes(id)) : []));
   }
 
-  private remove(id: string): Promise<unknown> {
-    return this.d.api("DELETE", `/api/credential/${id}`);
+  /** Removes the logins `of` picks, and looks again until none is left. False when some still are after several tries. */
+  private async clear(of: (now: string[]) => string[]): Promise<boolean> {
+    for (let i = 0; i < TRIES; i += 1) {
+      if (i > 0) await new Promise((resolve) => setTimeout(resolve, this.d.pollMs ?? POLL_MS));
+      try {
+        const left = of(await this.connections());
+        if (left.length === 0) return true;
+        for (const id of left) await this.gone(`/api/credential/${id}`);
+        if (of(await this.connections()).length === 0) return true;
+      } catch (error) {
+        this.d.log(`a ChatGPT login could not be removed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return false;
+  }
+
+  /** Deletes what is at a path; one that is not there is gone too. */
+  private async gone(at: string): Promise<void> {
+    await this.d.api("DELETE", at).catch((error) => (error instanceof EngineApiError && error.status === 404 ? undefined : Promise.reject(error)));
   }
 
   private end(entry: Entry, error: string): void {
@@ -117,17 +142,17 @@ export class ChatGptLogin {
     entry.attempt = { id: entry.attempt.id, state: "failed", error };
   }
 
-  private drop(entry: Entry): void {
+  private async drop(entry: Entry): Promise<void> {
     clearTimeout(entry.timer);
-    if (entry.engineId !== undefined) void this.d.api("DELETE", `${AT}/connect/oauth/${entry.engineId}`).catch(() => undefined);
+    if (entry.engineId !== undefined) await this.gone(`${AT}/connect/oauth/${entry.engineId}`);
   }
 
   /** Ends a running attempt and forgets it. The login from before stays. */
-  private cancel(): void {
+  private async cancel(): Promise<void> {
     const { entry } = this;
     if (!entry || !active(entry.attempt)) return;
     this.entry = undefined;
-    this.drop(entry);
+    await this.drop(entry);
   }
 
   /** The engine went away, and a running attempt with it. */
@@ -135,9 +160,9 @@ export class ChatGptLogin {
     if (this.entry && active(this.entry.attempt)) this.end(this.entry, LOGIN_FAILED);
   }
 
-  /** Removes every ChatGPT login the engine holds. */
+  /** Ends a running attempt, so that it cannot sign in again behind this, and removes every ChatGPT login the engine holds. */
   async signOut(): Promise<void> {
-    this.cancel();
-    for (const id of await this.connections()) await this.remove(id);
+    await this.cancel();
+    if (!(await this.clear((now) => now))) throw new Error("some ChatGPT logins are still there");
   }
 }
