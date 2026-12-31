@@ -37,6 +37,8 @@ describe("a new worker's model", () => {
   });
 });
 
+it("spells an effort out where a person reads it", () => expect(modelLabel("sol", "xhigh")).toBe("Sol extra high"));
+
 it("every ChatGPT model has a price, and every model a label", () => {
   for (const name of MODEL_NAMES) {
     expect(modelLabel(name, "low")).toBe(`${MODELS[name].short} low`);

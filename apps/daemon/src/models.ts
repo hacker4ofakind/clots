@@ -56,7 +56,7 @@ export const DEFAULT_MODELS: ModelSettings = {
 };
 
 /** How a worker's model is shown to the user: "Sonnet 5.6 medium". */
-export const modelLabel = (model: ModelName, effort: Effort): string => `${MODELS[model].short} ${effort}`;
+export const modelLabel = (model: ModelName, effort: Effort): string => `${MODELS[model].short} ${effort === "xhigh" ? "extra high" : effort}`;
 
 /** For a session that began when its instructions still had it name a worker's model: it keeps those until it is replaced. */
 export const ROLES_NOTE =
