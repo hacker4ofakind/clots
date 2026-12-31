@@ -4,7 +4,7 @@
 
 **Goal:** Every Clot on Claude runs on the OpenCode engine, nothing changes for the person except that the claude.ai connectors are gone, and the old engine is then removed.
 **Specs:** `.pro-skills/specs/2026-12-30-model-universal-engine-design.md`, stage "Engine", part 1b. Read also `.pro-skills/plans/2026-12-30-model-universal-engine-stage-1a-engine.md`, whose engine, names and decisions this plan builds on.
-**Architecture:** The engine from 1a also takes Claude's provider and sign-in. All Clots on Claude move together, each from a recap. The connectors go first, since OpenCode cannot offer them.
+**Architecture:** The engine from 1a, which serves one test Clot on ChatGPT, learns to serve two plans at once and takes Claude's provider and sign-in. All Clots on Claude move together, each from a recap. The connectors go first, since OpenCode cannot offer them.
 **Tech Stack:** OpenCode 2.7.0 (`@opencode/cli`, `@opencode/client`, `@opencode/plugin`), Claude Code, Node, TypeScript, Docker, vitest, Playwright.
 
 ## Global Constraints
@@ -14,7 +14,7 @@
 - Only one engine may use the Claude sign-in at a time.
 - Clots never reads or copies a Claude token while the engine is in use.
 - UI text, docs and features stay the same except where the connectors are removed and where the move is announced.
-- The old engine is removed only after two weeks of daily use on the new one, on the owner's word (Task 5).
+- The old engine is removed only after two weeks of daily use on the new one, on the owner's word (Task 6).
 
 ## File Map
 
@@ -23,35 +23,53 @@ Paths are inside `apps/daemon/` unless they start at the root.
 | File | Responsibility |
 |---|---|
 | `src/sweep.ts`, `src/agent/connectors.ts`, `src/asks/connector.ts` | Deleted with their tests |
+| `src/engine/pilot.ts` | Becomes the engine's host for every Clot on it: models, readiness and sign-in state for each plan |
+| `src/engine/runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `container.ts` | Claude's models, efforts, limits, prices and sign-in volume |
 | `src/engine/ask-model.ts` | One question to a model with a JSON answer, for the reviewers |
 | `src/engine/switch.ts` | Moving every Clot on Claude between engines |
-| `src/engine/container.ts` | Also mounts the Claude sign-in |
-| `src/agent/claude-login.ts`, `src/agent/login-container.ts`, `src/agent/claude-account.ts` | Sign-in through the engine |
-| `src/clot.ts`, `src/workers.ts`, `src/audit/handoff.ts`, `src/config.ts`, `src/daemon.ts` | The move, wiring |
+| `src/agent/claude-login.ts`, `login-container.ts`, `claude-account.ts` | Sign-in through the engine |
+| `src/clot.ts`, `workers.ts`, `spend.ts`, `gate-ticker.ts`, `audit/handoff.ts`, `agent/prompts.ts`, `config.ts`, `daemon.ts` | The move, gates by plan, wiring |
 | `apps/web`, `packages/ui-api-schemas` | Settings, setup, permission rules, banner |
-| Root: `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`, `deploy/*` | Docs, build, backup |
+| Root: `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`, `deploy/*`, `scripts/preflight.mjs` | Docs, build, backup |
 
 ## Key Decisions & Gotchas
 
 Read the 1a plan's Key Decisions first, with the proof results recorded there. They all still hold.
 
+**What 1a left** (merged in #41)
+- The engine exists only for the Clot `engineTest` names: `EnginePilot` in `src/engine/pilot.ts`, with `PILOT_MODELS`, a sign-in poll for the ChatGPT main model and ChatGPT's sign-in command. `daemon.ts` keeps an `SdkRunner` for every Clot and an `EngineRunner` beside it for that one.
+- **"On the engine" means "on another plan" all through the daemon.** A Clot on Claude that moves must keep what these checks take away, so split them into "runs on the engine" and "its plan". By plan: in `daemon.ts` the usage gate and `usageRollover`, `onLimit` (`holdSpent` against the account-wide `workers.onLimit`), the windows `/spend` shows, `onRateLimit` (left out of `engineOptions`), `onAuthError` (the pilot replaces it with ChatGPT's) and the worker label; in `workers.ts` `pausedFor`, `heldByGate`, `label` and the limit branch of a finished turn. By engine: `held`, `heldByEngine`, `GO_ON_TEXT`, the session checks at `clot.init` and in worker turns, and `leaveOut`.
+- `EngineRunner.modelOf` ignores the effort a call names, and `label` shows the pilot's. For Claude the request's effort is the model's variant and the label is `modelLabel(model, effort)`. The main chat is Opus at `MAIN_EFFORT`.
+- One `EngineHub` and one `EngineFolders` hold one set of models, and `folder.ts` gives `CLOTS_TEST_WORKER_WINDOW` to the `openai` provider only. Both need the Clot's plan.
+- `prices.ts` has only OpenAI's two models, so a Claude turn would book $0. `hub.plan` holds only ChatGPT's windows.
+- Claude's models are listed only after `POST /api/integration/claude-agent/connect/external` (`methodID: "claude-login"`), sent once a folder's plugins have loaded. Only the tests and the spike do this today. The daemon does it after every engine start.
+- `parseRateLimit` of `claude-agent.rateLimit`, the Claude process ID for Stop and agents' model aliases are already in the engine code.
+- `EngineContainer` joins or restarts an existing container when only the image matches. A new volume or memory limit must also make it anew.
+- The folder swap accepts only `/engine/clots/<slug>/main` and `…/workers`.
+- The state key `engine` already holds the running engine's password and start ID.
+- `deploy/backup.sh` already copies the engine's database, without logins, and leaves `clots-claude-home` out. CI already has the Engine job, and `contract.test.ts` already runs the engine with Claude against the scripted model.
+- `update.sh` and preflight act on `engineTest`, which this stage drops.
+
 **The switch**
-- Claude's refresh token rotates. The engine uses the existing `clots-claude-home` volume, so the sign-in is kept, and the `clots-claude` container is stopped before the engine starts. The copies in Clot containers are removed at the switch.
-- A missing `engine:current` with any started session means `claude-code`; with none it is a fresh install.
+- Which engine a Clot runs on follows `engine:current`, not the configuration: until the switch is done the old engine serves. `clot.init` starts a Clot afresh with "I run on another engine now" when a session of the engine's meets the old engine, so the switch replaces sessions before anything reads that.
+- Claude's refresh token rotates. The engine uses the existing `clots-claude-home` volume, so the sign-in is kept, and the `clots-claude` container is stopped before the engine starts. The copies in Clot containers are removed at the switch (`ClaudeAccount.leaveOut` does this).
+- A missing `engine:current` with any started session outside `engine_sessions` means `claude-code`; otherwise it is a fresh install.
 - A recap counts only while nothing has run after it.
+- `"move"` is taken (`SeedReason`: moving onto a repository). The new cause is `engine`, with its own `SEED_OPENING` and `HANDOFF_TEXT` entries.
 
 **The Claude sign-in**
-- Leave `CLAUDE_CONFIG_DIR` unset and mount `clots-claude-home` at `/home/clot` with `HOME` there. Naming even the default folder makes Claude Code look for `.claude.json` inside it, and the account disappears. Only a sign-in attempt sets it, to its own folder.
-- `websearch` uses `claude-agent` for sessions on Claude.
+- Leave `CLAUDE_CONFIG_DIR` unset and mount `clots-claude-home` at `/home/clot` with `HOME` there (the engine image's user and home already match). Naming even the default folder makes Claude Code look for `.claude.json` inside it, and the account disappears. Only a sign-in attempt sets it, to its own folder.
+- `websearch` uses `claude-agent` for sessions on Claude. 1a configures no provider for it, so check which one OpenCode picks.
 - Claude's limit is in the provider metadata of the finished step, as proved in 1a. Quiet hours need it for the main plan.
-- 1a ran Claude's provider only against the scripted model. Before the switch is built, run its contract suite once live, on the owner's plan, with a sign-in of its own in a throwaway volume (the owner signs in, and it is signed out and deleted afterwards).
+- 1a ran Claude's provider only against the scripted model. Before the switch is built, run its contract suite once live, on the owner's plan, with a sign-in of its own in a throwaway volume (the owner signs in, and it is signed out and deleted afterwards). The same run records the model IDs and efforts the provider lists.
+- The 1a plan asks for a live record, before this stage, of what Claude Code itself matches of the person's permission rules (file commands, redirections, `Grep`, `Glob`, compound `Bash`). `spike-permissions.ts` did not change in 1a and the repository holds no such record. Make it before the switch is built, with the owner's yes for the calls, and widen `permissions/match.ts` wherever Claude Code matched more.
 
 **Removing the connectors** applies to both engines: the sweep, `connectors.ts`, `asks/connector.ts`, `runOneOff`, `accountRun`, the connector branch of `mcpDecision` and the `sweep` configuration. An old configuration that still has `sweep` must load, with one line in the log.
 
 ## Tasks
 
 ### Task 1: Remove the claude.ai connectors
-**Files:** delete `src/sweep.ts`, `src/agent/connectors.ts`, `src/asks/connector.ts` and their tests; modify `src/agent/runner.ts`, `src/agent/command-check.ts`, `src/agent/claude-account.ts`, `src/asks.ts`, `src/config.ts`, `src/live-config.ts`, `src/gate-ticker.ts`, `src/store.ts`, `src/spend.ts`, `src/daemon.ts`, `src/ui-api/routes/settings.ts`, `packages/ui-api-schemas`, the web settings pages with their skeletons and labels, `apps/web/e2e`
+**Files:** delete `src/sweep.ts`, `src/agent/connectors.ts`, `src/asks/connector.ts` and their tests; modify `src/agent/runner.ts`, `command-check.ts`, `claude-account.ts`, `prompts.ts`, `src/asks.ts`, `clot.ts`, `workers.ts` (the `calls` gate), `events/kinds.ts`, `config.ts`, `live-config.ts`, `gate-ticker.ts`, `store.ts`, `spend.ts`, `daemon.ts`, `src/ui-api/routes/settings.ts`, `tests/helpers/lock-cases.ts`, `packages/ui-api-schemas`, the web settings pages with their skeletons and labels, `apps/web/e2e`
 **Interfaces:**
 - Produces: `mcpDecision` with two outcomes, own server or refused
 
@@ -60,7 +78,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Open connector asks are withdrawn before `asks.sweep(true)` runs, with their own chat line: "Withdrawn: <summary>. claude.ai connectors are no longer supported. Connect the service in Settings › Integrations." The note to the Clot says not to ask again. Answered ones still show in the chat.
 - Where the sweep had run (`sweep-last-start` is set), the first Clot's chat gets one note, once: "Clots no longer reads your claude.ai connectors. To keep watching those services, connect them in Settings › Integrations."
 - The caption in `setup/sign-in.tsx` becomes "I recommend signing in. Without it your Clots run on the server's token instead of your plan's limits. You can sign in later in Settings › General."
-- The line in `prompts.ts` becomes one that says the connectors are not available and to suggest Composio or an MCP server.
+- The two lines in `prompts.ts` (main sessions and workers) become ones that say the connectors are not available and to suggest Composio or an MCP server. The recap's opening there no longer names "the connectors that read".
 - Permission rules for `mcp__claude_ai_*` are kept and never match. The web app marks them "No longer used" from their prefix when it draws them; a flag from the daemon would break the strict schema on the next save. New ones are refused, and the example in the parser's message and the README changes.
 - Spend already booked to the sweep stays in reports.
 - Update the canvas for each changed screen before committing.
@@ -74,16 +92,41 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 - [ ] Task 1 complete
 
-### Task 2: Sign-in, usage and the reviewers
-**Files:** `src/agent/claude-login.ts`, `src/agent/login-container.ts`, `src/agent/claude-account.ts`, `src/engine/ask-model.ts`, `src/browser/reviewer.ts`, `src/composio/reviewer.ts`, `src/daemon.ts`, `tests/engine/account.test.ts`
+### Task 2: The engine serves two plans
+**Files:** `src/engine/pilot.ts`, `runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `src/models.ts`, `src/daemon.ts`, `src/workers.ts`, `src/spend.ts`, `tests/engine/pilot.test.ts`, `tests/spend.test.ts`, `tests/workers.test.ts`
+**Interfaces:**
+- Produces: a plan for each Clot, `"claude" | "chatgpt"`, which picks its `EngineModels` (the Claude table: `main`, `opus`, `sonnet`, `haiku` under `claude-agent`), its label, limits, auth handling and usage. Tasks 3 and 4 use it in place of `onEngine` wherever the question is the plan.
+
+**Build:**
+- One engine, hub and channel; models, folders, readiness and sign-in state per plan. A signed-out or refused ChatGPT sign-in holds no Claude Clot, and the reverse.
+- Connect Claude's provider after each start (Key Decisions).
+- Split the `onEngine` checks as Key Decisions says. A Claude Clot on the engine keeps quiet hours, gates, rollover by usage, the account-wide pause and `/spend` as today.
+- Honor a worker's effort on Claude.
+- Add Claude's list prices for the three models to `prices.ts`, from Anthropic's current price list, with the date read.
+- Which Clot is on which engine stays `engineTest` until Task 4; tests set it up directly.
+
+**Tests (behaviours):**
+- With a Claude Clot and a ChatGPT Clot on one engine, each is offered and started with its own models, and a worker asked for at `sonnet` `low` runs and is labelled so
+- A Claude limit pauses every Claude Clot's workers and not the ChatGPT Clot's; a ChatGPT limit pauses only its Clot
+- A gate holds a Claude Clot's new worker on the engine
+- A Claude turn books more than $0
+- A signed-out ChatGPT leaves the Claude Clot working
+
+**Done when:** those tests, the existing engine tests (`CLOTS_ENGINE_TESTS=1`) and `pnpm test` pass.
+
+- [ ] Task 2 complete
+
+### Task 3: Sign-in, usage and the reviewers
+**Files:** `src/engine/container.ts`, `src/agent/claude-login.ts`, `login-container.ts`, `claude-account.ts`, `runner.ts` (`readUsage`), `src/engine/ask-model.ts`, `src/browser/reviewer.ts`, `src/composio/reviewer.ts`, `src/gate-ticker.ts`, `src/daemon.ts`, `tests/engine/account.test.ts`
 **Interfaces:**
 - Produces: `askModel(call: StructuredCall): Promise<{ output?: unknown; costUsd?: number }>`, the same shape as `structuredQuery`
 
 **Build:**
-- The engine mounts `clots-claude-home` at `/home/clot`, only while Claude runs on it.
-- Signing in from the app runs the same `claude auth login` steps, in `clots-engine`. The renewal, the copies and `keepFresh` are not used on the engine: Claude Code renews its own login.
-- With no sign-in, `CLAUDE_CODE_OAUTH_TOKEN` from `.env` goes to the engine's environment. Signing in restarts the engine without it, between turns. When a sign-in dies, the engine restarts with the token, the failed turn runs again and today's message is posted once.
+- The engine mounts `clots-claude-home` at `/home/clot`, only while Claude runs on it, and is made anew when that or its memory limit changes.
+- Signing in from the app runs the same `claude auth login` steps, in `clots-engine` (the container's name in `login-container.ts` becomes a parameter). The renewal, the copies and `keepFresh` are not used on the engine: Claude Code renews its own login.
+- With no sign-in, `CLAUDE_CODE_OAUTH_TOKEN` from `.env` goes to the engine, through the `run/env` file written at each start. Signing in restarts the engine without it, between turns. When a sign-in dies, the engine restarts with the token, the failed turn runs again and today's message is posted once. Commands already never see the token (`commandEnv` in `events.ts`).
 - Settings, General shows the same states as today, read from `claude auth status`.
+- "Is anyone signed in" comes from the account's state, not from `ownLogins`, which is empty on the engine: `canReadUsage` of the gate ticker and the usage meter's `read` depend on it.
 - Usage for quiet hours: from each turn's metadata, and when that is old, by today's `readUsage` run against the engine container.
 - `askModel` uses a throwaway session whose agent prompt holds the reviewer's rules, apart from the text they judge, with every tool refused, four at once as today. Its tokens are booked. It puts the schema in the prompt, checks the answer with zod and asks once more when it does not fit. Then it answers nothing, and the reviewers refuse or ask, as they do today.
 
@@ -91,25 +134,27 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Every existing reviewer case gives the same decision through `askModel` with recorded answers; prose around JSON, a wrong shape twice and a time-out each give no output
 - A sign-in that is abandoned leaves the previous one working
 - An expired sign-in shows as expired, and the next turn says so in the chat with today's text
+- A running engine without the sign-in volume is made anew, not joined, when Claude moves to it
 
 **Done when:** `tests/engine/account.test.ts`, `tests/claude-*.test.ts` and the reviewer tests pass.
 
-- [ ] Task 2 complete
+- [ ] Task 3 complete
 
-### Task 3: The switch
-**Files:** `src/engine/switch.ts` (create), `src/clot.ts`, `src/workers.ts`, `src/audit/handoff.ts`, `packages/ui-api-schemas`, `apps/web/components/clots/app-shell.tsx`, the fake daemon, `src/config.ts` (`engine: "opencode" | "claude-code"`, default `"opencode"`), `src/daemon.ts`, `src/store.ts`, `tests/engine/switch.test.ts`
+### Task 4: The switch
+**Files:** `src/engine/switch.ts` (create), `src/engine/pilot.ts`, `src/clot.ts`, `src/workers.ts`, `src/audit/handoff.ts`, `src/audit/store.ts`, `src/types.ts`, `src/agent/prompts.ts`, `packages/ui-api-schemas`, `apps/web/components/clots/app-shell.tsx`, the fake daemon, `apps/web/e2e/engine.spec.ts`, `src/config.ts` (`engine: "opencode" | "claude-code"`, default `"opencode"`), `config-edit.ts` (no Clot may change it), `config-store.ts` (needs a restart), `src/daemon.ts`, `tests/engine/switch.test.ts`
 **Interfaces:**
-- Consumes: `recapPrompt` and the session replacement in `clot.ts`, both runners
+- Consumes: the plan of Task 2, `recapPrompt`, `writeRecap` and `startAfresh` in `clot.ts`, both runners
 - Produces: `switchEngine(to: EngineName): Promise<"done" | "waiting">`; state key `engine:current`
 
 **Build:**
 - At start, when `engine:current` differs from the configuration, the old engine runs one recap for each Clot that has a session, two at a time. Clots keep working on the old engine meanwhile, and new workers stay queued. When the last recap is in, every queue is held, an open handoff finishes, running workers end and recaps that something ran after are written again.
 - It is a handoff cause of its own, without review or decision window. Notice: "Moving to the new engine. Writing a recap…" Intro: "New session on the new engine. This is the recap of the previous one." A move that waits says once in each chat: "The move to the new engine waits until the usage limit resets at <time>."
-- Idle, queued and waiting workers are reset with the switch: the next prompt of each carries its brief, last report, branch, pull request and the answer it waited for, and tells it to read `git log` and the diff first. `sessionExists` asks the engine in use.
-- A usage limit waits for its reset. A recap that failed three times is replaced by the last 30 chat messages, cut to 8,000 characters, and the chat says: "This Clot's session could not be summed up, so it starts again from its last messages."
+- Idle, queued and waiting workers are reset with the switch: the next prompt of each carries its brief, last report, branch, pull request and the answer it waited for, and tells it to read `git log` and the diff first. 1a's path for a worker whose session is missing builds most of this. `sessionExists` asks the engine in use.
+- A usage limit waits for its reset. A recap that failed three times is replaced by the last 30 chat messages, cut to 8,000 characters (what `startAfresh` seeds), and the chat says: "This Clot's session could not be summed up, so it starts again from its last messages."
 - Then: old engine stopped, new one started and ready, and in one transaction `engine:current`, the new sessions and the worker resets. If the new engine does not become ready, the old one is started again, the recaps are dropped, the web app shows the reason, and it is tried again only after a restart or a change of the setting.
+- The engine now always runs with `engine: "opencode"`, and also under `claude-code` when the test Clot needs it, without the sign-in volume.
 - The banner of 1a now shows for every Clot on the engine, and gets a state `switch-failed`: "Still on the old engine: <reason>." Mock it on the canvas first.
-- `engineTest` is dropped: an old configuration that has it loads with one line in the log. The test Clot keeps its session and its ChatGPT models until stage 2 gives every Clot the choice, through a row in `state`.
+- `engineTest` is dropped: an old configuration that has it loads with one line in the log, and first writes the Clot's name to a row in `state`. That Clot keeps its session and its ChatGPT models until stage 2 gives every Clot the choice. The refusal "Choose a new Clot for the engine test." goes.
 - `killStrayClaude` and the login copies run only for the old engine.
 
 **Tests (behaviours):**
@@ -118,21 +163,21 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - A Clot that talks after its recap knows it after the switch
 - A kill after each step goes on from that step
 - An idle worker with a pull request, and one waiting for an answer, go on after the switch, both ways
-- The test Clot's session and models are untouched by the switch
+- The test Clot's session and models are untouched by the switch, and it gets no recap
 - A new engine that never becomes ready leaves every Clot working on the old one
-- Going back to `claude-code` keeps the chats and starts from recaps
+- Going back to `claude-code` keeps the chats and starts from recaps, with no "I run on another engine now" note
 
 **Done when:** `tests/engine/switch.test.ts` and `pnpm test` pass.
 
-- [ ] Task 3 complete
+- [ ] Task 4 complete
 
-### Task 4: Build, deploy, backup, CI and docs
-**Files:** root `package.json`, `deploy/update.sh`, `deploy/setup-pi.sh`, `deploy/backup.sh`, `.github/workflows/ci.yml`, preflight, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`, the canvas
+### Task 5: Build, deploy, backup and docs
+**Files:** `deploy/update.sh`, `deploy/setup-pi.sh`, `deploy/backup.sh`, `scripts/preflight.mjs`, `tests/deploy.test.ts`, `src/engine/container.ts` (`ENGINE_MEMORY`), `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`, the canvas
 
 **Build:**
-- The deploy always builds both images, and preflight always asks for the engine's memory, measured again with Claude.
-- The backup still leaves out the Claude home. The restore steps in the README mention signing in again.
-- README: Clots run on OpenCode with a Claude plan, the connectors are gone, what replaces them, and the `engine` setting. `CLAUDE.md`: the Architecture paragraphs on sessions, sign-in and importer as built, and the sign-in spike's place taken by `spike-engine.ts`.
+- The deploy always builds both images (`engine_wanted` goes), and preflight always asks for the engine's memory, measured again with Claude.
+- The backup is as 1a left it. The restore steps in the README mention signing in again.
+- README: Clots run on OpenCode with a Claude plan, the connectors are gone, what replaces them, and the `engine` setting. `CLAUDE.md`: the Architecture paragraphs on the engine, sessions, sign-in and importer as built, and the sign-in spike's place taken by `spike-engine.ts`. `CONTRIBUTING.md`: the paragraph that says to try the engine with `engineTest`.
 - The fake daemon for e2e needs no engine. Update it for Task 1 and the banner's new state, with an e2e test.
 
 **Tests (behaviours):**
@@ -140,27 +185,28 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 **Done when:** `pnpm run typecheck && pnpm run lint && pnpm test`, `pnpm run test:e2e --global-timeout=3000000` and the CI run are green.
 
-- [ ] Task 4 complete
+- [ ] Task 5 complete
 
-### Task 5: Remove the old engine
-**Files:** delete the SDK half of `src/agent/runner.ts`, `src/structured-query.ts`, `src/agent/input-queue.ts`, `src/agent/turn-tracker.ts`, `src/agent/rewind.ts`, `src/agent/login-container.ts`, the renewal and copies in `src/agent/claude-account.ts`, the session and spawn functions in `src/agent/container.ts`, the reverse path in `src/engine/switch.ts`, `scripts/spike-judge-fork.ts`, `scripts/spike-claude-login.ts`, their tests; modify `src/config.ts`, `docker/Dockerfile`, `package.json`, `README.md`, `CLAUDE.md`
+### Task 6: Remove the old engine
+**Files:** delete the SDK turns in `src/agent/runner.ts` (the verdicts both engines share and `readUsage` stay), `src/structured-query.ts`, `src/agent/input-queue.ts` (unless `readUsage` still needs it), `turn-tracker.ts`, `rewind.ts`, `login-container.ts` (its sign-in steps move where Task 3 uses them), the renewal and copies in `claude-account.ts`, the session and spawn functions in `container.ts` that `readUsage` does not use, the reverse path in `src/engine/switch.ts`, `scripts/spike-judge-fork.ts`, `spike-claude-login.ts`, `spike-permissions.ts`, their tests; modify `src/config.ts`, `docker/Dockerfile`, `package.json`, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`
 
 **Build:**
-- Its own pull request, two weeks or more after Tasks 1 to 4 were deployed, and only when the owner says so. Those tasks are finished and merged without it.
-- Drop `engine` from the configuration (an old one loads with a line in the log), the Agent SDK from the dependencies unless a script still needs it, and Claude Code from the Clot image unless the importer still uses its plugin command there.
+- Its own pull request, two weeks or more after Tasks 1 to 5 were deployed, and only when the owner says so. Those tasks are finished and merged without it.
+- Drop `engine` from the configuration (an old one loads with a line in the log). Drop Claude Code from the Clot image unless the importer still uses its plugin command there.
+- The Agent SDK stays a dependency for the usage reading and the daemon tools' `tool()` definitions; nothing else runs a session through it.
 - An install that skipped the versions between still has `claude-code` sessions. For it the switch keeps one path: a new session from the last chat messages, with the same line in the chat.
-- The contract suite keeps one driver.
+- `contract.test.ts` drops its SDK driver and keeps the engine's two.
 
 **Tests (behaviours):**
 - A database last used by the old engine starts, and each Clot says once that it starts again from its last messages
 
-**Done when:** `pnpm run typecheck && pnpm run lint && pnpm test` pass, `grep -r "claude-agent-sdk" apps/daemon/src` finds nothing, and the pull request's line count is negative.
+**Done when:** `pnpm run typecheck && pnpm run lint && pnpm test` pass, the SDK's `query(` is called in `apps/daemon/src` only by the usage reading, and the pull request's line count is negative.
 
-- [ ] Task 5 complete
+- [ ] Task 6 complete
 
 ## Manual Verification Checklist
 
-**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot with a repository; its container is `clot-<clot>`.
+**Shared setup:** Docker Desktop running. In the repository: `pnpm install`, `pnpm run image`, then in two terminals `pnpm run daemon` and `CLOTS_DAEMON_URL=http://127.0.0.1:8788 pnpm run web`. Open `http://localhost:3000`. `.env` and `clots.config.json` are the owner's and stay as they are, except where a step changes a key. `<clot>` is a Clot on Claude with a repository; its container is `clot-<clot>`.
 
 #### MV-1: An existing install moves to the engine
 - **Setup:** Start once with `"engine": "claude-code"`, start a worker and let it finish with an open pull request, and send `<clot>` "Remember that the test word is HERON. Reply OK." Stop the daemon and remove the key: `sqlite3 data/clots.db "DELETE FROM state WHERE key='engine:current'"`.
@@ -189,7 +235,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - **Method:** The owner, since it uses their Claude account
 
 #### MV-6: Everything of 1a on Claude
-- **Steps:** Run MV-2 to MV-17 of the 1a plan with `<clot>` a Clot on Claude. In MV-2 say "write tool" instead of "patch tool".
+- **Steps:** Run MV-2 to MV-17 of the 1a plan with `<clot>` a Clot on Claude.
 - **Expected:** As written there. Worker cards name Claude models, such as "Sonnet 5.6 medium".
 - **Method:** As written there. The orchestrator pastes those items into the verifier's brief
 
@@ -198,7 +244,13 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - **Expected:** It answers OSPREY.
 - **Method:** Browser
 
-#### MV-8: The Pi `[user-only]` to approve
+#### MV-8: Two plans at once
+- **Setup:** The ChatGPT test Clot of 1a, still signed in.
+- **Steps:** 1. Ask the test Clot and `<clot>` each "Which model are you? One line."
+- **Expected:** One names an OpenAI model and one Claude. The test Clot's earlier session goes on.
+- **Method:** Browser
+
+#### MV-9: The Pi `[user-only]` to approve
 - **Steps:** After the owner says yes: push, `pnpm run deploy`, then MV-1, MV-4 and MV-5 here and MV-3 and MV-6 of the 1a plan on the Pi, and `docker stats --no-stream` with three Clots at work.
 - **Expected:** The same results. Memory stays inside what preflight asks for. The other services on the Pi still run.
 - **Method:** Browser, SSH
