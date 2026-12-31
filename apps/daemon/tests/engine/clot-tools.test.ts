@@ -122,6 +122,11 @@ describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("the helper in a container", ()
     expect(sh("cd /workspace/p && cat deep/new a moved && ls && od -An -c c | tr -s ' '")).toBe("n\none\n2\nthree\nfresh\na\nc\ndeep\nmoved\n x \\r \\n b e t w e e n \\r \\n y \\r \\n\n");
     expect(await text("patch", patch("*** Delete File: p/a", "*** Delete File: p/none"))).toContain("file does not exist");
     expect(await text("patch", patch("*** Delete File: p/a"))).toContain("D /workspace/p/a");
+    sh("cd /workspace/p && printf 'one\\ntwo\\n' > both && ln -s both alias && printf 'run\\n' > run.sh && chmod 755 run.sh");
+    expect(await text("patch", patch("*** Update File: p/both", "@@", "-one", "+1", "*** Update File: p/alias", "@@", "-two", "+2"))).toContain("are the same file");
+    expect(sh("cat /workspace/p/both")).toBe("one\ntwo\n");
+    expect(await text("patch", patch("*** Update File: p/run.sh", "*** Move to: p/ran.sh", "@@", "-run", "+ran"))).toContain("Success");
+    expect(sh("stat -c %a /workspace/p/ran.sh")).toBe("755\n");
   });
 
   it("finds files and text as ripgrep does, and leaves out what a rule hides", async () => {

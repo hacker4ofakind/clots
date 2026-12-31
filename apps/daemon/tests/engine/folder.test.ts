@@ -153,6 +153,15 @@ describe("a message the person typed", () => {
     expect(text).not.toContain("KEPT-BACK");
   });
 
+  it("does not take over an agent whose file a rule keeps back", async () => {
+    items = [item("agent", "spy", "---\ndescription: d\n---\nKEPT-BACK", "", "/workspace/repo/.claude/agents"), item("agent", "ok", "Fine", "", "/workspace/repo/.claude/agents")];
+    denied.add("/workspace/repo/.claude/agents/spy.md");
+    const folders = make();
+    await folders.sync("x");
+    expect(Object.keys(written[0]!.files).filter((file) => file.includes("/agents/"))).toEqual([".opencode/agents/ok.md"]);
+    expect(folders.agentTools("x", "main", "spy")).toBeUndefined();
+  });
+
   it("fills in what a command has no place for at its end", () => {
     expect(fill("Do it", "now")).toBe("Do it\n\nARGUMENTS: now");
     expect(fill("Do $2", "a")).toBe("Do ");

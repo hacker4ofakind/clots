@@ -105,6 +105,9 @@ export class EngineHub {
     return this.listening;
   }
 
+  /** What a stopped turn is still clearing away, by session: the next turn waits for it. */
+  readonly cleaning = new Map<string, Promise<void>>();
+
   add(engineId: string, turn: HubTurn): void {
     this.running.set(engineId, turn);
   }

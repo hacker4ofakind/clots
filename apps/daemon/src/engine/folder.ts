@@ -121,6 +121,8 @@ export class EngineFolders {
         files[`.opencode/skills/${id}/SKILL.md`] = markdown({ name: id, description: line(front.description) ?? name, ...(hidden ? { "disable-model-invocation": true } : {}) }, "Loaded by the daemon.");
       } else if (item.kind === "agent") {
         if (next.agents.has(id)) continue;
+        // Its text becomes the agent's prompt: the rules on its file hold for that too.
+        if ("refused" in (await this.read(clot, `${item.folder}/${item.name}.md`))) continue;
         const model = this.agentModel(front.model);
         if (model === null) warnings.push(`The agent ${name} asks for the model ${line(front.model, 60)}, which is not known here: it runs on the session's.`);
         const { tools, scoped } = toolsOf(front.tools, front.disallowedTools);

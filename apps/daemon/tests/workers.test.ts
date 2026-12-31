@@ -1058,6 +1058,17 @@ describe("workers on the engine", () => {
     expect(runner.turns).toHaveLength(1);
   });
 
+  it("keep their plan's limit across a restart even when none was cut off by it", async () => {
+    ready = false;
+    await workers.start("graphite", fix);
+    store.upsertClot("graphite");
+    store.setPausedUntil("graphite", clock / 1000 + 600);
+    ready = true;
+    await rebuild({ engine: engine() });
+    await advance(60_000);
+    expect(runner.turns).toHaveLength(0);
+  });
+
   it("begin again from their brief once the Clot has left the engine", async () => {
     await workers.start("graphite", fix);
     finishTurn(runner.turns[0]);

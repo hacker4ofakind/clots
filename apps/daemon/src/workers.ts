@@ -400,10 +400,8 @@ export class Workers {
     await this.reconcile();
     // Here and not in `recover`: which Clot runs on the engine is known only once the Clots have started.
     for (const w of [...store.workersWithStatus("queued"), ...store.workersWithStatus("idle")]) {
-      if (this.onEngine(w.clot)) {
-        const until = w.interrupted ? store.getClot(w.clot)?.pausedUntil : undefined;
-        if (until) this.holdSpent(w.clot, until);
-      }
+      const until = this.onEngine(w.clot) ? store.getClot(w.clot)?.pausedUntil : undefined;
+      if (until && until * 1000 > this.d.now()) this.holdSpent(w.clot, until);
     }
     if (this.pausedUntil !== null) this.setWake(this.pausedUntil);
     this.d.every(HOUR, () => void this.reconcile().then(() => this.expire()));

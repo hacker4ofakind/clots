@@ -223,7 +223,8 @@ export class EngineRunner implements AgentRunner {
     const before = await hub.api<{ data: StoredMessage[] }>("GET", `/api/session/${kept.engineId}/message?order=asc&limit=50`);
     const first = before.data.find((message) => message.type === "user" || message.type === "synthetic");
     if (first?.id === target.id) {
-      await hub.api("DELETE", `/api/session/${kept.engineId}`).catch(() => undefined);
+      // One that could not be deleted keeps its mapping, and the rewind has not happened.
+      await hub.api("DELETE", `/api/session/${kept.engineId}`).catch((error) => (missingSession(error) ? undefined : Promise.reject(error)));
       hub.sessions.begin(sessionId, kept.clot);
       return { sessionId, cut: true, empty: true };
     }
@@ -241,9 +242,11 @@ const specsOf = (req: TurnRequest) => (req.role === "worker" ? toolSpecs(workerT
 
 const refOf = (model: EngineModel) => ({ providerID: model.providerID, id: model.id, ...(model.variant === "" ? {} : { variant: model.variant }) });
 
+const instruct = (hub: EngineHub, engineId: string, value: string) => hub.api("PUT", `/api/experimental/session/${engineId}/instructions/entries/clots`, { body: { value } });
+
 async function createSession(hub: EngineHub, folder: string, model: EngineModel, instructions: string, id?: string): Promise<string> {
   const { data } = await hub.api<{ data: { id: string } }>("POST", "/api/session", { body: { ...(id === undefined ? {} : { id }), title: "Clots", model: refOf(model), location: { directory: folder } } });
-  await hub.api("PUT", `/api/experimental/session/${data.id}/instructions/entries/clots`, { body: { value: instructions } });
+  await instruct(hub, data.id, instructions);
   return data.id;
 }
 
@@ -439,8 +442,14 @@ class EngineTurn implements HubTurn {
     if (this.stopping) return false;
     kept ??= this.sessions.begin(this.sessionId, o.clot);
     this.engineId = kept.engineId;
+    // What a stopped turn still clears away is not this turn's.
+    await hub.cleaning.get(kept.engineId);
     if (!there) await createSession(hub, path, this.model, instructions, kept.engineId);
-    else await this.takeUp(kept);
+    else {
+      await this.takeUp(kept);
+      // One that no turn has answered may have been made without them.
+      if (req.resume === undefined) await instruct(hub, kept.engineId, instructions);
+    }
     if (this.stopping) return false;
     if (req.role === "main") req.onBegin?.();
 
@@ -578,10 +587,15 @@ class EngineTurn implements HubTurn {
     this.stopping = true;
     if (!this.sent) return this.end();
     const { hub, engineId } = this;
-    void cancelInbox(hub, engineId).catch(() => undefined);
-    void hub.api("POST", `/api/session/${engineId}/interrupt`).catch(() => undefined);
-    void this.stopBelow();
-    void hub.hands.shell.killTurn(this.o.clot, this.shellSession);
+    const cleaned = Promise.allSettled([
+      cancelInbox(hub, engineId),
+      hub.api("POST", `/api/session/${engineId}/interrupt`),
+      this.stopBelow(),
+      hub.hands.shell.killTurn(this.o.clot, this.shellSession),
+    ]).then(() => {
+      if (hub.cleaning.get(engineId) === cleaned) hub.cleaning.delete(engineId);
+    });
+    hub.cleaning.set(engineId, cleaned);
     // Claude's process can hold the interrupt back while a tool of its own runs: it is ended by the ID it names on its command line.
     this.killTimer = setTimeout(() => this.claudeId !== undefined && void hub.engine.killClaude(this.claudeId), this.o.stopKillMs ?? 5_000);
     this.stopTimer = setTimeout(() => this.finish(), this.d.stopMs ?? STOP_MS);

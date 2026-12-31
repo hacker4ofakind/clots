@@ -530,3 +530,8 @@ Found, and not of this stage:
 - **Task 7, a refused sign-in.** The engine shows `failed` and turns wait. A new sign-in cannot be told from the model list, so after 5 minutes the next turn finds out.
 - **Task 7, leaving the engine.** A Clot taken out of `engineTest` starts a new session from the chat's last messages, and its workers start again from their briefs (`Clot`'s `onEngine`).
 - **Task 4, a patch that moves a file** keeps the file's mode.
+- **Task 5, agent definitions** that a `Read` rule keeps back are not taken over.
+- **Task 6, between turns.** A turn waits for what a stopped one is still clearing away (`EngineHub.cleaning`). Instructions are written again for a session no turn has answered. A rewind to the first message fails if the engine will not delete the session.
+- **Task 4, a patch** that names one file by two names is refused.
+- **Task 8, deploy.** `update.sh` at an unchanged commit still builds an engine image that is wanted and missing.
+- **Not changed: file rules on shell lines** match the words of the line. A glob, a variable or a link already in the workspace reaches a file without naming it; Claude Code's own matching was not measured against these (Task 3).

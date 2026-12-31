@@ -606,6 +606,14 @@ async function patch({ hunks }, { cwd, real }) {
         pending.set(target, content);
       }
     }
+    // Two names of one file would each be written from what it was before: the second would undo the first.
+    const named = new Map();
+    for (const hunk of hunks) {
+      const file = at(hunk.path, cwd);
+      const real = await realOf(file);
+      if (named.has(real) && named.get(real) !== file) return fail(`patch verification failed: ${named.get(real)} and ${file} are the same file`);
+      named.set(real, file);
+    }
     const done = [];
     for (const step of steps) {
       try {

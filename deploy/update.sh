@@ -6,6 +6,11 @@ IMAGE=clots-clot:dev
 ENGINE_IMAGE=clots-engine:dev
 READY_TIMEOUT=180
 
+# The engine's image is wanted only when a Clot tries the engine.
+engine_wanted() {
+  node -e 'const fs = require("node:fs"); process.exit(JSON.parse(fs.readFileSync("clots.config.json", "utf8")).engineTest ? 0 : 1)' 2>/dev/null
+}
+
 # Everything is inside a function that is called at the end: bash reads a script as it runs, and the
 # `git pull` below can replace this very file.
 main() {
@@ -34,12 +39,15 @@ main() {
   if [ -n "$last" ] && ! git cat-file -e "$last^{commit}" 2>/dev/null; then last=""; fi
 
   if [ "$last" = "$head" ]; then
-    # An unchanged commit still gets this week's Chromium and TigerVNC refresh, once.
-    if [ "$(cat data/.browser-refresh 2>/dev/null || true)" = "$(date +%G-W%V)" ]; then
+    # An unchanged commit still gets this week's Chromium and TigerVNC refresh, once, and an engine image that is wanted and missing.
+    if engine_wanted && ! docker image inspect "$ENGINE_IMAGE" >/dev/null 2>&1; then
+      echo "Already at $head, but the engine's image is missing."
+    elif [ "$(cat data/.browser-refresh 2>/dev/null || true)" = "$(date +%G-W%V)" ]; then
       echo "Already up to date ($head)."
       return 0
+    else
+      echo "Already at $head, but this week's browser refresh is due."
     fi
-    echo "Already at $head, but this week's browser refresh is due."
   fi
 
   local changed
@@ -90,7 +98,7 @@ main() {
   fi
 
   # The engine's image is for the Clot that tries it: without one it is not built.
-  if node -e 'const fs = require("node:fs"); process.exit(JSON.parse(fs.readFileSync("clots.config.json", "utf8")).engineTest ? 0 : 1)' 2>/dev/null; then
+  if engine_wanted; then
     if grep -qE '^apps/daemon/(docker/)?engine/' <<< "$changed" || ! docker image inspect "$ENGINE_IMAGE" >/dev/null 2>&1; then
       echo "engine image: rebuilding $ENGINE_IMAGE"
       docker build -t "$ENGINE_IMAGE" -f apps/daemon/docker/engine/Dockerfile apps/daemon
