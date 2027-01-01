@@ -214,16 +214,19 @@ const operands = (words: string[]): string[] => words.flatMap((word) => (word.st
 
 const home = (file: string): string => file.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, "/home/clot");
 
+/** Git's other options of its own whose value is the word after them. */
+const TAKES_A_VALUE = new Set(["-c", "--git-dir", "--namespace", "--attr-source", "--config-env", "--super-prefix"]);
+
 /** The folders git's own options name, in the order they stand, and the words after them. Undefined when they name none. */
-function gitFolders(run: string[]): { named: string[]; rest: string[] } | undefined {
-  const named: string[] = [];
+function gitFolders(run: string[]): { named: { moves: boolean; folder: string }[]; rest: string[] } | undefined {
+  const named: { moves: boolean; folder: string }[] = [];
   let i = 1;
   for (; i < run.length && run[i]!.startsWith("-"); i++) {
     const word = run[i]!;
     const joined = /^--work-tree=(.+)$/.exec(word)?.[1];
-    if (word === "-C" || word === "--work-tree") named.push(run[++i] ?? ".");
-    else if (joined !== undefined) named.push(joined);
-    else if (word === "-c" || word === "--git-dir" || word === "--namespace") i++;
+    if (word === "-C" || word === "--work-tree") named.push({ moves: word === "-C", folder: run[++i] ?? "." });
+    else if (joined !== undefined) named.push({ moves: false, folder: joined });
+    else if (TAKES_A_VALUE.has(word)) i++;
   }
   return named.length === 0 ? undefined : { named, rest: operands(run.slice(i)) };
 }
@@ -448,8 +451,15 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
         // Paths after `-C` or `--work-tree` are in that folder, for this command alone.
         if (inside === undefined) note(read, args);
         else {
-          let at = [...folders];
-          for (const named of inside.named) at = spelled(named).flatMap((to) => at.map((folder) => path.posix.resolve(folder, home(to))));
+          let from = [...folders];
+          const trees: string[] = [];
+          for (const { moves, folder } of inside.named) {
+            const next = spelled(folder).flatMap((to) => from.map((one) => path.posix.resolve(one, home(to))));
+            // A work tree is where git's paths may be; where it stands stays one they may be in too.
+            if (moves) from = next;
+            else trees.push(...next);
+          }
+          const at = [...new Set([...from, ...trees])];
           if (at.length > FOLDERS) return false;
           note(read, inside.rest.flatMap(spelled).flatMap((file) => at.map((folder) => path.posix.resolve(folder, home(file)))));
         }
