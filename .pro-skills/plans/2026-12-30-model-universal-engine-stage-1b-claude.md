@@ -25,6 +25,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 | `src/sweep.ts`, `src/agent/connectors.ts`, `src/asks/connector.ts` | Deleted with their tests |
 | `src/engine/pilot.ts` | Becomes the engine's host for every Clot on it: models, readiness and sign-in state for each plan |
 | `src/engine/runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `container.ts` | Claude's models, efforts, limits, prices and sign-in volume |
+| `src/models.ts`, `src/ui-api/routes/models.ts` | A Clot's plan, and what Settings, Models is told of the engine |
 | `src/engine/ask-model.ts` | One question to a model with a JSON answer, for the reviewers |
 | `src/engine/switch.ts` | Moving every Clot on Claude between engines |
 | `src/agent/claude-login.ts`, `login-container.ts`, `claude-account.ts` | Sign-in through the engine |
@@ -36,9 +37,12 @@ Paths are inside `apps/daemon/` unless they start at the root.
 
 Read the 1a plan's Key Decisions first, with the proof results recorded there. They all still hold.
 
-**What 1a left** (merged in #41)
+**What is there now** (stage 1a, #41; the roles and Settings, Models of spec sections 6 and 7, #42)
 - The engine exists only for the Clot `engineTest` names: `EnginePilot` in `src/engine/pilot.ts`, with a sign-in poll that looks for ChatGPT's models, and `ChatGptLogin` (`chatgpt-login.ts`), which Settings, Models drives.
 - The models are in `src/models.ts`: one table with each model's plan, and `chooseWorker`. The `models` configuration key holds each plan's choice for `main`, `everyday`, `light` and `hard`. `planOf(clot)` in `daemon.ts` says which plan a Clot is on, today by whether it is on the engine; `Workers.models` and `Clot.mainModel` read it. `daemon.ts` keeps an `SdkRunner` for every Clot and an `EngineRunner` beside it for that one.
+- What a session last ran on is kept (`ranOn`, from the turn's `answeredBy`), and side questions, pings, the review and the recap run on it (`warm` in `clot.ts`). It is matched against the IDs in `MODELS`, so what the engine reports for a Claude turn must map back to those, or they fall back to the plan's default and miss the cache.
+- A worker keeps its role, and one whose Clot changed plan is translated to it (`runsOn` in `workers.ts`). A model or an effort in `start_session` counts only when the user's own message asks for it (`namedByUser`).
+- `EnginePilot` is ChatGPT's throughout: `ready()` and the `signed-out` state mean its sign-in, the look for models wants `openai`, the engine banner says "Not signed in to ChatGPT. Messages will wait.", `modelListed` in `runner.ts` fails with "the ChatGPT plan does not offer …", and `GET /chatgpt-login` takes any engine for ChatGPT's (`chatgpt` in `daemon.ts`, `unused` when there is none).
 - **"On the engine" means "on another plan" all through the daemon.** A Clot on Claude that moves must keep what these checks take away, so split them into "runs on the engine" and "its plan". By plan: in `daemon.ts` the usage gate and `usageRollover`, `onLimit` (`holdSpent` against the account-wide `workers.onLimit`), the windows `/spend` shows, `onRateLimit` (left out of `engineOptions`), and `onAuthError` (the pilot replaces it with ChatGPT's); in `workers.ts` `pausedFor`, `heldByGate` and the limit branch of a finished turn. By engine: `held`, `heldByEngine`, `GO_ON_TEXT`, the session checks at `clot.init` and in worker turns, and `leaveOut`.
 - `EngineRunner.modelOf` takes the request's model and effort and always names the provider `openai`: for Claude it is `claude-agent`, with the IDs that provider lists.
 - `EngineFolders.models` gives the ChatGPT choices to every Clot, and `folder.ts` gives `CLOTS_TEST_WORKER_WINDOW` to the `openai` provider only. Both need the Clot's plan.
@@ -49,14 +53,16 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - The folder swap accepts only `/engine/clots/<slug>/main` and `…/workers`.
 - The state key `engine` already holds the running engine's password and start ID.
 - `deploy/backup.sh` already copies the engine's database, without logins, and leaves `clots-claude-home` out. CI already has the Engine job, and `contract.test.ts` already runs the engine with Claude against the scripted model.
+- `store.nameEngineWorkers` (a one-time migration from #42) takes the test Clot's name from `engineTest`.
 - `update.sh` and preflight act on `engineTest`, which this stage drops.
 
 **The switch**
 - Which engine a Clot runs on follows `engine:current`, not the configuration: until the switch is done the old engine serves. `clot.init` starts a Clot afresh with "I run on another engine now" when a session of the engine's meets the old engine, so the switch replaces sessions before anything reads that.
 - Claude's refresh token rotates. The engine uses the existing `clots-claude-home` volume, so the sign-in is kept, and the `clots-claude` container is stopped before the engine starts. The copies in Clot containers are removed at the switch (`ClaudeAccount.leaveOut` does this).
+- `ClaudeAccount.leaveOut` does not retry a copy it could not take out. A container that cannot be reached at the switch must be tried again until its copy is gone, as `toClear` does after a sign-out.
 - A missing `engine:current` with any started session outside `engine_sessions` means `claude-code`; otherwise it is a fresh install.
 - A recap counts only while nothing has run after it.
-- `"move"` is taken (`SeedReason`: moving onto a repository). The new cause is `engine`, with its own `SEED_OPENING` and `HANDOFF_TEXT` entries.
+- `SeedReason` already has `"move"` (moving onto a repository) and `"lost"` (`startAfresh`). The new cause is `engine`, with its own `SEED_OPENING`, `RECAP_OPENING` and `HANDOFF_TEXT` entries.
 
 **The Claude sign-in**
 - Leave `CLAUDE_CONFIG_DIR` unset and mount `clots-claude-home` at `/home/clot` with `HOME` there (the engine image's user and home already match). Naming even the default folder makes Claude Code look for `.claude.json` inside it, and the account disappears. Only a sign-in attempt sets it, to its own folder.
@@ -70,7 +76,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 ## Tasks
 
 ### Task 1: Remove the claude.ai connectors
-**Files:** delete `src/sweep.ts`, `src/agent/connectors.ts`, `src/asks/connector.ts` and their tests; modify `src/agent/runner.ts`, `command-check.ts`, `claude-account.ts`, `prompts.ts`, `src/asks.ts`, `clot.ts`, `workers.ts` (the `calls` gate), `events/kinds.ts`, `config.ts`, `live-config.ts`, `gate-ticker.ts`, `store.ts`, `spend.ts`, `daemon.ts`, `src/ui-api/routes/settings.ts`, `tests/helpers/lock-cases.ts`, `packages/ui-api-schemas`, the web settings pages with their skeletons and labels, `apps/web/e2e`
+**Files:** delete `src/sweep.ts`, `src/agent/connectors.ts`, `src/asks/connector.ts` and their tests; modify `src/agent/runner.ts`, `command-check.ts`, `claude-account.ts`, `prompts.ts`, `src/asks.ts`, `clot.ts`, `workers.ts` (the `calls` gate), `events/kinds.ts`, `config.ts`, `live-config.ts`, `gate-ticker.ts`, `store.ts`, `spend.ts`, `daemon.ts`, `src/ui-api/routes/settings.ts`, `tests/helpers/lock-cases.ts`, `packages/ui-api-schemas`, the web settings pages with their skeletons and labels, `components/clots/settings/claude-section.tsx`, `components/clots/setup/sign-in.tsx`, `apps/web/e2e`, `README.md`, `CLAUDE.md`, `clots.config.example.json` (`sweep`)
 **Interfaces:**
 - Produces: `mcpDecision` with two outcomes, own server or refused
 
@@ -78,7 +84,9 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Remove what Key Decisions lists. Remove the sweep's row in Settings and in the skeleton.
 - Open connector asks are withdrawn before `asks.sweep(true)` runs, with their own chat line: "Withdrawn: <summary>. claude.ai connectors are no longer supported. Connect the service in Settings › Integrations." The note to the Clot says not to ask again. Answered ones still show in the chat.
 - Where the sweep had run (`sweep-last-start` is set), the first Clot's chat gets one note, once: "Clots no longer reads your claude.ai connectors. To keep watching those services, connect them in Settings › Integrations."
-- The caption in `setup/sign-in.tsx` becomes "I recommend signing in. Without it your Clots run on the server's token instead of your plan's limits. You can sign in later in Settings › General."
+- The caption in `setup/sign-in.tsx` becomes "I recommend signing in. Without it your Clots run on the server's token instead of your plan's limits. You can sign in later in Settings › Models." It drops Artifacts too: a session on the engine has no Artifact tool.
+- The "Sign out of Claude?" dialog in `claude-section.tsx` says "Your Clots go on with the server's token."
+- The README's sentences on the connectors (setup, workers, the permission rules' example) and `CLAUDE.md`'s on `connector` asks go now.
 - The two lines in `prompts.ts` (main sessions and workers) become ones that say the connectors are not available and to suggest Composio or an MCP server. The recap's opening there no longer names "the connectors that read".
 - Permission rules for `mcp__claude_ai_*` are kept and never match. The web app marks them "No longer used" from their prefix when it draws them; a flag from the daemon would break the strict schema on the next save. New ones are refused, and the example in the parser's message and the README changes.
 - Spend already booked to the sweep stays in reports.
@@ -94,13 +102,14 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - [ ] Task 1 complete
 
 ### Task 2: The engine serves two plans
-**Files:** `src/engine/pilot.ts`, `runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `src/models.ts`, `src/daemon.ts`, `src/workers.ts`, `src/spend.ts`, `tests/engine/pilot.test.ts`, `tests/spend.test.ts`, `tests/workers.test.ts`
+**Files:** `src/engine/pilot.ts`, `runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `src/models.ts`, `src/clot.ts`, `src/daemon.ts`, `src/workers.ts`, `src/spend.ts`, `src/ui-api/routes/models.ts`, `tests/engine/pilot.test.ts`, `tests/spend.test.ts`, `tests/workers.test.ts`, `tests/ui-api/models-routes.test.ts`
 **Interfaces:**
 - Produces: `planOf(clot)` by the Clot and no longer by the engine, which picks its choices (`config.models[plan]`), provider, limits, auth handling and usage. Tasks 3 and 4 use it in place of `onEngine` wherever the question is the plan.
 
 **Build:**
 - One engine, hub and channel; models, folders, readiness and sign-in state per plan. A signed-out or refused ChatGPT sign-in holds no Claude Clot, and the reverse.
 - Connect Claude's provider after each start (Key Decisions).
+- The ChatGPT status, sign-in, banner text and "not offered" error stay ChatGPT's: an engine that serves only Claude Clots reads as `unused` on Settings, Models.
 - Split the `onEngine` checks as Key Decisions says. A Claude Clot on the engine keeps quiet hours, gates, rollover by usage, the account-wide pause and `/spend` as today.
 - Add Claude's list prices for the three models to `prices.ts`, from Anthropic's current price list, with the date read.
 - Which Clot is on which engine stays `engineTest` until Task 4; tests set it up directly.
@@ -111,6 +120,8 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - A gate holds a Claude Clot's new worker on the engine
 - A Claude turn books more than $0
 - A signed-out ChatGPT leaves the Claude Clot working
+- With a Claude Clot alone on the engine, `GET /chatgpt-login` says `unused`
+- After a Claude turn on the engine, a side question and the recap run on that turn's model and effort
 
 **Done when:** those tests, the existing engine tests (`CLOTS_ENGINE_TESTS=1`) and `pnpm test` pass.
 
@@ -125,7 +136,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - The engine mounts `clots-claude-home` at `/home/clot`, only while Claude runs on it, and is made anew when that or its memory limit changes.
 - Signing in from the app runs the same `claude auth login` steps, in `clots-engine` (the container's name in `login-container.ts` becomes a parameter). The renewal, the copies and `keepFresh` are not used on the engine: Claude Code renews its own login.
 - With no sign-in, `CLAUDE_CODE_OAUTH_TOKEN` from `.env` goes to the engine, through the `run/env` file written at each start. Signing in restarts the engine without it, between turns. When a sign-in dies, the engine restarts with the token, the failed turn runs again and today's message is posted once. Commands already never see the token (`commandEnv` in `events.ts`).
-- Signing out (`ClaudeAccount.signOut`, `LoginHome.remove`) runs `claude auth logout` in `clots-engine` and restarts the engine on the token.
+- Signing out keeps today's steps and messages, run against `clots-engine`: `LoginHome.remove` (`claude auth logout`, then `REMOVE_LOGIN_SCRIPT`, answering `ended` and `clean`), never beside a sign-in (`whileClosed`, `ifIdle`), and then the engine restarts on the token. A leftover it could not remove is still tried again, though `keepFresh` no longer renews or hands out anything.
 - Settings, Models shows the same states as today, read from `claude auth status`.
 - "Is anyone signed in" comes from the account's state, not from `ownLogins`, which is empty on the engine: `canReadUsage` of the gate ticker and the usage meter's `read` depend on it.
 - Usage for quiet hours: from each turn's metadata, and when that is old, by today's `readUsage` run against the engine container.
@@ -155,7 +166,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Then: old engine stopped, new one started and ready, and in one transaction `engine:current`, the new sessions and the worker resets. If the new engine does not become ready, the old one is started again, the recaps are dropped, the web app shows the reason, and it is tried again only after a restart or a change of the setting.
 - The engine now always runs with `engine: "opencode"`, and also under `claude-code` when the test Clot needs it, without the sign-in volume.
 - The banner of 1a now shows for every Clot on the engine, and gets a state `switch-failed`: "Still on the old engine: <reason>." Mock it on the canvas first.
-- `engineTest` is dropped: an old configuration that has it loads with one line in the log, and first writes the Clot's name to a row in `state`. That Clot keeps its session and its ChatGPT plan until stage 2 gives every Clot the choice. The refusal "Choose a new Clot for the engine test." goes.
+- `engineTest` is dropped: an old configuration that has it loads with one line in the log, and first writes the Clot's name to a row in `state`. That Clot keeps its session and its ChatGPT plan until stage 2 gives every Clot the choice. The refusal "Choose a new Clot for the engine test." goes. `nameEngineWorkers` takes the name from that row.
 - `killStrayClaude` and the login copies run only for the old engine.
 
 **Tests (behaviours):**
@@ -176,7 +187,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 **Files:** `deploy/update.sh`, `deploy/setup-pi.sh`, `deploy/backup.sh`, `scripts/preflight.mjs`, `tests/deploy.test.ts`, `src/engine/container.ts` (`ENGINE_MEMORY`), `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`, the canvas
 
 **Build:**
-- The deploy always builds both images (`engine_wanted` goes), and preflight always asks for the engine's memory, measured again with Claude.
+- The deploy always builds both images (`engine_wanted` goes), `setup-pi.sh` builds the engine image beside the Clot image, and preflight always asks for the engine's memory, measured again with Claude.
 - The backup is as 1a left it. The restore steps in the README mention signing in again.
 - README: Clots run on OpenCode with a Claude plan, the connectors are gone, what replaces them, and the `engine` setting. `CLAUDE.md`: the Architecture paragraphs on the engine, sessions, sign-in and importer as built, and the sign-in spike's place taken by `spike-engine.ts`. `CONTRIBUTING.md`: the paragraph that says to try the engine with `engineTest`.
 - The fake daemon for e2e needs no engine. Update it for Task 1 and the banner's new state, with an e2e test.
@@ -189,7 +200,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - [ ] Task 5 complete
 
 ### Task 6: Remove the old engine
-**Files:** delete the SDK turns in `src/agent/runner.ts` (the verdicts both engines share and `readUsage` stay), `src/structured-query.ts`, `src/agent/input-queue.ts` (unless `readUsage` still needs it), `turn-tracker.ts`, `rewind.ts`, `login-container.ts` (its sign-in steps move where Task 3 uses them), the renewal and copies in `claude-account.ts`, the session and spawn functions in `container.ts` that `readUsage` does not use, the reverse path in `src/engine/switch.ts`, `scripts/spike-judge-fork.ts`, `spike-claude-login.ts`, `spike-permissions.ts`, their tests; modify `src/config.ts`, `docker/Dockerfile`, `package.json`, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`
+**Files:** delete the SDK turns in `src/agent/runner.ts` (the verdicts both engines share and `readUsage` stay), `src/structured-query.ts`, `src/agent/input-queue.ts` (unless `readUsage` still needs it), `turn-tracker.ts`, `rewind.ts`, `login-container.ts` (its sign-in and sign-out steps move where Task 3 uses them), the renewal and copies in `claude-account.ts`, the session and spawn functions in `container.ts` that `readUsage` does not use, the reverse path in `src/engine/switch.ts`, `scripts/spike-judge-fork.ts`, `spike-claude-login.ts`, `spike-permissions.ts`, their tests; modify `src/config.ts`, `docker/Dockerfile`, `package.json`, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`
 
 **Build:**
 - Its own pull request, two weeks or more after Tasks 1 to 5 were deployed, and only when the owner says so. Those tasks are finished and merged without it.
@@ -230,9 +241,9 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - **Expected:** The five-hour percentage is a number and roughly agrees with claude.ai's own usage page. Spend is above $0.
 - **Method:** Browser; the comparison with claude.ai is `[user-only]`, since it needs the owner's account
 
-#### MV-5: Signing in again `[user-only]`
-- **Steps:** 1. Settings, Models, sign in to Claude again and finish it. 2. Send a message.
-- **Expected:** The account is shown and the message is answered.
+#### MV-5: Signing out and in again `[user-only]`
+- **Steps:** 1. Settings, Models, sign out of Claude. 2. Send a message. 3. Sign in again and finish it. 4. Send a message.
+- **Expected:** The dialog names no connectors. After step 1 the card shows signed out and step 2 is answered on the token. After step 3 the account is shown, and step 4 is answered.
 - **Method:** The owner, since it uses their Claude account
 
 #### MV-6: Everything of 1a on Claude
