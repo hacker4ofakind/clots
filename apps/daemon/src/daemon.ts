@@ -1587,9 +1587,9 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   if (!onEngine(c.name)) await killStrayClaude(containerName(c.name));
   // Nothing waits between this and the runner being kept, so a sign-in made meanwhile reaches it.
   // On the engine no session of its own is Claude's, and its commands run where the login would be: the container gets none.
+  let placed = engine;
   await (onEngine(c.name) ? claudeCodeAccount.leaveOut(c.name) : claudeCodeAccount.attach(c.name));
   const ownLogin = ownLogins.has(c.name);
-  const began = engine;
   console.log(`[${c.name}] ${onEngine(c.name) ? "runs on the engine, with no Claude sign-in in its container" : `signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`}`);
   const options: RunnerOptions = {
     clot: c.name,
@@ -1691,8 +1691,11 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     },
   });
   clots.set(c.name, clot);
-  // The engine may have changed while this one was made.
-  if (engine !== began) await (onEngine(c.name) ? claudeCodeAccount.leaveOut(c.name) : claudeCodeAccount.attach(c.name));
+  // The engine may have changed while this one was made, when a switch did not know of it yet: its container holds the copy only on the old one.
+  while (engine !== placed) {
+    placed = engine;
+    await (onEngine(c.name) ? claudeCodeAccount.leaveOut(c.name) : claudeCodeAccount.attach(c.name));
+  }
   // A memory change a stop caught half-way is finished before anything of the Clot's queue runs.
   await improvements.reconcile(c.name);
   await clot.init();
