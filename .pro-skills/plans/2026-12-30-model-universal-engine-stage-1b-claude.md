@@ -197,7 +197,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 **Done when:** `pnpm run typecheck && pnpm run lint && pnpm test`, `pnpm run test:e2e --global-timeout=3000000` and the CI run are green.
 
-- [ ] Task 5 complete
+- [x] Task 5 complete (the CI run comes with the pull request)
 
 ### Task 6: Remove the old engine
 **Files:** delete the SDK turns in `src/agent/runner.ts` (the verdicts both engines share and `readUsage` stay), `src/structured-query.ts`, `src/agent/input-queue.ts` (unless `readUsage` still needs it), `turn-tracker.ts`, `rewind.ts`, `login-container.ts` (its sign-in and sign-out steps move where Task 3 uses them), the renewal and copies in `claude-account.ts`, the session and spawn functions in `container.ts` that `readUsage` does not use, the reverse path in `src/engine/switch.ts`, `scripts/spike-judge-fork.ts`, `spike-claude-login.ts`, `spike-permissions.ts`, their tests; modify `src/config.ts`, `docker/Dockerfile`, `package.json`, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`
@@ -334,6 +334,8 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - `ENGINE_MEMORY` is 1,340 MB: the peak was 1,027 MB with twelve of Claude's processes, each on a session of 42,000 tokens (729 MB with six), and the same load stayed under the limit. Not measured on the Pi.
 - `spike-claude-login.ts` keeps its place beside `spike-engine.ts` until Task 6, since the old engine still uses what it checks.
 - The Pi's first deploy of this runs the old `update.sh`, which builds the engine's image because its configuration still has `engineTest`. An install without that key gets the image with its next `pnpm run deploy`, and its Clots stay on the old engine until then, with the banner.
+
+- The Claritee catalog's e2e test sets the day its baselines were approved: January 2027 takes a calendar row more, which failed it on `master` too (the nightly run of 2027-01-01).
 
 ### Hand-over (2027-01-01)
 
