@@ -2,6 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { LOGIN_VOLUME } from "../src/agent/login-container.js";
+import { ENGINE_MEMORY } from "../src/engine/container.js";
 import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { loadConfig } from "../src/config.js";
@@ -135,6 +137,25 @@ describe("deploy and the example configuration", () => {
     expect(script).toContain("CLOTS_UI_SECRET=%s");
     expect(script).toContain("tailscale serve --bg --https=8443 http://127.0.0.1:3000");
     expect(script).not.toContain("cat .env");
+  });
+
+  it("both scripts build the engine's image whatever the configuration says, and preflight asks for its memory", () => {
+    for (const script of ["deploy/update.sh", "deploy/setup-pi.sh"]) {
+      const text = fs.readFileSync(path.join(root, script), "utf8");
+      expect(text, script).toMatch(/docker build -t "\$(?:ENGINE_IMAGE|2)" -f apps\/daemon\/docker\/engine\/Dockerfile apps\/daemon/);
+      expect(text, script).not.toContain("engineTest");
+    }
+    const preflight = fs.readFileSync(path.join(root, "scripts/preflight.mjs"), "utf8");
+    expect(`${/engineMb = (\d+)/.exec(preflight)![1]}m`).toBe(ENGINE_MEMORY);
+  });
+
+  it("the backup holds nothing of the Claude sign-in: neither its volume nor a login of the engine's", () => {
+    const script = fs.readFileSync(path.join(root, "deploy/backup.sh"), "utf8");
+    const pick = new RegExp(/grep -E '(\^clot-[^']+)'/.exec(script)![1]!);
+    expect(["clot-home-home", "clot-graphite-memory", LOGIN_VOLUME, "clots-engine-data"].filter((volume) => pick.test(volume))).toEqual(["clot-home-home", "clot-graphite-memory"]);
+    expect(script.split("\n").filter((line) => line.includes("clots-claude") && !line.trim().startsWith("#"))).toEqual([]);
+    // Of the engine only its database is taken, by the script that leaves the logins out.
+    expect(script.match(/clots-engine[^\n]*> "\$work[^\n]*/g)!.every((line) => line.includes("/opt/clots/backup.mjs"))).toBe(true);
   });
 
   it("the backup covers each Clot's home and memory volumes", () => {

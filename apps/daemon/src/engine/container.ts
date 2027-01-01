@@ -20,8 +20,8 @@ export interface Engine {
 }
 
 export const ENGINE_IMAGE = "clots-engine:dev";
-/** The measured peak and 30% (see the plan of stage 1a). */
-export const ENGINE_MEMORY = "930m";
+/** The measured peak and 30%: 1,027 MB with twelve of Claude's processes on long sessions. `scripts/preflight.mjs` asks for as much. */
+export const ENGINE_MEMORY = "1340m";
 /** The folder of no Clot in which the plugin is tried first. */
 export const PROBE_FOLDER = "/engine/clots";
 /** What the plugin must have replaced, or it would run in the engine. */

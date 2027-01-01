@@ -16,25 +16,17 @@ if (memGb < need.memGb) problems.push(`Memory: ${memGb.toFixed(1)} GB (need ${ne
 if (diskGb < need.diskGb) problems.push(`Free disk: ${diskGb.toFixed(1)} GB (need ${need.diskGb})`);
 if (node < need.node) problems.push(`Node: ${process.versions.node} (need ${need.node}+)`);
 
-// The engine under the Clot that tries it: its measured peak and 30%, which has to be free besides what runs already.
-const engineMb = 930;
-let engineTest = false;
-try {
-  engineTest = Boolean(JSON.parse(fs.readFileSync("clots.config.json", "utf8")).engineTest);
-} catch {
-  // No configuration yet, so no engine.
-}
-if (engineTest) {
-  const running = (() => {
-    try {
-      return execFileSync("docker", ["inspect", "-f", "{{.State.Running}}", "clots-engine"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() === "true";
-    } catch {
-      return false;
-    }
-  })();
-  const freeMb = (process.availableMemory?.() ?? os.freemem()) / 1024 ** 2;
-  if (!running && freeMb < engineMb) problems.push(`Free memory for the engine: ${Math.round(freeMb)} MB (need ${engineMb})`);
-}
+// The engine that runs the Clots' sessions: its measured peak and 30% (ENGINE_MEMORY in the daemon), which has to be free besides what runs already.
+const engineMb = 1340;
+const running = (() => {
+  try {
+    return execFileSync("docker", ["inspect", "-f", "{{.State.Running}}", "clots-engine"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() === "true";
+  } catch {
+    return false;
+  }
+})();
+const freeMb = (process.availableMemory?.() ?? os.freemem()) / 1024 ** 2;
+if (!running && freeMb < engineMb) problems.push(`Free memory for the engine: ${Math.round(freeMb)} MB (need ${engineMb})`);
 
 try {
   execFileSync("docker", ["info"], { stdio: "ignore" });

@@ -328,40 +328,20 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - `contract.test.ts` moves one real Clot from Claude Code to the engine and back: its plugin's skills, agents and commands, the shipped, taught and repository skills and the person's rules are there each time.
 - Not run: the wiring in `daemon.ts` in a running daemon. It would use the owner's `clots-claude-home`, which is the verifier's to do.
 
-### Continuation handoff (2027-01-01)
+- While the sign-in changes hands neither engine's account code touches it (`changingHands` in `daemon.ts`), and a renewal under way ends before its container is stopped (`ClaudeAccount.release`).
 
-The first executor stops here. **Done and committed on `engine-stage-1b`:** Tasks 1, 2 and 3, the record of the permission rules, the two questions about plugins in `folder.ts`. **Ready, not run:** the live Claude run. **Not started:** Tasks 4 and 5. Nothing has been tried in the running app.
+**Task 5**
+- `ENGINE_MEMORY` is 1,340 MB: the peak was 1,027 MB with twelve of Claude's processes, each on a session of 42,000 tokens (729 MB with six), and the same load stayed under the limit. Not measured on the Pi.
+- `spike-claude-login.ts` keeps its place beside `spike-engine.ts` until Task 6, since the old engine still uses what it checks.
+- The Pi's first deploy of this runs the old `update.sh`, which builds the engine's image because its configuration still has `engineTest`. An install without that key gets the image with its next `pnpm run deploy`, and its Clots stay on the old engine until then, with the banner.
 
-**The live run** (second prerequisite, before Task 4). The owner signs in, in PowerShell, to a volume of its own:
+### Hand-over (2027-01-01)
 
-`docker run --rm -it -v clots-live-claude:/home/clot clots-engine:dev claude auth login --claudeai`
-
-Then, in `apps/daemon` (Git Bash), for the contract suite and then for what only the plan can show:
-
-- `CLOTS_LIVE_CLAUDE=clots-live-claude CLOTS_ENGINE_TESTS=1 pnpm exec vitest run tests/engine/contract.test.ts -t "Claude, live"`
-- `CLOTS_LIVE_CLAUDE=clots-live-claude CLOTS_ENGINE_TESTS=1 pnpm exec vitest run tests/engine/contract.test.ts -t "on the engine, live"`
-
-One after the other: only one engine may use the sign-in. Lines that begin with `RECORD` (model IDs, efforts, limits, use, costs, which search tool ran) go into this plan. Live it was only tried up to "nobody is signed in", so its wording for a real model may need a change. Afterwards sign out (`docker run --rm -v clots-live-claude:/home/clot clots-engine:dev claude auth logout`) and remove the volume `clots-live-claude`.
-
-**Built and not yet wired into `daemon.ts`, for Task 4**
-- `EngineClaudeAccount` (`src/engine/account.ts`) with the steps `loginStatus`, `markExpired`, `removeLogin` of `login-container.ts`, given `clots-engine`. Call `started()` from the pilot's `onUp`, give it `pilot.renew` as `restart`, and keep its state in `state` (`kept`). It has the same `state`, `prepare`, `onSignedIn`, `signOut`, `keepFresh` and `onAuthError` as `ClaudeAccount`, but `onAuthError` returns "again" when the turn is to run again; pass that value on in the runner's options.
-- `ClaudeLogin` in `daemon.ts` names `LOGIN_CONTAINER`: on the engine its `spawn` and `exec` take `clots-engine`.
-- The pilot's `container.claude: () => ({ volume: "clots-claude-home", token: config.claudeToken })` mounts the sign-in, and is undefined while the old engine uses it. A container without it is made anew.
-- `AskModel` (`src/engine/ask-model.ts`) takes both reviewers' rules in `rules`; its `ask` goes where `structuredQuery` goes (`sdkBrowserReviewer` and `sdkWriteReviewer` take it as their second argument).
-- `readUsage(container, cwd, env)` in `agent/runner.ts`: on the engine with `clots-engine`, `/engine` and the token when nobody is signed in.
-- `startClot` gives every Clot on the engine `account.leaveOut`, which does not try again after a failure (Key Decisions).
-
-**Names that changed**
-- `EnginePilot` takes `planOf`, `plans`, `models(plan)`; `ready(plan)`, `state(plan)`, `serves(plan)`; `onState(state, plan)` and `onReady(plan)`. It looks at `plans()` when the engine comes up: a plan whose first Clot comes later needs a look of its own.
-- In `daemon.ts`, `engineClots` holds the Clots on the engine and `planOf` is asked wherever the question is the plan. `Workers` has `engine.ready(clot)` and its own `sharesPlan`.
-- `EngineContainer.restart(why)`, `EngineHub.quiet(ms)`, `engineModelOf` and `fullId` in `engine/models.ts`.
-- `FoldersOptions` has `plan(clot)`, `models(clot, kind)` and `makeFolder`; `toolsOf` returns the tools alone.
-
-**Known and open**
-- The engine image must be built from this branch (`pnpm run image`): `start.sh` changed.
-- `ENGINE_MEMORY` is still 1a's 930 MB and was not measured with Claude (Task 5). The tests with Claude use 2 GB.
-- File rules on shell lines stay a guard and no sandbox (spec, section 4). `shell-reading.ts` covers all that Claude Code was recorded to refuse, and a line can still hide a file name from it: one a command gives (`F=$(echo .env); cat $F`), `$'...'` in an argument or after a quoted part, an assignment in escaped quotes inside `eval`, and `"$F"more` where the quotes end the name. To decide, not to patch one by one: whether a shell line that reads a file by any variable it sets is refused outright while a file rule applies, which would also refuse `T=$(mktemp); cat $T`.
-- The pilot test "does not hold its caller up" allows 50 ms and failed once at 57 ms with the machine under load.
-- The canvas has Task 1's screens. The `switch-failed` banner is not drawn yet.
+Tasks 1 to 5 are built and committed on `engine-stage-1b`. Task 6 waits for the owner. For the verifier and the fixers:
+- The switch has run with the real `Clot`, `Workers` and `EngineSwitch`, and both real engines over one container, but never in a running daemon or against `clots-claude-home`. MV-1, MV-2 and MV-7 are its first run there, so look at the wiring in `daemon.ts` (`engineSwitch`, `engineAccount`, `startClot`) first if one fails.
+- Build the images from this branch first: `start.sh` and the plugin changed.
+- The laptop's Clot `engine-test` keeps its ChatGPT session. Its web search is off now.
+- File rules on shell lines are a guard and no sandbox (spec, section 4): a name that a line has to work out gets past them, as it does past Claude Code.
+- The pilot test "does not hold its caller up" allows 50 ms and can fail on a machine under load.
 
 **Checks:** `pnpm test`, `pnpm run typecheck`, `pnpm run lint`; the engine tests with `CLOTS_ENGINE_TESTS=1`, two or three files at a time; `pnpm exec tsx scripts/record-rules.ts` with a rule as its second argument; e2e with `--global-timeout=3000000`.

@@ -5,7 +5,7 @@
 <h1 align="center">Clots</h1>
 
 <p align="center">
-  Always-on agents built on Claude Code. They watch your projects and inboxes, do the work, and ask you only when it matters.
+  Always-on coding agents that run on your Claude plan. They watch your projects and inboxes, do the work, and ask you only when it matters.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/runs%20on-Docker-2496ED?logo=docker&logoColor=white" alt="Runs on Docker">
 </p>
 
-A Clot is a Claude Code agent that keeps running after you close your laptop. You give each project its own Clot, plus one for everything that belongs to no project. It lives in its own Docker container with a clone of the repository and a browser, and it hears about everything that happens around the project: GitHub issues, pull requests and CI runs, email, your calendar, Stripe, Linear, Notion, Slack, PostHog and anything else [Composio](https://composio.dev) connects to.
+A Clot is a coding agent that keeps running after you close your laptop. It runs on your Claude plan through [OpenCode](https://opencode.ai), which runs the real Claude Code. You give each project its own Clot, plus one for everything that belongs to no project. It lives in its own Docker container with a clone of the repository and a browser, and it hears about everything that happens around the project: GitHub issues, pull requests and CI runs, email, your calendar, Stripe, Linear, Notion, Slack, PostHog and anything else [Composio](https://composio.dev) connects to.
 
 When something comes in, the Clot looks into it. A failing build gets diagnosed and fixed in a pull request. A customer email gets a drafted reply. You talk to it in a web app that works on your phone, and you can be busy elsewhere for most of the day.
 
@@ -365,7 +365,11 @@ Settings, Models decides which model does which kind of work, and how hard it th
 
 The Clot picks the kind of worker, and you can ask for a particular model or effort by asking for it in your message ("use Opus for this one", "at high effort"). A main chat switches with its next message and reads the whole chat again once, without its cache, so a long chat costs a little extra that one time. Workers that have started keep their model. In the file this is the `models` key.
 
-Each plan's section also shows who you are signed in as and how much of the plan is used, with buttons to sign in, sign in again and sign out. Signed out of Claude, your Clots use the server's token. The Claude sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. The server holds it and gives each Clot only a short-lived copy. Signing out ends it, and the app says so if something could not be finished, such as a server that is offline at that moment. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
+Each plan's section also shows who you are signed in as and how much of the plan is used, with buttons to sign in, sign in again and sign out. Signed out of Claude, your Clots use the server's token. The Claude sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. It stays on the server, out of reach of everything a Clot runs. Signing out ends it, and the app says so if something could not be finished, such as a server that is offline at that moment. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
+
+The sessions run in OpenCode. To go back to running them in Claude Code directly, as before, set `"engine": "claude-code"` in `clots.config.json` and restart Clots; `"opencode"` is the default. Either way your chats, files and memory stay, and each Clot starts a new session from a recap of the last one. The move waits while you are at your usage limit. If the new engine can't start, your Clots stay on the old one and a line above the chat says why.
+
+Clots can't use the connectors of your claude.ai account. Connect those services in Settings, Integrations instead, through Composio or as an MCP server.
 
 `clots.config.example.json` shows every key.
 
@@ -383,7 +387,7 @@ The daemon's own keys (the Claude token, the webhook secret, the UI secret and t
 ## Running it
 
 - Logs: `journalctl -u clots` and `journalctl -u clots-web`.
-- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, taught and added skills, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude sign-in, so sign in again after restoring. A copy made while a change was moving something between these is thrown away and made again. After a restore, project changes that were approved but not finished are not published by themselves: Clots checks GitHub for what went out and shows you the rest again. One whose commit is on GitHub already goes on from there, and Clots opens its pull request if there is none yet. If a permission rule asks before that, a yes you gave before the restore no longer counts: change the rule, or open the pull request from its branch yourself. If you copy the database some other way, run `sqlite3 data/clots.db "INSERT OR REPLACE INTO state (key, value) VALUES ('project:restored', '1')"` on the restored file before you start Clots. They're on the same disk as the data, so copy them somewhere else.
+- Backups: every night at 03:30 to `~/clots-backups/<date>.tar.gz`, keeping the 7 newest. They hold the database, rulebook, config, Clapboards, files, taught and added skills, imported plugins and each Clot's home and memory volumes, but not `.env`, so keep that in a password manager, or your Claude and ChatGPT sign-ins, so sign in again after restoring, in Settings, Models. A copy made while a change was moving something between these is thrown away and made again. After a restore, project changes that were approved but not finished are not published by themselves: Clots checks GitHub for what went out and shows you the rest again. One whose commit is on GitHub already goes on from there, and Clots opens its pull request if there is none yet. If a permission rule asks before that, a yes you gave before the restore no longer counts: change the rule, or open the pull request from its branch yourself. If you copy the database some other way, run `sqlite3 data/clots.db "INSERT OR REPLACE INTO state (key, value) VALUES ('project:restored', '1')"` on the restored file before you start Clots. They're on the same disk as the data, so copy them somewhere else.
 - Moving to a new machine: rename the old one first (`sudo tailscale set --hostname=clots-pi`), join the new one as `clots`, then remove the old one from the tailnet. Your public address and webhooks keep working.
 - A worker with shell access can script its browser directly, so the browser click checks are guidance rather than a wall. Each Clot is on its own Docker network and can't reach another Clot's browser.
 

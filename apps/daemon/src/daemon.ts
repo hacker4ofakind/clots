@@ -425,14 +425,20 @@ const engineAccount = new EngineClaudeAccount({
 });
 /** The account of whichever engine serves: what the web app shows and changes, and the gates ask. */
 const ofEngine = () => (engine === "opencode" ? engineAccount : claudeCodeAccount);
+/** While the sign-in goes from one to the other, neither touches it: the old one would start its container again. */
+const changingHands = () => engineHasClaude !== (engine === "opencode");
+const settledAccount = async () => {
+  if (changingHands()) throw new Error("the Clots are moving to another engine");
+  return ofEngine();
+};
 const account = {
   state: () => ofEngine().state(),
-  prepare: () => ofEngine().prepare(),
-  signOut: () => ofEngine().signOut(),
-  onSignedIn: () => ofEngine().onSignedIn(),
+  prepare: async () => (await settledAccount()).prepare(),
+  signOut: async () => (await settledAccount()).signOut(),
+  onSignedIn: async () => (await settledAccount()).onSignedIn(),
   keepFresh: async () => {
     await claudeCodeAccount.clearLeft();
-    await ofEngine().keepFresh();
+    if (!changingHands()) await ofEngine().keepFresh();
   },
 };
 const loginPlace = () => (engine === "opencode" ? ENGINE_CONTAINER : LOGIN_CONTAINER);
@@ -651,13 +657,19 @@ const engineSwitch = new EngineSwitch({
     start: (to) =>
       claudeLogin.whileClosed(async () => {
         if (to === "opencode") {
-          await stopContainer(LOGIN_CONTAINER);
           engineHasClaude = true;
+          await claudeCodeAccount.release(() => stopContainer(LOGIN_CONTAINER));
           await pilot.bring("claude");
         } else {
           engineHasClaude = false;
           // A Clot on ChatGPT needs the engine still, without the sign-in.
-          await (chatgptName === undefined ? pilot.stop() : pilot.remake());
+          if (chatgptName === undefined) await pilot.stop();
+          else
+            await pilot.remake().catch(async () => {
+              // It may still hold the sign-in: it is ended, and goes on trying to start by itself.
+              await pilot.stop();
+              pilot.start();
+            });
           // Read anew: it may have been renewed or made by the engine.
           await claudeCodeAccount.onSignedIn();
         }
@@ -1577,6 +1589,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   // On the engine no session of its own is Claude's, and its commands run where the login would be: the container gets none.
   await (onEngine(c.name) ? claudeCodeAccount.leaveOut(c.name) : claudeCodeAccount.attach(c.name));
   const ownLogin = ownLogins.has(c.name);
+  const began = engine;
   console.log(`[${c.name}] ${onEngine(c.name) ? "runs on the engine, with no Claude sign-in in its container" : `signing in with ${ownLogin ? "the Claude sign-in" : "the token from .env"}`}`);
   const options: RunnerOptions = {
     clot: c.name,
@@ -1678,6 +1691,8 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     },
   });
   clots.set(c.name, clot);
+  // The engine may have changed while this one was made.
+  if (engine !== began) await (onEngine(c.name) ? claudeCodeAccount.leaveOut(c.name) : claudeCodeAccount.attach(c.name));
   // A memory change a stop caught half-way is finished before anything of the Clot's queue runs.
   await improvements.reconcile(c.name);
   await clot.init();

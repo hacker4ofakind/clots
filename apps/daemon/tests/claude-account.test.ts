@@ -323,6 +323,16 @@ describe("ClaudeAccount", () => {
     expect(s.held.Pilot).toBeNull();
   });
 
+  it("gives its login up only once a renewal under way is over", async () => {
+    const s = setup();
+    await s.ready("Home");
+    const order: string[] = [];
+    s.advance(24 * HOUR);
+    const renewing = s.account.keepFresh().then(() => order.push("renewed"));
+    await Promise.all([renewing, s.account.release(async () => void order.push("stopped"))]);
+    expect(order).toEqual(["renewed", "stopped"]);
+  });
+
   it("forgets a Clot that is removed", async () => {
     const s = setup();
     await s.ready("Home", "Test");

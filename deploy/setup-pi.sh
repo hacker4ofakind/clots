@@ -11,6 +11,7 @@ NODE_VERSION=26.13.1
 NODE_MAJOR=26
 PNPM_VERSION=12.16.1
 IMAGE=clots-clot:dev
+ENGINE_IMAGE=clots-engine:dev
 FUNNEL_PORT=8787
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd /
@@ -185,6 +186,14 @@ else
   # shellcheck disable=SC2016
   as_clots bash -c 'cd "$1" && docker build -t "$2" apps/daemon/docker' _ "$CHECKOUT" "$IMAGE"
   BUILD_SECONDS=$(( $(date +%s) - started ))
+fi
+
+say "Engine image $ENGINE_IMAGE"
+if as_clots docker image inspect "$ENGINE_IMAGE" >/dev/null 2>&1; then
+  done_already "image exists"
+else
+  # shellcheck disable=SC2016
+  as_clots bash -c 'cd "$1" && docker build -t "$2" -f apps/daemon/docker/engine/Dockerfile apps/daemon' _ "$CHECKOUT" "$ENGINE_IMAGE"
 fi
 
 # --- units and sudoers ---------------------------------------------------------------------------

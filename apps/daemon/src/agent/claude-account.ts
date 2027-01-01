@@ -131,6 +131,11 @@ export class ClaudeAccount {
     );
   }
 
+  /** Gives the login up to the engine: `stop` ends its container, once a renewal under way is over, which would otherwise lose it. */
+  release(stop: () => Promise<void>): Promise<void> {
+    return this.serial(stop);
+  }
+
   /** Called every minute, whichever engine serves: takes out the copies that could not be taken out before. Reads nothing of the login. */
   async clearLeft(): Promise<void> {
     if (this.leaving.size === 0 || this.now() < this.leaveFrom) return;

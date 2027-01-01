@@ -1,8 +1,8 @@
 # Clots: any model, on one engine
 
 Date: 2026-12-30
-Status: stage 1a built, with the roles and the Models page of section 7 for Claude and the ChatGPT test
-Clot; 1b and the rest of stage 2 designed.
+Status: stage 1 built but for the removal of the old engine, with the roles and the Models page of section 7
+for Claude and the ChatGPT test Clot; the rest of stage 2 designed.
 Parent design: `.pro-skills/specs/2026-10-10-clots-design.md`. Permission rules:
 `.pro-skills/specs/2026-12-09-clots-permission-rules-design.md`. Triage and keep-warm:
 `.pro-skills/specs/2026-12-10-clots-fewer-model-calls-design.md`. Stop and rewind:
