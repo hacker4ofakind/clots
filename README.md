@@ -307,6 +307,8 @@ What comes over:
 
 Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Only what you tick comes over. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
 
+A Clot has the skills that come with Clots, those of imported plugins and your own, the ones it was taught, and those in its repository. It does not have the skills built into Claude Code (`/code-review`, `/simplify` and others) or the ones Claude Code downloads from your claude.ai account (`anthropic-skills:…`, such as `pdf` and `docx`). If you want others, import a plugin that has them.
+
 Git plugins are checked daily. An update is applied with a note in your first Clot's chat; one that adds hooks or MCP servers waits for your yes. Settings, Skills and plugins lists everything, with Remove.
 
 ### MCP servers

@@ -34,8 +34,8 @@ move the daemon to Rust.
 1. **Engine**, in two parts with a plan each.
    - **1a.** The engine is built and proved with one test Clot on a ChatGPT plan. Every
      other Clot stays on Claude Code as it is.
-   - **1b.** The Clots on Claude move to the engine. The only visible change is that the
-     connectors are gone. The old engine is removed after two weeks of daily use.
+   - **1b.** The Clots on Claude move to the engine. The only visible changes are that
+     the connectors are gone, and the skills of Claude Code's own (section 3). The old engine is removed after two weeks of daily use.
 2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, the composer
    picker, the plan new Clots start on, and setup for any provider. The roles and the Models page exist before 1b, for the
    Claude plan and the test Clot's ChatGPT plan, and this stage extends them.
@@ -100,6 +100,11 @@ that Clot's own container, where its workspace, home and memory already are.
 - The instructions a repository carries (`CLAUDE.md`, `AGENTS.md`), its skills, agents and
   commands, and the Clot's memory index are read from the container and given to the
   session by the daemon.
+- A session's skills are the shipped ones, those of imported plugins and of the person, the
+  taught ones and the repository's. Those built into Claude Code (`code-review`, `simplify`
+  and so on) and those it downloads from the claude.ai account (`anthropic-skills:*`) are not
+  there, and the daemon neither copies nor recreates them. Who wants others imports a plugin
+  that has them.
 
 ### What is switched off
 
