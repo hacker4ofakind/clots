@@ -336,6 +336,7 @@ One after the other: only one engine may use the sign-in. Lines that begin with 
 **Known and open**
 - The engine image must be built from this branch (`pnpm run image`): `start.sh` changed.
 - `ENGINE_MEMORY` is still 1a's 930 MB and was not measured with Claude (Task 5). The tests with Claude use 2 GB.
+- File rules on shell lines stay a guard and no sandbox (spec, section 4). `shell-reading.ts` covers all that Claude Code was recorded to refuse, and a line can still hide a file name from it: one a command gives (`F=$(echo .env); cat $F`), `$'...'` in an argument or after a quoted part, an assignment in escaped quotes inside `eval`, and `"$F"more` where the quotes end the name. To decide, not to patch one by one: whether a shell line that reads a file by any variable it sets is refused outright while a file rule applies, which would also refuse `T=$(mktemp); cat $T`.
 - The pilot test "does not hold its caller up" allows 50 ms and failed once at 57 ms with the machine under load.
 - The canvas has Task 1's screens. The `switch-failed` banner is not drawn yet.
 
