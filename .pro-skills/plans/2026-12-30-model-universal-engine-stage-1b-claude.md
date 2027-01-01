@@ -382,5 +382,5 @@ Tasks 1 to 5 are built and committed on `engine-stage-1b`. Task 6 waits for the 
 - Claude's process that will not end restarts the engine, and the turn runs again under its limit.
 - A switch gives each moved worker a new session of the engine's once, and keeps the old one on record to be deleted (`EngineSessions.setAside`).
 - A skill's or command's words are listed only where the rules allow the file by its name and by where it really is (`real` from the container's helper).
-- Git's `-C` and `--work-tree` hold for that command's own paths alone. The packing commands' files count as read in every mode, and with an option they are not known to have, every file rule covers the line.
+- Git's `-C` and `--work-tree` hold for that command's own paths alone. The packing commands' files count as read in every mode, and every file rule covers a line that unpacks into a file or gives one an option it is not known to have.
 

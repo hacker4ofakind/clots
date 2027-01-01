@@ -200,7 +200,6 @@ const REPACK = new Set(["gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzm
 const PACK_OPTION = /^(?:-[cdefhklLnNqrtvz0-9]+|--(?:stdout|to-stdout|list|test|keep|force|quiet|verbose|best|fast|recursive|decompress|uncompress|compress))$/;
 const UNPACKERS = new Set(["gunzip", "bunzip2", "unxz", "unlzma"]);
 const packSuffix = (name: string): string => (name.includes("bzip2") || name === "bunzip2" ? ".bz2" : name.includes("xz") ? ".xz" : name.includes("lzma") ? ".lzma" : ".gz");
-const unpacked = (file: string): string => file.replace(/\.(?:tgz|taz|txz|tbz2?)$/, ".tar").replace(/\.(?:gz|bz2|xz|lzma|Z)$/, "");
 
 /** What one of them does with the files it is given; undefined when its options do not tell. */
 function repack(name: string, words: string[]): { readsOut: boolean; keeps: boolean; unpacks: boolean } | undefined {
@@ -208,8 +207,8 @@ function repack(name: string, words: string[]): { readsOut: boolean; keeps: bool
   const options = words.slice(0, end < 0 ? words.length : end).filter((word) => word.startsWith("-") && word.length > 1);
   if (!options.every((word) => PACK_OPTION.test(word))) return undefined;
   const has = (letter: string, ...long: string[]) => options.some((word) => (word.startsWith("--") ? long.includes(word.slice(2)) : word.includes(letter)));
-  // Asked to compress as well, which of the two holds is the later one: then it counts as writing.
-  const looks = (has("l", "list") || has("t", "test")) && !has("z", "compress");
+  // Asked to compress or unpack as well, which of the two holds is the later one: then it counts as that.
+  const looks = (has("l", "list") || has("t", "test")) && !has("z", "compress") && !has("d", "decompress", "uncompress");
   return { readsOut: has("c", "stdout", "to-stdout") || looks, keeps: has("k", "keep"), unpacks: UNPACKERS.has(name) || has("d", "decompress", "uncompress") };
 }
 
@@ -464,11 +463,13 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
         note(read, args);
         const does = repack(name, run.slice(1));
         if (does === undefined) return false;
-        // Named without its ending, an unpacker takes the packed file of that name, and writes the one named.
-        if (does.unpacks) note(read, args.map((file) => (unpacked(file) === file ? `${file}${packSuffix(name)}` : file)));
+        // Named without its ending, an unpacker takes the packed file of that name.
+        if (does.unpacks) note(read, args.map((file) => `${file}${packSuffix(name)}`));
         if (!does.readsOut) {
+          // What an unpacker writes goes by many endings and by what the file says of itself: it is not worked out.
+          if (does.unpacks) return false;
           if (!does.keeps) note(write, args);
-          note(write, args.map((file) => (does.unpacks ? unpacked(file) : `${file}${packSuffix(name)}`)));
+          note(write, args.map((file) => `${file}${packSuffix(name)}`));
         }
       }
       if (folders.size > FOLDERS) return false;

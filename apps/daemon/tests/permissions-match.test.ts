@@ -44,6 +44,9 @@ describe("a file rule on a shell line", () => {
     expect(covers(`Read(/${WORKTREE}/notes.txt.gz)`, "gunzip -c notes.txt")).toBe(true);
     expect(covers(`Edit(/${WORKTREE}/notes.tar)`, "gunzip notes.tgz")).toBe(true);
     expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "xz -tz notes.txt")).toBe(true);
+    // What an unpacker writes is not worked out, so any file rule covers it; reading out is known.
+    for (const command of ["gunzip notes.gz", "gzip -dN x.gz", "xz -td -d x.xz", "F=x.gz; gunzip $F"]) expect(covers("Edit(//etc/other)", command), command).toBe(true);
+    expect(covers("Edit(//etc/other)", "gzip -dc x.gz")).toBe(false);
     for (const command of ["gzip -c notes.txt", "gzip --stdout notes.txt", "gzip -l notes.txt", "gzip -tv notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(false);
   });
 
