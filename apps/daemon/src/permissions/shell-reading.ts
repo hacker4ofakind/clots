@@ -316,9 +316,10 @@ function valuesIn(source: string): Map<string, Set<string | null>> {
     const known = values.get(match[1]!) ?? new Set();
     values.set(match[1]!, known);
     const from = match.index + match[0].length;
-    if (match[2] === "+") known.add(UNKNOWN);
-    // As the shell joins the word, and only up to the next quote: the assignment may itself stand in quotes (`export "F=x"`).
-    else known.add(wordAt(line, from)).add(/^[^\s;|&()<>'"]*/.exec(line.slice(from))![0]);
+    // Added to, a list, in escapes, or an assignment that stands in quotes itself (`export "F=x"`). What a command gives (`F=$(...)`)
+    // names no file on the line, and is not followed: refusing it would refuse every `T=$(mktemp); cat $T`.
+    if (match[2] === "+" || /^(?:\(|\$['"])/.test(line.slice(from)) || /["']/.test(line[match.index - 1] ?? "")) known.add(UNKNOWN);
+    else known.add(wordAt(line, from));
   }
   return values;
 }
@@ -344,7 +345,7 @@ const NESTED = 12;
 function spellings(word: string, values: Map<string, Set<string | null>>): string[] | null {
   let found = [word];
   // With what may follow the name in braces, which is a way to change the value.
-  const inside = (one: string) => [...one.matchAll(/\$(?:\{[!#]?(\w+)([^}]*)\}|([A-Za-z_]\w*))/g)].find((match) => values.has(match[1] ?? match[3]!));
+  const inside = (one: string) => [...one.matchAll(/\$(?:\{[!#]?(\w+)([^}]*)\}|([A-Za-z_]\w*))/g)].find((match) => values.has(match[1] ?? match[3]!) || (match[1] !== undefined && match[0] !== `\${${match[1]}}`));
   for (let depth = 0; found.some((one) => inside(one) !== undefined); depth += 1) {
     if (depth >= NESTED) return null;
     const next: string[] = [];
@@ -354,8 +355,8 @@ function spellings(word: string, values: Map<string, Set<string | null>>): strin
         next.push(one);
         continue;
       }
-      const known = values.get(used[1] ?? used[3]!)!;
-      if (known.has(UNKNOWN) || (used[1] !== undefined && used[0] !== `\${${used[1]}}`)) return null;
+      const known = values.get(used[1] ?? used[3]!);
+      if (known === undefined || known.has(UNKNOWN) || (used[1] !== undefined && used[0] !== `\${${used[1]}}`)) return null;
       for (const value of known) next.push(one.replace(used[0], () => value!));
     }
     found = [...new Set(next)];
