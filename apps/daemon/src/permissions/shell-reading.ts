@@ -305,13 +305,20 @@ export function namesIn(line: string): string[] {
   return [...names];
 }
 
+/** Stands for a value that is not worked out: a line that reads a file by it is too much to follow. */
+const UNKNOWN = null;
+
 /** What a line gives each variable it sets, by any of its assignments. Which of them stands where it is read is not followed. */
-function valuesIn(line: string): Map<string, Set<string>> {
-  const values = new Map<string, Set<string>>();
-  for (const match of line.matchAll(/(?<![\w$-])([A-Za-z_]\w*)\+?=/g)) {
-    // The word as the shell joins it, of quoted parts and plain ones.
-    const value = wordAt(line, match.index + match[0].length);
-    if (value !== "") values.set(match[1]!, (values.get(match[1]!) ?? new Set()).add(value));
+function valuesIn(source: string): Map<string, Set<string | null>> {
+  const values = new Map<string, Set<string | null>>();
+  const line = source.replace(/\\\n/g, "");
+  for (const match of line.matchAll(/(?<![\w$-])([A-Za-z_]\w*)(?:\[[^\]]*\])?(\+?)=/g)) {
+    const known = values.get(match[1]!) ?? new Set();
+    values.set(match[1]!, known);
+    const from = match.index + match[0].length;
+    if (match[2] === "+") known.add(UNKNOWN);
+    // As the shell joins the word, and only up to the next quote: the assignment may itself stand in quotes (`export "F=x"`).
+    else known.add(wordAt(line, from)).add(/^[^\s;|&()<>'"]*/.exec(line.slice(from))![0]);
   }
   return values;
 }
@@ -333,16 +340,25 @@ const SPELLINGS = 64;
 /** More variables within variables than this are not followed. */
 const NESTED = 12;
 
-/** A word with each variable of the line written out; null when there are too many ways to, or one names itself. */
-function spellings(word: string, values: Map<string, Set<string>>): string[] | null {
+/** A word with each variable of the line written out; null when there are too many ways to, one names itself, or its value is not worked out. */
+function spellings(word: string, values: Map<string, Set<string | null>>): string[] | null {
   let found = [word];
-  const inside = (one: string) => [...one.matchAll(/\$(?:\{(\w+)[^}]*\}|(\w+))/g)].find((match) => values.has(match[1] ?? match[2]!));
+  // With what may follow the name in braces, which is a way to change the value.
+  const inside = (one: string) => [...one.matchAll(/\$(?:\{[!#]?(\w+)([^}]*)\}|([A-Za-z_]\w*))/g)].find((match) => values.has(match[1] ?? match[3]!));
   for (let depth = 0; found.some((one) => inside(one) !== undefined); depth += 1) {
     if (depth >= NESTED) return null;
-    found = found.flatMap((one) => {
+    const next: string[] = [];
+    for (const one of found) {
       const used = inside(one);
-      return used ? [...values.get(used[1] ?? used[2]!)!].map((value) => one.replace(used[0], () => value)) : [one];
-    });
+      if (!used) {
+        next.push(one);
+        continue;
+      }
+      const known = values.get(used[1] ?? used[3]!)!;
+      if (known.has(UNKNOWN) || (used[1] !== undefined && used[0] !== `\${${used[1]}}`)) return null;
+      for (const value of known) next.push(one.replace(used[0], () => value!));
+    }
+    found = [...new Set(next)];
     if (found.length > SPELLINGS) return null;
   }
   return found;

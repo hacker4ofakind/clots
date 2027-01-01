@@ -303,3 +303,40 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Claude Code gives an agent the whole tool where its file names a part (`Bash(git:*)`). The engine does the same now, where 1a took the tool away.
 - `contract.test.ts` runs the same checks of all of this on both engines.
 - One difference stays: OpenCode's `skill` tool takes no arguments, so a skill or command that the model loads by itself is told to take them from what it was asked.
+
+### Continuation handoff (2027-01-01)
+
+The first executor stops here. **Done and committed on `engine-stage-1b`:** Tasks 1, 2 and 3, the record of the permission rules, the two questions about plugins in `folder.ts`. **Ready, not run:** the live Claude run. **Not started:** Tasks 4 and 5. Nothing has been tried in the running app.
+
+**The live run** (second prerequisite, before Task 4). The owner signs in, in PowerShell, to a volume of its own:
+
+`docker run --rm -it -v clots-live-claude:/home/clot clots-engine:dev claude auth login --claudeai`
+
+Then, in `apps/daemon` (Git Bash), for the contract suite and then for what only the plan can show:
+
+- `CLOTS_LIVE_CLAUDE=clots-live-claude CLOTS_ENGINE_TESTS=1 pnpm exec vitest run tests/engine/contract.test.ts -t "Claude, live"`
+- `CLOTS_LIVE_CLAUDE=clots-live-claude CLOTS_ENGINE_TESTS=1 pnpm exec vitest run tests/engine/contract.test.ts -t "on the engine, live"`
+
+One after the other: only one engine may use the sign-in. Lines that begin with `RECORD` (model IDs, efforts, limits, use, costs, which search tool ran) go into this plan. Live it was only tried up to "nobody is signed in", so its wording for a real model may need a change. Afterwards sign out (`docker run --rm -v clots-live-claude:/home/clot clots-engine:dev claude auth logout`) and remove the volume `clots-live-claude`.
+
+**Built and not yet wired into `daemon.ts`, for Task 4**
+- `EngineClaudeAccount` (`src/engine/account.ts`) with the steps `loginStatus`, `markExpired`, `removeLogin` of `login-container.ts`, given `clots-engine`. Call `started()` from the pilot's `onUp`, give it `pilot.renew` as `restart`, and keep its state in `state` (`kept`). It has the same `state`, `prepare`, `onSignedIn`, `signOut`, `keepFresh` and `onAuthError` as `ClaudeAccount`, but `onAuthError` returns "again" when the turn is to run again; pass that value on in the runner's options.
+- `ClaudeLogin` in `daemon.ts` names `LOGIN_CONTAINER`: on the engine its `spawn` and `exec` take `clots-engine`.
+- The pilot's `container.claude: () => ({ volume: "clots-claude-home", token: config.claudeToken })` mounts the sign-in, and is undefined while the old engine uses it. A container without it is made anew.
+- `AskModel` (`src/engine/ask-model.ts`) takes both reviewers' rules in `rules`; its `ask` goes where `structuredQuery` goes (`sdkBrowserReviewer` and `sdkWriteReviewer` take it as their second argument).
+- `readUsage(container, cwd, env)` in `agent/runner.ts`: on the engine with `clots-engine`, `/engine` and the token when nobody is signed in.
+- `startClot` gives every Clot on the engine `account.leaveOut`, which does not try again after a failure (Key Decisions).
+
+**Names that changed**
+- `EnginePilot` takes `planOf`, `plans`, `models(plan)`; `ready(plan)`, `state(plan)`, `serves(plan)`; `onState(state, plan)` and `onReady(plan)`. It looks at `plans()` when the engine comes up: a plan whose first Clot comes later needs a look of its own.
+- In `daemon.ts`, `engineClots` holds the Clots on the engine and `planOf` is asked wherever the question is the plan. `Workers` has `engine.ready(clot)` and its own `sharesPlan`.
+- `EngineContainer.restart(why)`, `EngineHub.quiet(ms)`, `engineModelOf` and `fullId` in `engine/models.ts`.
+- `FoldersOptions` has `plan(clot)`, `models(clot, kind)` and `makeFolder`; `toolsOf` returns the tools alone.
+
+**Known and open**
+- The engine image must be built from this branch (`pnpm run image`): `start.sh` changed.
+- `ENGINE_MEMORY` is still 1a's 930 MB and was not measured with Claude (Task 5). The tests with Claude use 2 GB.
+- The pilot test "does not hold its caller up" allows 50 ms and failed once at 57 ms with the machine under load.
+- The canvas has Task 1's screens. The `switch-failed` banner is not drawn yet.
+
+**Checks:** `pnpm test`, `pnpm run typecheck`, `pnpm run lint`; the engine tests with `CLOTS_ENGINE_TESTS=1`, two or three files at a time; `pnpm exec tsx scripts/record-rules.ts` with a rule as its second argument; e2e with `--global-timeout=3000000`.
