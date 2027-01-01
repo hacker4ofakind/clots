@@ -96,6 +96,18 @@ fetch("http://127.0.0.1:4096/api/credential", { headers }).then((r) => r.json())
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** Docker's own word that there is no such thing. Any other failure of its command says nothing of the container or the image. */
 const isAbsent = (error: unknown): boolean => /no such (object|container|image)/i.test(String((error as { stderr?: unknown }).stderr ?? ""));
+/** Why the engine cannot start, in words for a person, with what to do about it. The log has what was really said. */
+export function plainReason(said: string): string {
+  const image = "run `pnpm run image`";
+  if (/^the image .* is missing/.test(said)) return said;
+  if (said.startsWith("the plugin check failed: its version is")) return `its image belongs to another version of Clots: ${image}`;
+  if (said.startsWith("the plugin check failed")) return `the part of it that checks every tool call is missing or broken: ${image}`;
+  if (said === "the API does not answer") return `its container is running but does not answer. Its image may be the wrong one: ${image}`;
+  if (said.includes("without the password")) return `it can be reached without its password. Its image may be the wrong one: ${image}`;
+  if (said.startsWith("the container ended")) return said.includes("it ran out of memory") ? "it ran out of memory. Close other programs or give Docker more memory" : `its container stops right after it starts (${/exit code \d+/.exec(said)?.[0] ?? "its state could not be read"}). Its image may be broken: ${image}`;
+  if (/^(Command failed: |spawn )docker/.test(said)) return "Docker refused a command or did not answer. Check that Docker is running";
+  return said;
+}
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface Found {
@@ -190,7 +202,10 @@ export class EngineContainer {
   /** Ends the engine. What was known of it is forgotten, as after an outage: it may be made anew before it runs again. */
   async stop(): Promise<void> {
     const ran = this.engine !== undefined;
+    const starting = this.starting;
     this.detach();
+    // A start that is under way ends first: it would go on beside the next one, and could start the container after it was stopped here.
+    await starting?.catch(() => undefined);
     this.folders.clear();
     if (ran) for (const cb of this.down) cb();
     await run("docker", ["stop", "-t", "5", this.name]).catch(() => undefined);
@@ -260,7 +275,7 @@ export class EngineContainer {
         if (this.stopped) continue;
         failures += 1;
         this.log(`it did not start: ${message(error)}`);
-        if (failures >= 3) this.o.onState?.("failed", message(error));
+        if (failures >= 3) this.o.onState?.("failed", plainReason(message(error)));
         await Promise.race([wait(Math.min(60, 2 ** (failures - 1)) * 1000), new Promise<void>((resolve) => (this.wake = resolve))]);
       }
     }

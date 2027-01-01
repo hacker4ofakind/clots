@@ -126,7 +126,7 @@ import { AskModel } from "./engine/ask-model.js";
 import { ENGINE_CONTAINER } from "./engine/container.js";
 import { EnginePilot } from "./engine/pilot.js";
 import type { EngineStateView } from "@clots/ui-api-schemas";
-import { chatgptClot, currentEngine, EngineSwitch, forgetChatgptClot, type MovingClot } from "./engine/switch.js";
+import { changeEngine, chatgptClot, currentEngine, EngineSwitch, forgetChatgptClot, type MovingClot } from "./engine/switch.js";
 import { mayRead, type EngineRunner } from "./engine/runner.js";
 import { askRule, ruleKind } from "./asks/rule.js";
 import { CalendarUndo } from "./calendar-undo.js";
@@ -653,27 +653,16 @@ const engineSwitch = new EngineSwitch({
   clots: movingClots,
   workers: { ended: (of) => workers.ended(of), move: (clot) => workers.move(clot), engineBack: () => workers.engineBack() },
   engines: {
-    // Only one place may use the sign-in: what had it lets go of it first, and no sign-in is made meanwhile.
+    // No sign-in is made meanwhile.
     start: (to) =>
-      claudeLogin.whileClosed(async () => {
-        if (to === "opencode") {
-          engineHasClaude = true;
-          await claudeCodeAccount.release(() => stopContainer(LOGIN_CONTAINER));
-          await pilot.bring("claude");
-        } else {
-          engineHasClaude = false;
-          // A Clot on ChatGPT needs the engine still, without the sign-in.
-          if (chatgptName === undefined) await pilot.stop();
-          else
-            await pilot.remake().catch(async () => {
-              // It may still hold the sign-in: it is ended, and goes on trying to start by itself.
-              await pilot.stop();
-              pilot.start();
-            });
-          // Read anew: it may have been renewed or made by the engine.
-          await claudeCodeAccount.onSignedIn();
-        }
-      }),
+      claudeLogin.whileClosed(() =>
+        changeEngine(to, {
+          chatgpt: () => chatgptName !== undefined,
+          engineHas: (claude) => void (engineHasClaude = claude),
+          claudeCode: { release: () => claudeCodeAccount.release(() => stopContainer(LOGIN_CONTAINER)), signedIn: () => claudeCodeAccount.onSignedIn() },
+          engine: { bring: () => pilot.bring("claude"), stop: () => pilot.stop(), start: () => pilot.start() },
+        }),
+      ),
     serve: async (to) => {
       engine = to;
       for (const name of movingClots().keys()) await (to === "opencode" ? claudeCodeAccount.leaveOut(name) : claudeCodeAccount.attach(name));
@@ -1622,7 +1611,6 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     conv,
     runner: {
       get stableKeys() { return runnerOf(c.name).stableKeys; },
-      get unasked() { return runnerOf(c.name).unasked; },
       startTurn: (request) => runnerOf(c.name).startTurn(request),
       rewindSession: (session, prompt) => runnerOf(c.name).rewindSession!(session, prompt),
     },

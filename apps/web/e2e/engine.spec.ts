@@ -25,8 +25,8 @@ test.describe("the engine's banner", () => {
       await expect(banner).toHaveText(/can't start/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-      await control(request, "/engine", { clot: "Truecast", engine: { state: "switch-failed", reason: "the image clots-engine:dev is missing." } });
-      await expect(banner).toHaveText("Still on the old engine: the image clots-engine:dev is missing.");
+      await control(request, "/engine", { clot: "Truecast", engine: { state: "switch-failed", reason: "the new one can't start. The image clots-engine:dev is missing: run `pnpm run image`. Restart the daemon to try again" } });
+      await expect(banner).toHaveText("Still on the old engine: the new one can't start. The image clots-engine:dev is missing: run `pnpm run image`. Restart the daemon to try again.");
       await expect(box).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 

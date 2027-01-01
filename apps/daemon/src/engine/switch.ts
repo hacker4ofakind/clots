@@ -1,3 +1,4 @@
+import { ENGINE_TEXT } from "../audit/handoff.js";
 import type { MoveRecap } from "../clot.js";
 import type { EngineName } from "../config.js";
 import type { Store } from "../store.js";
@@ -42,9 +43,10 @@ export function forgetChatgptClot(store: Store, clot: string): void {
 
 /** A Clot as the switch needs it. */
 export interface MovingClot {
-  prepareMove(): Promise<MoveRecap>;
+  prepareMove(to: EngineName): Promise<MoveRecap>;
   move(): void;
-  forgetMove(): void;
+  /** The engine it was to move to could not be started. */
+  stay(to: EngineName): Promise<void>;
   introduceMove(): Promise<void>;
   kick(): void;
 }
@@ -69,6 +71,30 @@ export interface EngineSwitchOptions {
   onState(): void;
   log?(line: string): void;
   retryMs?: number;
+}
+
+export interface SignInHolders {
+  /** Whether a Clot on ChatGPT needs the engine, whoever has the Claude sign-in. */
+  chatgpt(): boolean;
+  /** Whether the engine is to have the Claude sign-in from now on. */
+  engineHas(claude: boolean): void;
+  claudeCode: { release(): Promise<unknown>; signedIn(): Promise<unknown> };
+  engine: { bring(): Promise<void>; stop(): Promise<void>; start(): void };
+}
+
+/** Starts one engine in the stead of the other. Only one place may use the sign-in, so what had it lets go of it first. */
+export async function changeEngine(to: EngineName, o: SignInHolders): Promise<void> {
+  o.engineHas(to === "opencode");
+  if (to === "opencode") {
+    await o.claudeCode.release();
+    await o.engine.bring();
+    return;
+  }
+  await o.engine.stop();
+  // For a Clot on ChatGPT it starts again, without the sign-in. Nobody else waits for that: after a failed move it may never start.
+  if (o.chatgpt()) o.engine.start();
+  // Read anew: it may have been renewed or made by the engine.
+  await o.claudeCode.signedIn();
 }
 
 export type SwitchOutcome = "done" | "waiting" | "failed";
@@ -114,22 +140,24 @@ export class EngineSwitch {
     try {
       // The Clots work on meanwhile, and their running workers end.
       this.stage = "recaps";
-      let limit = await this.recaps();
+      let limit = await this.recaps(to);
       if (limit !== undefined) return await this.wait(limit, to);
       this.stage = "workers";
       await this.o.workers.ended(() => [...this.o.clots().keys()]);
       this.stage = "held";
       // Once more: what ran since the recap is in none.
-      limit = await this.recaps();
+      limit = await this.recaps(to);
       if (limit !== undefined) return await this.wait(limit, to);
 
       try {
         await this.o.engines.start(to);
       } catch (error) {
-        this.failure = error instanceof Error ? error.message : String(error);
-        this.log(`${to} could not be started, so the Clots stay on ${from}: ${this.failure}`);
+        const reason = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
+        // It follows "Still on the old engine: ", and says what to do.
+        this.failure = `the new one can't start. ${reason.charAt(0).toUpperCase()}${reason.slice(1)}. Restart the daemon to try again`;
+        this.log(`${to} could not be started, so the Clots stay on ${from}: ${reason}`);
         await this.o.engines.start(from ?? "claude-code").catch((again) => this.log(`${from} is not ready yet either: ${again instanceof Error ? again.message : again}`));
-        for (const clot of this.o.clots().values()) clot.forgetMove();
+        for (const [name, clot] of this.o.clots()) await clot.stay(to).catch((again) => this.log(`${name}: telling its chat failed: ${again}`));
         this.o.onState();
         return "failed";
       }
@@ -154,7 +182,7 @@ export class EngineSwitch {
   }
 
   /** Has every Clot sum up its session, two at a time. Returns when the plan's limit ends (ms) if it kept one from it. */
-  private async recaps(): Promise<number | undefined> {
+  private async recaps(to: EngineName): Promise<number | undefined> {
     const waiting = [...this.o.clots().values()];
     let limit: number | undefined;
     const lane = async (): Promise<void> => {
@@ -162,7 +190,7 @@ export class EngineSwitch {
         for (;;) {
           // The limit is every Clot's: once one has met it, no other is asked.
           if (limit !== undefined) return;
-          const got = await clot.prepareMove();
+          const got = await clot.prepareMove(to);
           if (got === "ready") break;
           if (typeof got === "object") limit = Math.max(limit ?? 0, got.resetsAt * 1000);
           else await new Promise((resolve) => setTimeout(resolve, this.o.retryMs ?? RETRY_MS));
@@ -179,7 +207,7 @@ export class EngineSwitch {
     this.log(`the move waits until the usage limit resets at ${time}`);
     if (store.getState(WAITING) === undefined) {
       store.setState(WAITING, "1");
-      for (const name of this.o.clots().keys()) await this.o.post(name, `The move to the new engine waits until the usage limit resets at ${time}.`).catch(() => undefined);
+      for (const name of this.o.clots().keys()) await this.o.post(name, ENGINE_TEXT[to].waits(time)).catch(() => undefined);
     }
     // A moment later than the Clots' own resume, which takes up the turns that the limit cut off.
     this.o.after(Math.max(0, until - this.o.now()) + 5_000, () => void this.switchEngine(to).catch((error) => this.log(`the move failed: ${error}`)));

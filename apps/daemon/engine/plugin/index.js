@@ -99,10 +99,11 @@ export default {
       },
       /** What holds for a session until it is said again: the length of its replies, and that it was not cut off. */
       session: async ({ sessionId, maxTokens, guarded }) => {
+        const relimited = limits.get(sessionId)?.maxTokens !== maxTokens;
         if (maxTokens === undefined && !guarded) limits.delete(sessionId);
         else limits.set(sessionId, { maxTokens, guarded });
         owner.cutOff.delete(sessionId);
-        return {};
+        return { relimited };
       },
       generate: async ({ model, effort, system, prompt }) => {
         const result = await ctx.experimental.generate.text({ model: { ...model, ...(effort ? { variant: effort } : {}) }, prompt: system ? `${system}\n\n${prompt}` : prompt });

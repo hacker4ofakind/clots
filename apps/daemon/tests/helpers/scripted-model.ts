@@ -36,6 +36,8 @@ export interface ModelReply {
   /** Waited after the text was sent, before the reply ends. */
   slowMs?: number;
   status?: number;
+  /** Why Claude's reply ended, when not the usual reason: "max_tokens" for one cut off at its limit. */
+  stop?: string;
   /** What the reply says its request held, in tokens. */
   inputTokens?: number;
   headers?: Record<string, string>;
@@ -192,7 +194,7 @@ export async function startScriptedModel(): Promise<ScriptedModel> {
       send("content_block_stop", { index });
       index += 1;
     }
-    send("message_delta", { delta: { stop_reason: reply.calls?.length ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 20 } });
+    send("message_delta", { delta: { stop_reason: reply.stop ?? (reply.calls?.length ? "tool_use" : "end_turn"), stop_sequence: null }, usage: { output_tokens: 20 } });
     send("message_stop", {});
     res.end();
   };

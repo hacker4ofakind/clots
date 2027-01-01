@@ -37,7 +37,7 @@ const missingSession = (error: unknown): boolean => error instanceof EngineApiEr
 interface StoredMessage {
   id: string;
   type: string;
-  content?: { type: string; text?: string; state?: ToolState }[];
+  content?: { type: string; text?: string; state?: ToolState; native?: { sessionID?: string } }[];
   /** How a reply ended: "tool-calls" when another follows it. */
   finish?: string;
   metadata?: { shellID?: string; childID?: string; state?: string };
@@ -87,6 +87,8 @@ export function wasAnswered(messages: StoredMessage[]): boolean {
 
 /** Claude Code says that its login is missing or dead in words alone, under no type of its own. */
 const isAuth = (error: SessionFailure): boolean => error.type === "provider.auth" || error.status === 401 || /not logged in|failed to authenticate|claude auth login/i.test(error.message);
+/** A reply longer than it may be is cut off elsewhere; Claude Code makes an error of it, once its own tries are spent. */
+const isTooLong = (error: SessionFailure): boolean => /exceeded the \d+ output token maximum/i.test(error.message);
 const LIMIT_TYPES = new Set(["provider.quota", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit"]);
 
 /** When a plan's limit ends, from the error, else from what the plan last said of itself. */
@@ -139,7 +141,6 @@ export interface EngineRunnerDeps {
 /** Runs a Clot's sessions on the engine. The daemon's session IDs stay what they are; `EngineSessions` maps them. */
 export class EngineRunner implements AgentRunner {
   readonly stableKeys = true;
-  readonly unasked = 0;
 
   constructor(
     private o: RunnerOptions,
@@ -473,7 +474,8 @@ class EngineTurn implements HubTurn {
 
     hub.add(this.engineId, this);
     const guard = this.guard;
-    await hub.engine.bridge.ask(path, "session", { sessionId: this.engineId, ...(guard ? { maxTokens: guard.budget.maxOutput, guarded: true } : {}) });
+    const { relimited } = (await hub.engine.bridge.ask(path, "session", { sessionId: this.engineId, ...(guard ? { maxTokens: guard.budget.maxOutput, guarded: true } : {}) })) as { relimited?: boolean };
+    if (relimited && planOfProvider(this.model.providerID) === "claude") await this.endClaude();
     const row = req.promptId ?? (req.rowId === undefined ? undefined : promptIdOf(req.rowId));
     const before = row === undefined || !there ? "new" : await this.earlier(row);
     if (before === "answered") return false;
@@ -488,6 +490,16 @@ class EngineTurn implements HubTurn {
       if (Date.now() - this.lastEvent > QUIET_MS) this.reread();
     }, 5_000);
     return true;
+  }
+
+  /**
+   * Ends Claude's process of the session, which the next request starts again. It was started with the limit of its replies, and
+   * OpenCode keeps one that waits for a tool's result whatever the limit is now: a turn that was ended there left it waiting.
+   */
+  private async endClaude(): Promise<void> {
+    const { data } = await this.hub.api<{ data: StoredMessage[] }>("GET", `/api/session/${this.engineId}/message?order=desc&limit=100`);
+    const id = data.flatMap((message) => message.content?.map((part) => part.native?.sessionID) ?? []).find((one) => one !== undefined);
+    if (id !== undefined) await this.hub.engine.killClaude(id);
   }
 
   private async textOf(one: { prompt: string; context?: string; typed?: boolean }): Promise<string> {
@@ -741,7 +753,8 @@ class EngineTurn implements HubTurn {
       else this.result.interrupted = true;
       return this.finish();
     }
-    if (error) {
+    if (error && this.guard && isTooLong(error)) this.guard.halt();
+    else if (error) {
       // A refusal for the limit is no finished step: what it says of Claude's windows comes with the error.
       const state = planOfProvider(this.model.providerID) === "claude" ? rateLimitOf(error) : undefined;
       if (state) this.o.onRateLimit?.(state);

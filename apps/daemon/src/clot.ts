@@ -17,14 +17,15 @@ import { KEEP_WARM_PROMPT, KEEP_WARM_RETRY_MS } from "./keep-warm.js";
 import type { ClotEvent } from "./events/types.js";
 import { DEFAULT_MODELS, EFFORTS, MODEL_NAMES, MODELS, type ModelChoice } from "./models.js";
 import type { Handoff } from "./pipeline.js";
-import { AUDIT_MS, DISCOVERY_MS, MIN_AUDIT_MS, CHAIN, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
-import { HANDOFF_TEXT, HandoffDriver, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
+import { AUDIT_MS, chainOf, DISCOVERY_MS, MIN_AUDIT_MS, estimateTokens, planBudget, TurnGuard } from "./audit/budget.js";
+import { ENGINE_TEXT, HANDOFF_TEXT, HandoffDriver, NOT_SUMMED_UP, type AuditTurn, type HandoffAudit, type HandoffHost, type RecapResult } from "./audit/handoff.js";
 import type { Handoff as SessionHandoff, HandoffCause } from "./audit/store.js";
 import type { ProjectScan } from "./audit/inventory.js";
 import { confinedTools, proposalReadable, type AuditSupport, type ConfinedContext } from "./audit/tools.js";
 import { confinedToolTokens } from "./audit/tool-specs.js";
 import { SessionRoster, type RosterEntry } from "./roster.js";
 import type { BookArgs } from "./spend.js";
+import type { EngineName } from "./config.js";
 import type { InboxRow, SessionRow, Store, WorkerRow } from "./store.js";
 import type { StandingMatch } from "./standing.js";
 import type { DaemonTools, TurnContext, TurnKind } from "./tools.js";
@@ -384,10 +385,14 @@ export class Clot {
     return this.asked(this.warm(session));
   }
 
-  /** For the review of a closing session: low where Claude runs it, since thinking counts against the short replies it is held to. */
+  /** For the review of a closing session: low where Claude runs it, since thinking counts against the replies it is held to. */
   private reviewOn(session: SessionRow) {
     const ran = this.warm(session);
     return this.asked(MODELS[ran.model].plan === "claude" ? { ...ran, effort: "low" } : ran);
+  }
+
+  private chain(session: SessionRow): number {
+    return chainOf(MODELS[this.warm(session).model].plan);
   }
 
   /** For a turn of the chat: what is chosen now. A session too long for the chosen model's window stays on its own until it is replaced. */
@@ -720,6 +725,8 @@ export class Clot {
   async keepWarm(): Promise<void> {
     const { store, name } = this.d;
     if (this.draining || this.live || this.holdDrain || this.handingOff()) return;
+    // What keeps its messages waiting, such as an engine that is not up, would fail a ping.
+    if (this.d.held?.()) return;
     const session = store.activeSession(name);
     // Nothing is cached before the session's first turn, and a paused Clot would only meet the limit again.
     if (!session?.started) return;
@@ -1236,11 +1243,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
    * Gets this Clot ready to move to the other engine, between its turns: a handoff that is under way is finished, and its session writes
    * a recap, unless the one it wrote still counts. It goes on as it was until `move`.
    */
-  prepareMove(): Promise<MoveRecap> {
+  prepareMove(to: EngineName): Promise<MoveRecap> {
     const { store, name } = this.d;
     if (this.retired) return Promise.resolve("ready");
     return new Promise((resolve) => {
-      this.between.push(async () => resolve(this.retired ? "ready" : await this.writeMoveRecap().catch((error): MoveRecap => {
+      this.between.push(async () => resolve(this.retired ? "ready" : await this.writeMoveRecap(to).catch((error): MoveRecap => {
         console.error(`[${name}] the recap for the other engine failed:`, error);
         return this.moveFailed(store.activeSession(name)!.id);
       })));
@@ -1254,7 +1261,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     return count >= MOVE_TRIES ? "ready" : "failed";
   }
 
-  private async writeMoveRecap(): Promise<MoveRecap> {
+  private async writeMoveRecap(to: EngineName): Promise<MoveRecap> {
     const { store, name } = this.d;
     const limit = (): { resetsAt: number } | undefined => {
       const until = store.getClot(name)!.pausedUntil;
@@ -1269,7 +1276,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const told = `engine:recap-told:${name}`;
     const first = store.getState(told) !== session.id;
     store.setState(told, session.id);
-    const written = await this.writeRecap("engine", first ? HANDOFF_TEXT.engine.notice : undefined, undefined, this.d.audit !== undefined);
+    const written = await this.writeRecap("engine", first ? ENGINE_TEXT[to].notice : undefined, undefined, this.d.audit !== undefined);
     if (written.kind === "limited") {
       this.d.onLimit?.(written.resetsAt);
       await this.pause(written.resetsAt);
@@ -1301,6 +1308,14 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     for (const key of [this.moveKey, `engine:recap-failed:${this.d.name}`, `engine:recap-told:${this.d.name}`]) this.d.store.deleteState(key);
   }
 
+  /** The move did not happen: a chat that was told of it is told that too. */
+  async stay(to: EngineName): Promise<void> {
+    const { store, conv, name } = this.d;
+    const told = store.getState(`engine:recap-told:${name}`) !== undefined;
+    this.forgetMove();
+    if (told) await conv.post(name, ENGINE_TEXT[to].stays, { kind: "note" });
+  }
+
   /** Posts the first note of the session a move made, once, also after a stop between the two. */
   async introduceMove(): Promise<void> {
     const { store, conv, name } = this.d;
@@ -1309,7 +1324,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const session = store.activeSession(name);
     if (session?.id === id && !store.conversation.get(`engine-intro:${id}`)) {
       const recap = session.seedReason === "engine";
-      const text = recap ? `${HANDOFF_TEXT.engine.intro}\n\n${session.seed}` : HANDOFF_TEXT.engine.failed;
+      const text = recap ? `${ENGINE_TEXT[this.d.onEngine?.() ? "opencode" : "claude-code"].intro}\n\n${session.seed}` : NOT_SUMMED_UP;
       const posted = await conv.post(name, text, { kind: "note", id: `engine-intro:${id}`, ...(recap ? { recap } : {}) }).then(() => true, () => false);
       if (!posted) return;
       await this.d.onSessionClosed?.(name).catch((error) => console.error(`[${name}] the after-rollover hook failed:`, error));
@@ -1727,7 +1742,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     if (deadline - this.d.now().getTime() < MIN_AUDIT_MS || this.stopRequested) return undefined;
     const context: ConfinedContext = { clot: name, mode: "audit", outsider: h.outsider, snapshot: await support.snapshot(name), claims: await support.inventory.claim(h, WEEKLY_ITEMS, project), active, ...(project ? { project: { sha: project.sha } } : {}) };
     const tools = confinedTools(support, context);
-    const chain = this.d.runner.unasked ?? CHAIN;
+    const chain = this.chain(session);
     const guard = new TurnGuard(budget, chain);
     const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
     const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
@@ -1802,7 +1817,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       if (!active() || !this.discussable(about) || this.stopRequested) return this.queueDiscussion(row.id);
       const context: ConfinedContext = { clot: name, mode: "discussion", outsider: false, snapshot, claims: [], active, discussion: { proposal: about.proposal, revision: about.revision, messageId: row.id } };
       const tools = confinedTools(support, context);
-      const guard = new TurnGuard(budget, this.d.runner.unasked);
+      const guard = new TurnGuard(budget, this.chain(session));
       const p = store.improvements.latest(about.proposal)!;
       const shown = p.variants.find((v) => v.scope === p.recommended) ?? p.variants[0];
       // A file the rules deny now is not read to the model, though the owner still sees the card.

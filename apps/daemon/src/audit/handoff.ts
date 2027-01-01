@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { EngineName } from "../config.js";
 import type { InboxRow, Store } from "../store.js";
 import type { SeedReason } from "../types.js";
 import type { AuditOutcome, Handoff } from "./store.js";
@@ -8,7 +9,7 @@ import type { AuditOutcome, Handoff } from "./store.js";
  * before the next starts, so a restart goes on where it was. The Clot's drain runs it, which keeps the session its own.
  */
 
-export const HANDOFF_TEXT: Record<Exclude<SeedReason, "lost">, { notice: string; failed: string; intro: string }> = {
+export const HANDOFF_TEXT: Record<Exclude<SeedReason, "lost" | "engine">, { notice: string; failed: string; intro: string }> = {
   context: {
     notice: "This session is full. Writing a recap for the next one...",
     failed: "The recap could not be written. This session stays open; I'll try again after the next message.",
@@ -24,17 +25,29 @@ export const HANDOFF_TEXT: Record<Exclude<SeedReason, "lost">, { notice: string;
     failed: "The recap could not be written, so nothing was moved.",
     intro: "New session, started because I was moved onto a repository. This is the recap of the previous one. Correct anything that is wrong before I continue.",
   },
-  engine: {
-    notice: "Moving to the new engine. Writing a recap…",
-    failed: "This Clot's session could not be summed up, so it starts again from its last messages.",
-    intro: "New session on the new engine. This is the recap of the previous one.",
-  },
   usage: {
     notice: "Your 5-hour usage is at 90%, so I'm starting a fresh session, which will be cheaper to carry on from. Writing a recap...",
     failed: "Your 5-hour usage is at 90%, but the recap for a fresh session could not be written, so this session stays open. Send `/close` to try again.",
     intro: "New session, started because your 5-hour usage was at 90%. This is the recap of the previous one. Correct anything that is wrong before I continue.",
   },
 };
+
+/** What a chat is told of its Clot's move to an engine. `stays`: that engine could not be started. */
+export const ENGINE_TEXT: Record<EngineName, { notice: string; intro: string; stays: string; waits: (time: string) => string }> = {
+  opencode: {
+    notice: "Moving to the new engine. Writing a recap…",
+    intro: "New session on the new engine. This is the recap of the previous one.",
+    stays: "The new engine could not be started, so this session goes on with the old one. Nothing was lost.",
+    waits: (time) => `The move to the new engine waits until the usage limit resets at ${time}.`,
+  },
+  "claude-code": {
+    notice: "Moving back to the old engine. Writing a recap…",
+    intro: "New session on the old engine. This is the recap of the previous one.",
+    stays: "The old engine could not be started, so this session goes on with the new one. Nothing was lost.",
+    waits: (time) => `The move back to the old engine waits until the usage limit resets at ${time}.`,
+  },
+};
+export const NOT_SUMMED_UP = "This Clot's session could not be summed up, so it starts again from its last messages.";
 
 /** How long a recap waits, once every card is answered, for the approved writes to reach memory. Never past the deadline. */
 export const SETTLE_MS = 10_000;

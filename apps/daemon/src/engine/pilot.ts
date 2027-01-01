@@ -276,8 +276,8 @@ export class EnginePilot {
       }
       if (over()) return;
       if (Date.now() - began > CLAUDE_MS) {
-        this.failing?.("it does not list Claude's models");
-        this.show("claude", { state: "failed", reason: "it does not list Claude's models" });
+        this.failing?.("it does not offer Claude's models. Check the Claude sign-in under Settings › Models");
+        this.show("claude", { state: "failed", reason: "it does not offer Claude's models. Check the Claude sign-in under Settings › Models" });
       }
       this.connecting = setTimeout(() => void look(), 500);
     };

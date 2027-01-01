@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CUT_OFF_TEXT } from "../../src/agent/prompts.js";
 import { promptIdOf, RewindRefusedError } from "../../src/agent/rewind.js";
 import type { MainTurnRequest, RunnerOptions, TurnHandle, TurnResult, WorkerTurnRequest } from "../../src/agent/runner.js";
-import { planBudget, TurnGuard } from "../../src/audit/budget.js";
+import { chainOf, planBudget, TurnGuard } from "../../src/audit/budget.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
 import { EngineContainer } from "../../src/engine/container.js";
 import { EngineHub } from "../../src/engine/events.js";
@@ -370,7 +370,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       const sent = model.requests.slice(count);
       expect(sent.length).toBeLessThanOrEqual(4);
       expect(sent[0]!.body.max_output_tokens).toBe(budget.maxOutput);
-      expect(JSON.stringify(sent.at(-1)!.body.input).match(/y/g)!.length).toBeLessThan(20_000);
+      expect(JSON.stringify(sent.at(-1)!.body.input).match(/y/g)!.length).toBeLessThan(2 * budget.usable);
       // Nothing holds the session's next turn.
       await run(main(id, "after the review"));
       expect(about("after the review").at(-1)!.body.max_output_tokens).not.toBe(budget.maxOutput);
@@ -380,7 +380,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       const id = session();
       const before = await run(main(id, "some context"));
       const budget = planBudget({ tokens: before.context!.tokens, window: 200_000, summary: true })!;
-      const guard = new TurnGuard(budget, runner().unasked);
+      const guard = new TurnGuard(budget, chainOf("chatgpt"));
       // As long as a real review's opening is.
       const opening = "words to read ".repeat(300);
       expect(guard.admits(2_000)).toBe(true);

@@ -1,9 +1,10 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { promptIdOf } from "../../src/agent/rewind.js";
 import { loginStatus } from "../../src/agent/login-container.js";
 import { readUsage, SdkRunner, type AgentRunner, type MainTurnRequest, type RunnerOptions, type WorkerTurnRequest } from "../../src/agent/runner.js";
+import { CHAIN, planBudget, TurnGuard } from "../../src/audit/budget.js";
 import { Clot } from "../../src/clot.js";
 import type { EngineName } from "../../src/config.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
@@ -20,7 +21,7 @@ import type { RateLimitState } from "../../src/agent/usage.js";
 import { REVIEWER_SCHEMA, REVIEWER_SYSTEM_PROMPT, sdkBrowserReviewer } from "../../src/browser/reviewer.js";
 import { AskModel } from "../../src/engine/ask-model.js";
 import { docker, ENGINE_TESTS, engineOptions, quietly, removeEngine, scriptedProviders, startWork, testName, until } from "../helpers/engine.js";
-import { startScriptedModel, type Call, type ScriptedModel } from "../helpers/scripted-model.js";
+import { startScriptedModel, type Call, type ModelRequest, type ScriptedModel } from "../helpers/scripted-model.js";
 
 /** What `clot.ts` and `workers.ts` rely on, whichever runner they were given. Each runs its real program against the scripted model. */
 interface Driver {
@@ -219,6 +220,56 @@ describe.skipIf(!ENGINE_TESTS)("both runners keep one contract", () => {
       expect(Date.now() - from).toBeLessThan(15_000);
       await until(() => alive("sleep 701") === 0, 10_000);
       expect((await driver.runner.startTurn(request("DELTA", { resume: first.newSessionId })).done).ok).toBe(true);
+    });
+
+    describe.skipIf(name.includes("live"))("a review with a limit on its replies", () => {
+      const main = (prompt: string, o: Partial<MainTurnRequest> = {}): MainTurnRequest => ({ role: "main", prompt, effort: "low", model: HAIKU, onText: () => undefined, ...o });
+      /** A session of one turn, and a guard over a review of it. */
+      const session = async () => {
+        model.answer = undefined;
+        const id = randomUUID();
+        expect((await driver.runner.startTurn(main("GROUND", { newSessionId: id })).done).ok).toBe(true);
+        const budget = planBudget({ tokens: 20_000, window: 200_000, summary: true })!;
+        const guard = new TurnGuard(budget);
+        guard.admits(100);
+        return { id, budget, guard };
+      };
+      const tools = { inspect: async () => "y".repeat(400_000), memoryHistory: async () => "" } as never;
+      const limit = (r: ModelRequest) => r.body.max_tokens ?? r.body.max_output_tokens;
+
+      it("ends over its budget, and the recap after it has no limit of the review's", async () => {
+        const { id, budget, guard } = await session();
+        model.answer = (r) => (r.prompt.includes("REVIEW") ? { calls: [{ name: "mcp__clots_audit__memory_inspect", args: { command: "cat x" } }] } : undefined);
+        const from = model.requests.length;
+        const result = await driver.runner.startTurn(main("REVIEW", { resume: id, confined: { tools, guard } })).done;
+        expect(result.interrupted).toBeFalsy();
+        expect(guard.exhausted).toBe(true);
+        expect(limit(model.requests.slice(from).find((r) => r.prompt.includes("REVIEW"))!)).toBe(budget.maxOutput);
+        // Claude can be given it together with the results that were left open, so it is looked for in the whole request.
+        const recaps = () => model.requests.slice(from).filter((r) => JSON.stringify(r.body).includes("WRITE-IT"));
+        model.answer = (r) => (JSON.stringify(r.body).includes("WRITE-IT") ? { text: "RECAPPED" } : undefined);
+        const texts: string[] = [];
+        expect((await driver.runner.startTurn(main("WRITE-IT", { resume: id, confined: {}, onText: (text) => void texts.push(text) })).done).ok).toBe(true);
+        expect(texts).toEqual(["RECAPPED"]);
+        expect(recaps().map(limit)).not.toContain(budget.maxOutput);
+        expect(JSON.stringify(recaps().at(-1)!.body)).toContain("GROUND");
+      });
+
+      it.skipIf(name.includes("OpenAI"))("ends over its budget, and not as a failure, when a reply reaches the limit", async () => {
+        const { id, budget, guard } = await session();
+        model.answer = (r) => (r.prompt.includes("RECAP") || !JSON.stringify(r.body).includes("REVIEW") ? undefined : { text: "cut", stop: "max_tokens" });
+        const said = vi.spyOn(console, "error");
+        const from = model.requests.length;
+        const result = await driver.runner.startTurn(main("REVIEW", { resume: id, confined: { tools, guard } })).done;
+        const logged = said.mock.calls.map((call) => call.join(" ")).filter((line) => line.includes("turn failed"));
+        said.mockRestore();
+        expect({ ok: result.ok, interrupted: result.interrupted ?? false, exhausted: guard.exhausted, logged }).toEqual({ ok: false, interrupted: false, exhausted: true, logged: [] });
+        // What Claude Code asks for by itself is within what the budget keeps room for.
+        expect(model.requests.slice(from).filter((r) => limit(r) === budget.maxOutput).length).toBeLessThanOrEqual(1 + CHAIN);
+        model.answer = undefined;
+        expect((await driver.runner.startTurn(main("RECAP", { resume: id, confined: {} })).done).ok).toBe(true);
+        expect(limit(model.requests.filter((r) => r.prompt.includes("RECAP")).at(-1)!)).not.toBe(budget.maxOutput);
+      });
     });
   });
 });

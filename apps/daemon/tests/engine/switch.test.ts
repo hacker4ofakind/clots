@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { AgentRunner, TurnRequest, TurnResult, WorkerTurnRequest } from "../../src/agent/runner.js";
 import { Clot } from "../../src/clot.js";
 import type { EngineName } from "../../src/config.js";
-import { chatgptClot, currentEngine, EngineSwitch, forgetChatgptClot } from "../../src/engine/switch.js";
+import { changeEngine, chatgptClot, currentEngine, EngineSwitch, forgetChatgptClot } from "../../src/engine/switch.js";
 import { DEFAULT_MODELS } from "../../src/models.js";
 import { Store } from "../../src/store.js";
 import { Workers } from "../../src/workers.js";
@@ -305,7 +305,9 @@ describe("the switch", () => {
     await before(["a", "b"]);
     let w = await daemon({ clots: ["a", "b"], fails: { opencode: "the image clots-engine:dev is missing" } });
     expect(await w.move.switchEngine("opencode")).toBe("failed");
-    expect(w.move.failed()).toBe("the image clots-engine:dev is missing");
+    expect(w.move.failed()).toBe("the new one can't start. The image clots-engine:dev is missing. Restart the daemon to try again");
+    // The chat does not end on the recap it was told of.
+    for (const name of ["a", "b"]) expect(conv.posts.filter((post) => post.clot === name).at(-1)!.text).toBe("The new engine could not be started, so this session goes on with the old one. Nothing was lost.");
     expect(w.started).toEqual(["opencode", "claude-code"]);
     expect([w.move.holdsChats(), w.move.holdsWorkers(), store.getState("engine:current")]).toEqual([false, undefined, "claude-code"]);
     expect(store.statesWithPrefix("engine:recap")).toEqual([]);
@@ -341,7 +343,46 @@ describe("the switch", () => {
     const prompt = text(chats("claude-code").at(-1)!.req);
     for (const word of ["HERON-a", "EGRET"]) expect(prompt).toContain(word);
     expect(said("a", "I run on another engine now")).toEqual([]);
+    expect(said("a", "Moving back to the old engine. Writing a recap…")).toHaveLength(1);
+    expect(said("a", "New session on the old engine. This is the recap of the previous one.")).toHaveLength(1);
+    // The way there only.
+    expect([said("a", "Moving to the new engine"), said("a", "New session on the new engine")].map((posts) => posts.length)).toEqual([1, 1]);
     expect(store.conversation.list("a", undefined, 60).filter((m) => m.kind === "user")).toHaveLength(3);
+  });
+
+  it("says of the way back that it waits, and that it did not happen", async () => {
+    await before(["a"]);
+    let w = await daemon({ clots: ["a"], fails: { "claude-code": "no" } });
+    await w.move.switchEngine("opencode");
+    await tell(w, "a", "Hello");
+    const resetsAt = clock / 1000 + 3600;
+    outcome = ({ req }) => (isRecap(req) ? { ok: false, responded: false, limit: { resetsAt } } : undefined);
+    expect(await w.move.switchEngine("claude-code")).toBe("waiting");
+    expect(said("a", "The move back to the old engine waits until the usage limit resets at 12:00.")).toHaveLength(1);
+    outcome = undefined;
+    clock += 3_700_000;
+    store.setPausedUntil("a", null);
+    w = await daemon({ clots: ["a"], fails: { "claude-code": "no" } });
+    expect(await w.move.switchEngine("claude-code")).toBe("failed");
+    expect(conv.posts.at(-1)!.text).toBe("The old engine could not be started, so this session goes on with the new one. Nothing was lost.");
+  });
+
+  it("gives Claude Code its sign-in back without waiting for the engine of the Clot on ChatGPT", async () => {
+    const steps: string[] = [];
+    const step = (name: string) => async () => void steps.push(name);
+    const holders = (chatgpt: boolean) => ({
+      chatgpt: () => chatgpt,
+      engineHas: (claude: boolean) => void steps.push(claude ? "the engine's" : "not the engine's"),
+      claudeCode: { release: step("released"), signedIn: step("signed in") },
+      // It begins, and whether it ever gets up is not waited for.
+      engine: { bring: step("brought"), stop: step("stopped"), start: () => void steps.push("starting") },
+    });
+    await changeEngine("claude-code", holders(true));
+    expect(steps.splice(0)).toEqual(["not the engine's", "stopped", "starting", "signed in"]);
+    await changeEngine("claude-code", holders(false));
+    expect(steps.splice(0)).toEqual(["not the engine's", "stopped", "signed in"]);
+    await changeEngine("opencode", holders(true));
+    expect(steps).toEqual(["the engine's", "released", "brought"]);
   });
 
   it("leaves the Clot on ChatGPT alone: its session goes on, and it writes no recap", async () => {

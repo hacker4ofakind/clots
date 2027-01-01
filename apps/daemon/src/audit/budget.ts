@@ -9,17 +9,24 @@
  * reply and for each of those (`CHAIN`): the bound covers every continuation there can be. The turn is still interrupted
  * at a reply nothing should follow, which saves those requests when it is in time.
  *
- * OpenCode makes no request by itself (`tests/engine/runner.test.ts` holds it to that) and asks before each one, so there the
- * guard keeps no room for any (`AgentRunner.unasked`). What a request holds is told only at its end: until then it is `expect`ed.
+ * OpenCode makes no request by itself (`tests/engine/runner.test.ts` holds it to that) and asks before each one. Claude Code
+ * goes on making its own inside one reply of OpenCode's (`tests/engine/contract.test.ts`), so room is kept for them wherever
+ * Claude runs, and for none with another model (`chainOf`). What a request holds is told only at its end: until then it is `expect`ed.
+ *
+ * Claude's thinking counts as its reply, also at low effort, and 512 tokens of it held no proposal: a reply has 2,048.
  */
+import type { Plan } from "../models.js";
 
 /** What an audit may add to the session, at most. */
-export const AUDIT_CAP = 8192;
+export const AUDIT_CAP = 32_768;
 /** With less room than this an audit does not run. */
-export const MIN_USABLE = 4096;
-export const MAX_REQUESTS = 8;
+export const MIN_USABLE = 12_288;
+/** At most, with those the CLI may make on its own. */
+export const MAX_REQUESTS = 12;
 /** The requests the CLI may make on its own after a reply: three after one cut off, one after an empty one. */
 export const CHAIN = 4;
+/** How many requests may follow a reply unasked where this plan's models run. */
+export const chainOf = (plan: Plan): number => (plan === "claude" ? CHAIN : 0);
 export const AUDIT_MS = 90_000;
 /** Of that, how long a project may take to be read before the review goes on without it. */
 export const DISCOVERY_MS = 20_000;
@@ -33,7 +40,7 @@ const OVERHEAD = 200;
 /** Bytes kept back so that the refusals of calls that got no room fit too. */
 const REFUSALS = 400;
 /** The longest reply a confined turn may write is a sixteenth of what it may add, and never under this. */
-const MIN_REPLY = 384;
+const MIN_REPLY = 1024;
 /** How long a tool call waits to be told the size of the reply that made it. */
 const REPLY_WAIT_MS = 2000;
 
@@ -151,7 +158,8 @@ export class TurnGuard {
     this.output = output;
   }
 
-  private halt(): "stop" {
+  /** Nothing more may be sent: the turn is over its budget. */
+  halt(): "stop" {
     this.exhausted = true;
     return "stop";
   }

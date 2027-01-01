@@ -156,7 +156,7 @@ The message box formats Markdown as you type it, and your messages show it the s
 
 The Clot you talk to doesn't change code itself. It reads, investigates and decides, then hands code work to workers, which run in their own branch and open a pull request. You can ask for a worker directly ("fix the flaky login test"). Whenever a worker stops, the Clot wakes up and decides what comes next: when the worker reports or asks something, fails, is cut off by the usage limit, or its pull request is merged or closed.
 
-Workers have the same email, calendar, Composio and MCP tools as the Clot you talk to, under the same rules, so a worker can send the email or update the ticket that belongs to its work. Workers of the same Clot can also see each other and send each other notes, so two working on related changes can agree on who touches which files. Clots can't use the connectors of your claude.ai account: connect those services in Settings, Integrations instead (see [Connecting services](#connecting-services)).
+Workers have the same email, calendar, Composio and MCP tools as the Clot you talk to, under the same rules, so a worker can send the email or update the ticket that belongs to its work. Workers of the same Clot can also see each other and send each other notes, so two working on related changes can agree on who touches which files.
 
 The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed. An event from a shared account that clearly belongs to another Clot's project goes on to that Clot.
 

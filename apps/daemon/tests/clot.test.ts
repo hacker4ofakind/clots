@@ -168,6 +168,20 @@ describe("what the chat runs on", () => {
     expect(made().slice(-2)).toEqual(["claude-opus-5-6 low", "claude-opus-5-6 low"]);
   });
 
+  it("is not asked to keep its cache warm while its messages wait, as for an engine that is not up", async () => {
+    let held = false;
+    extra = { ...extra, held: () => held };
+    clot = build();
+    await clot.onMessage(msg("one"));
+    const { length } = runner.calls;
+    held = true;
+    await clot.keepWarm();
+    expect(runner.calls).toHaveLength(length);
+    held = false;
+    await clot.keepWarm();
+    expect(runner.calls).toHaveLength(length + 1);
+  });
+
   it("is what gave an answer that was there before the turn began", async () => {
     await clot.onMessage(msg("one"));
     main = { model: "sonnet", effort: "high" };
