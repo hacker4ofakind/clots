@@ -318,8 +318,9 @@ function valuesIn(source: string): Map<string, Set<string | null>> {
     const from = match.index + match[0].length;
     // Added to, a list, in escapes, or an assignment that stands in quotes itself (`export "F=x"`). What a command gives (`F=$(...)`)
     // names no file on the line, and is not followed: refusing it would refuse every `T=$(mktemp); cat $T`.
-    if (match[2] === "+" || /^(?:\(|\$['"])/.test(line.slice(from)) || /["']/.test(line[match.index - 1] ?? "")) known.add(UNKNOWN);
-    else known.add(wordAt(line, from));
+    if (match[2] === "+" || /^(?:\(|[^\s;|&()<>]*\$['"])/.test(line.slice(from)) || /["']/.test(line[match.index - 1] ?? "")) known.add(UNKNOWN);
+    // And up to the next quote, for one inside quotes that began earlier (`eval "true; F=x; cat $F"`).
+    else known.add(wordAt(line, from)).add(/^[^\s;|&()<>'"]*/.exec(line.slice(from))![0]);
   }
   return values;
 }
@@ -344,25 +345,27 @@ const NESTED = 12;
 /** A word with each variable of the line written out; null when there are too many ways to, one names itself, or its value is not worked out. */
 function spellings(word: string, values: Map<string, Set<string | null>>): string[] | null {
   let found = [word];
-  // With what may follow the name in braces, which is a way to change the value.
-  const inside = (one: string) => [...one.matchAll(/\$(?:\{[!#]?(\w+)([^}]*)\}|([A-Za-z_]\w*))/g)].find((match) => values.has(match[1] ?? match[3]!) || (match[1] !== undefined && match[0] !== `\${${match[1]}}`));
-  for (let depth = 0; found.some((one) => inside(one) !== undefined); depth += 1) {
-    if (depth >= NESTED) return null;
-    const next: string[] = [];
+  for (let depth = 0; ; depth += 1) {
+    // Any other form in braces than the bare name changes the value, or does not end where it seems to.
+    if (found.some((one) => /\$\{(?!\w+\})/.test(one))) return null;
+    const next = new Set<string>();
+    let changed = false;
     for (const one of found) {
-      const used = inside(one);
+      const used = [...one.matchAll(/\$(?:\{(\w+)\}|([A-Za-z_]\w*))/g)].find((match) => values.has(match[1] ?? match[2]!));
       if (!used) {
-        next.push(one);
+        next.add(one);
         continue;
       }
-      const known = values.get(used[1] ?? used[3]!);
-      if (known === undefined || known.has(UNKNOWN) || (used[1] !== undefined && used[0] !== `\${${used[1]}}`)) return null;
-      for (const value of known) next.push(one.replace(used[0], () => value!));
+      changed = true;
+      for (const value of values.get(used[1] ?? used[2]!)!) {
+        if (value === UNKNOWN) return null;
+        next.add(one.replace(used[0], () => value));
+      }
     }
-    found = [...new Set(next)];
-    if (found.length > SPELLINGS) return null;
+    if (!changed) return found;
+    if (depth >= NESTED || next.size > SPELLINGS) return null;
+    found = [...next];
   }
-  return found;
 }
 
 /** More folders than this a line could be in are not followed. */

@@ -35,7 +35,7 @@ describe("the daemon alone", () => {
     expect(shell(rule, 'export "F=/workspace/other/a"; echo "a b"; cat $F')).toBe(true);
     expect(shell(rule, "F=/workspace/\\\nother/a; cat $F")).toBe(true);
     // What it comes to is not worked out for these: the line is refused.
-    for (const line of ["F=/workspace; F+=/other/a; cat $F", "F=/workspace/other/axx; cat ${F%xx}", "F=x; cat ${F:-/workspace/other/a}", "G=F; F=plain.txt; cat ${!G}", "cat ${X:-/workspace/other/a}", "F=(/workspace/other/a); cat $F", "export \"F=/workspace/x y\"; cat $F"]) expect(shell(rule, line), line).toBe(true);
+    for (const line of ["F=/workspace; F+=/other/a; cat $F", "F=/workspace/other/axx; cat ${F%xx}", "F=x; cat ${F:-/workspace/other/a}", "G=F; F=plain.txt; cat ${!G}", "cat ${X:-/workspace/other/a}", "cat ${@:-/workspace/other/a}", "eval \"true; F=/workspace/other/a; cat $F\"", "F=/workspace/$'other'/a; cat $F", "F=(/workspace/other/a); cat $F", "export \"F=/workspace/x y\"; cat $F"]) expect(shell(rule, line), line).toBe(true);
     expect(shell(rule, "F=; cat $F/plain.txt")).toBe(false);
     expect(shell(rule, "A=/workspace; B=other; C=a; D=b; cat $A/$B/$C/$D")).toBe(true);
     // One that names itself, or grows past what is followed, is not read for ever: the line is then refused.
