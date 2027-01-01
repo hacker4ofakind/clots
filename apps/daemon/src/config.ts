@@ -223,12 +223,15 @@ const FileSchema = z.object({
   // Where approved small changes to a project's guidance may go straight to a branch. Only the user writes this.
   projectPublication: ProjectPublicationSchema,
   models: ModelsSchema,
-  // The one Clot whose sessions run on the engine, to try it. Only the user writes this.
-  engineTest: z.strictObject({ clot: z.string().min(1) }).nullable().default(null),
+  // What runs the sessions of the Clots on a Claude plan: OpenCode, or Claude Code directly as before. Only the user writes this.
+  engine: z.enum(["opencode", "claude-code"]).default("opencode"),
 });
 
 /** One repository and branch whose approved small changes may be committed directly, and how small. */
 export type PublicationPolicy = z.infer<typeof PublicationPolicySchema>;
+
+/** What runs sessions. */
+export type EngineName = "opencode" | "claude-code";
 
 /** The top-level keys of the configuration file. */
 export const CONFIG_KEYS = Object.keys(FileSchema.shape);
@@ -336,8 +339,8 @@ export interface Config {
   projectPublication: PublicationPolicy[];
   /** What the main chats and the workers run on, for each plan. */
   models: ModelSettings;
-  /** The Clot that tries the engine; null for none, and then there is no engine. */
-  engineTest: { clot: string } | null;
+  /** What is to run the sessions of the Clots on a Claude plan. What runs them now is `engine:current` in the store. */
+  engine: EngineName;
 }
 
 function secret(env: Record<string, string | undefined>, key: string): string {
@@ -459,10 +462,17 @@ function strayServers(json: unknown, config: Config): SkippedAccount[] {
 
 /**
  * Keys an earlier version wrote that no longer mean anything: `discord` (the chat moved to the web UI),
- * `sendReview` (every ask now has the one deadline) and `sweep` (the claude.ai connectors are not read any more).
- * They are ignored, so a file from before still loads, and the next save leaves `sweep` out.
+ * `sendReview` (every ask now has the one deadline), `sweep` (the claude.ai connectors are not read any more) and `engineTest` (every
+ * Clot runs on the engine; the one it named keeps its ChatGPT plan, see `engineTestIn`).
+ * They are ignored, so a file from before still loads, and the next save leaves `sweep` and `engineTest` out.
  */
-export const LEGACY_KEYS = ["discord", "sendReview", "sweep"] as const;
+export const LEGACY_KEYS = ["discord", "sendReview", "sweep", "engineTest"] as const;
+
+/** The Clot the old `engineTest` key names. */
+export function engineTestIn(json: unknown): string | undefined {
+  const named = (json as { engineTest?: { clot?: unknown } | null } | null)?.engineTest?.clot;
+  return typeof named === "string" ? named : undefined;
+}
 
 /** The legacy keys a configuration file still has, so the daemon can say so once. */
 export function legacyKeysIn(json: unknown): string[] {
@@ -482,9 +492,10 @@ export function renamedKeysIn(json: unknown): [string, string][] {
  * it so and a Clot deleted later is not brought back by the old key.
  */
 export function migrateHome(json: unknown): unknown {
-  if (typeof json !== "object" || json === null || !("home" in json || "sweep" in json)) return json;
+  if (typeof json !== "object" || json === null || !("home" in json || "sweep" in json || "engineTest" in json)) return json;
   const file = { ...(json as Record<string, unknown>) };
   delete file.sweep;
+  delete file.engineTest;
   if (!("home" in file)) return file;
   const clots = Array.isArray(file.clots) ? (file.clots as unknown[]) : [];
   const has = clots.some((c) => typeof (c as { name?: unknown } | null)?.name === "string" && slugOf((c as { name: string }).name) === LEGACY_HOME.name);
@@ -625,6 +636,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     permissions: Array.isArray(file.permissions) ? file.permissions : file.permissions === undefined ? [] : [file.permissions],
     projectPublication: file.projectPublication,
     models: file.models,
-    engineTest: file.engineTest,
+    engine: file.engine,
   };
 }

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { aboutOf, composioEntryProblems, legacyKeysIn, loadConfig, loadConfigLeaving, migrateHome, renamedKeysIn } from "../src/config.js";
+import { aboutOf, composioEntryProblems, engineTestIn, legacyKeysIn, migrateLegacy, loadConfig, loadConfigLeaving, migrateHome, renamedKeysIn } from "../src/config.js";
 import { DEFAULT_MODELS } from "../src/models.js";
 
 const json = {
@@ -14,7 +14,7 @@ const env = { CLAUDE_CODE_OAUTH_TOKEN: "c", CLOT_GITHUB_TOKEN: "gh", GITHUB_WEBH
 it("merges the config file and the environment", () => {
   expect(loadConfig(json, env)).toEqual({
     timeZone: "UTC",
-    engineTest: null,
+    engine: "opencode",
     models: DEFAULT_MODELS,
     image: "clots-clot:dev",
     ui: { owner: "me@example.com" },
@@ -70,6 +70,15 @@ it("reads the limit on open proposals", () => {
 
 it("rejects a limit on open proposals that is not a whole number of at least one", () => {
   for (const bad of [0, -1, 2.5, "many"]) expect(() => loadConfig({ ...json, maxProposals: bad }, env)).toThrow("maxProposals");
+});
+
+it("loads a file that still names a Clot for the engine test, says so once, and is without the key from then on", () => {
+  const old = { ...json, engineTest: { clot: "graphite" } };
+  expect(loadConfig(old, env)).toEqual(loadConfig(json, env));
+  expect(legacyKeysIn(old)).toEqual(["engineTest"]);
+  expect(engineTestIn(old)).toBe("graphite");
+  expect(engineTestIn({ ...json, engineTest: null })).toBeUndefined();
+  expect(migrateLegacy(old)).not.toHaveProperty("engineTest");
 });
 
 it("keeps the names global, daemon and sweep for the daemon's own use, and lets a Clot be named home", () => {

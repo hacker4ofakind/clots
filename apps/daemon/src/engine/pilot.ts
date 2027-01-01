@@ -13,12 +13,13 @@ import type { EngineSessions } from "./sessions.js";
 /** As it stands for the Clots of one plan. `signed-out`: it runs, and their turns wait for a sign-in to ChatGPT. */
 export type EngineState = { state: "off" | "ready" | "restarting" | "failed" | "signed-out"; reason?: string };
 
-export const TAKEN_CLOT = "Choose a new Clot for the engine test.";
 /** An outage shorter than this is not shown. */
 const SHOW_AFTER_MS = 5_000;
 const SIGN_IN_POLL_MS = 5_000;
 /** How long a change of the Claude sign-in waits for running turns. */
 const QUIET_MS = 2 * 60_000;
+/** How long the engine may take to run as it is to, running turns included. */
+const REMAKE_MS = 6 * 60_000;
 /** How long Claude's models may take to be listed before that is called a failure. */
 const CLAUDE_MS = 60_000;
 /** How long turns wait after a refused sign-in. */
@@ -72,6 +73,8 @@ export class EnginePilot {
   private renewing = false;
   /** Counts the looks for a sign-in: an earlier one, or one from before a sign-out, says nothing any more. */
   private looks = 0;
+  /** Told why the engine cannot be started, while somebody waits for it. */
+  private failing: ((reason: string) => void) | undefined;
   private showing: NodeJS.Timeout | undefined;
   private connecting: NodeJS.Timeout | undefined;
   private asking: NodeJS.Timeout | undefined;
@@ -155,6 +158,60 @@ export class EnginePilot {
     void this.hub.quiet(this.o.quietMs ?? QUIET_MS).then(() => this.engine.restart("it is started again for the Claude sign-in"));
   }
 
+  /**
+   * Has the engine run as its container is to be made now, which a change of who uses the Claude sign-in changes: one that runs otherwise is
+   * made anew, between turns. Resolves once it is up, and throws the reason when it is not in this time.
+   */
+  async remake(ms = REMAKE_MS): Promise<void> {
+    const end = Date.now() + ms;
+    await this.started(end);
+    if (await this.engine.asWanted()) return;
+    this.renewing = true;
+    this.outage();
+    await this.hub.quiet(Math.min(this.o.quietMs ?? QUIET_MS, Math.max(0, end - Date.now())));
+    this.engine.restart("it is made anew for the Claude sign-in");
+    await this.started(end);
+  }
+
+  private started(end: number): Promise<void> {
+    let up = false;
+    return this.within(end, () => up, () => this.engine.start().then(() => (up = true)));
+  }
+
+  /** The same, until turns on this plan can run. */
+  async bring(plan: Plan, ms = REMAKE_MS): Promise<void> {
+    const end = Date.now() + ms;
+    await this.remake(ms);
+    // One that was up already, and as wanted, has not been looked at for a plan that is new to it.
+    if (plan === "claude" && !this.claude) void this.connectClaude();
+    await this.within(end, () => this.ready(plan));
+  }
+
+  private async within(end: number, done: () => boolean, begin?: () => Promise<unknown>): Promise<void> {
+    let reason: string | undefined;
+    this.failing = (said) => (reason = said);
+    try {
+      void begin?.().catch(() => undefined);
+      while (!done()) {
+        if (reason !== undefined) throw new Error(reason);
+        if (Date.now() > end) throw new Error("it did not get ready in time");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    } finally {
+      this.failing = undefined;
+    }
+  }
+
+  /** Ends the engine: no Clot runs on it any more. */
+  async stop(): Promise<void> {
+    clearTimeout(this.showing);
+    this.showing = undefined;
+    this.renewing = false;
+    await this.hub.quiet(this.o.quietMs ?? QUIET_MS);
+    await Promise.race([this.hub.endAll(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
+    await this.engine.stop();
+  }
+
   /** Puts a folder in place that is no Clot's. */
   writeFolder(folder: string, files: Record<string, string>): Promise<void> {
     return this.engine.writeFolder(folder, files);
@@ -218,7 +275,10 @@ export class EnginePilot {
         // Too early: it is asked again.
       }
       if (over()) return;
-      if (Date.now() - began > CLAUDE_MS) this.show("claude", { state: "failed", reason: "it does not list Claude's models" });
+      if (Date.now() - began > CLAUDE_MS) {
+        this.failing?.("it does not list Claude's models");
+        this.show("claude", { state: "failed", reason: "it does not list Claude's models" });
+      }
       this.connecting = setTimeout(() => void look(), 500);
     };
     await look();
@@ -267,6 +327,7 @@ export class EnginePilot {
 
   private changed(state: EngineStateName, reason?: string): void {
     if (state === "restarting") this.outage();
+    if (state === "failed") this.failing?.(reason ?? "the reason is not known");
     if (state === "failed") this.showAll({ state: "failed", reason: reason ?? "the reason is not known" });
   }
 
@@ -336,5 +397,3 @@ export class EnginePilot {
   }
 }
 
-/** Why a Clot cannot try the engine, if it cannot: its session is Claude Code's, which the engine does not have. */
-export const refusal = (session: { id: string; started: boolean } | undefined, sessions: Pick<EngineSessions, "get">): string | undefined => (session?.started && !sessions.get(session.id) ? TAKEN_CLOT : undefined);

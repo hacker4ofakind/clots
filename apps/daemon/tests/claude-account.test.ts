@@ -310,8 +310,17 @@ describe("ClaudeAccount", () => {
     await s.account.keepFresh();
     expect(s.held.Pilot).toBeNull();
     expect([...s.ownLogins]).toEqual(["Home"]);
+    // One that cannot be reached is tried again until its copy is out, whoever is signed in.
+    await s.account.attach("Pilot");
     s.down.add("Pilot");
-    await expect(s.account.leaveOut("Pilot")).rejects.toThrow();
+    await s.account.leaveOut("Pilot");
+    expect(s.held.Pilot).not.toBeNull();
+    s.down.delete("Pilot");
+    await s.account.clearLeft();
+    expect(s.held.Pilot).not.toBeNull();
+    s.advance(HOUR);
+    await s.account.clearLeft();
+    expect(s.held.Pilot).toBeNull();
   });
 
   it("forgets a Clot that is removed", async () => {

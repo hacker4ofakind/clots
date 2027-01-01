@@ -181,7 +181,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 **Done when:** `tests/engine/switch.test.ts` and `pnpm test` pass.
 
-- [ ] Task 4 complete
+- [x] Task 4 complete
 
 ### Task 5: Build, deploy, backup and docs
 **Files:** `deploy/update.sh`, `deploy/setup-pi.sh`, `deploy/backup.sh`, `scripts/preflight.mjs`, `tests/deploy.test.ts`, `src/engine/container.ts` (`ENGINE_MEMORY`), `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `clots.config.example.json`, the canvas
@@ -313,6 +313,20 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - Claude Code gives an agent the whole tool where its file names a part (`Bash(git:*)`). The engine does the same now, where 1a took the tool away.
 - `contract.test.ts` runs the same checks of all of this on both engines.
 - One difference stays: OpenCode's `skill` tool takes no arguments, so a skill or command that the model loads by itself is told to take them from what it was asked.
+
+**Task 4**
+- `switchEngine` also answers `"failed"`: the new engine did not get ready and the old one serves. The daemon's side is in `engines.start` and `engines.serve` of `EngineSwitch` in `daemon.ts`.
+- Running workers are waited for before the queues are held, not after: a worker can run 90 minutes, and the chats go on meanwhile. No worker's turn starts from then on. While a move waits for a limit, nothing is held.
+- A recap is dropped the moment anything starts in its session (`Clot.begin`), so one that is there always counts. State keys: `engine:recap:<clot>`, `engine:recap-failed:<clot>`, `engine:recap-told:<clot>`, `engine:intro:<clot>` (the first note, for a stop between the switch and its post), `engine:move-waiting`, `engine:chatgpt-clot`.
+- A session that has not started moves as it is, with the seed it has. The reason `engine` has words of its own; a session with no recap uses `lost`.
+- A moved worker is marked with `worker-afresh:<id>` instead of being changed: its note is written when its next turn starts, and a restart in between does not wake it. Back on Claude Code its old transcript is removed first, since a session of that ID is there already.
+- Each Clot has a runner of both engines, and `runnerOf` picks one for each turn. The Clot on ChatGPT is known by `engine:chatgpt-clot` alone: `engineTest` counts only the first time, and only for a Clot whose session is not Claude Code's.
+- `EnginePilot` is always made and started only where a Clot runs on it. New: `bring(plan)`, `remake()`, `stop()`. `EngineContainer.stop` now tells of the engine's end as an outage does, and the channel can be opened again after it.
+- At its start the daemon stops the container of the engine that does not serve, so a stop in the middle of a switch leaves no two users of the sign-in.
+- `ClaudeAccount.leaveOut` no longer throws: `clearLeft`, called every minute on either engine, tries again. It reads nothing of the login.
+- Settings, Models says "No Clot runs on a ChatGPT plan." where it named `engineTest`.
+- `contract.test.ts` moves one real Clot from Claude Code to the engine and back: its plugin's skills, agents and commands, the shipped, taught and repository skills and the person's rules are there each time.
+- Not run: the wiring in `daemon.ts` in a running daemon. It would use the owner's `clots-claude-home`, which is the verifier's to do.
 
 ### Continuation handoff (2027-01-01)
 

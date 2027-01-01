@@ -102,7 +102,7 @@
       "hard": { "model": "astra", "effort": "high" }
     }
   },
-  "engineTest": null,
+  "engine": "opencode",
   "sources": {
     "email": [{ "account": "gmail", "shared": true, "address": "you@gmail.com", "password": "EMAIL_GMAIL_PASSWORD", "mailboxes": ["Clots"] }],
     "composio": [

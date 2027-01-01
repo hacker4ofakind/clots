@@ -8,8 +8,8 @@ import type { SeedReason } from "../types.js";
  * a restart goes on from there and nothing is done twice. All transitions are conditional on the phase they leave.
  */
 
-/** Why a session is being replaced, when the replacement may be audited. A move onto a repository is not one of these. */
-export type HandoffCause = Exclude<SeedReason, "move" | "lost">;
+/** Why a session is being replaced, when the replacement may be audited. A move, onto a repository or to another engine, is not one of these. */
+export type HandoffCause = Exclude<SeedReason, "move" | "engine" | "lost">;
 
 export type HandoffPhase = "ready" | "auditing" | "waiting" | "recap" | "complete";
 

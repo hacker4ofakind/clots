@@ -1154,23 +1154,6 @@ describe("workers on the engine", () => {
     expect(runner.turns.length).toBeGreaterThan(2);
   });
 
-  it("begin again from their brief once the Clot has left the engine", async () => {
-    await workers.start("graphite", onChatGpt);
-    finishTurn(runner.turns[0]);
-    await settle();
-    const id = store.workersOf("graphite")[0].id;
-    store.engine.begin(id, "graphite");
-    await rebuild({});
-    await workers.message("graphite", id, "Also b.ts.");
-    await advance(60_000);
-    await settle();
-    const req = runner.turns.at(-1)!.req;
-    expect(req.role === "worker" && req.newSessionId).toBe(id);
-    expect(req.prompt).toContain(fix.brief);
-    // The turn's number goes on, so no yes or report of an earlier turn stands for this one.
-    expect(store.getWorker(id)!.turnSeq).toBe(2);
-  });
-
   it("wait while the engine is away, with nothing used up, and start when it is back", async () => {
     ready = false;
     expect(await workers.start("graphite", onChatGpt)).toContain("it starts when the engine is ready");

@@ -4,8 +4,8 @@ export type Effort = "low" | "medium" | "high" | "xhigh";
 export type ModelName = "opus" | "sonnet" | "haiku" | "astra" | "sol" | "terra";
 
 /** Why a session was started: the previous one filled its context, the user asked for a fresh one, or the Clot moved onto a repository. */
-/** "lost": the engine has no record of the session any more, and the seed is the chat's last messages. */
-export type SeedReason = "context" | "user" | "move" | "usage" | "lost";
+/** "lost": there is no recap, and the seed is the chat's last messages. "engine": the Clot moved to the other engine. */
+export type SeedReason = "context" | "user" | "move" | "usage" | "engine" | "lost";
 
 export interface FileChange {
   path: string;

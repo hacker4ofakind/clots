@@ -83,8 +83,8 @@ export interface ClotDeps {
   held?: () => boolean;
   /** What the chat is to run on, read before each turn. Absent: the default on a Claude plan. */
   mainModel?: () => ModelChoice;
-  /** The Clot runs on the engine. Absent: on Claude Code. */
-  onEngine?: boolean;
+  /** The Clot runs on the engine now. Absent: on Claude Code. */
+  onEngine?: () => boolean;
   /** The spend log: books each turn's cost, and answers `/spend`. */
   spend?: { book(a: BookArgs): Promise<void>; report(clot: string): Promise<string> };
   /** Every Clot the daemon runs, this one included, each with a line on what it looks after. Absent: the Clot is told of no others. */
@@ -137,6 +137,11 @@ export class RewindError extends Error {
 
 /** How long a rewind waits for the running turn to end before it gives up, with nothing removed. */
 const REWIND_WAIT_MS = 30_000;
+
+/** Why a Clot has no recap for the other engine: the plan's limit, or what it was doing meanwhile, after which it is asked again. */
+export type MoveRecap = "ready" | "failed" | "again" | { resetsAt: number };
+/** A session that failed this many times to write its recap for the other engine moves without one. */
+const MOVE_TRIES = 3;
 
 /** How much of the chat a session gets whose predecessor was lost, in characters. */
 const LOST_SEED = 8_000;
@@ -204,6 +209,10 @@ export class Clot {
   private readonly handoffs: HandoffDriver;
   /** Ends the wait of a handoff that is sleeping. */
   private waker?: () => void;
+  /** What is to run between two turns, whatever holds the queue back. */
+  private between: (() => Promise<void>)[] = [];
+  /** The Clot is gone, or another object took its place: nothing runs here any more. */
+  private retired = false;
 
   constructor(private d: ClotDeps) {
     if (d.roster) this.roster = new SessionRoster({ store: d.store, name: d.name, roster: d.roster });
@@ -222,7 +231,7 @@ export class Clot {
 
     // A Clot taken off the engine has a session there that Claude Code cannot resume.
     const kept = store.activeSession(name)!;
-    if (!this.d.onEngine && kept.started && store.engine.get(kept.id)) await this.startAfresh("I run on another engine now, so I'm starting a new session from our last messages. My files and memory are as they were.");
+    if (this.d.onEngine?.() !== true && kept.started && store.engine.get(kept.id)) await this.startAfresh("I run on another engine now, so I'm starting a new session from our last messages. My files and memory are as they were.");
 
     // A command answered without a turn that a stop caught runs again first, and replays what it had done.
     for (const row of store.requeueCommands(name)) {
@@ -249,6 +258,7 @@ export class Clot {
     // A restart after the successor was committed and before its first note was posted.
     const unintroduced = store.audit.introPending(name);
     if (unintroduced && !store.conversation.get(`handoff-intro:${unintroduced.sessionId}`)) await this.handoffs.introduce(unintroduced);
+    await this.introduceMove();
     store.improvements.releaseOrphans(name);
     // Nothing is running after a restart either.
     await this.turnEnded();
@@ -429,6 +439,8 @@ export class Clot {
       this.turnNotStarted = true;
       return { push: () => false, stop: () => undefined, done: Promise.resolve({ sessionId: req.resume ?? req.newSessionId ?? "", contextPercent: 0, ok: false, responded: false }) };
     }
+    // A recap for the other engine counts only while nothing has run after it.
+    this.d.store.deleteState(this.moveKey);
     // The turn's calls that need the user's say are put to them, carrying the turn's outsider mark.
     const gate = this.liveRow === undefined ? undefined : this.d.calls?.(this.d.name, { outsider: this.liveRow.outsider, row: this.liveRow.id });
     const row = this.liveRow === undefined ? {} : { rowId: this.liveRow.id };
@@ -589,6 +601,7 @@ export class Clot {
   /** What a rewind does once the session is cut: the chat rows, the queue and the session's flags. All of it at once, with no wait in between. */
   private finishRewind(row: MessageRow, o: { cut: boolean; empty: boolean; keepInterrupted: boolean; stoppedWorkers: string[]; noteBase: number | undefined }, session: SessionRow): void {
     const { store, conv, name } = this.d;
+    store.deleteState(this.moveKey);
     const userIds = store.conversation.fromSeq(name, row.seq).filter((r) => r.kind === "user").map((r) => r.id);
     conv.removeFrom(name, row.id);
     // What the removed turns were told of memory is gone with them: it is given again.
@@ -657,7 +670,7 @@ export class Clot {
    */
   async beginMove(): Promise<{ ok: true } | { ok: false; error: string }> {
     const { store, name } = this.d;
-    if (this.draining || this.live || this.holdDrain) return { ok: false, error: `${name} is working right now. Try again when its turn has ended.` };
+    if (this.draining || this.live || this.holdDrain || this.between.length > 0) return { ok: false, error: `${name} is working right now. Try again when its turn has ended.` };
     this.draining = true;
     let held = false;
     try {
@@ -893,6 +906,11 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       while (true) {
         // A rewind holds the drain once the turn it stopped is over; what is pending goes on when it is done.
         if (this.holdDrain) return;
+        const job = this.between.shift();
+        if (job) {
+          await job();
+          continue;
+        }
         if (this.d.held?.()) return;
         const paused = store.getClot(name)!.pausedUntil;
         if (paused !== null && paused * 1000 > this.d.now().getTime()) return;
@@ -1186,10 +1204,123 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   /** A new session in the stead of one that cannot be gone on with, which starts from the chat's last messages. */
   private async startAfresh(note: string): Promise<void> {
     const { store, conv, name } = this.d;
-    const said = store.conversation.list(name, undefined, 60).filter((m) => m.kind === "user" || m.kind === "clot").slice(0, 30).reverse();
-    const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
-    store.createSession({ id: this.d.newId(), clot: name, seed: lines === "" ? null : lines.slice(-LOST_SEED), seedReason: "lost" });
+    store.createSession({ id: this.d.newId(), clot: name, seed: this.lastMessages(), seedReason: "lost" });
     await conv.post(name, note, { kind: "note" }).catch(() => undefined);
+  }
+
+  /** The chat's last 30 messages, cut to what a session is given in the stead of a recap. */
+  private lastMessages(): string | null {
+    const said = this.d.store.conversation.list(this.d.name, undefined, 60).filter((m) => m.kind === "user" || m.kind === "clot").slice(0, 30).reverse();
+    const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
+    return lines === "" ? null : lines.slice(-LOST_SEED);
+  }
+
+  /** Where the recap for the other engine is kept. Anything that runs in the session removes it. */
+  private get moveKey(): string {
+    return `engine:recap:${this.d.name}`;
+  }
+
+  /** The recap for the other engine, when this session has one that still counts. */
+  private moveRecap(sessionId: string): { recap: string; notesUpTo: number } | undefined {
+    const kept = JSON.parse(this.d.store.getState(this.moveKey) ?? "null") as { session: string; recap: string; notesUpTo: number } | null;
+    return kept?.session === sessionId ? kept : undefined;
+  }
+
+  /** How often this session failed to write one. Kept apart from the recap: a turn in between does not make it start over. */
+  private moveFailures(sessionId: string): number {
+    const [session, count] = (this.d.store.getState(`engine:recap-failed:${this.d.name}`) ?? "").split(" ");
+    return session === sessionId ? Number(count) : 0;
+  }
+
+  /**
+   * Gets this Clot ready to move to the other engine, between its turns: a handoff that is under way is finished, and its session writes
+   * a recap, unless the one it wrote still counts. It goes on as it was until `move`.
+   */
+  prepareMove(): Promise<MoveRecap> {
+    const { store, name } = this.d;
+    if (this.retired) return Promise.resolve("ready");
+    return new Promise((resolve) => {
+      this.between.push(async () => resolve(this.retired ? "ready" : await this.writeMoveRecap().catch((error): MoveRecap => {
+        console.error(`[${name}] the recap for the other engine failed:`, error);
+        return this.moveFailed(store.activeSession(name)!.id);
+      })));
+      this.kick();
+    });
+  }
+
+  private moveFailed(sessionId: string): MoveRecap {
+    const count = this.moveFailures(sessionId) + 1;
+    this.d.store.setState(`engine:recap-failed:${this.d.name}`, `${sessionId} ${count}`);
+    return count >= MOVE_TRIES ? "ready" : "failed";
+  }
+
+  private async writeMoveRecap(): Promise<MoveRecap> {
+    const { store, name } = this.d;
+    const limit = (): { resetsAt: number } | undefined => {
+      const until = store.getClot(name)!.pausedUntil;
+      return until !== null && until * 1000 > this.d.now().getTime() ? { resetsAt: until } : undefined;
+    };
+    if (this.handingOff() && (await this.handoffs.drive()) === "stopped") return limit() ?? "again";
+    const session = store.activeSession(name)!;
+    if (!session.started || this.moveRecap(session.id) || this.moveFailures(session.id) >= MOVE_TRIES) return "ready";
+    const limited = limit();
+    if (limited) return limited;
+    // One that is written again, because something ran after it, is not announced again.
+    const told = `engine:recap-told:${name}`;
+    const first = store.getState(told) !== session.id;
+    store.setState(told, session.id);
+    const written = await this.writeRecap("engine", first ? HANDOFF_TEXT.engine.notice : undefined, undefined, this.d.audit !== undefined);
+    if (written.kind === "limited") {
+      this.d.onLimit?.(written.resetsAt);
+      await this.pause(written.resetsAt);
+      return { resetsAt: written.resetsAt };
+    }
+    if (written.kind === "failed") return this.moveFailed(session.id);
+    store.setState(this.moveKey, JSON.stringify({ session: session.id, recap: written.recap, notesUpTo: written.notesUpTo }));
+    return "ready";
+  }
+
+  /** Replaces the session by one for the other engine. Called with the queue held, after `prepareMove`, in the transaction of the switch. */
+  move(): void {
+    const { store, name } = this.d;
+    const old = store.activeSession(name)!;
+    // One that has not run yet starts on the other engine as it would have here.
+    if (old.started) {
+      const kept = this.moveRecap(old.id);
+      if (kept && kept.notesUpTo > 0) store.clearNotes(name, kept.notesUpTo);
+      const id = this.d.newId();
+      store.createSession({ id, clot: name, ...(kept ? { seed: kept.recap, seedReason: "engine" } : { seed: this.lastMessages(), seedReason: "lost" }) });
+      store.audit.drop(old.id);
+      store.setState(`engine:intro:${name}`, id);
+    }
+    this.forgetMove();
+  }
+
+  /** Drops what was written down for a move. */
+  forgetMove(): void {
+    for (const key of [this.moveKey, `engine:recap-failed:${this.d.name}`, `engine:recap-told:${this.d.name}`]) this.d.store.deleteState(key);
+  }
+
+  /** Posts the first note of the session a move made, once, also after a stop between the two. */
+  async introduceMove(): Promise<void> {
+    const { store, conv, name } = this.d;
+    const id = store.getState(`engine:intro:${name}`);
+    if (id === undefined) return;
+    const session = store.activeSession(name);
+    if (session?.id === id && !store.conversation.get(`engine-intro:${id}`)) {
+      const recap = session.seedReason === "engine";
+      const text = recap ? `${HANDOFF_TEXT.engine.intro}\n\n${session.seed}` : HANDOFF_TEXT.engine.failed;
+      const posted = await conv.post(name, text, { kind: "note", id: `engine-intro:${id}`, ...(recap ? { recap } : {}) }).then(() => true, () => false);
+      if (!posted) return;
+      await this.d.onSessionClosed?.(name).catch((error) => console.error(`[${name}] the after-rollover hook failed:`, error));
+    }
+    store.deleteState(`engine:intro:${name}`);
+  }
+
+  /** The daemon is done with this object: whoever waits for it goes on. */
+  retire(): void {
+    this.retired = true;
+    for (const job of this.between.splice(0)) void job();
   }
 
   /** Leaves the input waiting while this Clot's memory cannot be brought up to date, says so once, and tries again later. */
@@ -1778,8 +1909,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     return outcomesNote(lines);
   }
 
-  /** The turn of the session being replaced that writes its recap. `notice` is posted once it has started. */
-  private async writeRecap(reason: HandoffCause | "move", notice: string, extra?: string, confined = false): Promise<RecapResult> {
+  /** The turn of the session being replaced that writes its recap. `notice`, if there is one, is posted once it has started. */
+  private async writeRecap(reason: HandoffCause | "move" | "engine", notice?: string, extra?: string, confined = false): Promise<RecapResult> {
     const { store, conv, name } = this.d;
     const old = store.activeSession(name)!;
     const parts: string[] = [];
@@ -1796,7 +1927,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
       onText: (text) => void parts.push(text),
       ...(confined ? { confined: {} } : {}),
     });
-    await conv.post(name, notice, { kind: "note" }).catch(() => undefined);
+    if (notice !== undefined) await conv.post(name, notice, { kind: "note" }).catch(() => undefined);
     conv.setState(name, "working");
     const result = await turn.done.finally(() => conv.setState(name, "idle"));
     this.touch(result);

@@ -196,7 +196,7 @@ test("a hand edit shows without a reload, a bad one says so, and putting it righ
 test("with no Clot on ChatGPT the section says how to try it, and offers nothing else", async ({ page }) => {
   await page.goto("/settings/models");
   await expect(row(page)).toContainText("Not in use");
-  await expect(row(page)).toContainText("engineTest");
+  await expect(row(page)).toContainText("No Clot runs on a ChatGPT plan.");
   await expect(chatgpt(page).getByRole("button")).toHaveCount(0);
   await expect(chatgpt(page).getByRole("combobox")).toHaveCount(0);
 });

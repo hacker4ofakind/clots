@@ -1113,6 +1113,15 @@ export class Store {
     return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'discussing' ORDER BY rowid").pluck().all(clot) as string[];
   }
 
+  /** Whether any session that runs on is Claude Code's own: a Clot's or a listed worker's that started, and that the engine does not have. */
+  hasClaudeCodeSessions(): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM (SELECT id FROM sessions WHERE active = 1 AND started = 1 UNION SELECT id FROM workers WHERE started = 1 AND status IN ('queued', 'running', 'idle')) WHERE id NOT IN (SELECT session_id FROM engine_sessions) LIMIT 1")
+        .get() !== undefined
+    );
+  }
+
   /** Whether a session is a Clot's current one or that of a worker still listed. */
   usesSession(id: string): boolean {
     if (this.db.prepare("SELECT 1 FROM sessions WHERE id = ? AND active = 1").get(id) !== undefined) return true;

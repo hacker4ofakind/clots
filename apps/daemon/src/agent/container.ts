@@ -455,6 +455,7 @@ export const workerExec = {
   killSession: (container: string, sessionId: string) => ["exec", container, "pkill", "-f", sessionId],
   deleteSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   sessionExists: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
+  removeSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cat "$f"', "sh", sessionId],
   // The part cut away is kept beside the transcript (one backup, overwritten by the next cut) as evidence. With 0 lines to keep the transcript goes: the session begins again.
   truncateSession: (container: string, sessionId: string, keepLines: number) => [
@@ -549,6 +550,11 @@ export async function sessionExistsAsync(container: string, sessionId: string): 
     () => true,
     () => false,
   );
+}
+
+/** Removes Claude Code's transcript of a session, if it has one. */
+export async function removeSession(container: string, sessionId: string): Promise<void> {
+  await docker(workerExec.removeSession(container, sessionId));
 }
 
 /** A session's transcript as Claude Code wrote it (one JSON entry per line), or undefined when the container holds none. */

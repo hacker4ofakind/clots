@@ -21,7 +21,7 @@ export interface ChatGptDeps {
 export interface ModelRouteDeps {
   config: ConfigStore;
   announce: (e: { applied: string[]; needsRestart: string[]; fromFile: boolean }) => void;
-  chatgpt: () => ChatGptDeps | { clot: string; refused: string } | undefined;
+  chatgpt: () => ChatGptDeps | undefined;
   /** The Claude plan's windows, as last read. */
   claudeWindows: () => UsageWindowView[];
 }
@@ -31,7 +31,6 @@ export function registerModelRoutes(api: UiApi, d: ModelRouteDeps): void {
   const status = (): ChatGptStatus => {
     const at = d.chatgpt();
     if (at === undefined) return { state: "unused", windows: [], attempt: null };
-    if ("refused" in at) return { state: "failed", clot: at.clot, reason: at.refused, windows: [], attempt: null };
     const now = at.state();
     const state = now.state === "failed" ? "failed" : at.ready() ? "signed-in" : at.up() && now.state === "signed-out" ? "signed-out" : "starting";
     const email = state === "signed-in" ? at.email() : undefined;
@@ -39,7 +38,7 @@ export function registerModelRoutes(api: UiApi, d: ModelRouteDeps): void {
   };
   const engine = (): ChatGptDeps => {
     const at = d.chatgpt();
-    if (at === undefined || "refused" in at || !at.up()) throw new ApiError(503, "The engine isn't running yet. Try again in a moment.");
+    if (at === undefined || !at.up()) throw new ApiError(503, "The engine isn't running yet. Try again in a moment.");
     return at;
   };
   const page = (): ModelsPage => ({

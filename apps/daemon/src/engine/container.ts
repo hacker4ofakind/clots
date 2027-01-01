@@ -57,6 +57,8 @@ export function engineConfig(providers?: Record<string, unknown>): Record<string
 
 export type EngineStateName = "starting" | "ready" | "restarting" | "failed";
 
+export const ENGINE_CONTAINER = "clots-engine";
+
 export interface EngineContainerOptions {
   /** Where the password and ID of the running engine are kept, for the next daemon to join it. */
   state: { get(): string | undefined; set(value: string): void };
@@ -135,7 +137,7 @@ export class EngineContainer {
   private folders = new Map<string, Promise<Hello>>();
 
   constructor(private o: EngineContainerOptions) {
-    this.name = o.name ?? "clots-engine";
+    this.name = o.name ?? ENGINE_CONTAINER;
     this.bridge = new Bridge({
       connect: () => {
         const child = spawn("docker", ["exec", "-i", this.name, "node", "/opt/clots/bridge.mjs"], { stdio: ["pipe", "pipe", "ignore"] });
@@ -168,8 +170,10 @@ export class EngineContainer {
 
   /** Resolves once the engine is up and its plugin has refused the test call; tries for as long as it takes. */
   start(): Promise<Engine> {
-    if (this.engine) return Promise.resolve(this.engine);
+    // One that is still being checked is not up yet.
+    if (this.engine && !this.starting) return Promise.resolve(this.engine);
     this.stopped = false;
+    this.bridge.reopen();
     return (this.starting ??= this.keepTrying(true));
   }
 
@@ -183,8 +187,12 @@ export class EngineContainer {
     this.starting = undefined;
   }
 
+  /** Ends the engine. What was known of it is forgotten, as after an outage: it may be made anew before it runs again. */
   async stop(): Promise<void> {
+    const ran = this.engine !== undefined;
     this.detach();
+    this.folders.clear();
+    if (ran) for (const cb of this.down) cb();
     await run("docker", ["stop", "-t", "5", this.name]).catch(() => undefined);
   }
 
@@ -212,6 +220,12 @@ export class EngineContainer {
   /** Starts the engine again on purpose. Its turns are ended and taken up again, as after any outage. */
   restart(why: string): void {
     this.wentDown(why);
+  }
+
+  /** Whether what is there is as it would be made now. */
+  async asWanted(): Promise<boolean> {
+    const found = await this.inspect();
+    return found !== undefined && (await this.fits(found));
   }
 
   /** The event stream broke: look now instead of at the next probe. */

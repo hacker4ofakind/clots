@@ -17,7 +17,7 @@ const POLL_MS = 1500;
 const PAGE = "https://auth.openai.com/";
 
 function texts(status: ChatGptStatus): { title: string; line: string } {
-  if (status.state === "unused") return { title: "Not in use", line: "To try it with one Clot, name a new Clot as engineTest in clots.config.json and restart Clots." };
+  if (status.state === "unused") return { title: "Not in use", line: "No Clot runs on a ChatGPT plan." };
   if (status.state === "failed") return { title: "The engine can't start", line: status.reason ?? "The reason is not known. Check the server log." };
   if (status.state === "signed-in") return { title: signedInAs(status.email), line: usageLine(status.windows) };
   const waits = `${status.clot ?? "Its Clot"} waits`;

@@ -24,6 +24,11 @@ export const HANDOFF_TEXT: Record<Exclude<SeedReason, "lost">, { notice: string;
     failed: "The recap could not be written, so nothing was moved.",
     intro: "New session, started because I was moved onto a repository. This is the recap of the previous one. Correct anything that is wrong before I continue.",
   },
+  engine: {
+    notice: "Moving to the new engine. Writing a recap…",
+    failed: "This Clot's session could not be summed up, so it starts again from its last messages.",
+    intro: "New session on the new engine. This is the recap of the previous one.",
+  },
   usage: {
     notice: "Your 5-hour usage is at 90%, so I'm starting a fresh session, which will be cheaper to carry on from. Writing a recap...",
     failed: "Your 5-hour usage is at 90%, but the recap for a fresh session could not be written, so this session stays open. Send `/close` to try again.",

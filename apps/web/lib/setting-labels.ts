@@ -18,7 +18,7 @@ const LABELS: Record<string, string> = {
   hold: "The wait for events",
   projectPublication: "Publishing small project changes",
   models: "The models",
-  engineTest: "The engine test",
+  engine: "The engine",
   spend: "The spending warning",
   gates: "The schedule",
   clots: "The Clots list",

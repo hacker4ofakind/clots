@@ -46,6 +46,9 @@ export class ClaudeAccount {
   private readonly clots = new Set<string>();
   /** The Clots whose container may still hold a copy that is to go: tried again until it is out. */
   private readonly toClear = new Set<string>();
+  /** The Clots that get no copy, and whose container may still hold one: tried again until it is out, whoever is signed in. */
+  private readonly leaving = new Set<string>();
+  private leaveFrom = 0;
   /** Nobody is signed in, but something of a login is still in its home, as read there: removing it is tried until it is gone. */
   private unclean = false;
   private status: "unread" | ClaudeAccountState["state"] = "unread";
@@ -102,22 +105,43 @@ export class ClaudeAccount {
   attach(clot: string): Promise<void> {
     return this.serial(async () => {
       this.clots.add(clot);
+      this.leaving.delete(clot);
       await this.hand(clot);
     });
   }
 
-  /** A Clot whose sessions do not run on Claude: its container holds no login, and none that an earlier start left there. */
+  /** A Clot whose sessions do not run in its container: that holds no login, and none that an earlier start left there. One that cannot be reached is tried again. */
   leaveOut(clot: string): Promise<void> {
     return this.serial(async () => {
       this.clots.delete(clot);
       this.toClear.delete(clot);
       this.o.ownLogins.delete(clot);
-      await this.o.writeCopy(clot, null);
+      this.leaving.add(clot);
+      await this.takeOut(clot);
+    });
+  }
+
+  private async takeOut(clot: string): Promise<void> {
+    await this.o.writeCopy(clot, null).then(
+      () => this.leaving.delete(clot),
+      (error) => {
+        this.leaveFrom = this.now() + RETRY_MS;
+        this.o.log?.(`[${clot}] the Claude sign-in could not be taken out of its container; it is tried again: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    );
+  }
+
+  /** Called every minute, whichever engine serves: takes out the copies that could not be taken out before. Reads nothing of the login. */
+  async clearLeft(): Promise<void> {
+    if (this.leaving.size === 0 || this.now() < this.leaveFrom) return;
+    await this.serial(async () => {
+      for (const clot of [...this.leaving]) await this.takeOut(clot);
     });
   }
 
   /** The Clot is gone. */
   detach(clot: string): void {
+    this.leaving.delete(clot);
     this.clots.delete(clot);
     this.toClear.delete(clot);
     this.o.ownLogins.delete(clot);

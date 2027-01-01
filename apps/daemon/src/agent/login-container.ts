@@ -14,6 +14,8 @@ import { containerStep, ensureNetwork, networkName } from "./container.js";
 const run = promisify(execFile);
 
 export const LOGIN_CONTAINER = "clots-claude";
+/** Keeps the login. Mounted by this container, or by the engine's while that serves: never by both at work. */
+export const LOGIN_VOLUME = `${LOGIN_CONTAINER}-home`;
 const HOME = "/home/clot";
 
 /** Every `docker exec` here gives up after this long, but a renewal, which waits on the network. */
@@ -30,7 +32,7 @@ export async function ensureLoginContainer(image: string): Promise<void> {
   if (step === "recreate") await run("docker", ["rm", "-f", LOGIN_CONTAINER]);
   if (step === "create" || step === "recreate") {
     await ensureNetwork(LOGIN_CONTAINER);
-    await run("docker", ["run", "-d", "--init", "--name", LOGIN_CONTAINER, "--restart", "unless-stopped", "--network", networkName(LOGIN_CONTAINER), "-v", `${LOGIN_CONTAINER}-home:${HOME}`, image]);
+    await run("docker", ["run", "-d", "--init", "--name", LOGIN_CONTAINER, "--restart", "unless-stopped", "--network", networkName(LOGIN_CONTAINER), "-v", `${LOGIN_VOLUME}:${HOME}`, image]);
   } else if (step === "start") await run("docker", ["start", LOGIN_CONTAINER]);
 }
 

@@ -233,4 +233,29 @@ describe.skipIf(!ENGINE_TESTS)("the Claude sign-in in the real engine", { timeou
     for (const box of [name, work]) expect(docker("exec", box, "sh", "-c", "ls /tmp")).not.toContain("reviewed");
     model.answer = undefined;
   });
+
+  it("goes and comes with the switch, while the engine runs on, and nothing is left running at the end", async () => {
+    claude = false;
+    await pilot.remake();
+    expect(docker("inspect", "-f", "{{json .Mounts}}", name)).not.toContain(volume);
+    claude = true;
+    await pilot.bring("claude");
+    expect(docker("inspect", "-f", "{{json .Mounts}}", name)).toContain(volume);
+    expect((await turn("AFTER-THE-SWITCH")).ok).toBe(true);
+    // One that is as it should be is left as it is.
+    const before = docker("inspect", "-f", "{{.Id}} {{.State.StartedAt}}", name);
+    await pilot.bring("claude");
+    expect(docker("inspect", "-f", "{{.Id}} {{.State.StartedAt}}", name)).toBe(before);
+    await pilot.stop();
+    expect(pilot.ready("claude")).toBe(false);
+    expect(docker("inspect", "-f", "{{.State.Running}}", name)).toBe("false");
+    await pilot.bring("claude");
+    expect(await turn("AFTER-A-STOP")).toMatchObject({ ok: true });
+  }, 150_000);
+
+  it("gives the reason when the engine cannot be started for the switch", async () => {
+    const broken = new EnginePilot({ planOf: () => "claude", plans: () => ["claude"], models: (plan) => DEFAULT_MODELS[plan], sessions, container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: { pluginDirs: () => [], userRules: () => "", mayRead: async () => ({ ok: true }) }, onState: () => undefined, onReady: () => undefined, log: () => undefined });
+    await expect(broken.bring("claude")).rejects.toThrow("the image clots-no-such-image:x is missing");
+    await broken.stop();
+  }, 30_000);
 });

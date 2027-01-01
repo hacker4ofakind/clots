@@ -5,7 +5,7 @@ import type { AgentRunner, TurnRequest, TurnResult } from "../../src/agent/runne
 import { Clot } from "../../src/clot.js";
 import { loadConfig } from "../../src/config.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
-import { EnginePilot, refusal, TAKEN_CLOT, type EngineState } from "../../src/engine/pilot.js";
+import { EnginePilot, type EngineState } from "../../src/engine/pilot.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
 import { DEFAULT_MODELS, type Plan } from "../../src/models.js";
 import { Store } from "../../src/store.js";
@@ -17,22 +17,6 @@ const ON_CHATGPT = { planOf: (): Plan => "chatgpt", plans: (): Plan[] => ["chatg
 const NO_FOLDERS = { pluginDirs: () => [], userRules: () => "", mayRead: async () => ({ ok: true as const }) };
 
 describe("the Clot that tries the engine", () => {
-  it("is named in the configuration, and is none by default", () => {
-    const env = { CLAUDE_CODE_OAUTH_TOKEN: "t", GITHUB_WEBHOOK_SECRET: "s", CLOT_GITHUB_TOKEN: "g" };
-    const file = { timeZone: "UTC", image: "i", clots: [{ name: "x" }] };
-    expect(loadConfig(file, env).engineTest).toBeNull();
-    expect(loadConfig({ ...file, engineTest: { clot: "x" } }, env).engineTest).toEqual({ clot: "x" });
-  });
-
-  it("must be a new one, or one whose session is the engine's already", () => {
-    const sessions = new EngineSessions(new Database(":memory:"));
-    expect(refusal(undefined, sessions)).toBeUndefined();
-    expect(refusal({ id: "s", started: false }, sessions)).toBeUndefined();
-    expect(refusal({ id: "s", started: true }, sessions)).toBe(TAKEN_CLOT);
-    sessions.begin("s", "x");
-    expect(refusal({ id: "s", started: true }, sessions)).toBeUndefined();
-  });
-
   it("does not hold its caller up, and says why it cannot start", async () => {
     const states: EngineState[] = [];
     const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => undefined, log: () => undefined, showAfterMs: 50 });
