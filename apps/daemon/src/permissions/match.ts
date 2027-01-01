@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expandHome, globMatch, matchesRule, type ParsedRule } from "@clots/ui-api-schemas";
+import { expandHome, globMatch, isConnectorTool, matchesRule, type ParsedRule } from "@clots/ui-api-schemas";
 import { parseDeletes, type DeleteTarget } from "./deletes.js";
 import type { ResolvedRules, ValidRule } from "./rules.js";
 import { filesIn, namesIn, UNREADABLE } from "./shell-reading.js";
@@ -36,7 +36,8 @@ function matcher(call: DaemonCall): (rule: ParsedRule) => boolean {
     case "mcp":
       return on("mcp", `${call.server}:${call.tool}`);
     case "connector":
-      return on("connector", call.name);
+      // No session has a claude.ai connector any more: a rule about one is kept and covers nothing.
+      return isConnectorTool(call.name) ? () => false : on("connector", call.name);
     case "browser":
       return on("browser", call.host);
     case "bash": {

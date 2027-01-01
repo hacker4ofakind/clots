@@ -86,7 +86,7 @@ sudo tailscale set --hostname=clots
 
 5. Open `https://clots.<tailnet>.ts.net:8443` from any device on your tailnet. On a fresh install your first Clot walks you through the rest (see [Setup chat](#setup-chat)).
 
-   An install that already has chats gets no setup chat: sign in to Claude from Settings, Models (or from the setup checklist of a Clot you create in the app). You sign in once and every Clot uses it: open Claude, sign in, and paste the code it shows. Until then Clots use the token from `.env`, without your claude.ai connectors or your plan's limits.
+   An install that already has chats gets no setup chat: sign in to Claude from Settings, Models (or from the setup checklist of a Clot you create in the app). You sign in once and every Clot uses it: open Claude, sign in, and paste the code it shows. Until then Clots use the token from `.env` instead of your plan's limits.
 
 ### The public address
 
@@ -156,7 +156,7 @@ The message box formats Markdown as you type it, and your messages show it the s
 
 The Clot you talk to doesn't change code itself. It reads, investigates and decides, then hands code work to workers, which run in their own branch and open a pull request. You can ask for a worker directly ("fix the flaky login test"). Whenever a worker stops, the Clot wakes up and decides what comes next: when the worker reports or asks something, fails, is cut off by the usage limit, or its pull request is merged or closed.
 
-Workers have the same email, calendar, Composio, MCP and claude.ai connector tools as the Clot you talk to, under the same rules, so a worker can send the email or update the ticket that belongs to its work. Workers of the same Clot can also see each other and send each other notes, so two working on related changes can agree on who touches which files. Once you sign in to Claude, every Clot can use your claude.ai connectors (Gmail, Notion and the rest): anything that only reads runs at once, and anything that could change something shows up as a card with every argument and runs only when you press **Run**. A **Run** covers one call, made straight away: if the Clot doesn't make it then (its turn failed, say), the next time it wants to, it asks you again.
+Workers have the same email, calendar, Composio and MCP tools as the Clot you talk to, under the same rules, so a worker can send the email or update the ticket that belongs to its work. Workers of the same Clot can also see each other and send each other notes, so two working on related changes can agree on who touches which files. Clots can't use the connectors of your claude.ai account: connect those services in Settings, Integrations instead (see [Connecting services](#connecting-services)).
 
 The first Clot in the list (drag one to the top of the rail to change it) gets whatever nothing else claims: events from a repository no Clot is bound to, and events from a shared account no rule routed. An event from a shared account that clearly belongs to another Clot's project goes on to that Clot.
 
@@ -206,7 +206,7 @@ A permission rule makes a Clot ask you first, or refuses it outright, whatever t
 | `Clots(<tool>)` | A daemon tool, by its name, or how a [project change](#changing-the-projects-own-guidance) is published | `Clots(email_send)` |
 | `Composio(<slug>)` | A Composio tool | `Composio(LINEAR_DELETE_*)` |
 | `Mcp(<server>:<tool>)` | A tool of an MCP server | `Mcp(elevenlabs:*)` |
-| `mcp__<server>__<tool>` | A claude.ai connector's tool | `mcp__claude_ai_Slack__*` |
+| `mcp__<server>__<tool>` | A tool by the full name a session calls it by | `mcp__clots__email_send` |
 | `Browser(<host>)` | Clicking, typing, choosing or uploading on that site | `Browser(*.chase.com)` |
 | `Delete(<path>)` | A shell command that deletes there. A worker's own worktree and `/tmp` are never covered. | `Delete(~/exports/**)` |
 

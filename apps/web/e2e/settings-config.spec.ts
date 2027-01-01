@@ -25,16 +25,12 @@ test("General shows the daemon's defaults for the new settings, and each one sav
   for (const name of ["Clots", "Incoming events", "Spending"]) await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await expect(field(page, "Wait for quiet")).toHaveValue("60");
   await expect(field(page, "Longest wait")).toHaveValue("120");
-  await expect(page.getByRole("switch", { name: "Look through claude.ai connectors" })).toBeChecked();
-  await expect(page.getByRole("group", { name: "Look every" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Look every, hours" })).toHaveValue("3");
+  await expect(page.getByText(/connectors/)).toHaveCount(0);
   await expect(page.getByRole("switch", { name: "Warn about weekly spending" })).toBeChecked();
   await expect(field(page, "Weekly limit")).toHaveValue("50");
 
   await field(page, "Wait for quiet").fill("30");
   await field(page, "Longest wait").fill("90");
-  await page.getByRole("textbox", { name: "Look every, hours" }).fill("1");
-  await page.getByRole("textbox", { name: "Look every, minutes" }).fill("30");
   await field(page, "Weekly limit").fill("120");
   await save(page).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -43,22 +39,18 @@ test("General shows the daemon's defaults for the new settings, and each one sav
   await loaded(page);
   await expect(field(page, "Wait for quiet")).toHaveValue("30");
   await expect(field(page, "Longest wait")).toHaveValue("90");
-  await expect(page.getByRole("textbox", { name: "Look every, minutes" })).toHaveValue("30");
   await expect(field(page, "Weekly limit")).toHaveValue("120");
 });
 
-test("switching the sweep and the spending warning off hides their numbers, and off reads back as off", async ({ page }) => {
+test("switching the spending warning off hides its number, and off reads back as off", async ({ page }) => {
   await page.goto("/settings/general");
   await loaded(page);
-  await page.getByRole("switch", { name: "Look through claude.ai connectors" }).click();
-  await expect(page.getByRole("group", { name: "Look every" })).toHaveCount(0);
   await page.getByRole("switch", { name: "Warn about weekly spending" }).click();
   await expect(field(page, "Weekly limit")).toHaveCount(0);
   await save(page).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.reload();
   await loaded(page);
-  await expect(page.getByRole("switch", { name: "Look through claude.ai connectors" })).not.toBeChecked();
   await expect(page.getByRole("switch", { name: "Warn about weekly spending" })).not.toBeChecked();
   // Turned on again, the warning starts from the daemon's default.
   await page.getByRole("switch", { name: "Warn about weekly spending" }).click();

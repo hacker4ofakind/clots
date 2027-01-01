@@ -345,9 +345,9 @@ describe("Clot", () => {
     expect(conv.postsFor("graphite")).toContain("On it.");
   });
 
-  it("gives each turn a connector gate for the row it runs", async () => {
+  it("gives each turn a gate for its calls, for the row it runs", async () => {
     const rows: unknown[] = [];
-    extra = { calls: (name, turn) => (rows.push({ name, ...turn }), { take: () => false, ask: async () => "", askRule: async () => "" }) };
+    extra = { calls: (name, turn) => (rows.push({ name, ...turn }), { take: () => false, askRule: async () => "" }) };
     clot = build();
     await clot.onMessage(msg("first"));
     await clot.onMessage(msg("second"));

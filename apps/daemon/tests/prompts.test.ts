@@ -136,7 +136,7 @@ describe("a new session's recap block", () => {
   it("says to check before answering, and which reads work while locked, whatever the recap says was refused", () => {
     const prompt = buildPrompt({ ...base, seed: "`gh api` was refused." });
     expect(prompt).toContain("Before you answer or act on it, check the current state");
-    expect(prompt).toContain("`gh issue view`, `gh pr view` and the connectors that read work while you are locked, so try them even when the recap says another command was refused.");
+    expect(prompt).toContain("`gh issue view` and `gh pr view` work while you are locked, so try them even when the recap says another command was refused.");
   });
 
   it("says not to give as current what was not checked, such as something the user asked it to leave alone", () => {

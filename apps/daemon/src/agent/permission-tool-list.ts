@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SharedTools } from "../tools.js";
 
 const always = { alwaysLoad: true };
-const rule = z.string().min(1).max(500).describe("The rule: Bash(npm publish:*), Read(path), Edit(path), WebFetch(domain:host), Clots(<daemon tool>), Composio(<slug glob>), Mcp(<server>:<tool glob>), mcp__<connector>__<tool glob>, Browser(<host glob>) or Delete(<path glob>).");
+const rule = z.string().min(1).max(500).describe("The rule: Bash(npm publish:*), Read(path), Edit(path), WebFetch(domain:host), Clots(<daemon tool>), Composio(<slug glob>), Mcp(<server>:<tool glob>), Browser(<host glob>) or Delete(<path glob>).");
 const scope = z.enum(["all", "this"]).describe('"all" binds every Clot, "this" only yours.');
 const action = z.enum(PERMISSION_ACTIONS);
 

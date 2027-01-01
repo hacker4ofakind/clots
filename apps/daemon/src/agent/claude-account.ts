@@ -39,7 +39,7 @@ export interface LoginHome {
  * turn that ends in an authentication error has the login renewed; a rejected renewal means the login is dead, which moves every Clot back
  * to the token and is said once in a chat.
  *
- * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter, the sweep). Everything that changes the
+ * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter). Everything that changes the
  * login or a copy runs one at a time.
  */
 export class ClaudeAccount {
@@ -275,24 +275,4 @@ export class ClaudeAccount {
     this.queue = run.catch(() => undefined);
     return run;
   }
-}
-
-/**
- * The sweep's `run`: a one-off session in the first Clot that holds the login, looked up at each call so a
- * sign-in takes effect without a restart. With none, it skips.
- */
-export function accountRun<Req, Res extends { ok: boolean; error?: string }>(o: {
-  names: () => string[];
-  ownLogins: ReadonlySet<string>;
-  runnerOf: (clot: string) => { runOneOff(req: Req): Promise<Res> } | undefined;
-  /** Told which Clot a run started in, since the first with a login can change while it runs. */
-  ran?: (clot: string) => void;
-}): (req: Req) => Promise<Res> {
-  return async (req) => {
-    const clot = o.names().find((name) => o.ownLogins.has(name));
-    const runner = clot === undefined ? undefined : o.runnerOf(clot);
-    if (runner !== undefined) o.ran?.(clot!);
-    // The type is the caller's one-off result: it has `ok` and `error`, and the skip says nothing else.
-    return runner === undefined ? ({ ok: false, error: "no claude.ai login" } as Res) : runner.runOneOff(req);
-  };
 }

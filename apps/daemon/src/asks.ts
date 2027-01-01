@@ -6,7 +6,7 @@ import type { UiEventType } from "./ui-api/events.js";
 export type { AskRow } from "./store.js";
 export type { AskResult } from "@clots/ui-api-schemas";
 
-export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "connector" | "tool" | "permission" | "improvement" | "publication";
+export type AskKindName = "rule" | "email" | "merge" | "choice" | "memory" | "composio" | "config" | "restart" | "browser" | "intervention" | "skill" | "plugin-update" | "mcp" | "tool" | "permission" | "improvement" | "publication";
 
 /** The inbox row an ask's close hands to its Clot, stored in the same transaction as the close. */
 export interface HandOver {
@@ -349,6 +349,15 @@ export class Asks {
     if (!ask || ask.state !== "open") return false;
     const kind = this.kinds.get(ask.kind);
     return this.finish(ask, "withdrawn", `Withdrawn: ${ask.summary} (${reason}). Ask again if it still makes sense.`, `Withdrawn: ${ask.summary} (${reason})`, { onlyOpen: true, also: () => kind?.withdrawn?.(ask, reason) });
+  }
+
+  /** Withdraws every ask still open of a kind that is gone for good, one being carried out included, with words of its own. */
+  async retire(kind: string, say: (ask: AskRow) => { note: string; line: string }): Promise<void> {
+    for (const ask of this.d.store.openAsks()) {
+      if (ask.kind !== kind) continue;
+      const { note, line } = say(ask);
+      await this.finish(ask, "withdrawn", note, line, {});
+    }
   }
 
   /** Withdraws every open ask of a kind whose payload matches. */

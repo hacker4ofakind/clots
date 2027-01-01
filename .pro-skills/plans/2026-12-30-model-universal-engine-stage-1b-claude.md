@@ -99,7 +99,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 **Done when:** `pnpm test`, `pnpm run typecheck` and `pnpm run lint` pass, and `grep -ri "claude_ai\|connectors"` over `apps/daemon/src`, `apps/web/{app,components,lib}` and `README.md` finds only the lines named here.
 
-- [ ] Task 1 complete
+- [x] Task 1 complete
 
 ### Task 2: The engine serves two plans
 **Files:** `src/engine/pilot.ts`, `runner.ts`, `events.ts`, `folder.ts`, `prices.ts`, `src/models.ts`, `src/clot.ts`, `src/daemon.ts`, `src/workers.ts`, `src/spend.ts`, `src/ui-api/routes/models.ts`, `tests/engine/pilot.test.ts`, `tests/spend.test.ts`, `tests/workers.test.ts`, `tests/ui-api/models-routes.test.ts`

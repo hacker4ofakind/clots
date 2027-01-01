@@ -71,6 +71,18 @@ test("says what is wrong with a rule as it is typed, and keeps Add disabled", as
   await expect(add).toBeEnabled();
 });
 
+test("keeps a rule about a claude.ai connector, marked as no longer used, and takes no new one", async ({ page, request }) => {
+  await gotoLive(page, "/settings/permissions");
+  await control(request, "/config-write", { patch: { permissions: [{ rule: "mcp__claude_ai_Slack__*", action: "deny", note: "Not at work" }] } });
+  await expect(rule(page, "mcp__claude_ai_Slack__*")).toContainText("No longer used · Not at work", { timeout: 15_000 });
+  await rule(page, "mcp__claude_ai_Slack__*").getByRole("radio", { name: "Ask" }).click();
+  await expect(rule(page, "mcp__claude_ai_Slack__*").getByRole("radio", { name: "Ask" })).toBeChecked();
+  const shared = section(page, "All Clots");
+  await shared.getByRole("textbox", { name: "New rule for All Clots", exact: true }).fill("mcp__claude_ai_Gmail__*");
+  await expect(shared.getByRole("alert")).toHaveText("claude.ai connectors are no longer supported, so a rule about one would cover nothing.");
+  await expect(shared.getByRole("button", { name: "Add rule for All Clots" })).toBeDisabled();
+});
+
 test("warns about a rule the file holds that is not applied, and keeps the others", async ({ page, request }) => {
   await gotoLive(page, "/settings/permissions");
   await control(request, "/config-write", { patch: { permissions: [{ rule: "Bash(", action: "deny" }, { rule: "WebSearch", action: "ask" }] } });

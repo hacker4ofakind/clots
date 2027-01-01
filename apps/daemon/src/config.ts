@@ -214,7 +214,6 @@ const FileSchema = z.object({
   // The address the tunnel gives the intake port, for webhooks and OAuth logins.
   publicUrl: z.url().optional(),
   gates: GatesSchema,
-  sweep: z.strictObject({ enabled: z.boolean().default(true), everyMinutes: z.number().int().min(15).default(180) }).prefault({}),
   // An explicit {} means no warning.
   spend: z.strictObject({ weeklyWarnUsd: z.number().positive().optional() }).default({ weeklyWarnUsd: 50 }),
   sources: SourcesSchema,
@@ -325,8 +324,6 @@ export interface Config {
   publicUrl: string;
   /** The windows in which the Clots step back, and the five-hour utilization at which the lead-in holds. */
   gates: GateConfig;
-  /** The periodic read of the claude.ai connectors. */
-  sweep: { enabled: boolean; everyMinutes: number };
   /** `weeklyWarnUsd`: a Clot that spends more than this in a week is reported once. Absent: no warning. */
   spend: { weeklyWarnUsd?: number };
   sources: Sources;
@@ -461,10 +458,11 @@ function strayServers(json: unknown, config: Config): SkippedAccount[] {
 }
 
 /**
- * Keys an earlier version wrote that no longer mean anything: `discord` (the chat moved to the web UI) and
- * `sendReview` (every ask now has the one deadline). They are ignored, so a file from before still loads.
+ * Keys an earlier version wrote that no longer mean anything: `discord` (the chat moved to the web UI),
+ * `sendReview` (every ask now has the one deadline) and `sweep` (the claude.ai connectors are not read any more).
+ * They are ignored, so a file from before still loads, and the next save leaves `sweep` out.
  */
-export const LEGACY_KEYS = ["discord", "sendReview"] as const;
+export const LEGACY_KEYS = ["discord", "sendReview", "sweep"] as const;
 
 /** The legacy keys a configuration file still has, so the daemon can say so once. */
 export function legacyKeysIn(json: unknown): string[] {
@@ -484,8 +482,10 @@ export function renamedKeysIn(json: unknown): [string, string][] {
  * it so and a Clot deleted later is not brought back by the old key.
  */
 export function migrateHome(json: unknown): unknown {
-  if (typeof json !== "object" || json === null || !("home" in json)) return json;
+  if (typeof json !== "object" || json === null || !("home" in json || "sweep" in json)) return json;
   const file = { ...(json as Record<string, unknown>) };
+  delete file.sweep;
+  if (!("home" in file)) return file;
   const clots = Array.isArray(file.clots) ? (file.clots as unknown[]) : [];
   const has = clots.some((c) => typeof (c as { name?: unknown } | null)?.name === "string" && slugOf((c as { name: string }).name) === LEGACY_HOME.name);
   if (file.home === true && !has) file.clots = [{ ...LEGACY_HOME }, ...clots];
@@ -618,7 +618,6 @@ export function loadConfig(json: unknown, env: Record<string, string | undefined
     maxBrowsers: file.maxBrowsers,
     publicUrl,
     gates: file.gates,
-    sweep: file.sweep,
     spend: file.spend,
     sources,
     composioApiKey,

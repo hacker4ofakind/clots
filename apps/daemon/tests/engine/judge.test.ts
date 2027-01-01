@@ -16,7 +16,6 @@ const rules = new PermissionRules(() => list);
 const key = (call: { name: string; args: Record<string, unknown>; cwd?: string }) => `${call.name} ${JSON.stringify(call.args)}${call.cwd ? ` in ${call.cwd}` : ""}`;
 const gate: CallGate = {
   take: (call) => yes.delete(key(call)),
-  ask: async () => "Put to the user.",
   askRule: async (call, rule) => (asked.push({ name: call.name, rule: rule?.rule }), `Asked about ${rule?.rule}.`),
 };
 const options: RunnerOptions = {

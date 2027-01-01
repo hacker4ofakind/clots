@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { browserPorts, recloneWorkspace, stopContainer, addWorktree, containerName, defaultBranch, ensureContainer, killStrayClaude, prsForBranch, refreshMainCheckout, removeWorktree, sessionEnv, sessionExistsAsync, worktreeExists } from "./agent/container.js";
-import { accountRun, ClaudeAccount } from "./agent/claude-account.js";
+import { ClaudeAccount } from "./agent/claude-account.js";
 import { ClaudeLogin, LOGIN_TIMEOUTS } from "./agent/claude-login.js";
 import { killLoginProcesses, LOGIN_CONTAINER, loginHome, moveAttemptCredentials, removeAttemptFolder, spawnLogin, writeLoginCopy } from "./agent/login-container.js";
 import { slugOf } from "./clot-name.js";
@@ -77,8 +77,8 @@ import { inlineCommentReader } from "./events/review-comments.js";
 import { McpHub, newServerNote, oauthCallbackHandler, sdkOpener } from "./mcp/hub.js";
 import { McpCalls, scopedHub } from "./mcp/calls.js";
 import { mcpKind } from "./asks/mcp.js";
-import { ConnectorCalls, connectorKind, mainTurnKey, workerTurnKey } from "./asks/connector.js";
-import { toolKind, type ToolPayload } from "./asks/tool.js";
+import { mainTurnKey, RepeatCalls, toolKind, workerTurnKey, type ToolPayload } from "./asks/tool.js";
+import { connectorsGone } from "./connectors-gone.js";
 import { DAEMON_TOOL_SERVER } from "./agent/command-check.js";
 import { WORKER_TOOL_SERVER } from "./agent/tool-server.js";
 import { maskSecrets, serverSecrets } from "./mcp/clean.js";
@@ -167,7 +167,6 @@ import { GateTicker } from "./gate-ticker.js";
 import { gateAt } from "./gates.js";
 import { UsageMeter } from "./usage-meter.js";
 import { SpendLog } from "./spend.js";
-import { skipList, Sweeper } from "./sweep.js";
 import { CacheKeeper } from "./keep-warm.js";
 
 // The daemon starts with `node --env-file`, so a key written to .env later never reaches process.env: secrets are read through this.
@@ -285,7 +284,7 @@ const names = definitions.map((c) => c.name);
 const firstClot = (): string | undefined => names[0];
 /** The first Clot as a list of one, for what is told to it alone. */
 const firstOnly = (): string[] => names.slice(0, 1);
-/** Every Clot with a line on what it looks after: what the sweep and each Clot's own session are told of them. */
+/** Every Clot with a line on what it looks after: what each Clot's own session is told of them. */
 const roster = (): { name: string; about: string; first?: true }[] => config.clots.map((c) => ({ name: c.name, about: aboutOf(c), ...(c.name === firstClot() ? { first: true as const } : {}) }));
 
 // Push: the keys are made at first start and kept in .env.
@@ -321,11 +320,11 @@ bus.subscribe((event) => void push.onEvent(event)?.catch(() => undefined));
 const bookCall = (usd: number, clot: string | null) => void spend.book({ clot: clot ?? "daemon", who: "triage", total: usd }).catch((error) => console.error("booking a call's cost failed:", error));
 const clots = new Map<string, Clot>();
 /** Parts built late in this file that a change to the configuration reaches: set when each exists. */
-const late: { sweeper?: Sweeper; pipeline?: Pipeline; email?: (accounts: EmailAccount[]) => Promise<void>; mcp?: (next: Config["mcpServers"], prev: Config["mcpServers"]) => void } = {};
+const late: { pipeline?: Pipeline; email?: (accounts: EmailAccount[]) => Promise<void>; mcp?: (next: Config["mcpServers"], prev: Config["mcpServers"]) => void } = {};
 const runners = new Map<string, SdkRunner>();
 const repoOf = new Map(definitions.map((c) => [c.name, c.repoUrl === undefined ? null : (repoSlug(c.repoUrl) ?? null)]));
 
-/** The Clots whose container holds the copy of the Claude sign-in, which is what brings plan limits and connectors. */
+/** The Clots whose container holds the copy of the Claude sign-in, which is what brings plan limits. */
 const ownLogins = new Set<string>();
 /** Where the account is read from: the first Clot that holds the sign-in. */
 const accountClot = (): string | undefined => names.find((name) => ownLogins.has(name));
@@ -338,7 +337,6 @@ const meter = new UsageMeter({
 });
 /** What the scarce and lead-in gates say now. The usage-limit pause is each Clot's own, and is not part of it. */
 const gate = () => gateAt(Date.now(), config.gates, config.timeZone, meter.snapshot());
-let sweepTick: () => Promise<void> = async () => undefined;
 const ticker = new GateTicker({
   meter,
   gates: config.gates,
@@ -349,7 +347,6 @@ const ticker = new GateTicker({
     for (const clot of clots.values()) clot.kick();
   },
   wakeWorkers: () => workers.wake(),
-  sweep: () => sweepTick(),
   keepWarm: () => keeper.tick(),
 });
 const keeper = new CacheKeeper({
@@ -563,7 +560,7 @@ const workers = new Workers({
   // A worker's tools are its main session's shared ones, made for the turn that started it.
   promptNote: () => composioNote(config.sources.composio),
   tools: (ctx) => makeSharedTools(toolDeps, ctx),
-  calls: (clot, w) => connectorCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title, worktree: w.worktree } }),
+  calls: (clot, w) => repeatCalls.gate(clot, { outsider: w.outsider, turn: workerTurnKey(w.id, w.turn), worker: { id: w.id, title: w.title, worktree: w.worktree } }),
   // A worker writes in its main session's memory folder: what it wrote is checked after its turn, as an outsider's when it or a running main-session turn carries outsider text.
   memory: {
     beforeTurn: (clot) => memory.beforeTurn(clot),
@@ -637,7 +634,7 @@ const improvementAsk = improvementKind(() => improvements);
 const publicationAsk = publicationKind({ projects: () => store.projects, now: () => Date.now(), answered: () => void publisher.wakeAll() });
 const mergeAsk = mergeKind(githubAccount);
 const choiceAsk = choiceKind();
-/** Tells a worker that waited on the user how it ended. Its turn's number is only of use to a connector's yes. */
+/** Tells a worker that waited on the user how it ended. Its turn's number is only of use to the yes to a call. */
 async function resumeWorker(clot: string, id: string, text: string): Promise<void> {
   await workers.resume(clot, id, text);
 }
@@ -652,18 +649,13 @@ const browserAsk = browserKind({
 });
 /** A Clot asking for the user's hands in the browser: Open browser, then Done. */
 /** A call on an MCP server that may change things. */
-// Connector calls that may change things: on a yes the session that asked makes the call again, in the turn that is told.
-const connectorCalls: ConnectorCalls = new ConnectorCalls({
+/** Calls inside a session that a permission rule asks about: on a yes the session that asked makes the call again, in the turn that is told. */
+const repeatCalls: RepeatCalls = new RepeatCalls({
   store,
-  ask: (clot, payload, o) => asks.open(connectorAsk, clot, payload, { ...o, max: config.maxProposals }),
-  askTool: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
+  ask: (clot, payload, o) => asks.open(toolAsk, clot, payload, { ...o, max: config.maxProposals }),
   // Every value of .env, and what the MCP servers are given: a command or an argument can carry one. Masking too much costs a word on a card, so none is left out.
   mask: (args) => maskSecrets(args, [...Object.values(readEnvFile(ENV_FILE)), ...Object.values(config.mcpServers).flatMap(serverSecrets)]) as Record<string, unknown>,
   now: () => Date.now(),
-});
-const connectorAsk = connectorKind({
-  calls: connectorCalls,
-  tellWorker: (clot, id, text) => workers.resume(clot, id, text),
 });
 /** Every write of the permission rules, and the ask a loosening becomes. */
 const permissionEdits = new PermissionEdits({ config: configStore, store });
@@ -676,7 +668,7 @@ const clotPermissions = new ClotPermissions({
 });
 /** A call a permission rule asks about: the session makes it again on a yes, unless a deny rule added since refuses it. */
 const toolAsk = toolKind({
-  calls: connectorCalls,
+  calls: repeatCalls,
   tellWorker: (clot, id, text) => workers.resume(clot, id, text),
   denied: (clot: string, p: ToolPayload) => {
     const cwd = p.cwd ?? p.worker?.worktree ?? (repoOf.get(clot) ? "/workspace/repo" : "/workspace");
@@ -801,7 +793,7 @@ const asks = new Asks({
   now: () => Date.now(),
   kick: (clot) => clots.get(clot)?.kick(),
   after,
-  kinds: [ruleAsk, memoryAsk, improvementAsk, publicationAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, connectorAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
+  kinds: [ruleAsk, memoryAsk, improvementAsk, publicationAsk, mergeAsk, choiceAsk, configAsk, restartAsk, emailAsk, browserAsk, interventionAsk, skillAsk, pluginUpdateAsk, mcpAsk, toolAsk, permissionAsk, ...(composioAsk ? [composioAsk] : [])],
   emit: (type, data) => void bus.emit(type, data),
   timeoutMs: () => config.askTimeoutMinutes * 60_000,
 });
@@ -1379,7 +1371,6 @@ registerLiveConfig(configStore, {
     calendarZone(zone);
   },
   gates: (gates) => ticker.configure({ gates }),
-  sweep: (sweep) => late.sweeper?.configure(sweep),
   spend: (s) => spend.configure({ weeklyWarnUsd: s.weeklyWarnUsd }),
   hold: (hold) => late.pipeline?.setHold(hold),
   email: async (accounts) => void (await late.email?.(accounts)),
@@ -1573,7 +1564,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
     ...(calendarUndo ? { calendar: calendarUndo } : {}),
     ...(composioUndo && composio ? { composio: { undo: (clot: string) => composioUndo.undo(clot), reconnect: (name: string) => composio.reconnect(name) } } : {}),
     makeTools: (ctx) => makeTools(toolDeps, ctx),
-    calls: (name, turn) => connectorCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
+    calls: (name, turn) => repeatCalls.gate(name, { outsider: turn.outsider, turn: mainTurnKey(turn.row) }),
     reportHandoff: (id, text, outsider) => reportHandoff({ store, clots, note: sayWith }, id, text, outsider).catch((error) => console.error(`[${c.name}] reporting a hand-over failed:`, error)),
     roster,
     standingFor: (name, event) => matchStanding(rulebook.standingFor(name), event, event.kind === "batch" ? store.eventsMergedInto(event.id) : []),
@@ -1616,12 +1607,13 @@ browserControl.restore();
 teach.recover();
 
 // The gate's clock: once now, then every minute.
-if (ownLogins.size === 0) console.log("[usage] no Clot holds a claude.ai sign-in, so the five-hour usage is read from turns only, and there are no connectors to sweep");
+if (ownLogins.size === 0) console.log("[usage] no Clot holds a claude.ai sign-in, so the five-hour usage is read from turns only");
 await ticker.tick();
 setInterval(() => void ticker.tick(), 60_000);
 
 // What a stop caught half-way is closed, and asks that can no longer be answered are withdrawn: now,
 // then every hour. Deadlines are scheduled once the Clots can take what they hand over.
+await connectorsGone({ store, asks, first: firstClot, post: (clot, text) => postLive(clot, text) });
 await asks.sweep(true);
 asks.startTimers();
 /** Cards that could not be posted, and memory folders that could not be written, are tried again each minute. */
@@ -1904,33 +1896,6 @@ late.pipeline = pipeline;
 // before a restart, or delivered while this daemon was starting.
 onEvent = (event) => void pipeline.handle(event);
 
-/** The Clot the latest sweep ran in: a usage limit it hit is that account's. */
-let sweptIn: string | undefined;
-// The sweep: one for the whole daemon, in the first Clot that holds the claude.ai sign-in, looked up at each run (a sign-in from the web UI takes effect without a restart). Its first run is the ticker's next minute.
-const sweeper = new Sweeper({
-  store,
-  now: () => Date.now(),
-  enabled: config.sweep.enabled,
-  everyMinutes: config.sweep.everyMinutes,
-  run: accountRun({ names: () => names, ownLogins, runnerOf: (clot) => runners.get(clot), ran: (clot) => void (sweptIn = clot) }),
-  hasAccount: () => accountClot() !== undefined,
-  clots: roster,
-  skip: () => skipList(config),
-  // A gate, the usage limit for any Clot or the workers, or the setup chat (whose sign-in would otherwise start a session): the sweep waits.
-  held: () => onboarding.running() || gate().holds !== null || workers.isPaused() || names.some((name) => (store.getClot(name)?.pausedUntil ?? 0) * 1000 > Date.now()),
-  deliver: (event) => pipeline.handle(event),
-  tell: async (text) => {
-    for (const name of firstOnly()) await say(name, text);
-  },
-  book: (a) => spend.book(a),
-  onLimit: (resetsAt) => {
-    workers.onLimit(resetsAt);
-    if (sweptIn !== undefined) void clots.get(sweptIn)?.pauseFor(resetsAt);
-  },
-  log: (text) => console.log(text),
-});
-sweepTick = () => sweeper.tick();
-late.sweeper = sweeper;
 // Not waited for: judging what waited takes long, and a deploy waits for the daemon to be ready.
 void pipeline.resume().catch((error) => console.error("[pipeline] catching up failed:", error));
 // A hand edit is picked up from here on. A file changed while the daemon was starting is read once now, so that change is not missed.

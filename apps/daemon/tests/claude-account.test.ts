@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { accountRun, ClaudeAccount, DEAD_LOGIN_MESSAGE, type LoginCopy, type LoginHome } from "../src/agent/claude-account.js";
+import { ClaudeAccount, DEAD_LOGIN_MESSAGE, type LoginCopy, type LoginHome } from "../src/agent/claude-account.js";
 
 const TOKEN_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "tok", GH_TOKEN: "g" };
 const LOGIN_ENV = { GH_TOKEN: "g" };
@@ -322,42 +322,5 @@ describe("ClaudeAccount", () => {
     await s.account.onSignedIn();
     expect(s.writes).toEqual(["Home"]);
     expect([...s.ownLogins]).toEqual(["Home"]);
-  });
-});
-
-describe("accountRun (the sweep's run)", () => {
-  const request = {} as never;
-
-  it("skips when no Clot holds the login", async () => {
-    const run = accountRun({ names: () => ["Home", "Test"], ownLogins: new Set<string>(), runnerOf: () => ({ runOneOff: async (): Promise<Result> => ({ ok: true }) }) });
-    const result = await run(request);
-    expect(result.ok).toBe(false);
-    expect(result.error).toBe("no claude.ai login");
-  });
-
-  it("runs in the first Clot that holds the login, looked up at each call, with no restart", async () => {
-    const ownLogins = new Set<string>();
-    const ran: string[] = [];
-    const told: string[] = [];
-    const run = accountRun({
-      names: () => ["Home", "Test", "Other"],
-      ownLogins,
-      ran: (clot) => void told.push(clot),
-      runnerOf: (clot) => ({
-        runOneOff: async (): Promise<Result> => {
-          ran.push(clot);
-          return { ok: true };
-        },
-      }),
-    });
-    expect((await run(request)).ok).toBe(false);
-    ownLogins.add("Other");
-    ownLogins.add("Test");
-    expect((await run(request)).ok).toBe(true);
-    expect(ran).toEqual(["Test"]);
-    ownLogins.delete("Test");
-    await run(request);
-    expect(ran).toEqual(["Test", "Other"]);
-    expect(told).toEqual(["Test", "Other"]);
   });
 });

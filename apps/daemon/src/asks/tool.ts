@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { CallGate } from "../agent/runner.js";
 import { handOverRowId, type AskKind, type AskKindName, type AskView } from "../asks.js";
 import { labelOf } from "../clot-name.js";
 import { stable } from "../mcp/calls.js";
@@ -150,6 +151,46 @@ export interface ToolPayload extends RepeatPayload {
 
 /** A daemon tool goes by its own name on a card, not by the name its server gives it. */
 export const shownTool = (name: string): string => name.replace(/^mcp__clots(_worker)?__/, "");
+
+type AskOptions = { summary: string; dedupe: string; outsider: boolean };
+
+/** The gate a session's calls go through when a permission rule asks about them. */
+export class RepeatCalls {
+  private yeses: CallYeses;
+
+  constructor(
+    private d: {
+      store: Pick<Store, "getState" | "setState" | "deleteState">;
+      /** Opens a `tool` ask. Returns what the session is told. */
+      ask(clot: string, payload: ToolPayload, o: AskOptions): Promise<string>;
+      /** Takes the secrets out of arguments before they are stored or shown. */
+      mask?(args: Record<string, unknown>): Record<string, unknown>;
+      now(): number;
+    },
+  ) {
+    this.yeses = new CallYeses(d.store, d.now);
+  }
+
+  /** The gate of one session's turn (`turn`, from `mainTurnKey` or `workerTurnKey`). */
+  gate(clot: string, who: { outsider: boolean; turn: string; worker?: { id: string; title: string; worktree?: string } }): CallGate {
+    return {
+      take: (call) => this.yeses.take(yesKey(clot, call.name, call.args, call.cwd), who.turn),
+      askRule: async (call, rule) => {
+        const key = yesKey(clot, call.name, call.args, call.cwd);
+        const args = this.d.mask?.(call.args) ?? call.args;
+        const payload: ToolPayload = { name: call.name, args, key, rule: rule?.rule ?? "", ...(call.cwd ? { cwd: call.cwd } : {}), ...(rule?.note ? { note: rule.note } : {}), outsider: who.outsider, ...(who.worker ? { worker: who.worker } : {}) };
+        const told = await this.d.ask(clot, payload, { summary: `run ${typeof args.command === "string" ? args.command : shownTool(call.name)}`, dedupe: key, outsider: who.outsider });
+        // The ask's own words for "filed" cannot name the rule.
+        return told === askText(undefined) ? askText(rule) : told;
+      },
+    };
+  }
+
+  /** Keeps the user's yes to a call for the turn that is told of it. */
+  allowKey(key: string, turn: string): void {
+    this.yeses.allow(key, turn);
+  }
+}
 
 export function toolKind(d: {
   calls: { allowKey(key: string, turn: string): void };

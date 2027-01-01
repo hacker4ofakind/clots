@@ -1,5 +1,5 @@
 import { stringify } from "yaml";
-import { normaliseRule, parseRule, type PermissionAction, type PermissionEntry } from "@clots/ui-api-schemas";
+import { CONNECTOR_RULE, isConnectorTool, normaliseRule, parseRule, type PermissionAction, type PermissionEntry } from "@clots/ui-api-schemas";
 import { labelOf } from "../clot-name.js";
 import { splitRule } from "../import/rules.js";
 import type { PermissionEdits } from "../permissions/edits.js";
@@ -233,9 +233,9 @@ export function coverage(rule: string): { covered: string[]; uncovered: string[]
     const gap = parsed.tool === "Bash" ? "the same thing done by a script or another program" : "the same thing done with a shell command or a script";
     return { covered: [what], uncovered: [gap] };
   }
-  if (parsed.form === "connector") return { covered: ["that connector tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as its command line or website"] };
+  if (parsed.form === "connector") return { covered: ["the tool of that full name"], uncovered: ["the same tool in a worker, which has it under another name"] };
   if (parsed.form === "delete") return { covered: ["deletions the daemon recognises"], uncovered: ["a deletion made inside a script or another program"] };
-  if (parsed.form === "composio") return { covered: ["that Composio tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as a connector, its command line or website"] };
+  if (parsed.form === "composio") return { covered: ["that Composio tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as its command line or website"] };
   if (parsed.form === "mcp") return { covered: ["that MCP server's tool, in chat sessions and workers"], uncovered: ["the same service reached another way, such as its command line or website"] };
   if (parsed.form === "browser") return { covered: ["the Clot's browser on that site, in chat sessions and workers"], uncovered: ["the same site reached with a shell command or a script"] };
   return { covered: [`the daemon's ${parsed.spec} tool, the only way to do this`], uncovered: [] };
@@ -301,6 +301,7 @@ export function permissionDestination(d: PermissionDestinationDeps): Destination
   const words = (v: { action: PermissionAction } | null | undefined, rule: string) => (v ? `${v.action} ${rule}` : undefined);
   const change = async (clot: string, scope: Scope, rule: string, value: { action: PermissionAction; note?: string } | null): Promise<Part | Refusal | undefined> => {
     const before = await adapter.inspect(key(rule, layerOf(scope, clot)));
+    if (value !== null && before.presence === "absent" && isConnectorTool(rule)) return { refused: CONNECTOR_RULE };
     const made = step(before, value);
     const was = words(before.value as { action: PermissionAction } | null, rule);
     const now = words(value, rule);

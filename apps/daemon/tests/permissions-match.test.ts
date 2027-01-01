@@ -91,7 +91,9 @@ describe("the daemon's forms", () => {
     expect(matchCall(one("Clots(email_send)"), { kind: "composio", slug: "email_send" })).toBeUndefined();
     expect(matchCall(one("Composio(SLACK_*)"), { kind: "composio", slug: "SLACK_SEND_MESSAGE" })).toBeDefined();
     expect(matchCall(one("Mcp(files:*)"), { kind: "mcp", server: "files", tool: "read" })).toBeDefined();
-    expect(matchCall(one("mcp__claude_ai_Slack__*"), { kind: "connector", name: "mcp__claude_ai_Slack__send" })).toBeDefined();
+    expect(matchCall(one("mcp__clots__*"), { kind: "connector", name: "mcp__clots__email_send" })).toBeDefined();
+    // No session has a claude.ai connector any more: no rule covers one, one with a wildcard included.
+    for (const rule of ["mcp__claude_ai_Slack__*", "mcp__*__send"]) expect(matchCall(one(rule), { kind: "connector", name: "mcp__claude_ai_Slack__send" })).toBeUndefined();
     expect(matchCall(one("Browser(*.chase.com)"), { kind: "browser", host: "www.chase.com" })).toBeDefined();
   });
 });

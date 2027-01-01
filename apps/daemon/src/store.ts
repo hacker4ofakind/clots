@@ -1428,18 +1428,6 @@ export class Store {
     this.db.prepare("DELETE FROM state WHERE key = ?").run(key);
   }
 
-  /**
-   * Stores a sweep's findings and its new record in one transaction, so that a restart never keeps a record
-   * without its events. Returns the events that were new: a repeat is dropped by its ID.
-   */
-  recordSweep(record: string, events: ClotEvent[]): ClotEvent[] {
-    return this.inTransaction(() => {
-      const inserted = events.filter((event) => this.insertEvent(event));
-      this.setState("sweep-record", record);
-      return inserted;
-    });
-  }
-
   /** Deletes a state value only while it is still `value`. */
   deleteStateIf(key: string, value: string): void {
     this.db.prepare("DELETE FROM state WHERE key = ? AND value = ?").run(key, value);

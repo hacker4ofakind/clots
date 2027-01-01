@@ -144,15 +144,6 @@ export function GeneralSkeleton() {
           <FieldRow label="Longest wait" help="A batch goes out after this, even if events keep coming">
             <Skeleton className="h-9 w-32" />
           </FieldRow>
-          <FieldRow label="Look through claude.ai connectors">
-            <SwitchSkeleton />
-          </FieldRow>
-          {/* The daemon's default is on, so the interval row is there: the skeleton shows the page as it most often is. */}
-          <div className="pl-4">
-            <FieldRow label="Look every">
-              <Skeleton className="h-9 w-32" />
-            </FieldRow>
-          </div>
         </div>
       </Section>
       <Section title="Spending">

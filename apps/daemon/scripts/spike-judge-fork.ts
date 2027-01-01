@@ -1,14 +1,13 @@
 // Do side sessions still cost a cache read and leave nothing behind? Run after a CLI or SDK bump, and after any change of OPUS:
 //   pnpm --filter @clots/daemon exec tsx scripts/spike-judge-fork.ts <clot>
 // Runs real turns in the Clot's container: a parent turn and two side requests built as the runner builds them, the second while
-// the parent runs a 30 s command. With the daemon running, the container's Claude sign-in is fresh and the account's connectors
-// are in the requests. Exits with 1 when any expectation fails. The parent's transcript and the
+// the parent runs a 30 s command. With the daemon running, the container's Claude sign-in is fresh.
+// Exits with 1 when any expectation fails. The parent's transcript and the
 // canary file are removed afterwards.
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { waitForConnectors } from "../src/agent/connectors.js";
 import { containerName, deleteSession, sessionEnv } from "../src/agent/container.js";
 import { InputQueue } from "../src/agent/input-queue.js";
 import { sessionIdentity, turnOptions, type MainTurnRequest, type RunnerOptions } from "../src/agent/runner.js";
@@ -69,7 +68,6 @@ interface Run {
 async function run(req: MainTurnRequest, o: { resume?: string; onToolUse?: () => void; onToolResult?: () => void; onInit?: () => void } = {}): Promise<Run> {
   const input = new InputQueue<SDKUserMessage>([]);
   const session = query({ prompt: input, options: { ...turnOptions(req, options), ...sessionIdentity(req, o.resume) } });
-  if (ownLogin) await waitForConnectors(() => session.mcpServerStatus(), { appearMs: 5_000, settleMs: 10_000, stuck: new Set(), stuckMs: 3_000 }).catch(() => undefined);
   input.push({ type: "user", message: { role: "user", content: req.prompt }, parent_tool_use_id: null, client_composed: true });
   const out: Run = { text: "", ok: false, total: 0, read: 0, created: 0, input: 0, context: 0, toolResults: [] };
   for await (const message of session) {

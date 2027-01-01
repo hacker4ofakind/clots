@@ -1,4 +1,4 @@
-import { normaliseRule, type PermissionAction, type PermissionEntry } from "@clots/ui-api-schemas";
+import { CONNECTOR_RULE, isConnectorTool, normaliseRule, type PermissionAction, type PermissionEntry } from "@clots/ui-api-schemas";
 import type { ConfigStore } from "../config-store.js";
 import type { Store } from "../store.js";
 import { PermissionRules, versionOf } from "./rules.js";
@@ -94,6 +94,8 @@ export class PermissionEdits {
 
   /** The user's own save of the whole list, from the page. Entries of the file that could not be applied were not shown there, and stay. */
   async setAll(rules: PermissionEntry[], version: string): Promise<EditResult> {
+    const added = rules.find((r) => isConnectorTool(r.rule) && !this.d.config.current.permissions.some((e) => is(e, r.clot, normaliseRule(r.rule))));
+    if (added) return { ok: false, error: CONNECTOR_RULE };
     const done = await this.d.config.update<"stale">((raw) => {
       const list = listOf(raw);
       if (versionOf(this.d.config.current.permissions) !== version) return { refuse: "stale" };

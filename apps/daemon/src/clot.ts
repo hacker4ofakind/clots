@@ -47,7 +47,7 @@ export interface ClotDeps {
   reportHandoff?: (handoffId: string, text: string, outsider: boolean) => Promise<void>;
   /** Makes the daemon's tools for one turn. */
   makeTools?: (ctx: TurnContext) => DaemonTools;
-  /** How the turn's connector calls that may change things are put to the user. Absent: such calls are refused. */
+  /** How the turn's calls that a permission rule asks about are put to the user. Absent: such calls are refused. */
   calls?: (clot: string, turn: { outsider: boolean; row: string }) => CallGate;
   /** The standing rules that apply to an event, with their text filled in. */
   standingFor?: (clot: string, event: ClotEvent) => StandingMatch[];

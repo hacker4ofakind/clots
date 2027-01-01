@@ -241,7 +241,7 @@ describe("the settings routes", () => {
     order = [];
     api = new UiApi({ secret: () => "s", bus: new EventBus("b") });
     // What the daemon registers: these keys apply live.
-    store.onChange(["maxWorkers", "rolloverPercent", "maxProposals", "askTimeoutMinutes", "timeZone", "gates", "sweep", "spend", "hold"], () => undefined);
+    store.onChange(["maxWorkers", "rolloverPercent", "maxProposals", "askTimeoutMinutes", "timeZone", "gates", "spend", "hold"], () => undefined);
     registerSettingsRoutes(api, { config: store, removeClot: async (n) => void removed.push(n), reorder: (o) => void order.push(o), announce: () => undefined });
     const server = await api.listen(0);
     const port = (server.address() as net.AddressInfo).port;
@@ -283,12 +283,12 @@ describe("the settings routes", () => {
 
   it("shows the settings the pages gained with their defaults, and saves them", async () => {
     const got = (await (await call("/settings/general")).json()) as Record<string, unknown>;
-    expect(got).toMatchObject({ hold: { quietSeconds: 60, capSeconds: 120 }, sweep: { enabled: true, everyMinutes: 180 }, spend: { weeklyWarnUsd: 50 } });
+    expect(got).toMatchObject({ hold: { quietSeconds: 60, capSeconds: 120 }, spend: { weeklyWarnUsd: 50 } });
     const put = (body: unknown) => call("/settings/general", { method: "PUT", body: JSON.stringify(body) });
-    const ok = await put({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 } });
-    expect(await ok.json()).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 }, needsRestart: [] });
+    const ok = await put({ hold: { quietSeconds: 30, capSeconds: 90 }, spend: { weeklyWarnUsd: 120.5 } });
+    expect(await ok.json()).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, spend: { weeklyWarnUsd: 120.5 }, needsRestart: [] });
     const file = JSON.parse(fs.readFileSync(file_(), "utf8"));
-    expect(file).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, sweep: { enabled: false, everyMinutes: 60 }, spend: { weeklyWarnUsd: 120.5 } });
+    expect(file).toMatchObject({ hold: { quietSeconds: 30, capSeconds: 90 }, spend: { weeklyWarnUsd: 120.5 } });
     // No warning is an explicit empty spend, and it reads back as null.
     await put({ spend: { weeklyWarnUsd: null } });
     expect(JSON.parse(fs.readFileSync(file_(), "utf8")).spend).toEqual({});
@@ -301,7 +301,6 @@ describe("the settings routes", () => {
       return { status: res.status, errors: ((await res.json()) as { errors: Record<string, string> }).errors };
     };
     expect(await put({ hold: { quietSeconds: 90, capSeconds: 30 } })).toEqual({ status: 400, errors: { "hold.capSeconds": "The longest wait cannot be shorter than the quiet wait." } });
-    expect((await put({ sweep: { enabled: true, everyMinutes: 5 } })).errors["sweep.everyMinutes"]).toBe("That must be at least 15.");
     expect((await put({ spend: { weeklyWarnUsd: 0.5 } })).errors["spend.weeklyWarnUsd"]).toBe("That must be at least 1.");
     expect(store.current.hold).toEqual({ quietMs: 60_000, capMs: 120_000 });
   });

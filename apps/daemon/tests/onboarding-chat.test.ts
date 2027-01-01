@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import type { SetupCard } from "@clots/ui-api-schemas";
 import { Clot } from "../src/clot.js";
 import type { AgentRunner } from "../src/agent/runner.js";
-import { Sweeper } from "../src/sweep.js";
 import { onboardingHarness, type OnboardingHarness } from "./helpers/onboarding.js";
 
 let h: OnboardingHarness;
@@ -329,17 +328,6 @@ describe("what waits while it runs", () => {
     expect(held).toHaveLength(50);
     expect(held[0]).toBe("notice 4");
     expect(texts().at(-1)).toBe("3 earlier notices from during setup are not shown.");
-  });
-
-  it("holds the connector sweep", async () => {
-    h.chat().decide();
-    let ran = 0;
-    const sweeper = new Sweeper({ store: h.store, now: () => Date.now(), enabled: true, everyMinutes: 180, run: async () => ((ran += 1), { ok: false, error: "no" }), hasAccount: () => true, clots: () => [], skip: () => [], held: () => h.chat().running(), deliver: async () => undefined, tell: async () => undefined, book: async () => undefined, onLimit: () => undefined, log: () => undefined });
-    await sweeper.tick();
-    expect(ran).toBe(0);
-    await h.chat().skip();
-    await sweeper.tick();
-    expect(ran).toBe(1);
   });
 });
 

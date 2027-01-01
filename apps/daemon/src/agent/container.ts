@@ -44,7 +44,7 @@ export function pickSdkEnv(env: Record<string, string | undefined>): Record<stri
 
 /**
  * The secrets a session in the container receives. A container that holds the Claude login (see login-container.ts)
- * uses it, which also brings the account's connectors (such as Claude Docs); the token from `claude setup-token`
+ * uses it, which also brings the plan's limits; the token from `claude setup-token`
  * carries none, and would override the login if passed.
  */
 export function sessionEnv(o: { claudeToken: string; githubToken: string; ownLogin: boolean }): Record<string, string> {
@@ -320,7 +320,7 @@ export const PLUGINS_DIR = "/opt/clots/plugins";
 /**
  * Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the
  * lock. No MCP server from a project's `.mcp.json` or the user's own settings loads: one would start a program in the container and
- * could take the name of the daemon's server. The claude.ai connectors and the servers the SDK passes still load.
+ * could take the name of the daemon's server. The servers the SDK passes still load.
  */
 export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true, strictPluginOnlyCustomization: ["mcp"] });
 

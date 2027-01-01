@@ -19,10 +19,6 @@ const generalSchema = z.object({
   hold: z
     .object({ quietSeconds: seconds("The quiet wait"), capSeconds: seconds("The longest wait") })
     .refine((h) => h.capSeconds >= h.quietSeconds, { message: "The longest wait cannot be shorter than the quiet wait.", path: ["capSeconds"] }),
-  sweep: z.object({
-    enabled: z.boolean(),
-    everyMinutes: z.number("The time between looks is a number of minutes.").int().min(15, "Look at most every 15 minutes.").max(10_080, "Look at least once a week."),
-  }),
   /** `null`: no warning. */
   spend: z.object({ weeklyWarnUsd: z.number("The limit is a number of dollars.").min(1, "The limit is at least 1 dollar.").max(1_000_000, "The limit is at most 1,000,000 dollars.").nullable() }),
 });
@@ -97,7 +93,6 @@ const publicOf = (store: ConfigStore): General & { error?: string; needsRestart:
     askTimeoutMinutes: c.askTimeoutMinutes,
     publicUrl: c.publicUrl,
     hold: { quietSeconds: c.hold.quietMs / 1000, capSeconds: c.hold.capMs / 1000 },
-    sweep: { enabled: c.sweep.enabled, everyMinutes: c.sweep.everyMinutes },
     spend: { weeklyWarnUsd: c.spend.weeklyWarnUsd ?? null },
     needsRestart: [],
     ...(store.error === undefined ? {} : { error: store.error }),
