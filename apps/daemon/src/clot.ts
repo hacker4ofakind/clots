@@ -758,7 +758,7 @@ export class Clot {
       if (result.ok) this.touch(result);
       if (result.ok) this.measured(session.id, result);
       await this.bookMain(session.id, result.totalCostUsd, "the keep-warm turn's");
-      this.d.keepWarmLog?.(name, result.ok ? `reply: ${reply.join(" ").trim() || "(none)"}` : "the turn did not finish");
+      this.d.keepWarmLog?.(name, result.ok ? `reply: ${reply.join(" ").trim() || "(none)"}` : `the turn did not finish: ${result.limit ? "the usage limit is reached" : result.missing ? "its session was not found" : result.interrupted ? "the engine went away" : "see the error before this"}`);
       if (result.limit) {
         this.d.onLimit?.(result.limit.resetsAt);
         await this.pause(result.limit.resetsAt);
@@ -1745,7 +1745,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
     const chain = this.chain(session);
     const guard = new TurnGuard(budget, chain);
     const overhead = confinedToolTokens(tools) + CLI_REMINDERS;
-    const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "");
+    const messages = store.conversation.fromSeq(name, 0).filter((m) => m.kind === "user" && m.data?.composed !== true && m.data?.setup !== true && m.text.trim() !== "" && store.inboxStatus(m.id) !== "pending");
     const decisions = store.improvements.recent(name, 8).filter((p) => proposalReadable(support, name, p)).map((p) => `- #${p.id} “${p.text.title}” (${p.topic}, ${p.action}): ${p.decision}${p.effect === "none" ? "" : `, ${p.effect}`}`);
     const room = budget.usable - overhead - (1 + chain) * (budget.maxOutput + 200);
     const prompt = auditPrompt(h.cause === "user" ? "user" : "context", { usable: budget.usable, room }, { session: await support.inventory.session(h, project), weekly: context.claims, evidence: messages.slice(-10), decisions }, support.inspector !== undefined);

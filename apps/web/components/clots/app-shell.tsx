@@ -7,6 +7,7 @@ import type { EngineStateView } from "@clots/ui-api-schemas";
 import { useViewport } from "@/lib/viewport";
 import { useAppState } from "./app-state";
 import { PushClient } from "./notifications-row";
+import { InlineCode } from "./inline-code";
 import { Rail } from "./rail";
 import { TabBar } from "./tab-bar";
 import { PaneLayout } from "./side-pane";
@@ -49,7 +50,7 @@ export function EngineBanner({ engine }: { engine: EngineStateView | undefined }
   const reason = (engine.reason ?? "the reason is not known").replace(/\.$/, "");
   return (
     <div role="status" className="border-b bg-calling-soft px-4 py-2 text-center text-body text-calling-ink">
-      {engine.state === "switch-failed" ? `Still on the old engine: ${reason}.` : `The engine can't start: ${reason}. Check the server log.`}
+      <InlineCode className="bg-calling-ink/10" text={engine.state === "switch-failed" ? `Still on the old engine: ${reason}.` : `The engine can't start: ${reason}. Check the server log.`} />
     </div>
   );
 }

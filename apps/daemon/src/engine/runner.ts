@@ -179,12 +179,13 @@ export class EngineRunner implements AgentRunner {
         const kept = req.resume === undefined ? undefined : hub.sessions.get(req.resume);
         if (req.resume !== undefined && !kept) return { ...result, missing: true };
         let engineId = kept?.engineId;
-        if (engineId === undefined) {
-          // A session with nothing in it yet has no context to ask in: a new one, that goes again.
+        // As before a turn: OpenCode answers that there is no such session when its folder is not there. Beside a turn that runs it is.
+        if (engineId === undefined || !hub.laidOut(engineFolder(this.o.clot, "main"))) {
           const { path, instructions } = await hub.folders.sync(this.o.clot, "main", req.cwd ?? this.o.cwd ?? CWD, promptOf(req, this.o));
           await hub.offer(path, specsOf(req), false);
           await modelListed(hub, path, model, over.signal);
-          engineId = made = await createSession(hub, path, model, instructions);
+          // A session with nothing in it yet has no context to ask in: a new one, that goes again.
+          engineId ??= made = await createSession(hub, path, model, instructions);
         }
         req.onBegin?.();
         const text = req.context ? `${req.context}\n\n${req.prompt}` : req.prompt;
@@ -200,8 +201,10 @@ export class EngineRunner implements AgentRunner {
         // Nothing is what a try at a tool comes back as: no answer.
         if (data.text.trim() !== "") req.onText(data.text, undefined);
       } catch (error) {
-        if (missingSession(error)) result.missing = true;
-        else if (!hub.engine.current) result.interrupted = true;
+        if (missingSession(error)) {
+          result.missing = true;
+          console.error(`[${this.o.clot}] a side call on the engine found no session: ${problem(error)}`);
+        } else if (!hub.engine.current) result.interrupted = true;
         else if (!over.signal.aborted) {
           if (isAuth({ type: "", message: problem(error) })) this.o.onAuthError?.();
           const limit = /usage limit|quota/i.test(problem(error)) ? limitOf({ type: "provider.quota", message: "" }, hub.planOf(model)) : undefined;

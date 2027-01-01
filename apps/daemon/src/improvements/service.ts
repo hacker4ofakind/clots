@@ -952,7 +952,8 @@ export class Improvements {
     const stopped = this.records.suppressions(clot).map((s) => `- ${s.topic} (since ${day(s.at)})`);
     const messages = this.d.store.conversation
       .fromSeq(clot, 0)
-      .filter((m) => m.kind === "user" && this.ownerMessage(clot, m.id))
+      // One that waits for a turn of its own is left out: the turn that runs now would answer it, and its own would again.
+      .filter((m) => m.kind === "user" && this.ownerMessage(clot, m.id) && this.d.store.inboxStatus(m.id) !== "pending")
       .slice(-20)
       .map((m) => `- ${m.id}: ${this.secret(m.text) ? "(holds what looks like a credential)" : JSON.stringify(m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text)}`);
     return [

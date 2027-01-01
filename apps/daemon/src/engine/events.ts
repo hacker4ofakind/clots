@@ -157,6 +157,11 @@ export class EngineHub {
     if (known === undefined || fresh) this.offered.set(folder, text);
   }
 
+  /** Whether a folder was laid out and checked since the engine started, as it is before each turn. One that never was may not even be there. */
+  laidOut(folder: string): boolean {
+    return this.offered.has(folder);
+  }
+
   /** The running subagents of a session, whatever their depth. */
   async childrenBelow(engineId: string): Promise<string[]> {
     const { data } = await this.api<{ data: Record<string, unknown> }>("GET", "/api/session/active");
