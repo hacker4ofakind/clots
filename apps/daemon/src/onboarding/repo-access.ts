@@ -31,7 +31,7 @@ export async function checkRepoAccess(o: { token: string; repo: string; fetchFn?
     }
     const who = await call("/user");
     const login = who.ok ? ((await who.json()) as { login?: string }).login : undefined;
-    return { ok: false, invite: true, again: true, ...(login === undefined ? {} : { login }), message: `${login ?? "The machine account"} cannot reach ${repo}. Invite ${login ?? "it"} as a collaborator on the repository.` };
+    return { ok: false, invite: true, again: true, ...(login === undefined ? {} : { login }), message: `${login === undefined ? "The machine account" : `The GitHub account ${login}`} cannot reach ${repo}. Invite ${login ?? "it"} as a collaborator on the repository.` };
   } catch {
     return { ok: false, invite: false, again: true, message: "GitHub could not be reached. Check the internet connection." };
   }

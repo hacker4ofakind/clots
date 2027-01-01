@@ -68,6 +68,15 @@ export function scrub(log: string, secrets: string[]): string {
  * account can reach, an invitation accepted when one is waiting), then the entry is written through the config store and the Clot is
  * cloned, built and started, with each step sent as it happens. A failure keeps its log, frees the name and can be retried.
  */
+/**
+ * Why a Clot cannot be moved to another repository right now. Each starts with a capital, not with the Clot's name: the web app
+ * shows only what reads as a sentence (`isSentence`), and a name may be lowercase.
+ */
+export const MOVE_BUSY = {
+  working: (name: string) => `The Clot ${name} is working right now. Try again when its turn has ended.`,
+  workers: (name: string) => `The Clot ${name} still has workers on branches in its current workspace. Ask it to stop them, then try again.`,
+};
+
 export class ClotCreator {
   /** Clots whose create is in progress or failed, with where they are. The reload handler skips them: they are started here, once. */
   readonly building = new Map<string, Building>();
@@ -78,7 +87,7 @@ export class ClotCreator {
     const errors: Validation["errors"] = {};
     const name = o.name.trim();
     if (!CLOT_NAME.test(name)) errors.name = CLOT_NAME_RULE;
-    else if (RESERVED.includes(slugOf(name))) errors.name = `${name} is reserved. Pick another name.`;
+    else if (RESERVED.includes(slugOf(name))) errors.name = `The name ${name} is reserved. Pick another one.`;
     // A create that failed has given its name back: only one that is still being built holds it.
     else if (this.d.config.current.clots.some((c) => sameClot(c.name, name)) || [...this.building].some(([b, state]) => state.step !== "failed" && sameClot(b, name))) errors.name = `There is a Clot named ${name} already.`;
     // The repository is optional: without one the Clot works outside any project, in an empty workspace.
@@ -164,7 +173,7 @@ export class ClotCreator {
     const adopt = entry.repoUrl === undefined;
     if (entry.repoUrl !== undefined && repoSlug(entry.repoUrl)?.toLowerCase() === repo.toLowerCase()) return { ok: true, moving: false };
     if (this.d.reclone === undefined) return { ok: false, status: 501, errors: { repo: "Changing the repository is not set up." } };
-    if (this.isBuilding(name)) return { ok: false, status: 409, errors: { repo: `${name} is being set up already. Wait for it to finish.` } };
+    if (this.isBuilding(name)) return { ok: false, status: 409, errors: { repo: `The Clot ${name} is being set up already. Wait for it to finish.` } };
     const busy = this.d.busy?.(name);
     if (busy !== undefined) return { ok: false, status: 409, errors: { repo: busy } };
     const access = await checkRepoAccess({ token: this.d.token(), repo, fetchFn: this.d.fetchFn });

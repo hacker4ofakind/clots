@@ -38,7 +38,7 @@ import { registerModelRoutes } from "./ui-api/routes/models.js";
 import { ROLES_NOTE, type Plan } from "./models.js";
 import { registerClotAdminRoutes } from "./ui-api/routes/clots-admin.js";
 import { registerGithubSuggestRoutes } from "./ui-api/routes/github-suggest.js";
-import { ClotCreator, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
+import { ClotCreator, MOVE_BUSY, noRepoReadyText, onboardingMessage } from "./onboarding/create.js";
 import { OnboardingChat } from "./onboarding/chat.js";
 import { holdNote } from "./onboarding/holds.js";
 import { checkComposioKey } from "./onboarding/keys.js";
@@ -1231,8 +1231,8 @@ const creator: ClotCreator = new ClotCreator({
   emit: (e) => void bus.emit("clot.build", e),
   // Edit with another repository: a fresh workspace volume, the container moved onto it, the Clot started again on it.
   busy: (name) => {
-    if (clots.get(name)?.isBusy()) return `${name} is working right now. Try again when its turn has ended.`;
-    if (store.listedWorkers(name).length > 0) return `${name} has workers on branches in its current workspace. Try again when they are done.`;
+    if (clots.get(name)?.isBusy()) return MOVE_BUSY.working(name);
+    if (store.listedWorkers(name).length > 0) return MOVE_BUSY.workers(name);
     return undefined;
   },
   reclone: async (def, step, commit) => {

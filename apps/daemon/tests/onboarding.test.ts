@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isSentence } from "@clots/ui-api-schemas";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ConfigStore } from "../src/config-store.js";
 import { LiveEnv } from "../src/live-env.js";
-import { ClotCreator, onboardingMessage, scrub } from "../src/onboarding/create.js";
+import { ClotCreator, MOVE_BUSY, onboardingMessage, scrub } from "../src/onboarding/create.js";
 import { activeVariant, colourClusters, IconError, IconStore, processIcon, sniff } from "../src/onboarding/icons.js";
 import { checkRepoAccess } from "../src/onboarding/repo-access.js";
 
@@ -195,6 +196,18 @@ describe("creating a Clot", () => {
     expect(none.errors.repo).toContain("cannot reach");
     expect(none.errors.repo?.match(/Invite/g)).toHaveLength(1);
     expect(none.errors.repo).toMatch(/press Check again\.$/);
+  });
+
+  // The web app swaps anything that does not read as a sentence for "That isn't valid", and names may be lowercase.
+  it("words its refusals as sentences, whatever the Clot or the machine account is called", async () => {
+    access["GET /user"] = { status: 200, body: { login: "clots-dot-dev" } };
+    const refusals = [
+      MOVE_BUSY.working("engine-test"),
+      MOVE_BUSY.workers("engine-test"),
+      (await creator.validate({ name: "global", repo: "o/new" })).errors.name,
+      (await creator.validate({ name: "fresh", repo: "o/private" })).errors.repo,
+    ];
+    for (const refusal of refusals) expect(isSentence(refusal ?? ""), refusal).toBe(true);
   });
 
   it("makes a Clot with no repository: nothing to reach, no clone, its description kept, and no repository added later", async () => {
