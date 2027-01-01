@@ -157,6 +157,16 @@ describe("the permission rules, matched by the daemon alone", () => {
     expect(await turn.refusal("read", { path: "plain" })).toBeUndefined();
   });
 
+  it("covers a shell line that names such a link, and refuses one whose files cannot be looked up", async () => {
+    list = [{ rule: "Read(~/keys/**)", action: "deny" }];
+    const turn = engine("worker", { resolve: async (file) => (file.endsWith("/link") ? "/home/clot/keys/a" : file) });
+    expect(await turn.refusal("shell", { command: "cat plain link" })).toContain("Refused by the permission rule");
+    expect(await turn.refusal("shell", { command: "cat plain" })).toBeUndefined();
+    expect(await turn.refusal("shell", { command: `cat ${Array.from({ length: 300 }, (_, i) => `f${i}`).join(" ")} link` })).toContain("names too many of them");
+    const broken = engine("worker", { resolve: async () => Promise.reject(new Error("the helper is gone")) });
+    await expect(broken.refusal("shell", { command: "cat link" })).rejects.toThrow("the helper is gone");
+  });
+
   it("gives a search the files it must leave out", async () => {
     list = [{ rule: "Read(.env)", action: "deny" }];
     const { call, judge } = engine("worker");

@@ -31,8 +31,10 @@ describe("the daemon alone", () => {
     expect(shell(rule, "F=plain.txt; F='/workspace/other/a'; cat \"$F\"")).toBe(true);
     expect(shell(rule, "F=/workspace/other; cd $F && cat a")).toBe(true);
     expect(shell(rule, "F=plain.txt; cat $F; echo $HOME")).toBe(false);
+    expect(shell(rule, 'F=/workspace/"other"/a; cat $F')).toBe(true);
+    expect(shell(rule, "A=/workspace; B=other; C=a; D=b; cat $A/$B/$C/$D")).toBe(true);
     // One that names itself, or grows past what is followed, is not read for ever: the line is then refused.
-    expect(shell(rule, "A=$A; cat $A")).toBe(false);
+    expect(shell(rule, "A=$A; cat $A")).toBe(true);
     expect(shell(rule, `${Array.from({ length: 9 }, (_, i) => `A=${i}; B=${i}`).join("; ")}; cat $A$B`)).toBe(true);
   });
 

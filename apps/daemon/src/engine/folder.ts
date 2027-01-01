@@ -169,6 +169,8 @@ export class EngineFolders {
         if ("refused" in (await this.read(clot, `${item.folder}/${item.name}.md`))) continue;
         const model = this.agentModel(clot, kind, front.model, front.effort);
         if (model === null) warnings.push(`The agent ${name} asks for the model ${line(front.model, 60)}, which is not known here: it runs on the session's.`);
+        const partly = (toolList(front.tools) ?? []).filter((one) => one.includes("("));
+        if (partly.length > 0) warnings.push(`The agent ${name} names ${partly.join(", ")}: as on Claude Code, it has the whole tool, under the Clot's own limits.`);
         next.agents.set(id, toolsOf(front.tools, front.disallowedTools));
         files[`.opencode/agents/${id}.md`] = markdown({ name: id, description: line(front.description) ?? name, mode: "subagent", ...(model ? { model: { providerID: model.providerID, model: model.id, ...(model.variant === "" ? {} : { variant: model.variant }) } } : {}) }, filled(bodyOf(item.text), { plugin, ...(plugin ? { project: kind === "main" ? cwd : "." } : {}) }));
         if (plugin && item.text.includes("${CLAUDE_PLUGIN_DATA}")) await this.o.makeFolder?.(clot, plugin.data).catch(() => undefined);
@@ -363,18 +365,19 @@ export interface AgentTools {
 export const namesTool = (list: Set<string>, tool: string): boolean =>
   [...list].some((one) => one === tool || (one.startsWith("mcp__") && !one.slice(5).includes("__") && tool.startsWith(`${one}__`)) || (one.includes("*") && globMatch(one, tool, { sep: "" })));
 
+/** The entries of a list of tools. A comma inside brackets is part of a scope. */
+const toolList = (value: unknown): string[] | undefined => (typeof value === "string" ? value.split(/,(?![^(]*\))/) : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined)?.map((one) => one.trim()).filter((one) => one !== "");
+
 /**
  * Reads an agent's `tools` and `disallowedTools`; undefined when they hold it to nothing. Claude Code does not hold an agent to a part of
  * a tool: one allowed in part (`Bash(git:*)`) is allowed, and one disallowed in part is not there. So it is here, where the agent's calls
  * are under the session's own lock and rules in any case.
  */
 export function toolsOf(allowed: unknown, disallowed?: unknown): AgentTools | undefined {
-  // A comma inside brackets is part of a scope.
-  const list = (value: unknown): string[] | undefined => (typeof value === "string" ? value.split(/,(?![^(]*\))/) : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined)?.map((one) => one.trim()).filter((one) => one !== "");
-  const mine = list(allowed);
+  const mine = toolList(allowed);
   // The tool's old name on Claude Code.
   const name = (one: string) => one.replace(/\(.*$/s, "").replace(/^Task$/, "Agent");
-  const not = new Set((list(disallowed) ?? []).map(name));
+  const not = new Set((toolList(disallowed) ?? []).map(name));
   if (mine === undefined || mine.includes("*")) return not.size === 0 ? undefined : { not };
   return { only: new Set(mine.map(name)), not };
 }

@@ -56,16 +56,19 @@ async function resolved(turn: LiveTurn, call: CanonicalCall, seen?: Map<string, 
   return undefined;
 }
 
-/** More files than this of one line are not looked up: what such a line names is then matched as written. */
-const FOLLOWED = 64;
+/** More files than this of one line are not looked up: the line is refused. */
+const FOLLOWED = 200;
+const TOO_MANY = "Refused: a rule about files applies here, and this line names too many of them to check. Split it.";
 
 /** Where the files a shell line names really are, for those that are somewhere else than they say, when a rule could be about one. */
-async function linksOf(turn: LiveTurn, call: CanonicalCall, rules: ResolvedRules | undefined): Promise<Map<string, string> | undefined> {
+async function linksOf(turn: LiveTurn, call: CanonicalCall, rules: ResolvedRules | undefined): Promise<Map<string, string> | undefined | "too many"> {
   if (!turn.resolve || !rules) return undefined;
-  const files = filesToFollow(rules, call.name, call.input, call.cwd ?? turn.cwd).slice(0, FOLLOWED);
+  const files = filesToFollow(rules, call.name, call.input, call.cwd ?? turn.cwd);
+  if (files.length > FOLLOWED) return "too many";
   const links = new Map<string, string>();
   await Promise.all(files.map(async (file) => {
-    const real = await turn.resolve!(file).catch(() => undefined);
+    // One that cannot be looked up ends the judging, which refuses the call.
+    const real = await turn.resolve!(file);
     if (real !== undefined && real !== file) links.set(file, real);
   }));
   return links.size > 0 ? links : undefined;
@@ -93,6 +96,7 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
     if (call.name === "Agent" && call.input.resume !== undefined && !(await turn.owns?.(String(call.input.resume)))) return { ok: false, reason: FOREIGN_SUBAGENT };
     const there = await resolved(turn, call, real);
     const links = await linksOf(turn, call, options.permissions?.rules());
+    if (links === "too many") return { ok: false, reason: TOO_MANY };
     seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(there ? { resolved: there } : {}), ...(links ? { links } : {}) });
   }
 
