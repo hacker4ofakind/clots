@@ -202,6 +202,7 @@ export class EngineRunner implements AgentRunner {
         if (missingSession(error)) result.missing = true;
         else if (!hub.engine.current) result.interrupted = true;
         else if (!over.signal.aborted) {
+          if (isAuth({ type: "", message: problem(error) })) this.o.onAuthError?.();
           const limit = /usage limit|quota/i.test(problem(error)) ? limitOf({ type: "provider.quota", message: "" }, hub.planOf(model)) : undefined;
           if (limit) result.limit = limit;
           console.error(`[${this.o.clot}] a side call on the engine failed: ${problem(error)}`);
@@ -808,7 +809,10 @@ class EngineTurn implements HubTurn {
         const tokens = data.tokens as Tokens | undefined;
         if (tokens) this.step(data.assistantMessageID, this.model.id, tokens, true);
         const state = parseRateLimit({ type: "rate_limit_event", rate_limit_info: data.native?.rateLimit ?? data.native?.["claude-agent"]?.rateLimit });
-        if (state) this.o.onRateLimit?.(state);
+        if (state) {
+          this.hub.claudeSaid(state);
+          this.o.onRateLimit?.(state);
+        }
         if (guard && tokens) {
           const input = tokens.input + tokens.cache.read + tokens.cache.write;
           // Late, when the next request has begun: the estimate it began with stays.

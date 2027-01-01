@@ -1,3 +1,4 @@
+import type { RateLimitState } from "../agent/usage.js";
 import type { ClotTools } from "./clot-tools.js";
 import { engineApi, engineHeaders } from "./api.js";
 import type { Engine, EngineContainer } from "./container.js";
@@ -64,9 +65,14 @@ export class EngineHub {
   readonly hands: EngineHands;
   /** The latest windows of the ChatGPT plan. */
   plan: PlanWindow[] = [];
-  /** The windows known of the plan a model is on. What Claude says of its own goes to the usage meter. */
+  /** Those of the Claude plan, as its turns last told them. What is shown and gated by is the usage meter's. */
+  private claudePlan: PlanWindow[] = [];
+  /** The windows known of the plan a model is on, for when a refusal does not say when it ends. */
   planOf(model: EngineModel): PlanWindow[] {
-    return planOfProvider(model.providerID) === "chatgpt" ? this.plan : [];
+    return planOfProvider(model.providerID) === "chatgpt" ? this.plan : this.claudePlan;
+  }
+  claudeSaid({ windows }: RateLimitState): void {
+    if (windows) this.claudePlan = Object.values(windows).map(({ utilization, resetsAt }) => ({ usedPercent: utilization, resetsAt }));
   }
   /** Told when the plan said how much of it is used. */
   onPlan: () => void = () => undefined;
