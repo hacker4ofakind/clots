@@ -664,6 +664,8 @@ export class Workers {
     // Of a Clot that moved to another engine, which has no record of the session, or an old one: the worker begins again from its brief.
     const left = store.getState(afresh(w.id)) !== undefined;
     if (left && !this.onEngine(w.clot)) await this.d.container.removeSession?.(w.clot, w.id).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s old session failed:`, error));
+    // The engine may still hold the one from before the worker left it: it gets another there, and its cost goes on.
+    if (left && this.onEngine(w.clot) && store.engine.get(w.id)) store.engine.begin(w.id, w.clot);
     const resume = !left && (worker.started || (!this.onEngine(w.clot) && (await this.d.container.sessionExists(w.clot, w.id).catch(() => false))));
     if (await cancelled(false)) return undefined;
     const missing = await this.behind(worker);

@@ -194,6 +194,9 @@ const SHOW = new Set(["cat", "head", "tail", "sed", "less", "more", "nl", "tac",
 const GIT_SHOW = new Set(["diff", "show", "blame", "grep"]);
 /** Commands whose arguments are files they write. */
 const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", "rm", "chmod", "chown", "mkdir", "rmdir", "unlink", "shred", "rsync"]);
+/** Commands that put a packed or unpacked file in the stead of the one they are given, unless an option says to leave it. */
+const REPACK = new Set(["gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma"]);
+const LEAVES_IT = /^(?:-[a-zA-Z0-9]*[clt][a-zA-Z0-9]*|--(?:stdout|to-stdout|list|test))$/;
 
 /** A word so far, where a quote or a backslash ends the name of a variable that what follows would go on with (`"$F"more`). */
 const ended = (word: string, next: string | undefined): string => (/\w/.test(next ?? "") ? word.replace(/\$([A-Za-z_]\w*)$/, "${$1}") : word);
@@ -410,7 +413,19 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
         for (const folder of spelled(args[0] ?? "~").flatMap(paths)) folders.add(folder);
         if (args[0] !== undefined) note(read, [args[0]]);
       }
-      if (name === "git" && args.some((word) => GIT_SHOW.has(word))) note(read, args);
+      if (name === "git") {
+        // `-C` and `--work-tree` name the folder that the paths after them are in.
+        run.forEach((word, i) => {
+          const folder = word === "-C" || word === "--work-tree" ? run[i + 1] : /^--work-tree=(.+)$/.exec(word)?.[1];
+          if (folder !== undefined) for (const one of spelled(folder).flatMap(paths)) folders.add(one);
+        });
+        if (args.some((word) => GIT_SHOW.has(word))) note(read, args);
+      }
+      // The file it is given goes, and another comes beside it.
+      if (REPACK.has(name) && !run.some((word) => LEAVES_IT.test(word))) {
+        note(write, args);
+        note(write, args.map((file) => (/\.(?:gz|bz2|xz|lzma)$/.test(file) ? file.replace(/\.\w+$/, "") : `${file}.${name === "bzip2" ? "bz2" : name === "xz" || name === "lzma" ? name : "gz"}`)));
+      }
       if (folders.size > FOLDERS) return false;
       if (SHOW.has(name)) note(read, args);
       if (WRITE.has(name) || (name === "sed" && run.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)))) note(write, args);

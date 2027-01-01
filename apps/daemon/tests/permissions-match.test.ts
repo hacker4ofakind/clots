@@ -14,6 +14,24 @@ const deletes = (command: string, cwd?: string, rule = "Delete(**)") => matchCal
 const native = (rule: string, tool: string, input: Record<string, unknown>) => matchCall(one(rule), { kind: "tool", tool, input, cwd: WORKTREE }) !== undefined;
 const bash = (rule: string, command: string) => native(rule, "Bash", { command });
 
+describe("a file rule on a shell line", () => {
+  const covers = (rule: string, command: string) => matchCall(one(rule), { kind: "tool", tool: "Bash", input: { command }, cwd: WORKTREE, alone: true }) !== undefined;
+
+  it("looks for git's paths in the folder that -C or --work-tree names", () => {
+    for (const command of ["git -C /etc/app diff secret", "git --work-tree /etc/app show secret", "git --work-tree=/etc/app diff secret", "git -C /etc -C app blame secret"]) {
+      expect(covers("Read(//etc/app/secret)", command), command).toBe(true);
+    }
+    expect(covers("Read(//etc/app/secret)", "git -C /etc/other diff secret")).toBe(false);
+  });
+
+  it("counts packing a file in place as writing it, and reading it out as reading only", () => {
+    for (const command of ["gzip notes.txt", "gzip -9 -k notes.txt", "xz notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gunzip notes.txt.gz")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip notes.txt")).toBe(true);
+    for (const command of ["gzip -c notes.txt", "gzip --stdout notes.txt", "gzip -l notes.txt", "gzip -tv notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(false);
+  });
+});
+
 describe("Delete", () => {
   it.each(DELETES)("matches %s", (command) => expect(deletes(command)).toBe(true));
 

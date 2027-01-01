@@ -149,20 +149,22 @@ export class EngineFolders {
     const warnings: string[] = [];
     const plugins = new Map(roots.filter((root) => root.prefix !== "").map(({ root, prefix }) => [prefix, { root, data: `/home/clot/.claude/plugins/data/${prefix.slice(0, -1)}-inline` }]));
     /** A skill, or a command as one, unless one before it has the name. */
-    const offer = (id: string, entry: SkillEntry, front: Record<string, unknown>) => {
+    const offer = async (id: string, entry: SkillEntry, front: Record<string, unknown>) => {
       if (next.skills.has(id)) return;
       next.skills.set(id, entry);
+      // What its file says of itself is text of the file: the rules on it hold for that too.
+      const said = (await this.o.mayRead(clot, entry.file)).ok ? line(front.description) : undefined;
       // The model may load one that says otherwise only when it is told to by name.
       const hidden = front["disable-model-invocation"] === true;
-      files[`.opencode/skills/${id}/SKILL.md`] = markdown({ name: id, description: line(front.description) ?? entry.name, ...(hidden ? { "disable-model-invocation": true } : {}) }, "Loaded by the daemon.");
+      files[`.opencode/skills/${id}/SKILL.md`] = markdown({ name: id, description: said ?? entry.name, ...(hidden ? { "disable-model-invocation": true } : {}) }, "Loaded by the daemon.");
     };
-    const commands: (() => void)[] = [];
+    const commands: (() => Promise<void>)[] = [];
     for (const item of items) {
       const name = `${item.prefix}${item.name}`;
       const id = engineId(name);
       const front = fields(item.text);
       const plugin = plugins.get(item.prefix);
-      if (item.kind === "skill") offer(id, { name, folder: item.folder, file: `${item.folder}/SKILL.md`, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) }, front);
+      if (item.kind === "skill") await offer(id, { name, folder: item.folder, file: `${item.folder}/SKILL.md`, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) }, front);
       else if (item.kind === "agent") {
         if (next.agents.has(id)) continue;
         // Its text becomes the agent's prompt: the rules on its file hold for that too.
@@ -181,7 +183,7 @@ export class EngineFolders {
         commands.push(() => offer(id, entry, front));
       }
     }
-    for (const add of commands) add();
+    for (const add of commands) await add();
     next.digest = createHash("sha256").update(JSON.stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)))).digest("hex");
     if (this.loaded.get(at)?.digest !== next.digest) await this.o.write(at, files);
     this.loaded.set(at, next);

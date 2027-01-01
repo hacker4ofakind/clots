@@ -365,3 +365,14 @@ Tasks 1 to 5 are built and committed on `engine-stage-1b`. Task 6 waits for the 
 - X1. `memory_history` listed the person's messages, one that still waited for its own turn among them, so a worker report's turn read it there and answered it. Both engines did this. A waiting message is now left out there and of the closing review's evidence.
 - X3. The engine's banners set a command in the mono face, as other lines of the daemon's do (`InlineCode`).
 - MV-5's turn while signed out was proved apart from the owner's sign-in: an engine with an empty home and the server's token answered a turn on Claude.
+
+## Differences after review rounds
+
+**Round one** (CodeRabbit-Plus on the pull request, 2027-01-02)
+- `pnpm run deploy` pulls on the server before it runs `update.sh`, so the script that runs is the new one. The first deploy of this stage then builds the engine's image itself, which takes the place of Task 5's note that an install without `engineTest` gets it with its next deploy.
+- A container that may still hold the sign-in has to be seen to stop: `stopContainer` throws unless it stopped or is not there, and a switch that meets that goes back.
+- The switch writes itself down inside the same recovery as the new engine's start. A Clot that is still being made is passed over, and one that a move onto a repository replaced is retired, so a switch does not wait for it.
+- A worker that a move left begins in a new session of the engine's, also where the engine still holds an older one of that ID.
+- File rules on shell lines also look for git's paths in the folder that `-C` or `--work-tree` names, and count `gzip`, `xz` and their like as writing. A skill or command whose file a rule keeps back is listed by its name alone.
+- Declined: binding a shell ticket to where links led when the call was judged. A line can change links while it runs, the same gap was there between Claude Code's hook and its tool, and these rules are a guard and no sandbox (spec, section 4).
+- CI: `killClaude` waits until the process is reaped. A turn sent straight after the kill could be handed to the dying process.

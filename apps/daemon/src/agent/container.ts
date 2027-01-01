@@ -523,9 +523,14 @@ export async function refreshMainCheckout(container: string, githubToken: string
 }
 
 /** Stops every Claude Code process left in the container: a `docker exec` can outlive the daemon that started it. */
-/** Stops a Clot's container. Its volumes stay, so a Clot of the same name later finds them again. */
-export async function stopContainer(container: string): Promise<void> {
-  await run("docker", ["stop", container]).catch(() => undefined);
+/**
+ * Stops a container. Its volumes stay, so a Clot of the same name later finds them again. Throws when it may still run; one that is
+ * not there is stopped.
+ */
+export async function stopContainer(container: string, seconds?: number): Promise<void> {
+  await run("docker", ["stop", ...(seconds === undefined ? [] : ["-t", String(seconds)]), container]).catch((error) => {
+    if (!/no such container/i.test(`${(error as { stderr?: string }).stderr ?? ""} ${(error as Error).message}`)) throw error;
+  });
 }
 
 export async function killStrayClaude(container: string): Promise<void> {

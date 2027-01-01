@@ -48,6 +48,17 @@ describe("a Clot's folder in the engine", () => {
     expect(JSON.parse(files["opencode.json"]!)).toEqual({ compaction: { auto: false }, websearch: false });
   });
 
+  it("offers a skill or command whose file a rule keeps back by its name alone, with none of its words", async () => {
+    items = [item("skill", "open", "---\ndescription: Says so\n---\nB"), item("skill", "kept", "---\ndescription: SECRET-ONE\n---\nB"), item("command", "shut", "---\ndescription: SECRET-TWO\n---\nB", "", "/home/clot/.claude/commands")];
+    denied.add("/home/clot/.claude/skills/kept/SKILL.md").add("/home/clot/.claude/commands/shut.md");
+    await make().sync("x");
+    const { files } = written[0]!;
+    expect(files[".opencode/skills/open/SKILL.md"]).toContain("description: Says so");
+    expect(files[".opencode/skills/kept/SKILL.md"]).toContain("description: kept");
+    expect(files[".opencode/skills/shut/SKILL.md"]).toContain("description: shut");
+    expect(JSON.stringify(files)).not.toContain("SECRET");
+  });
+
   it("compacts workers and lowers their window when asked", async () => {
     await make({ workerWindow: 30_000 }).sync("x", "workers");
     expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, websearch: false, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } }, "gpt-6.1-terra": { limit: { context: 30_000 } } } } } });

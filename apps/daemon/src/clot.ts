@@ -1217,7 +1217,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
   /** The chat's last 30 messages, cut to what a session is given in the stead of a recap. */
   private lastMessages(): string | null {
-    const said = this.d.store.conversation.list(this.d.name, undefined, 60).filter((m) => m.kind === "user" || m.kind === "clot").slice(0, 30).reverse();
+    const said = this.d.store.conversation.list(this.d.name, undefined, 60).filter((m) => (m.kind === "user" && this.d.store.inboxStatus(m.id) !== "pending") || m.kind === "clot").slice(0, 30).reverse();
     const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
     return lines === "" ? null : lines.slice(-LOST_SEED);
   }
@@ -1245,7 +1245,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
    */
   prepareMove(to: EngineName): Promise<MoveRecap> {
     const { store, name } = this.d;
-    if (this.retired) return Promise.resolve("ready");
+    // One that is still being made has no session yet: there is nothing of it to sum up or to replace.
+    if (this.retired || !store.activeSession(name)) return Promise.resolve("ready");
     return new Promise((resolve) => {
       this.between.push(async () => resolve(this.retired ? "ready" : await this.writeMoveRecap(to).catch((error): MoveRecap => {
         console.error(`[${name}] the recap for the other engine failed:`, error);
@@ -1290,7 +1291,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   /** Replaces the session by one for the other engine. Called with the queue held, after `prepareMove`, in the transaction of the switch. */
   move(): void {
     const { store, name } = this.d;
-    const old = store.activeSession(name)!;
+    const old = store.activeSession(name);
+    if (!old) return;
     // One that has not run yet starts on the other engine as it would have here.
     if (old.started) {
       const kept = this.moveRecap(old.id);

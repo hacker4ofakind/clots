@@ -269,6 +269,44 @@ describe("the switch", () => {
     expect(prompt).toContain("These are the last messages of your chat");
   });
 
+  it("leaves a message that still waits out of the last messages it starts from", async () => {
+    await before(["a"]);
+    const w = await daemon({ clots: ["a"] });
+    store.conversation.add({ id: "waits", clot: "a", sessionId: null, kind: "user", text: "PLOVER", createdAt: clock });
+    store.enqueue({ id: "waits", clot: "a", text: "PLOVER", receivedAt: clock });
+    outcome = ({ req }) => (isRecap(req) ? { ok: false, responded: false } : undefined);
+    const clot = w.clots.get("a")!;
+    for (let tries = 0; tries < 3; tries++) await clot.prepareMove("opencode");
+    clot.move();
+    expect(store.activeSession("a")!.seed).toContain("HERON-a");
+    expect(store.activeSession("a")!.seed).not.toContain("PLOVER");
+  });
+
+  it("passes over a Clot that has no session yet, and one that another replaced while it held its queue", async () => {
+    await before(["a"]);
+    const w = await daemon({ clots: ["a"] });
+    const unmade = new Clot({ name: "late", store, conv, timeZone: "UTC", rolloverPercent: 65, now: () => new Date(clock), newId: () => "late-1", schedule: () => undefined, runner: runnerOn("claude-code") });
+    expect(await unmade.prepareMove("opencode")).toBe("ready");
+    unmade.move();
+    expect(store.activeSession("late")).toBeUndefined();
+    const replaced = w.clots.get("a")!;
+    expect(await replaced.beginMove()).toEqual({ ok: true });
+    const asked = replaced.prepareMove("opencode");
+    replaced.retire();
+    expect(await asked).toBe("ready");
+  });
+
+  it("goes back to the old engine when the switch itself cannot be written down", async () => {
+    await before(["a"]);
+    const w = await daemon({ clots: ["a"] });
+    w.clots.get("a")!.move = () => {
+      throw new Error("the database is full");
+    };
+    expect(await w.move.switchEngine("opencode")).toBe("failed");
+    expect(w.started).toEqual(["opencode", "claude-code"]);
+    expect([w.engine, store.getState("engine:current")]).toEqual(["claude-code", "claude-code"]);
+  });
+
   it("goes on from where a stop caught it, after each step", async () => {
     await before(["a", "b"]);
     // In the middle of the recaps: the one that was written is not written again.
@@ -414,6 +452,8 @@ describe("workers in the switch", () => {
     await w.workers.start("a", brief as never);
     const { id, branch } = store.workersOf("a")[0]!;
     await idle(id);
+    // As if it had run on the engine once before.
+    store.engine.begin(id, "a");
     store.setWorker(id, { prUrl: "https://github.com/o/r/pull/7", prNumber: 7 } as never);
     expect(await w.move.switchEngine("opencode")).toBe("done");
     // A restart in between wakes none that has nothing to do.
@@ -422,11 +462,14 @@ describe("workers in the switch", () => {
     for (const to of ["opencode", "claude-code"] as const) {
       if (to === "claude-code") await w.move.switchEngine(to);
       const from = mine(to).length;
+      const kept = store.engine.get(id);
       await w.workers.message("a", id, `Add a line to it, for ${to}.`);
       await until(() => mine(to).length > from);
       await idle(id);
       const { req } = mine(to).at(-1)!;
       expect(req.newSessionId).toBe(id);
+      // A session the engine still holds from before would be gone on with: it gets another there.
+      if (to === "opencode" && kept) expect(store.engine.get(id)!.engineId).not.toBe(kept.engineId);
       for (const part of [brief.brief, "REPORT-ONE", branch!, "https://github.com/o/r/pull/7", `for ${to}`, "git log"]) expect(req.prompt).toContain(part);
       // The turn after that is the same session's.
       await w.workers.message("a", id, "And another.");

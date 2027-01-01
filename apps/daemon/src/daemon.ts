@@ -1267,7 +1267,7 @@ async function removeClotLive(name: string): Promise<void> {
   claudeCodeAccount.detach(name);
   importer.sync.forget(name);
   store.clearInbox(name);
-  await stopContainer(containerName(name));
+  await stopContainer(containerName(name)).catch((error) => console.warn(`[${name}] its container could not be stopped:`, error));
   bus.emit("clot.state", { clot: name, state: "idle", removed: true });
 }
 // Connecting services: the dialog's jobs. Without a Composio key there are none, and the routes that need Composio say so.
@@ -1388,6 +1388,8 @@ const creator: ClotCreator = new ClotCreator({
             // The definition (the object the configuration holds too) keeps its old repository until the new one is saved.
             await startClot({ ...definition, repoUrl: def.repoUrl });
             await commit();
+            // The object the new one replaced holds its drain for good: whoever waits for it, such as a switch, goes on.
+            prior.clot?.retire();
           } catch (error) {
             for (const [slug, clot] of repoToClot) if (clot === def.name) repoToClot.delete(slug);
             for (const slug of prior.slugs) repoToClot.set(slug, def.name);
@@ -1547,9 +1549,10 @@ try {
 const repoToClot = new Map<string, string>();
 
 // Only one place may use the Claude sign-in: a container that a stopped switch left with it is ended first. Starting the engine holds nothing up.
-if (engine === "opencode") await stopContainer(LOGIN_CONTAINER);
+const notStopped = (error: unknown) => console.error("[engine] a container of the other engine could not be stopped:", error);
+if (engine === "opencode") await stopContainer(LOGIN_CONTAINER).catch(notStopped);
 if (engine === "opencode" || chatgptName !== undefined) pilot.start();
-else await stopContainer(ENGINE_CONTAINER);
+else await stopContainer(ENGINE_CONTAINER).catch(notStopped);
 const tidyEngine = () => void pilot.tidy((id) => store.usesSession(id)).catch((error) => console.error("[engine] deleting old sessions failed:", error));
 setTimeout(tidyEngine, 10 * 60_000).unref();
 setInterval(tidyEngine, 24 * 60 * 60_000).unref();

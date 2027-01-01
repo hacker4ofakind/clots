@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { stopContainer } from "../agent/container.js";
 import { engineApi, engineHeaders } from "./api.js";
 import { Bridge, PROBE_REFUSAL } from "./bridge.js";
 import { CLAUDE_VERSIONS } from "./models.js";
@@ -29,6 +30,11 @@ export const REPLACED_TOOLS = ["edit", "glob", "grep", "patch", "read", "shell",
 /** What a session never has: tools that run code or reach other sessions past the daemon, and those the daemon has its own of. */
 export const DENIED = ["execute", "question", "opencode_*", "automation_*"];
 
+/**
+ * Kills Claude's process of a session and waits, five seconds at most, until OpenCode has reaped it: a request sent before that is
+ * handed to the dying one and fails with it. The brackets keep this shell's own line from matching.
+ */
+const END_CLAUDE = 'p=$(pgrep -f "[c]laude.*$1") || exit 0; kill -KILL $p 2>/dev/null; for i in $(seq 100); do l=; for one in $p; do [ -e /proc/$one ] && l=1; done; [ -z "$l" ] && exit 0; sleep 0.05; done';
 const PLUGIN = fileURLToPath(new URL("../../engine/plugin/", import.meta.url));
 
 /** The plugin's version is what its files are: `versionOf` in engine/plugin/channel.js works it out the same way. */
@@ -208,7 +214,8 @@ export class EngineContainer {
     await starting?.catch(() => undefined);
     this.folders.clear();
     if (ran) for (const cb of this.down) cb();
-    await run("docker", ["stop", "-t", "5", this.name]).catch(() => undefined);
+    // One that may still run holds the sign-in, so whoever hands that over has to hear of it.
+    await stopContainer(this.name, 5);
   }
 
   /** Checks a folder's plugin, once for each start of the engine, and gives it the daemon's tools. No session is prompted in a folder before. */
@@ -229,7 +236,7 @@ export class EngineContainer {
   /** Ends the Claude process that serves a session, found by the ID on its command line. */
   async killClaude(id: string): Promise<void> {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) return;
-    await run("docker", ["exec", this.name, "pkill", "-KILL", "-f", `claude.*${id}`]).catch(() => undefined);
+    await run("docker", ["exec", this.name, "sh", "-c", END_CLAUDE, "sh", id]).catch(() => undefined);
   }
 
   /** Starts the engine again on purpose. Its turns are ended and taken up again, as after any outage. */

@@ -151,6 +151,14 @@ export class EngineSwitch {
 
       try {
         await this.o.engines.start(to);
+        store.inTransaction(() => {
+          for (const [name, clot] of this.o.clots()) {
+            clot.move();
+            this.o.workers.move(name);
+          }
+          store.deleteState(WAITING);
+          store.setState(CURRENT, to);
+        });
       } catch (error) {
         const reason = (error instanceof Error ? error.message : String(error)).replace(/\.$/, "");
         // It follows "Still on the old engine: ", and says what to do.
@@ -161,14 +169,6 @@ export class EngineSwitch {
         this.o.onState();
         return "failed";
       }
-      store.inTransaction(() => {
-        for (const [name, clot] of this.o.clots()) {
-          clot.move();
-          this.o.workers.move(name);
-        }
-        store.deleteState(WAITING);
-        store.setState(CURRENT, to);
-      });
       await this.o.engines.serve(to);
       this.log(`the Clots run on ${to}`);
       for (const [name, clot] of this.o.clots()) await clot.introduceMove().catch((error) => this.log(`${name}: its first note failed: ${error}`));
