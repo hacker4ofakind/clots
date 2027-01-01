@@ -34,7 +34,7 @@ export const DENIED = ["execute", "question", "opencode_*", "automation_*"];
  * Kills Claude's process of a session and waits, five seconds at most, until OpenCode has reaped it: a request sent before that is
  * handed to the dying one and fails with it. The brackets keep this shell's own line from matching.
  */
-const END_CLAUDE = 'p=$(pgrep -f "[c]laude.*$1") || exit 0; kill -KILL $p 2>/dev/null; for i in $(seq 100); do l=; for one in $p; do [ -e /proc/$one ] && l=1; done; [ -z "$l" ] && exit 0; sleep 0.05; done';
+const END_CLAUDE = 'p=$(pgrep -f "[c]laude.*$1"); s=$?; [ $s = 1 ] && exit 0; [ $s = 0 ] || exit $s; kill -KILL $p 2>/dev/null; for i in $(seq 100); do l=; for one in $p; do [ -e /proc/$one ] && l=1; done; [ -z "$l" ] && exit 0; sleep 0.05; done; exit 1';
 const PLUGIN = fileURLToPath(new URL("../../engine/plugin/", import.meta.url));
 
 /** The plugin's version is what its files are: `versionOf` in engine/plugin/channel.js works it out the same way. */
@@ -233,10 +233,10 @@ export class EngineContainer {
     this.folders.delete(folder);
   }
 
-  /** Ends the Claude process that serves a session, found by the ID on its command line. */
+  /** Ends the Claude process that serves a session, found by the ID on its command line. Throws when it may still be there. */
   async killClaude(id: string): Promise<void> {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) return;
-    await run("docker", ["exec", this.name, "sh", "-c", END_CLAUDE, "sh", id]).catch(() => undefined);
+    await run("docker", ["exec", this.name, "sh", "-c", END_CLAUDE, "sh", id]);
   }
 
   /** Starts the engine again on purpose. Its turns are ended and taken up again, as after any outage. */

@@ -198,11 +198,34 @@ const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", 
 const REPACK = new Set(["gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma"]);
 /** The options of theirs that take no value. Any other may take what follows it (`-Sc` is a suffix, not `-c`), so the file then counts as written. */
 const NO_VALUE = /^(?:-[cdefhklLnNqrtvz0-9]+|--(?:stdout|to-stdout|list|test|keep|force|quiet|verbose|decompress|uncompress|compress))$/;
-const LEAVES_IT = /^(?:-[^-]*[clt].*|--(?:stdout|to-stdout|list|test))$/;
-function leavesIt(args: string[]): boolean {
+const READS_OUT = /^(?:-[^-]*[clt].*|--(?:stdout|to-stdout|list|test))$/;
+const KEEPS = /^(?:-[^-]*k.*|--keep)$/;
+function repackOptions(args: string[]): { readsOut: boolean; keeps: boolean; suffix?: string } {
   const end = args.indexOf("--");
-  const options = args.slice(0, end < 0 ? args.length : end).filter((word) => word.startsWith("-") && word.length > 1);
-  return options.every((word) => NO_VALUE.test(word)) && options.some((word) => LEAVES_IT.test(word));
+  const before = args.slice(0, end < 0 ? args.length : end);
+  const options = before.filter((word) => word.startsWith("-") && word.length > 1);
+  const plain = options.every((word) => NO_VALUE.test(word));
+  const suffix = before.map((word, i) => (word === "-S" || word === "--suffix" ? before[i + 1] : /^(?:-S|--suffix=)(.+)$/.exec(word)?.[1])).find((one) => one !== undefined);
+  return { readsOut: plain && options.some((word) => READS_OUT.test(word)), keeps: plain && options.some((word) => KEEPS.test(word)), ...(suffix === undefined ? {} : { suffix }) };
+}
+
+/** The words that can name a file: all but the options, and what an option is given with `=`. */
+const operands = (words: string[]): string[] => words.flatMap((word) => (word.startsWith("-") ? (/^--?[\w-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
+
+const home = (file: string): string => file.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, "/home/clot");
+
+/** The folders git's own options name, in the order they stand, and the words after them. Undefined when they name none. */
+function gitFolders(run: string[]): { named: string[]; rest: string[] } | undefined {
+  const named: string[] = [];
+  let i = 1;
+  for (; i < run.length && run[i]!.startsWith("-"); i++) {
+    const word = run[i]!;
+    const joined = /^--work-tree=(.+)$/.exec(word)?.[1];
+    if (word === "-C" || word === "--work-tree") named.push(run[++i] ?? ".");
+    else if (joined !== undefined) named.push(joined);
+    else if (word === "-c" || word === "--git-dir" || word === "--namespace") i++;
+  }
+  return named.length === 0 ? undefined : { named, rest: operands(run.slice(i)) };
 }
 
 /** A word so far, where a quote or a backslash ends the name of a variable that what follows would go on with (`"$F"more`). */
@@ -399,7 +422,7 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
   const read = new Set<string>();
   const write = new Set<string>();
   const folders = new Set([cwd]);
-  const paths = (file: string) => [...folders].map((folder) => path.posix.resolve(folder, file.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, "/home/clot")));
+  const paths = (file: string) => [...folders].map((folder) => path.posix.resolve(folder, home(file)));
   const values = valuesIn(line);
   let tooMany = false;
   const spelled = (word: string): string[] => {
@@ -415,24 +438,32 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
     note(write, to);
     for (const run of runs) {
       const name = path.posix.basename(run[0] ?? "");
-      const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[\w-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
+      const args = operands(run.slice(1));
       if (name === "cd" || name === "pushd") {
         for (const folder of spelled(args[0] ?? "~").flatMap(paths)) folders.add(folder);
         if (args[0] !== undefined) note(read, [args[0]]);
       }
-      if (name === "git") {
-        // `-C` and `--work-tree` name the folder that the paths after them are in.
-        run.forEach((word, i) => {
-          const folder = word === "-C" || word === "--work-tree" ? run[i + 1] : /^--work-tree=(.+)$/.exec(word)?.[1];
-          if (folder !== undefined) for (const one of spelled(folder).flatMap(paths)) folders.add(one);
-        });
-        if (args.some((word) => GIT_SHOW.has(word))) note(read, args);
+      if (name === "git" && args.some((word) => GIT_SHOW.has(word))) {
+        const inside = gitFolders(run);
+        // Paths after `-C` or `--work-tree` are in that folder, for this command alone.
+        if (inside === undefined) note(read, args);
+        else {
+          let at = [...folders];
+          for (const named of inside.named) at = spelled(named).flatMap((to) => at.map((folder) => path.posix.resolve(folder, home(to))));
+          if (at.length > FOLDERS) return false;
+          note(read, inside.rest.flatMap(spelled).flatMap((file) => at.map((folder) => path.posix.resolve(folder, home(file)))));
+        }
       }
-      // The file it is given is read, whatever the options. Unless they say to leave it, it goes and another comes beside it.
-      if (REPACK.has(name)) note(read, args);
-      if (REPACK.has(name) && !leavesIt(run.slice(1))) {
-        note(write, args);
-        note(write, args.map((file) => (/\.(?:gz|bz2|xz|lzma)$/.test(file) ? file.replace(/\.\w+$/, "") : `${file}.${name === "bzip2" ? "bz2" : name === "xz" || name === "lzma" ? name : "gz"}`)));
+      // The file it is given is read, whatever the options. Unless they say to read it out, another comes beside it, and it goes
+      // unless they say to keep it.
+      if (REPACK.has(name)) {
+        note(read, args);
+        const does = repackOptions(run.slice(1));
+        if (!does.readsOut) {
+          if (!does.keeps) note(write, args);
+          const suffix = does.suffix ?? `.${name === "bzip2" ? "bz2" : name === "xz" || name === "lzma" ? name : "gz"}`;
+          note(write, args.map((file) => (/\.(?:gz|bz2|xz|lzma)$/.test(file) ? file.replace(/\.\w+$/, "") : `${file}${suffix}`)));
+        }
       }
       if (folders.size > FOLDERS) return false;
       if (SHOW.has(name)) note(read, args);

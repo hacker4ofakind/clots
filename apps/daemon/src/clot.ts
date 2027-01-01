@@ -1217,7 +1217,8 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
   /** The chat's last 30 messages, cut to what a session is given in the stead of a recap. */
   private lastMessages(): string | null {
-    const said = this.d.store.conversation.list(this.d.name, undefined, 60).filter((m) => (m.kind === "user" && this.d.store.inboxStatus(m.id) !== "pending") || m.kind === "clot").slice(0, 30).reverse();
+    // Of all of them: a long row of messages that wait would leave none of a shorter look.
+    const said = this.d.store.conversation.fromSeq(this.d.name, 0).filter((m) => (m.kind === "user" && this.d.store.inboxStatus(m.id) !== "pending") || m.kind === "clot").slice(-30);
     const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
     return lines === "" ? null : lines.slice(-LOST_SEED);
   }

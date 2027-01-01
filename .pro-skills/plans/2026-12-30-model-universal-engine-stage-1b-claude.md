@@ -376,3 +376,11 @@ Tasks 1 to 5 are built and committed on `engine-stage-1b`. Task 6 waits for the 
 - File rules on shell lines also look for git's paths in the folder that `-C` or `--work-tree` names, and count `gzip`, `xz` and their like as writing. A skill or command whose file a rule keeps back is listed by its name alone.
 - Declined: binding a shell ticket to where links led when the call was judged. A line can change links while it runs, the same gap was there between Claude Code's hook and its tool, and these rules are a guard and no sandbox (spec, section 4).
 - CI: `killClaude` waits until the process is reaped. A turn sent straight after the kill could be handed to the dying process.
+
+**Round two**
+- A daemon that cannot see the other sign-in holder stop does not start. Under `claude-code` the engine's container is always stopped first, so the Clot on ChatGPT has it made anew at each start there.
+- Claude's process that will not end restarts the engine, and the turn runs again under its limit.
+- A switch gives each moved worker a new session of the engine's once, and keeps the old one on record to be deleted (`EngineSessions.setAside`).
+- A skill's or command's words are listed only where the rules allow the file by its name and by where it really is (`real` from the container's helper).
+- Git's `-C` and `--work-tree` hold for that command's own paths alone. The packing commands' `-k` and `-S` are read, and their files count as read in every mode.
+

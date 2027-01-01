@@ -149,11 +149,12 @@ export class EngineFolders {
     const warnings: string[] = [];
     const plugins = new Map(roots.filter((root) => root.prefix !== "").map(({ root, prefix }) => [prefix, { root, data: `/home/clot/.claude/plugins/data/${prefix.slice(0, -1)}-inline` }]));
     /** A skill, or a command as one, unless one before it has the name. */
-    const offer = async (id: string, entry: SkillEntry, front: Record<string, unknown>) => {
+    const offer = async (id: string, entry: SkillEntry, front: Record<string, unknown>, real = entry.file) => {
       if (next.skills.has(id)) return;
       next.skills.set(id, entry);
       // What its file says of itself is text of the file: the rules on it hold for that too.
-      const said = (await this.o.mayRead(clot, entry.file)).ok ? line(front.description) : undefined;
+      const may = async (file: string) => (await this.o.mayRead(clot, file)).ok;
+      const said = (await may(entry.file)) && (real === entry.file || (await may(real))) ? line(front.description) : undefined;
       // The model may load one that says otherwise only when it is told to by name.
       const hidden = front["disable-model-invocation"] === true;
       files[`.opencode/skills/${id}/SKILL.md`] = markdown({ name: id, description: said ?? entry.name, ...(hidden ? { "disable-model-invocation": true } : {}) }, "Loaded by the daemon.");
@@ -164,7 +165,7 @@ export class EngineFolders {
       const id = engineId(name);
       const front = fields(item.text);
       const plugin = plugins.get(item.prefix);
-      if (item.kind === "skill") await offer(id, { name, folder: item.folder, file: `${item.folder}/SKILL.md`, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) }, front);
+      if (item.kind === "skill") await offer(id, { name, folder: item.folder, file: `${item.folder}/SKILL.md`, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) }, front, item.real);
       else if (item.kind === "agent") {
         if (next.agents.has(id)) continue;
         // Its text becomes the agent's prompt: the rules on its file hold for that too.
@@ -180,7 +181,7 @@ export class EngineFolders {
         const entry: SkillEntry = { name, folder: item.folder, file: `${item.folder}/${item.name}.md`, command: true, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) };
         next.commands.set(name, entry);
         // A skill of the same name goes first, wherever it stands.
-        commands.push(() => offer(id, entry, front));
+        commands.push(() => offer(id, entry, front, item.real));
       }
     }
     for (const add of commands) await add();

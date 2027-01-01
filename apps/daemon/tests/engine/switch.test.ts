@@ -274,6 +274,11 @@ describe("the switch", () => {
     const w = await daemon({ clots: ["a"] });
     store.conversation.add({ id: "waits", clot: "a", sessionId: null, kind: "user", text: "PLOVER", createdAt: clock });
     store.enqueue({ id: "waits", clot: "a", text: "PLOVER", receivedAt: clock });
+    // A long row of them hides nothing that was said before it.
+    for (let i = 0; i < 70; i++) {
+      store.conversation.add({ id: `more-${i}`, clot: "a", sessionId: null, kind: "user", text: "PLOVER", createdAt: clock });
+      store.enqueue({ id: `more-${i}`, clot: "a", text: "PLOVER", receivedAt: clock });
+    }
     outcome = ({ req }) => (isRecap(req) ? { ok: false, responded: false } : undefined);
     const clot = w.clots.get("a")!;
     for (let tries = 0; tries < 3; tries++) await clot.prepareMove("opencode");
@@ -453,7 +458,8 @@ describe("workers in the switch", () => {
     const { id, branch } = store.workersOf("a")[0]!;
     await idle(id);
     // As if it had run on the engine once before.
-    store.engine.begin(id, "a");
+    const first = store.engine.begin(id, "a");
+    store.engine.addCost(id, "step-1", 2);
     store.setWorker(id, { prUrl: "https://github.com/o/r/pull/7", prNumber: 7 } as never);
     expect(await w.move.switchEngine("opencode")).toBe("done");
     // A restart in between wakes none that has nothing to do.
@@ -462,14 +468,18 @@ describe("workers in the switch", () => {
     for (const to of ["opencode", "claude-code"] as const) {
       if (to === "claude-code") await w.move.switchEngine(to);
       const from = mine(to).length;
-      const kept = store.engine.get(id);
+      // One new session of the engine's for the move, whose cost goes on; the old one stays on record, to be deleted.
+      const moved = store.engine.get(id)!;
+      expect(moved.engineId).not.toBe(first.engineId);
+      expect(moved.cost).toBe(2);
+      expect(store.engine.all().map((row) => row.engineId)).toContain(first.engineId);
       await w.workers.message("a", id, `Add a line to it, for ${to}.`);
       await until(() => mine(to).length > from);
       await idle(id);
       const { req } = mine(to).at(-1)!;
       expect(req.newSessionId).toBe(id);
-      // A session the engine still holds from before would be gone on with: it gets another there.
-      if (to === "opencode" && kept) expect(store.engine.get(id)!.engineId).not.toBe(kept.engineId);
+      // No turn that is tried again takes another.
+      expect(store.engine.get(id)!.engineId).toBe(moved.engineId);
       for (const part of [brief.brief, "REPORT-ONE", branch!, "https://github.com/o/r/pull/7", `for ${to}`, "git log"]) expect(req.prompt).toContain(part);
       // The turn after that is the same session's.
       await w.workers.message("a", id, "And another.");

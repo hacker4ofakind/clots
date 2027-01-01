@@ -22,12 +22,19 @@ describe("a file rule on a shell line", () => {
       expect(covers("Read(//etc/app/secret)", command), command).toBe(true);
     }
     expect(covers("Read(//etc/app/secret)", "git -C /etc/other diff secret")).toBe(false);
+    // It is git's folder alone: what stands beside it on the line is where the shell is.
+    expect(covers("Edit(//etc/app/notes)", "git -C /etc/app diff x; echo hi > notes")).toBe(false);
+    expect(covers("Read(//etc/app/secret)", "git -C /etc/app diff x && cat secret")).toBe(false);
   });
 
   it("counts packing a file in place as writing it, and reading it out as reading only", () => {
-    for (const command of ["gzip notes.txt", "gzip -9 -k notes.txt", "xz notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    for (const command of ["gzip notes.txt", "gzip -9 notes.txt", "xz notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
     expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gunzip notes.txt.gz")).toBe(true);
     expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip notes.txt")).toBe(true);
+    // Kept, it is not written: what comes beside it is.
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gzip -k notes.txt")).toBe(false);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip -k notes.txt")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt.old)`, "gzip -S .old notes.txt")).toBe(true);
     for (const command of ["gzip -c notes.txt", "gzip --stdout notes.txt", "gzip -l notes.txt", "gzip -tv notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(false);
   });
 

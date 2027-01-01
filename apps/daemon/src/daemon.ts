@@ -1548,11 +1548,10 @@ try {
 /** The Clots share one GitHub account; its login is what marks an event as caused by a Clot. */
 const repoToClot = new Map<string, string>();
 
-// Only one place may use the Claude sign-in: a container that a stopped switch left with it is ended first. Starting the engine holds nothing up.
-const notStopped = (error: unknown) => console.error("[engine] a container of the other engine could not be stopped:", error);
-if (engine === "opencode") await stopContainer(LOGIN_CONTAINER).catch(notStopped);
+// Only one place may use the Claude sign-in: a container that a stopped switch left with it is ended first, and a daemon that cannot
+// see to that does not start. Starting the engine holds nothing up.
+await stopContainer(engine === "opencode" ? LOGIN_CONTAINER : ENGINE_CONTAINER);
 if (engine === "opencode" || chatgptName !== undefined) pilot.start();
-else await stopContainer(ENGINE_CONTAINER).catch(notStopped);
 const tidyEngine = () => void pilot.tidy((id) => store.usesSession(id)).catch((error) => console.error("[engine] deleting old sessions failed:", error));
 setTimeout(tidyEngine, 10 * 60_000).unref();
 setInterval(tidyEngine, 24 * 60 * 60_000).unref();

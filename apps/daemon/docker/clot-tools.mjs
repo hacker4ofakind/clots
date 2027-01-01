@@ -954,13 +954,16 @@ async function collect({ roots }) {
     for (const name of await names(path.join(root, "skills"))) {
       const folder = path.join(root, "skills", name);
       if (!(await fs.lstat(folder)).isDirectory()) continue;
-      const text = await plainFile(path.join(folder, "SKILL.md"));
-      if (text !== undefined) add({ kind: "skill", prefix, name, folder, text });
+      const file = path.join(folder, "SKILL.md");
+      const text = await plainFile(file);
+      // A folder above it can be a link: the rules on where it really is hold too.
+      if (text !== undefined) add({ kind: "skill", prefix, name, folder, text, real: await fs.realpath(file) });
     }
     for (const kind of ["agent", "command"]) {
       for (const name of await names(path.join(root, `${kind}s`))) {
-        const text = name.endsWith(".md") ? await plainFile(path.join(root, `${kind}s`, name)) : undefined;
-        if (text !== undefined) add({ kind, prefix, name: name.slice(0, -3), folder: path.join(root, `${kind}s`), text });
+        const file = path.join(root, `${kind}s`, name);
+        const text = name.endsWith(".md") ? await plainFile(file) : undefined;
+        if (text !== undefined) add({ kind, prefix, name: name.slice(0, -3), folder: path.join(root, `${kind}s`), text, real: await fs.realpath(file) });
       }
     }
   }

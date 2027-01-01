@@ -502,7 +502,12 @@ class EngineTurn implements HubTurn {
   private async endClaude(): Promise<void> {
     const { data } = await this.hub.api<{ data: StoredMessage[] }>("GET", `/api/session/${this.engineId}/message?order=desc&limit=100`);
     const id = data.flatMap((message) => message.content?.map((part) => part.native?.sessionID) ?? []).find((one) => one !== undefined);
-    if (id !== undefined) await this.hub.engine.killClaude(id);
+    if (id === undefined) return;
+    await this.hub.engine.killClaude(id).catch((error) => {
+      // One that stays would take the next request under the old limit. The engine starts again, and the turn with it.
+      this.hub.engine.restart("Claude's process of a session would not end");
+      throw error;
+    });
   }
 
   private async textOf(one: { prompt: string; context?: string; typed?: boolean }): Promise<string> {
@@ -636,7 +641,7 @@ class EngineTurn implements HubTurn {
     });
     hub.cleaning.set(engineId, cleaned);
     // Claude's process can hold the interrupt back while a tool of its own runs: it is ended by the ID it names on its command line.
-    this.killTimer = setTimeout(() => this.claudeId !== undefined && void hub.engine.killClaude(this.claudeId), this.o.stopKillMs ?? 5_000);
+    this.killTimer = setTimeout(() => this.claudeId !== undefined && void hub.engine.killClaude(this.claudeId).catch((error) => console.error(`[${this.o.clot}] ending Claude's process failed: ${problem(error)}`)), this.o.stopKillMs ?? 5_000);
     this.stopTimer = setTimeout(() => this.finish(), this.d.stopMs ?? STOP_MS);
   }
 

@@ -57,6 +57,11 @@ describe("a Clot's folder in the engine", () => {
     expect(files[".opencode/skills/kept/SKILL.md"]).toContain("description: kept");
     expect(files[".opencode/skills/shut/SKILL.md"]).toContain("description: shut");
     expect(JSON.stringify(files)).not.toContain("SECRET");
+    // A folder above it is a link to a place the rules keep back.
+    items = [{ ...item("skill", "linked", "---\ndescription: SECRET-THREE\n---\nB"), real: "/etc/hidden/SKILL.md" }];
+    denied.add("/etc/hidden/SKILL.md");
+    await make().sync("y");
+    expect(written[1]!.files[".opencode/skills/linked/SKILL.md"]).toContain("description: linked");
   });
 
   it("compacts workers and lowers their window when asked", async () => {
