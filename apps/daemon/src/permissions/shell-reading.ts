@@ -195,6 +195,9 @@ const GIT_SHOW = new Set(["diff", "show", "blame", "grep"]);
 /** Commands whose arguments are files they write. */
 const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", "rm", "chmod", "chown", "mkdir", "rmdir", "unlink", "shred", "rsync"]);
 
+/** A word so far, where a quote or a backslash ends the name of a variable that what follows would go on with (`"$F"more`). */
+const ended = (word: string, next: string | undefined): string => (/\w/.test(next ?? "") ? word.replace(/\$([A-Za-z_]\w*)$/, "${$1}") : word);
+
 /** The words of one command, unquoted, and the files its redirections name. */
 function wordsOf(command: string): { words: string[]; from: string[]; to: string[] } {
   const words: string[] = [];
@@ -215,10 +218,12 @@ function wordsOf(command: string): { words: string[]; from: string[]; to: string
     const c = command[i]!;
     if (c === "'" || c === '"') {
       inWord = true;
+      word = ended(word, command[i + 1]);
       for (i++; i < command.length && command[i] !== c; i++) word += c === '"' && command[i] === "\\" ? (command[++i] ?? "") : command[i];
+      word = ended(word, command[i + 1]);
     } else if (c === "\\") {
       inWord = true;
-      word += command[++i] ?? "";
+      word = ended(word, command[i + 1]) + (command[++i] ?? "");
     } else if (/\s/.test(c)) end();
     else if (c === "<" || c === ">") {
       // The number before a redirection is a stream, not a word.
@@ -330,8 +335,12 @@ function wordAt(line: string, from: number): string {
   let word = "";
   for (let i = from; i < line.length && !/[\s;|&()<>]/.test(line[i]!); i++) {
     const c = line[i]!;
-    if (c === "'" || c === '"') for (i++; i < line.length && line[i] !== c; i++) word += c === '"' && line[i] === "\\" ? (line[++i] ?? "") : line[i];
-    else word += c === "\\" ? (line[++i] ?? "") : c;
+    if (c === "'" || c === '"') {
+      word = ended(word, line[i + 1]);
+      for (i++; i < line.length && line[i] !== c; i++) word += c === '"' && line[i] === "\\" ? (line[++i] ?? "") : line[i];
+      word = ended(word, line[i + 1]);
+    } else if (c === "\\") word = ended(word, line[i + 1]) + (line[++i] ?? "");
+    else word += c;
   }
   return word;
 }
@@ -396,7 +405,7 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
     note(write, to);
     for (const run of runs) {
       const name = path.posix.basename(run[0] ?? "");
-      const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[A-Za-z-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
+      const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[\w-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
       if (name === "cd" || name === "pushd") {
         for (const folder of spelled(args[0] ?? "~").flatMap(paths)) folders.add(folder);
         if (args[0] !== undefined) note(read, [args[0]]);

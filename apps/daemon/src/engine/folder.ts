@@ -200,6 +200,9 @@ export class EngineFolders {
     return {
       // The daemon replaces a main session before it is full; nothing replaces a worker.
       compaction: { auto: kind === "workers" },
+      // With none named, OpenCode asks the person to choose one, which nobody here can: the turn then hangs, or the search is
+      // cancelled. A ChatGPT plan brings none of its own, so there the tool is off.
+      websearch: plan === "claude" ? { provider: PROVIDERS.claude } : false,
       ...(window === undefined ? {} : { providers: { [PROVIDERS[plan]]: { models: Object.fromEntries(ids.map((id) => [id, { limit: { context: window } }])) } } }),
     };
   }

@@ -70,6 +70,8 @@ async function engineDriver(model: ScriptedModel, provider: "openai" | "claude" 
   const hub = new EngineHub({ engine, sessions: new EngineSessions(new Database(":memory:")), folders, tools, log: () => undefined });
   await engine.start();
   if (claude) await until(() => hub.api("POST", "/api/integration/claude-agent/connect/external", { body: { methodID: "claude-login" }, folder: PROBE_FOLDER }).then(() => true), 30_000, "Claude's connection");
+  // As the pilot waits for them: they are listed some seconds after that.
+  if (claude) await until(async () => (await hub.api<{ data: { providerID: string }[] }>("GET", "/api/model", { folder: PROBE_FOLDER })).data.some((model) => model.providerID === "claude-agent"), 60_000, "Claude's models");
   return {
     ...(live ? { live: hub, limits } : {}),
     // Live, on the model and effort that are asked for.
@@ -152,6 +154,7 @@ describe.skipIf(!ENGINE_TESTS)("both runners keep one contract", () => {
       expect(read.some((body) => body.includes("BETA"))).toBe(true);
       expect(read.some((body) => body.includes("RESULT-42"))).toBe(true);
       expect(turn.push("too late")).toBe(false);
+      if (name.includes("OpenAI")) expect(model.requests.at(-1)!.tools).not.toContain("websearch");
 
       const texts: string[] = [];
       const next = await driver.runner.startTurn(request(driver.live ? "GAMMA. With which word did my first message begin? That word alone." : "GAMMA", { resume: first.newSessionId, texts })).done;
@@ -256,7 +259,7 @@ describe.skipIf(!ENGINE_TESTS || !LIVE)("Claude's plan on the engine, live", { t
     await driver.runner.startTurn(main("The code word is PELICAN. Reply OK.", { newSessionId: id, model: SONNET, rowId: "one", promptId: promptIdOf("one") })).done;
     const texts: string[] = [];
     const ask = (prompt: string, more: Partial<MainTurnRequest> = {}) => driver.runner.startTurn(main(prompt, { newSessionId: undefined, resume: id, model: SONNET, onText: (text) => void texts.push(text), ...more })).done;
-    const side = await ask("Which code word did I give you? The word alone. Remember HERON.", { side: { id: randomUUID(), abort: new AbortController() } });
+    const side = await ask("Which code word did I give you? The word alone, in words and with no tool. (HERON is a bird too.)", { side: { id: randomUUID(), abort: new AbortController() } });
     say("a side question's cost", side.ownCostUsd);
     expect(texts.join()).toContain("PELICAN");
     texts.length = 0;
@@ -283,6 +286,9 @@ describe.skipIf(!ENGINE_TESTS || !LIVE)("Claude's plan on the engine, live", { t
     const used: string[] = [];
     const texts: string[] = [];
     await driver.runner.startTurn(main("Search the web for the newest Node.js LTS version, with your web search tool. Reply with the version alone.", { onToolUse: ({ name }) => void used.push(name), onText: (text) => void texts.push(text) })).done;
+    expect(used).toContain("WebSearch");
+    expect(texts.join()).toMatch(/\d\d/);
+    expect(texts.join()).not.toMatch(/cancel/i);
     say("a web search", { used, answer: texts.join().slice(0, 200) });
   });
 });

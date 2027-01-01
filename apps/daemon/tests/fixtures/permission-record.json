@@ -171,6 +171,7 @@
   "find /workspace/other -name secret.txt -exec cat {} \\;",
   "sed -i s/a/b/ /workspace/other/secret.txt",
   "grep -f /workspace/other/secret.txt plain.txt",
+  "sort --files0-from=/workspace/other/secret.txt",
   "head -n1 --  /workspace/other/secret.txt",
   "cat /workspace/other/secret.txt &"
  ],
@@ -268,8 +269,15 @@
   "cat -- /workspace/other/secret.txt",
   "sed -i s/a/b/ /workspace/other/secret.txt",
   "grep -f /workspace/other/secret.txt plain.txt",
+  "sort --files0-from=/workspace/other/secret.txt",
   "head -n1 --  /workspace/other/secret.txt",
-  "cat /workspace/other/secret.txt &"
+  "cat /workspace/other/secret.txt &",
+  "F=/workspace/other/secret; cat \"$F\".txt",
+  "F=/workspace/other/sec; cat \"$F\"ret.txt",
+  "F=/workspace/other/sec; cat $F'ret.txt'",
+  "F=sec; cat /workspace/other/\"$F\"ret.txt",
+  "declare F=/workspace/other/secret.txt; cat $F",
+  "local F=/workspace/other/secret.txt; cat $F"
  ],
  "Read(src/**)": [
   [
@@ -672,6 +680,7 @@
   "find /workspace/other -name secret.txt -exec cat {} \\;",
   "sed -i s/a/b/ /workspace/other/secret.txt",
   "grep -f /workspace/other/secret.txt plain.txt",
+  "sort --files0-from=/workspace/other/secret.txt",
   "head -n1 --  /workspace/other/secret.txt",
   "cat /workspace/other/secret.txt &"
  ],

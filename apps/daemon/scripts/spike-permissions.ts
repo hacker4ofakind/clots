@@ -15,7 +15,7 @@
 //  - The hook's cwd follows a `cd` inside the project directory; a `cd` outside it is reset to the project directory. Read(~/x) and Read(//abs) deny as documented.
 //  - In bypassPermissions nothing but an ask rule reached canUseTool.
 //
-// What Claude Code matches itself, from scripts/record-rules.ts (CLI 2.1.335, 2027-01-01). The daemon alone, as on the engine, covers all
+// What Claude Code matches itself, from scripts/record-rules.ts (CLI 2.1.358, 2027-01-01). The daemon alone, as on the engine, covers all
 // of it (`matchesBeyond` in permissions/match.ts) and more; the calls are in tests/fixtures/permission-record.json.
 //  - A Read deny covers Read, Edit and Write of the file, by its name and by where links lead. It covers a shell line whose command is one
 //    of a list of programs that show files (cat, head, sed, grep, diff, cp, mv, stat, ls, find, md5sum, comm, ... and git diff) with the
@@ -23,6 +23,9 @@
 //    in `if` and `for`, in `( )`, through a link, and through a variable the line sets.
 //  - It does not cover writing the file from a shell line (`> file`, tee, touch, rm), `source`, python or node, `/bin/cat`, `bash -c`,
 //    `eval`, nor a command inside `$( )`, backticks, `{ }` or `<( )`. A rule on a folder covers a `cd` into it.
+//  - A variable counts wherever its name ends, by a quote too (`"$F"more`). A name that has to be worked out does not: by `$( )` or
+//    backticks, as an argument or as a variable's value, in `$'...'` or `$"..."`, from `for`, `read`, `set --` or `xargs`. The daemon
+//    lets those through as well: a file rule on a shell line is a guard and no sandbox.
 //  - An Edit deny covers Edit, Write and NotebookEdit, redirections, and rm, mv, cp, touch, tee, mkdir, sed -i and their like.
 //    A Write(...) rule matches nothing at all.
 //  - A Bash deny covers each command of a compound line, those in `$( )`, backticks, `( )`, `{ }`, loops, conditions and functions too,

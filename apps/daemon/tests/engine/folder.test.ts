@@ -45,12 +45,12 @@ describe("a Clot's folder in the engine", () => {
     expect(folder).toBe("/engine/clots/my-clot/main");
     expect(Object.keys(files).sort()).toEqual([".opencode/skills/clots.browser/SKILL.md", ".opencode/skills/deploy/SKILL.md", "AGENTS.md", "opencode.json"]);
     expect(files[".opencode/skills/clots.browser/SKILL.md"]).toBe("---\nname: clots.browser\ndescription: Use {env:PATH}\n---\nLoaded by the daemon.\n");
-    expect(JSON.parse(files["opencode.json"]!)).toEqual({ compaction: { auto: false } });
+    expect(JSON.parse(files["opencode.json"]!)).toEqual({ compaction: { auto: false }, websearch: false });
   });
 
   it("compacts workers and lowers their window when asked", async () => {
     await make({ workerWindow: 30_000 }).sync("x", "workers");
-    expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } }, "gpt-6.1-terra": { limit: { context: 30_000 } } } } } });
+    expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, websearch: false, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } }, "gpt-6.1-terra": { limit: { context: 30_000 } } } } } });
   });
 
   it("gives an agent the model now chosen for its kind of work", async () => {
@@ -84,6 +84,8 @@ describe("a Clot's folder in the engine", () => {
     const { files } = written[0]!;
     expect(files[".opencode/agents/careful.md"]).toContain("providerID: claude-agent\n  model: opus\n  variant: xhigh");
     expect(files[".opencode/agents/plain.md"]).toContain("model: opus\n  variant: low");
+    // A search on the person's own plan: with no provider named it would be cancelled.
+    expect(JSON.parse(files["opencode.json"]!).websearch).toEqual({ provider: "claude-agent" });
     expect(Object.keys(JSON.parse(files["opencode.json"]!).providers["claude-agent"].models)).toEqual(["opus", "sonnet", "haiku"]);
   });
 

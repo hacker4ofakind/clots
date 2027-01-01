@@ -296,6 +296,16 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 - `scripts/record-rules.ts` (new) has real Claude Code judge 300 or so calls against a scripted model, so it costs nothing and makes exactly the calls it lists. The approved Haiku calls were not needed. The conclusions are in the header of `spike-permissions.ts`, and what was refused is in `tests/fixtures/permission-record.json`, which a unit test holds the daemon to.
 - Claude Code matched more in five places, and `match.ts` and `shell-reading.ts` now cover them: more programs that show or write files, a variable the line sets, links on a shell line (followed by the Clot's helper, `filesToFollow`), a `cd` into a folder a rule covers, and `timeout` with options and `function f { ... }`.
 
+- A second pass covered names that have to be worked out (Claude Code 2.1.358, which the rebuilt image brought; the whole record was taken again). Claude Code refused more in two places, both covered now: a variable whose name a quote ends (`"$F"more`) and `--files0-from=`. It lets through what `$( )`, backticks, `$'...'`, `for`, `read`, `set --` or `xargs` name, and so does the daemon.
+
+**The live run** (second prerequisite, 2027-01-01, Max plan; the sign-in and its volume are gone)
+- The contract suite passed on the plan, the person's rules, imported, shipped, taught and repository skills, commands and agents included.
+- RECORD models: `opus` (Opus 5.6), `sonnet` (Sonnet 5.6), `haiku` (Haiku 5.5) and `fable` (Fable 5.2), and older ones by full ID. Window 432,000, efforts low, medium, high, xhigh and max for each of the first four.
+- RECORD one short turn: Opus low $0.084, Sonnet medium $0.044, Haiku medium $0.002, each about 18,000 tokens of context, and each said the exact ID that was asked for. A side question $0.004 from the cache. A review $0.0001.
+- RECORD limits: each turn brings `five_hour` and `seven_day` with `utilization` and `resetsAt`; `readUsage` in the engine's container gave the same figures (31% and 28%).
+- **Web search was broken.** With no `websearch.provider` OpenCode asks the person to choose one: on Claude the search came back cancelled, with an OpenAI model the turn hung. `folder.ts` names `claude-agent` for a Clot on Claude (searches count towards the plan), and switches the tool off for the one on ChatGPT, whose plan brings none. The second is proved with the scripted model only.
+- A side question comes back empty when the model tries a tool, as 1a noted; the test's words no longer invite one.
+
 **Imported skills, commands and agents**
 - Claude Code's variables are filled in as it does: `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` in a plugin's own texts, `CLAUDE_SKILL_DIR` in skills, `CLAUDE_SESSION_ID`, `CLAUDE_EFFORT` and `CLAUDE_PROJECT_DIR` in skills and commands, and the plugin's folders and the project's in a plugin's agents.
 - The model can load a command as a skill, as on Claude Code. 1a had only typed ones.
