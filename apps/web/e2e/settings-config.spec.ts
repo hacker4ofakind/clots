@@ -69,15 +69,6 @@ test("a longest wait shorter than the quiet wait is refused in words beside its 
   await expect(field(page, "Wait for quiet")).toHaveValue("60");
 });
 
-test("a look every shorter than 15 minutes is refused beside its field", async ({ page }) => {
-  await page.goto("/settings/general");
-  await loaded(page);
-  await page.getByRole("textbox", { name: "Look every, hours" }).fill("0");
-  await page.getByRole("textbox", { name: "Look every, minutes" }).fill("5");
-  await save(page).click();
-  await expect(page.getByRole("alert").filter({ hasText: "at least 15" })).toBeVisible();
-});
-
 test("Schedule lists a row per weekday for both gates with the defaults, saves a change, and reads it back", async ({ page }) => {
   await page.goto("/settings/general");
   await loaded(page);

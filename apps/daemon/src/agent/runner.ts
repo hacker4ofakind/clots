@@ -335,8 +335,11 @@ export interface RunnerOptions {
   clapboardPathOk?: (path: string) => Promise<boolean>;
   /** Reads and cuts transcripts for `rewindSession`; the Clot's container by default. */
   sessionIo?: SessionIo;
-  /** Called once for each turn on the Claude sign-in that ends in an authentication error: that sign-in may no longer work. */
-  onAuthError?: () => void;
+  /**
+   * Called once for each turn on the Claude sign-in that ends in an authentication error: that sign-in may no longer work. On the engine
+   * also for a turn on the server's token, and "again" means that what was wrong is being put right: the turn is run again.
+   */
+  onAuthError?: () => void | "again";
   /** The imported plugins synced into this Clot's container, for main sessions and workers. */
   pluginDirs?: () => string[];
   /** The user's imported rules, as one block of the system prompt; "" when there are none. Read as each turn starts. */
@@ -390,6 +393,8 @@ export interface CallUnderLock {
   root?: string;
   /** Its input with every link in its path followed, when that is another. */
   resolved?: Record<string, unknown>;
+  /** The same for the files a shell line names. */
+  links?: ReadonlyMap<string, string>;
 }
 
 /** What the lock needs of a turn beside its request. */
@@ -401,7 +406,7 @@ export interface LockContext {
 }
 
 const ruledCall = async (t: LockContext, call: CallUnderLock, o: { own: string; worktree?: string }): Promise<Verdict | undefined> =>
-  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, root: call.root, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved }));
+  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, root: call.root, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved, links: call.links }));
 
 /** The verdict on a worker's call: the guard, a push that would lose a commit, revoked skills, the permission rules, and the MCP tools' own. */
 export async function workerVerdict(req: WorkerTurnRequest, t: LockContext, call: CallUnderLock): Promise<Verdict> {
@@ -940,33 +945,37 @@ export class SdkRunner implements AgentRunner {
     if (message.type === "result" && typeof message.total_cost_usd === "number") result.totalCostUsd = message.total_cost_usd;
   }
 
-  /**
-   * Reads the account's five-hour and seven-day utilization with the SDK's experimental usage call, in
-   * this Clot's container, without sending a prompt. Undefined on any failure, after 20 seconds at most.
-   * Only a session logged in with `claude /login` has plan limits to read.
-   */
-  async readUsage(): Promise<UsageSnapshot | undefined> {
-    const container = containerName(this.o.clot);
-    const sessionId = randomUUID();
-    const abort = new AbortController();
-    const input = new InputQueue<SDKUserMessage>([]);
-    const session = query({
-      prompt: input,
-      options: { cwd: "/workspace", sessionId, abortController: abort, spawnClaudeCodeProcess: makeSpawn({ container, cwd: "/workspace", env: this.o.env }) },
-    });
-    const timer = setTimeout(() => {
-      abort.abort();
-      void killSession(container, sessionId);
-    }, 20_000);
-    try {
-      return parseUsageAnswer(await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), Date.now());
-    } catch {
-      void killSession(container, sessionId);
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-      input.close();
-    }
+  /** The plan's use, read in this Clot's container. */
+  readUsage(): Promise<UsageSnapshot | undefined> {
+    return readUsage(containerName(this.o.clot), "/workspace", this.o.env);
+  }
+}
+
+/**
+ * Reads the account's five-hour and seven-day utilization with the SDK's experimental usage call, in
+ * a container that has the sign-in, without sending a prompt. Undefined on any failure, after 20 seconds at most.
+ * Only a session logged in with `claude /login` has plan limits to read.
+ */
+export async function readUsage(container: string, cwd: string, env: Record<string, string>): Promise<UsageSnapshot | undefined> {
+  const sessionId = randomUUID();
+  const abort = new AbortController();
+  const input = new InputQueue<SDKUserMessage>([]);
+  const session = query({
+    prompt: input,
+    options: { cwd, sessionId, abortController: abort, spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }) },
+  });
+  const timer = setTimeout(() => {
+    abort.abort();
+    void killSession(container, sessionId);
+  }, 20_000);
+  try {
+    return parseUsageAnswer(await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), Date.now());
+  } catch {
+    void killSession(container, sessionId);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    input.close();
   }
 }
 

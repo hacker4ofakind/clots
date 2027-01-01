@@ -16,16 +16,19 @@ export interface StructuredCall {
  * run this. `output` is the structured answer of a successful result; `costUsd` is
  * the result's own cost, success or not. Never throws: a failed call answers nothing.
  */
-export async function structuredQuery(call: StructuredCall): Promise<{ output?: unknown; costUsd?: number }> {
+export const structuredQuery = (call: StructuredCall): Promise<{ output?: unknown; costUsd?: number }> => inSlot(() => run(call));
+
+/** Runs a call once it has a place among those that run at once, on either engine. */
+export async function inSlot<T>(job: () => Promise<T>): Promise<T> {
   await acquireSlot();
   try {
-    return await run(call);
+    return await job();
   } finally {
     releaseSlot();
   }
 }
 
-/** Each call spawns its own Claude Code process, so only this many run at once; the rest wait their turn. */
+/** Each call has its own Claude Code process, so only this many run at once; the rest wait their turn. */
 export const MAX_CONCURRENT_CALLS = 4;
 let running = 0;
 const waiting: (() => void)[] = [];

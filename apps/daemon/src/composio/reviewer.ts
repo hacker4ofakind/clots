@@ -77,10 +77,10 @@ export function buildReviewPrompt(i: ReviewInput): string {
 }
 
 /** The reviewer behind the model interface. `onCost` books each call to the Clot; an error or a timeout is an ask. */
-export function sdkWriteReviewer(onCost: (usd: number, clot: string | null) => void): WriteReviewer {
+export function sdkWriteReviewer(onCost: (usd: number, clot: string | null) => void, query: typeof structuredQuery = structuredQuery): WriteReviewer {
   return {
     async review(input) {
-      const { output, costUsd } = await structuredQuery({ prompt: buildReviewPrompt(input), model: REVIEWER_MODEL, effort: REVIEWER_EFFORT, systemPrompt: REVIEWER_SYSTEM_PROMPT, schema: REVIEWER_SCHEMA, timeoutMs: REVIEWER_TIMEOUT_MS });
+      const { output, costUsd } = await query({ prompt: buildReviewPrompt(input), model: REVIEWER_MODEL, effort: REVIEWER_EFFORT, systemPrompt: REVIEWER_SYSTEM_PROMPT, schema: REVIEWER_SCHEMA, timeoutMs: REVIEWER_TIMEOUT_MS });
       if (costUsd !== undefined) onCost(costUsd, input.clot ?? null);
       return output === undefined ? NO_ANSWER : parseReview(output);
     },

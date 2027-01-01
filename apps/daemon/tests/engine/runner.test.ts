@@ -103,7 +103,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
     engine = new EngineContainer(engineOptions(name, model, { providers: scriptedProviders(model, { "gpt-scripted": 200_000, "gpt-small": 40_000 }), state: { get: () => state, set: (value) => void (state = value) } }));
     sessions = new EngineSessions(db);
     const tools = new ClotTools(() => ["docker", "exec", "-i", "-u", "clot", work, "node", "/usr/local/lib/clot-tools.mjs"]);
-    const folders = new EngineFolders({ source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: () => ({ everyday: one("gpt-scripted"), light: one("gpt-small"), hard: one("gpt-scripted") }) });
+    const folders = new EngineFolders({ plan: () => "chatgpt", source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: () => ({ everyday: one("gpt-scripted"), light: one("gpt-small"), hard: one("gpt-scripted") }) });
     hub = new EngineHub({ engine, sessions, folders, container: () => work, tools, log: () => undefined });
   };
   const options: RunnerOptions = { clot: "x", env: {}, systemPrompt: "YOU-ARE-A-CLOT", testCommand: "sleep 2; echo RESULT" };

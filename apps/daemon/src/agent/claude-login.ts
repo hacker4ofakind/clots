@@ -229,9 +229,10 @@ export class ClaudeLogin {
       clearTimeout(entry.timer);
       // Exit 0 alone proves nothing (Ctrl-C also exits 0): the credentials the attempt left decide.
       if (!(await this.o.exec.moveAttemptCredentials(entry.dir))) return this.fail(entry, LOGIN_FAILED, false);
+      // Before the sign-in is taken up, which may restart the container it is in.
+      await this.o.exec.removeAttemptFolder(entry.dir).catch(() => undefined);
       const email = await this.o.onSignedIn();
       this.finish(entry, email === undefined ? { id: entry.attempt.id, state: "done" } : { id: entry.attempt.id, state: "done", email });
-      void this.o.exec.removeAttemptFolder(entry.dir).catch(() => undefined);
     } catch {
       this.fail(entry, LOGIN_FAILED, false);
     }

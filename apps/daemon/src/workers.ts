@@ -89,8 +89,8 @@ export interface WorkersDeps {
   /** The Clots whose sessions run on the engine. */
   engine?: {
     has(clot: string): boolean;
-    /** Whether turns can start on it now; `wake` is called once they can again. */
-    ready(): boolean;
+    /** Whether the Clot's turns can start on it now; `engineBack` is called once they can again. */
+    ready(clot: string): boolean;
   };
   /** The plan a Clot runs on, and what is chosen for each kind of work on it. Absent: the defaults on a Claude plan. */
   models?: (clot: string) => { plan: Plan; choices: RoleChoices };
@@ -119,7 +119,7 @@ interface Slot {
  * and what a worker reports goes back to the main session as an inbox row.
  */
 export class Workers {
-  /** The Clots on the engine whose own plan is spent, until when: nobody else waits for it. */
+  /** The Clots on a plan of their own that is spent, until when: nobody else waits for it. */
   private spent = new Map<string, number>();
   private live = new Map<string, Slot>();
   /** Workers whose turn ends, or has ended, because they wait on the user (a browser ask, the user's control): no report goes to the main session for that turn. */
@@ -398,9 +398,9 @@ export class Workers {
       if (!this.d.teach?.owns(w.id)) this.tellMain(w, `worker:${w.id}:failed`, `[Worker ${shortId(w.id)}, "${w.title}", could not be resumed: its worktree is gone. Its branch is kept. Sent by the daemon.]`);
     }
     await this.reconcile();
-    // Here and not in `recover`: which Clot runs on the engine is known only once the Clots have started.
+    // Here and not in `recover`: which plan a Clot is on is known only once the Clots have started.
     for (const w of [...store.workersWithStatus("queued"), ...store.workersWithStatus("idle")]) {
-      const until = this.onEngine(w.clot) ? store.getClot(w.clot)?.pausedUntil : undefined;
+      const until = this.sharesPlan(w.clot) ? undefined : store.getClot(w.clot)?.pausedUntil;
       if (until && until * 1000 > this.d.now()) this.holdSpent(w.clot, until);
     }
     if (this.pausedUntil !== null) this.setWake(this.pausedUntil);
@@ -425,6 +425,11 @@ export class Workers {
     return this.d.engine?.has(clot) === true;
   }
 
+  /** The Claude plan is every Clot's on it: its limit and the gates hold them all. A Clot on another plan waits for that alone. */
+  private sharesPlan(clot: string): boolean {
+    return this.models(clot).plan === "claude";
+  }
+
   private models(clot: string): { plan: Plan; choices: RoleChoices } {
     return this.d.models?.(clot) ?? { plan: "claude", choices: DEFAULT_MODELS.claude };
   }
@@ -442,7 +447,7 @@ export class Workers {
 
   /** Its engine is not there, or its plan is spent: the worker waits, and nothing of it is used up. */
   private heldByEngine(clot: string): boolean {
-    return this.onEngine(clot) && (!this.d.engine!.ready() || (this.spent.get(clot) ?? 0) > this.d.now());
+    return (this.onEngine(clot) && !this.d.engine!.ready(clot)) || (!this.sharesPlan(clot) && (this.spent.get(clot) ?? 0) > this.d.now());
   }
 
   /** The engine is there again: its workers start a few seconds apart. */
@@ -451,7 +456,7 @@ export class Workers {
     this.dispatch();
   }
 
-  /** Keeps the workers of one Clot on the engine until its plan's limit ends. */
+  /** Keeps the workers of one Clot, on a plan of its own, until that plan's limit ends. */
   holdSpent(clot: string, resetsAt: number): void {
     const until = resetsAt * 1000;
     if ((this.spent.get(clot) ?? 0) >= until) return;
@@ -466,7 +471,7 @@ export class Workers {
 
   /** A gate holds, and the worker may not start under it. A follow-up to a worker that already has a place is never held. */
   private heldByGate(w: WorkerRow): boolean {
-    return !this.onEngine(w.clot) && this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
+    return this.sharesPlan(w.clot) && this.gate().holds !== null && !w.gateOk && !this.hasPlace(w);
   }
 
   /**
@@ -515,9 +520,9 @@ export class Workers {
     return this.paused();
   }
 
-  /** The account's limit is Claude's: a Clot on the engine has its own. */
+  /** The account's limit is Claude's. */
   private pausedFor(clot: string): boolean {
-    return !this.onEngine(clot) && this.paused();
+    return this.sharesPlan(clot) && this.paused();
   }
 
   private paused(): boolean {
@@ -737,9 +742,9 @@ export class Workers {
 
       if (result.limit) {
         store.setWorker(id, { status: "idle", interrupted: true, started, idleSince: this.d.now() });
-        const alone = this.onEngine(w.clot);
+        const alone = !this.sharesPlan(w.clot);
         const first = alone ? (this.spent.get(w.clot) ?? 0) <= this.d.now() : this.pausedUntil === null || !this.paused();
-        // The engine's plan is that Clot's alone: the others' workers go on.
+        // A plan that is that Clot's alone: the others' workers go on.
         if (alone) this.holdSpent(w.clot, result.limit.resetsAt);
         else this.onLimit(result.limit.resetsAt);
         if (first) await this.d.pause(w.clot, result.limit.resetsAt);

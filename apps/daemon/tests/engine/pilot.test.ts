@@ -7,12 +7,13 @@ import { loadConfig } from "../../src/config.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
 import { EnginePilot, refusal, TAKEN_CLOT, type EngineState } from "../../src/engine/pilot.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
-import { DEFAULT_MODELS } from "../../src/models.js";
+import { DEFAULT_MODELS, type Plan } from "../../src/models.js";
 import { Store } from "../../src/store.js";
 import { FakeConversation } from "../helpers/conversation.js";
 import { docker, ENGINE_TESTS, engineOptions, quietly, removeEngine, scriptedProviders, shell, startWork, testName, until } from "../helpers/engine.js";
 import { startScriptedModel, type ScriptedModel } from "../helpers/scripted-model.js";
 
+const ON_CHATGPT = { planOf: (): Plan => "chatgpt", plans: (): Plan[] => ["chatgpt"], models: (plan: Plan) => DEFAULT_MODELS[plan] };
 const NO_FOLDERS = { pluginDirs: () => [], userRules: () => "", mayRead: async () => ({ ok: true as const }) };
 
 describe("the Clot that tries the engine", () => {
@@ -34,11 +35,11 @@ describe("the Clot that tries the engine", () => {
 
   it("does not hold its caller up, and says why it cannot start", async () => {
     const states: EngineState[] = [];
-    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => undefined, log: () => undefined, showAfterMs: 50 });
+    const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => undefined, log: () => undefined, showAfterMs: 50 });
     const from = Date.now();
     pilot.start();
     expect(Date.now() - from).toBeLessThan(50);
-    expect(pilot.ready()).toBe(false);
+    expect(pilot.ready("chatgpt")).toBe(false);
     await until(() => states.at(-1)?.state === "failed", 15_000);
     expect(states[0]).toEqual({ state: "restarting" });
     expect(states.at(-1)!.reason).toContain("the image clots-no-such-image:x is missing");
@@ -48,7 +49,7 @@ describe("the Clot that tries the engine", () => {
   it("holds its turns after a refused sign-in, and tries again later", async () => {
     const states: EngineState[] = [];
     let readied = 0;
-    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined, signInRetryMs: 20 });
+    const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined, signInRetryMs: 20 });
     const inner = pilot as unknown as { signedIn: boolean; signedOut(): void; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     Object.defineProperty(inner.engine, "current", { get: () => up });
@@ -56,16 +57,16 @@ describe("the Clot that tries the engine", () => {
     inner.hub.heard = async () => undefined;
     inner.signedIn = true;
     inner.signedOut();
-    expect(pilot.ready()).toBe(false);
+    expect(pilot.ready("chatgpt")).toBe(false);
     expect(states.at(-1)).toEqual({ state: "signed-out" });
     await until(() => readied === 1);
-    expect(pilot.ready()).toBe(true);
+    expect(pilot.ready("chatgpt")).toBe(true);
   });
 
   it("waits after a sign-out for a new sign-in, whatever is still listed, and goes on at once with one", async () => {
     const states: EngineState[] = [];
     let readied = 0;
-    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined });
+    const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined });
     const inner = pilot as unknown as { signedIn: boolean; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     let logins = ["one"];
@@ -79,7 +80,7 @@ describe("the Clot that tries the engine", () => {
     inner.signedIn = true;
     await pilot.signOut();
     await new Promise((resolve) => setTimeout(resolve, 700));
-    expect([pilot.ready(), readied, logins]).toEqual([false, 0, []]);
+    expect([pilot.ready("chatgpt"), readied, logins]).toEqual([false, 0, []]);
     expect(states).toEqual([{ state: "signed-out" }]);
     logins = ["two"];
     await until(() => readied === 1);
@@ -90,7 +91,7 @@ describe("the Clot that tries the engine", () => {
   it("is not made ready by a look that began before a sign-out", async () => {
     let readied = 0;
     const states: EngineState[] = [];
-    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined });
+    const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: (state) => states.push(state), onReady: () => void (readied += 1), log: () => undefined });
     const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     let heard!: () => void;
@@ -107,14 +108,14 @@ describe("the Clot that tries the engine", () => {
     await pilot.signOut();
     heard();
     await look;
-    expect([pilot.ready(), readied]).toEqual([false, 0]);
+    expect([pilot.ready("chatgpt"), readied]).toEqual([false, 0]);
     expect(states).toEqual([{ state: "signed-out" }]);
     await pilot.shutdown();
   });
 
   it("is not made ready by an engine that comes up again during a sign-out", async () => {
     let readied = 0;
-    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => void (readied += 1), log: () => undefined });
+    const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => void (readied += 1), log: () => undefined });
     const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: object; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     let removed!: () => void;
@@ -136,13 +137,13 @@ describe("the Clot that tries the engine", () => {
     removed();
     await out;
     await new Promise((resolve) => setTimeout(resolve, 700));
-    expect([pilot.ready(), readied]).toEqual([false, 0]);
+    expect([pilot.ready("chatgpt"), readied]).toEqual([false, 0]);
     await pilot.shutdown();
   });
 
   it("keeps whose account it is and how much is used across a restart, and forgets both with a sign-out", async () => {
     let kept: string | undefined;
-    const make = () => new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, account: { get: () => kept, set: (value) => void (kept = value) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined, log: () => undefined });
+    const make = () => new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, account: { get: () => kept, set: (value) => void (kept = value) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined, log: () => undefined });
     const pilot = make();
     const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: { chatGptEmail(): Promise<string | undefined> }; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void>; readPlan(frame: string): void } };
     const up = {};
@@ -167,7 +168,7 @@ describe("the Clot that tries the engine", () => {
     let connections: object[] = [{ type: "credential", id: "key", method: "key" }];
     let readied = 0;
     const emails: ((email: string) => void)[] = [];
-    const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => void (readied += 1), log: () => undefined });
+    const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none") }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => void (readied += 1), log: () => undefined });
     const inner = pilot as unknown as { lookForSignIn(): Promise<void>; engine: { chatGptEmail(): Promise<string> }; hub: { api(method: string, at: string): Promise<unknown>; heard(): Promise<void> } };
     const up = {};
     Object.defineProperty(inner.engine, "current", { get: () => up });
@@ -175,11 +176,11 @@ describe("the Clot that tries the engine", () => {
     inner.hub.heard = async () => undefined;
     inner.hub.api = async (_method, at) => (at === "/api/model" ? { data: [{ id: "gpt-6.3-astra", providerID: "openai" }] } : { data: { connections } });
     await inner.lookForSignIn();
-    expect([pilot.ready(), readied]).toEqual([false, 0]);
+    expect([pilot.ready("chatgpt"), readied]).toEqual([false, 0]);
     connections = [{ type: "credential", id: "one", method: "oauth" }];
     await inner.lookForSignIn();
     await inner.lookForSignIn();
-    expect(pilot.ready()).toBe(true);
+    expect(pilot.ready("chatgpt")).toBe(true);
     emails[1]!("new@example.com");
     await until(() => pilot.email());
     emails[0]!("old@example.com");
@@ -193,7 +194,7 @@ describe("the Clot that tries the engine", () => {
     const { PATH } = process.env;
     process.env.PATH = "";
     try {
-      const pilot = new EnginePilot({ clot: "x", models: () => DEFAULT_MODELS.chatgpt, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), log: (line) => lines.push(line) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined });
+      const pilot = new EnginePilot({ ...ON_CHATGPT, sessions: new EngineSessions(new Database(":memory:")), container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), log: (line) => lines.push(line) }, folders: NO_FOLDERS, onState: () => undefined, onReady: () => undefined });
       pilot.start();
       await until(() => lines.length > 0);
       await pilot.shutdown();
@@ -306,11 +307,10 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
     store = new Store(":memory:");
     conv = new FakeConversation();
     pilot = new EnginePilot({
-      clot: "x",
+      ...ON_CHATGPT,
       sessions: store.engine,
       container: engineOptions(name, model, { providers: scriptedProviders(model, { "gpt-6.2-sol": 200_000 }), probeMs: 2_000 }),
       folders: NO_FOLDERS,
-      models: () => DEFAULT_MODELS.chatgpt,
       modelOf: () => ({ providerID: "openai", id: "gpt-6.2-sol", variant: "" }),
       containerOf: () => work,
       tools: new ClotTools(() => ["docker", "exec", "-i", "-u", "clot", work, "node", "/usr/local/lib/clot-tools.mjs"]),
@@ -320,7 +320,7 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
     });
     runner = pilot.runner({ clot: "x", env: {} });
     clot = new Clot({
-      name: "x", store, conv, runner, held: () => !pilot.ready(), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: () => `sess-${(ids += 1)}`, schedule: () => undefined,
+      name: "x", store, conv, runner, held: () => !pilot.ready("chatgpt"), timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: () => `sess-${(ids += 1)}`, schedule: () => undefined,
       spend: { book: async (a: { clot: string; who: string; sessionId?: string; forkBase?: number; total?: number }) => void store.bookSpend({ at: Date.now(), ...a, total: a.total ?? 0 }), report: async () => "" } as never,
     });
     await clot.init();
@@ -387,7 +387,7 @@ describe.skipIf(!ENGINE_TESTS)("the test Clot on the real engine", { timeout: 12
     await until(() => store.runningInputs("x").length === 0);
     docker("rm", "-f", name);
     docker("volume", "rm", `${name}-data`);
-    await until(() => !pilot.ready());
+    await until(() => !pilot.ready("chatgpt"));
     say("v1", "AFTER-THE-LOSS");
     await until(() => replies().some((text) => text.includes("AFTER-THE-LOSS")), 90_000);
     expect(conv.posts.filter((post) => post.text.startsWith("The record of my session was lost"))).toHaveLength(1);

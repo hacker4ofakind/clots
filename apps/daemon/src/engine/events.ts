@@ -5,6 +5,7 @@ import type { AgentTools, EngineFolders } from "./folder.js";
 import { namesTool } from "./folder.js";
 import { EngineHands } from "./hands.js";
 import type { LiveTurn, Ticket } from "./judge.js";
+import { planOfProvider, type EngineModel } from "./models.js";
 import type { Requests, ToolSpec } from "./protocol.js";
 import type { EngineSessions } from "./sessions.js";
 
@@ -63,6 +64,10 @@ export class EngineHub {
   readonly hands: EngineHands;
   /** The latest windows of the ChatGPT plan. */
   plan: PlanWindow[] = [];
+  /** The windows known of the plan a model is on. What Claude says of its own goes to the usage meter. */
+  planOf(model: EngineModel): PlanWindow[] {
+    return planOfProvider(model.providerID) === "chatgpt" ? this.plan : [];
+  }
   /** Told when the plan said how much of it is used. */
   onPlan: () => void = () => undefined;
   private running = new Map<string, HubTurn>();
@@ -117,6 +122,11 @@ export class EngineHub {
   remove(engineId: string, turn: HubTurn): void {
     if (this.running.get(engineId) === turn) this.running.delete(engineId);
     this.hands.judge.forget(turn.live);
+  }
+
+  /** Resolves once no turn runs, or after this long. */
+  async quiet(ms: number): Promise<void> {
+    for (const end = Date.now() + ms; this.running.size > 0 && Date.now() < end; ) await wait(200);
   }
 
   isRunning(engineId: string): boolean {

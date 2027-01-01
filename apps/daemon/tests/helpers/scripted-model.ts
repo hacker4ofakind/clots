@@ -18,6 +18,8 @@ export interface ModelRequest {
   prompt: string;
   /** Results of the calls made since that prompt, as text. */
   results: string[];
+  /** What it was signed with. */
+  token: string;
   /** The whole request. */
   body: Record<string, any>;
 }
@@ -121,7 +123,7 @@ export async function startScriptedModel(): Promise<ScriptedModel> {
 
     const body = JSON.parse(raw) as Record<string, any>;
     const at = api === "openai" ? openaiPosition(body.input) : anthropicPosition(body.messages);
-    const request: ModelRequest = { api, model: body.model, tools: (body.tools ?? []).map((tool: { name?: string; type: string }) => tool.name ?? tool.type), prompt: at.prompt, results: at.results, body };
+    const request: ModelRequest = { api, model: body.model, tools: (body.tools ?? []).map((tool: { name?: string; type: string }) => tool.name ?? tool.type), prompt: at.prompt, results: at.results, token: String(req.headers.authorization ?? req.headers["x-api-key"] ?? "").replace(/^Bearer /i, ""), body };
     model.requests.push(request);
     const reply = (model as ScriptedModel).answer?.(request) ?? scripted(at);
     const inputTokens = reply.inputTokens ?? Math.ceil(raw.length / 4);

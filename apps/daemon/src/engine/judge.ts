@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Verdict } from "../agent/command-check.js";
 import { afterCall, confinedVerdict, mainVerdict, McpStatusCache, workerVerdict, type CallGate, type CallUnderLock, type LockContext, type RunnerOptions, type TurnRequest } from "../agent/runner.js";
-import { hiddenFrom } from "../permissions/match.js";
+import { filesToFollow, hiddenFrom } from "../permissions/match.js";
+import type { ResolvedRules } from "../permissions/rules.js";
 import type { ValidRule } from "../permissions/rules.js";
 import { canonical, type CanonicalCall } from "./canonical.js";
 import { namesTool } from "./folder.js";
@@ -55,6 +56,21 @@ async function resolved(turn: LiveTurn, call: CanonicalCall, seen?: Map<string, 
   return undefined;
 }
 
+/** More files than this of one line are not looked up: what such a line names is then matched as written. */
+const FOLLOWED = 64;
+
+/** Where the files a shell line names really are, for those that are somewhere else than they say, when a rule could be about one. */
+async function linksOf(turn: LiveTurn, call: CanonicalCall, rules: ResolvedRules | undefined): Promise<Map<string, string> | undefined> {
+  if (!turn.resolve || !rules) return undefined;
+  const files = filesToFollow(rules, call.name, call.input, call.cwd ?? turn.cwd).slice(0, FOLLOWED);
+  const links = new Map<string, string>();
+  await Promise.all(files.map(async (file) => {
+    const real = await turn.resolve!(file).catch(() => undefined);
+    if (real !== undefined && real !== file) links.set(file, real);
+  }));
+  return links.size > 0 ? links : undefined;
+}
+
 /**
  * The verdict on a call, from the session's kind and the checks a Claude Code session goes through. A patch is several calls, and runs
  * only when each passes. The user's yes is looked for last and taken once for the whole call, so that a call refused for another
@@ -76,7 +92,8 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   for (const call of calls) {
     if (call.name === "Agent" && call.input.resume !== undefined && !(await turn.owns?.(String(call.input.resume)))) return { ok: false, reason: FOREIGN_SUBAGENT };
     const there = await resolved(turn, call, real);
-    seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(there ? { resolved: there } : {}) });
+    const links = await linksOf(turn, call, options.permissions?.rules());
+    seen.push({ name: call.name, input: call.input, callId, cwd: call.cwd ?? turn.cwd, root: turn.cwd, ...(there ? { resolved: there } : {}), ...(links ? { links } : {}) });
   }
 
   const pass = async (gate: CallGate | undefined): Promise<Verdict> => {

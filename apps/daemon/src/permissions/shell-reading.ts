@@ -6,7 +6,7 @@ import path from "node:path";
  * looked at as written, and a wrong match only refuses or asks once too often.
  */
 
-const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_][A-Za-z0-9_]*\+?=(?:"[^"]*"|'[^']*'|\S)*\s+|(?:nohup|nice|command|stdbuf|env|exec|builtin)\s+|timeout\s+(?:-\S+\s+)*\S+\s+)/;
+const KEYWORDS = /^(?:function\s+[^\s(){}]+\s+\{\s+|(?:if|then|elif|else|while|until|do|time|!|\{)\s+|[A-Za-z_][A-Za-z0-9_]*\+?=(?:"[^"]*"|'[^']*'|\S)*\s+|(?:nohup|nice|command|stdbuf|env|exec|builtin)\s+|timeout\s+(?:(?:-[ks]|--kill-after|--signal)\s+\S+\s+|-\S+\s+)*\S+\s+)/;
 
 /**
  * Every command of a line as written, without what stands before its name. Where bash could read a line in more than one way for all this
@@ -189,9 +189,11 @@ function tick(source: string, from: number): number {
 }
 
 /** Commands whose arguments are files they show. */
-const SHOW = new Set(["cat", "head", "tail", "sed", "less", "more", "nl", "tac", "awk", "gawk", "cut", "sort", "uniq", "wc", "grep", "egrep", "fgrep", "rg", "strings", "xxd", "od", "hexdump", "base64", "diff", "cmp", "jq", "cp", "mv", "ln", "source", "."]);
+const SHOW = new Set(["cat", "head", "tail", "sed", "less", "more", "nl", "tac", "awk", "gawk", "cut", "sort", "uniq", "wc", "grep", "egrep", "fgrep", "rg", "strings", "xxd", "od", "hexdump", "base64", "diff", "cmp", "comm", "join", "paste", "column", "fold", "fmt", "rev", "expand", "unexpand", "iconv", "split", "jq", "cp", "mv", "ln", "source", ".", "file", "stat", "ls", "dir", "tree", "du", "find", "readlink", "realpath", "md5sum", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "cksum", "sum", "shasum", "zcat", "gzip"]);
+/** Git's commands whose arguments can be files they show. */
+const GIT_SHOW = new Set(["diff", "show", "blame", "grep"]);
 /** Commands whose arguments are files they write. */
-const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", "rm", "chmod", "chown"]);
+const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", "rm", "chmod", "chown", "mkdir", "rmdir", "unlink", "shred", "rsync"]);
 
 /** The words of one command, unquoted, and the files its redirections name. */
 function wordsOf(command: string): { words: string[]; from: string[]; to: string[] } {
@@ -303,21 +305,58 @@ export function namesIn(line: string): string[] {
   return [...names];
 }
 
+/** What a line gives each variable it sets, by any of its assignments. Which of them stands where it is read is not followed. */
+function valuesIn(line: string): Map<string, Set<string>> {
+  const values = new Map<string, Set<string>>();
+  for (const [, name, quoted, plain] of line.matchAll(/(?<![\w$-])([A-Za-z_]\w*)=(?:"([^"]*)"|'[^']*'|([^\s;|&()<>'"]*))/g)) {
+    const value = quoted ?? plain;
+    if (value) values.set(name!, (values.get(name!) ?? new Set()).add(value));
+  }
+  // In single quotes nothing of the value is read.
+  for (const [, name, value] of line.matchAll(/(?<![\w$-])([A-Za-z_]\w*)='([^']+)'/g)) values.set(name!, (values.get(name!) ?? new Set()).add(value!));
+  return values;
+}
+
+/** More ways than this to write out a word's variables are not followed. */
+const SPELLINGS = 64;
+
+/** A word with each variable of the line written out; null when there are too many ways to. */
+function spellings(word: string, values: Map<string, Set<string>>): string[] | null {
+  let found = [word];
+  // A value can name another variable.
+  for (let depth = 0; depth < 3; depth += 1) {
+    const next = found.flatMap((one) => {
+      const used = [...one.matchAll(/\$(?:\{(\w+)\}|(\w+))/g)].find((match) => values.has(match[1] ?? match[2]!));
+      return used ? [...values.get(used[1] ?? used[2]!)!].map((value) => one.replace(used[0], () => value)) : [one];
+    });
+    if (next.length > SPELLINGS) return null;
+    found = next;
+  }
+  return found;
+}
+
 /** More folders than this a line could be in are not followed. */
 const FOLDERS = 64;
 
 /**
  * The files a line names to read and to write, as absolute paths where the line spells them out. Whether a `cd` took, and how far
- * it reaches, is not known, so every file counts in every folder the line could be in. Null when the line or those folders are too
- * much to follow.
+ * it reaches, is not known, so every file counts in every folder the line could be in, and a folder gone to counts as read. Null when
+ * the line or those folders are too much to follow.
  */
 export function filesIn(line: string, cwd: string): { read: string[]; write: string[] } | null {
   const read = new Set<string>();
   const write = new Set<string>();
   const folders = new Set([cwd]);
   const paths = (file: string) => [...folders].map((folder) => path.posix.resolve(folder, file.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, "/home/clot")));
+  const values = valuesIn(line);
+  let tooMany = false;
+  const spelled = (word: string): string[] => {
+    const all = spellings(word, values);
+    if (all === null) tooMany = true;
+    return all ?? [];
+  };
   const note = (into: Set<string>, files: string[]) => {
-    for (const file of files) into.add(file);
+    for (const file of files.flatMap(spelled)) into.add(file);
   };
   const whole = walk(line, (_, { from, to }, runs) => {
     note(read, from);
@@ -325,13 +364,17 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
     for (const run of runs) {
       const name = path.posix.basename(run[0] ?? "");
       const args = run.slice(1).flatMap((word) => (word.startsWith("-") ? (/^--?[A-Za-z-]+=(.+)$/.exec(word)?.slice(1) ?? []) : [word]));
-      if (name === "cd" || name === "pushd") for (const folder of paths(args[0] ?? "~")) folders.add(folder);
+      if (name === "cd" || name === "pushd") {
+        for (const folder of spelled(args[0] ?? "~").flatMap(paths)) folders.add(folder);
+        if (args[0] !== undefined) note(read, [args[0]]);
+      }
+      if (name === "git" && args.some((word) => GIT_SHOW.has(word))) note(read, args);
       if (folders.size > FOLDERS) return false;
       if (SHOW.has(name)) note(read, args);
       if (WRITE.has(name) || (name === "sed" && run.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)))) note(write, args);
     }
     return true;
   });
-  if (!whole) return null;
+  if (!whole || tooMany) return null;
   return { read: [...read].flatMap(paths), write: [...write].flatMap(paths) };
 }

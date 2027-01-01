@@ -125,7 +125,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 **Done when:** those tests, the existing engine tests (`CLOTS_ENGINE_TESTS=1`) and `pnpm test` pass.
 
-- [ ] Task 2 complete
+- [x] Task 2 complete
 
 ### Task 3: Sign-in, usage and the reviewers
 **Files:** `src/engine/container.ts`, `src/agent/claude-login.ts`, `login-container.ts`, `claude-account.ts`, `runner.ts` (`readUsage`), `src/engine/ask-model.ts`, `src/browser/reviewer.ts`, `src/composio/reviewer.ts`, `src/gate-ticker.ts`, `src/daemon.ts`, `tests/engine/account.test.ts`
@@ -150,7 +150,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 **Done when:** `tests/engine/account.test.ts`, `tests/claude-*.test.ts` and the reviewer tests pass.
 
-- [ ] Task 3 complete
+- [x] Task 3 complete
 
 ### Task 4: The switch
 **Files:** `src/engine/switch.ts` (create), `src/engine/pilot.ts`, `src/clot.ts`, `src/workers.ts`, `src/audit/handoff.ts`, `src/audit/store.ts`, `src/types.ts`, `src/agent/prompts.ts`, `packages/ui-api-schemas`, `apps/web/components/clots/app-shell.tsx`, the fake daemon, `apps/web/e2e/engine.spec.ts`, `src/config.ts` (`engine: "opencode" | "claude-code"`, default `"opencode"`), `config-edit.ts` (no Clot may change it), `config-store.ts` (needs a restart), `src/daemon.ts`, `tests/engine/switch.test.ts`
@@ -271,3 +271,35 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 
 - ChatGPT for every Clot, API keys, self-hosted models, Gemini, the picker, roles for one Clot and setup for other providers (stage 2)
 - Cutting code beyond the old engine, and any Rust
+
+## Differences in execution
+
+**Task 1**
+- Every session now starts with `ENABLE_CLAUDEAI_MCP_SERVERS=false`, so Claude Code does not offer the connectors' tools while the old engine still serves.
+- The rule source `sweep` with the kind `finding` stays valid in rule files: refusing it would make a whole file of the person's unusable.
+- New rules about a connector are refused where rules are written (`PermissionEdits.setAll`, `ClotPermissions.add`, the permission destination of a setup proposal, the page), not in the parser, which also reads the ones that are kept.
+- `RepeatCalls` in `src/asks/tool.ts` is what was left of `ConnectorCalls`: the gate of a call that a permission rule asks about.
+
+**Task 2**
+- Claude's provider lists its models by rank (`opus`, `sonnet`, `haiku`, `fable`), not by version, each with the efforts low to max. `src/engine/models.ts` (new) maps them to and from `MODELS`, and the engine's container gets `ANTHROPIC_DEFAULT_*_MODEL` so that a rank is always the version `MODELS` names. A change of a model there needs the container made anew.
+- Claude Code asked Haiku for a name for each session: `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` turns that off.
+- `prices.ts` books what Claude writes to its cache at the price of the one-hour cache, which Claude Code uses on a subscription. Haiku has a higher price from 100,000 tokens on.
+
+**Task 3**
+- `src/engine/account.ts` (new) is the sign-in on the engine, beside `ClaudeAccount`, which stays as it is for the old one. Task 4 chooses between them.
+- `start.sh` leaves the token out when `claude auth status` says somebody is signed in, and keeps it when the sign-in was marked as dead. So a start needs to know nothing of the sign-in from the daemon.
+- A dead sign-in has no error type of its own: OpenCode says `provider.unknown`, "Claude Code is not logged in". It is known by its words. Claude Code empties a login that was refused, so one that is gone with no sign-out counts as expired.
+- A restart for the sign-in waits up to two minutes for running turns. Longer ones are interrupted and go on, as after any outage.
+- The reviewers' sessions have a folder of their own, `/engine/reviews`, with their rules as agents. They use `session.generate`, which runs no tool.
+
+**The record of the permission rules** (first prerequisite)
+- `scripts/record-rules.ts` (new) has real Claude Code judge 300 or so calls against a scripted model, so it costs nothing and makes exactly the calls it lists. The approved Haiku calls were not needed. The conclusions are in the header of `spike-permissions.ts`, and what was refused is in `tests/fixtures/permission-record.json`, which a unit test holds the daemon to.
+- Claude Code matched more in five places, and `match.ts` and `shell-reading.ts` now cover them: more programs that show or write files, a variable the line sets, links on a shell line (followed by the Clot's helper, `filesToFollow`), a `cd` into a folder a rule covers, and `timeout` with options and `function f { ... }`.
+
+**Imported skills, commands and agents**
+- Claude Code's variables are filled in as it does: `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` in a plugin's own texts, `CLAUDE_SKILL_DIR` in skills, `CLAUDE_SESSION_ID`, `CLAUDE_EFFORT` and `CLAUDE_PROJECT_DIR` in skills and commands, and the plugin's folders and the project's in a plugin's agents.
+- The model can load a command as a skill, as on Claude Code. 1a had only typed ones.
+- `$0` is the first argument of a command, as on Claude Code; 1a took `$1` for it.
+- Claude Code gives an agent the whole tool where its file names a part (`Bash(git:*)`). The engine does the same now, where 1a took the tool away.
+- `contract.test.ts` runs the same checks of all of this on both engines.
+- One difference stays: OpenCode's `skill` tool takes no arguments, so a skill or command that the model loads by itself is told to take them from what it was asked.
