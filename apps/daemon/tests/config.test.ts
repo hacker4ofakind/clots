@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { aboutOf, composioEntryProblems, legacyKeysIn, loadConfig, loadConfigLeaving, migrateHome, renamedKeysIn } from "../src/config.js";
+import { aboutOf, composioEntryProblems, engineTestIn, legacyKeysIn, migrateLegacy, loadConfig, loadConfigLeaving, migrateHome, renamedKeysIn } from "../src/config.js";
 import { DEFAULT_MODELS } from "../src/models.js";
 
 const json = {
@@ -14,7 +14,7 @@ const env = { CLAUDE_CODE_OAUTH_TOKEN: "c", CLOT_GITHUB_TOKEN: "gh", GITHUB_WEBH
 it("merges the config file and the environment", () => {
   expect(loadConfig(json, env)).toEqual({
     timeZone: "UTC",
-    engineTest: null,
+    engine: "opencode",
     models: DEFAULT_MODELS,
     image: "clots-clot:dev",
     ui: { owner: "me@example.com" },
@@ -31,7 +31,6 @@ it("merges the config file and the environment", () => {
     askTimeoutMinutes: 10,
     publicUrl: "",
     gates: expect.any(Object),
-    sweep: { enabled: true, everyMinutes: 180 },
     spend: { weeklyWarnUsd: 50 },
     sources: { email: [], composio: [] },
     composioApiKey: undefined,
@@ -39,6 +38,13 @@ it("merges the config file and the environment", () => {
     permissions: [],
     projectPublication: [],
   });
+});
+
+it("loads a file that still has the sweep, names it once for the log, and is without it from then on", () => {
+  const old = { ...json, sweep: { enabled: true, everyMinutes: 180 } };
+  expect(loadConfig(old, env)).toEqual(loadConfig(json, env));
+  expect(legacyKeysIn(old)).toEqual(["sweep"]);
+  expect(migrateHome(old)).toEqual(json);
 });
 
 it("ignores the discord and sendReview keys an earlier version wrote, and says which it found", () => {
@@ -64,6 +70,15 @@ it("reads the limit on open proposals", () => {
 
 it("rejects a limit on open proposals that is not a whole number of at least one", () => {
   for (const bad of [0, -1, 2.5, "many"]) expect(() => loadConfig({ ...json, maxProposals: bad }, env)).toThrow("maxProposals");
+});
+
+it("loads a file that still names a Clot for the engine test, says so once, and is without the key from then on", () => {
+  const old = { ...json, engineTest: { clot: "graphite" } };
+  expect(loadConfig(old, env)).toEqual(loadConfig(json, env));
+  expect(legacyKeysIn(old)).toEqual(["engineTest"]);
+  expect(engineTestIn(old)).toBe("graphite");
+  expect(engineTestIn({ ...json, engineTest: null })).toBeUndefined();
+  expect(migrateLegacy(old)).not.toHaveProperty("engineTest");
 });
 
 it("keeps the names global, daemon and sweep for the daemon's own use, and lets a Clot be named home", () => {
@@ -386,10 +401,9 @@ it("loads a config with choiceTimeoutMinutes as askTimeoutMinutes, and prefers t
 
 const defaultWindows = (window: { start: number; end: number }) => Object.fromEntries(["mon", "tue", "wed", "thu", "fri"].map((day) => [day, window]));
 
-it("defaults the gates, the sweep and the spend warning", () => {
+it("defaults the gates and the spend warning", () => {
   const config = loadConfig(json, env);
   expect(config.gates).toEqual({ scarce: defaultWindows({ start: 900, end: 1080 }), leadIn: defaultWindows({ start: 600, end: 900 }), leadInPercent: 50 });
-  expect(config.sweep).toEqual({ enabled: true, everyMinutes: 180 });
   expect(config.spend).toEqual({ weeklyWarnUsd: 50 });
 });
 
@@ -404,12 +418,10 @@ it("rejects gate settings that cannot work", () => {
   for (const gates of [{ scarce: { mon: "9-10" } }, { scarce: { mon: "18:00-15:00" } }, { leadIn: { mon: "10:00-10:00" } }, { leadInPercent: 0 }, { leadInPercent: 101 }, { scarce: { someday: "10:00-11:00" } }]) {
     expect(() => loadConfig({ ...json, gates }, env)).toThrow();
   }
-  expect(() => loadConfig({ ...json, sweep: { everyMinutes: 10 } }, env)).toThrow();
   expect(() => loadConfig({ ...json, spend: { weeklyWarnUsd: 0 } }, env)).toThrow();
 });
 
-it("reads the sweep and an explicit empty spend setting as no warning", () => {
-  expect(loadConfig({ ...json, sweep: { enabled: false, everyMinutes: 15 } }, env).sweep).toEqual({ enabled: false, everyMinutes: 15 });
+it("reads an explicit empty spend setting as no warning", () => {
   expect(loadConfig({ ...json, spend: {} }, env).spend).toEqual({});
   expect(loadConfig({ ...json, spend: { weeklyWarnUsd: 12.5 } }, env).spend).toEqual({ weeklyWarnUsd: 12.5 });
 });

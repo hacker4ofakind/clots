@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { stopContainer } from "../agent/container.js";
 import { engineApi, engineHeaders } from "./api.js";
 import { Bridge, PROBE_REFUSAL } from "./bridge.js";
+import { CLAUDE_VERSIONS } from "./models.js";
 import { helloSchema, type Hello, type ToolSpec } from "./protocol.js";
 
 const run = promisify(execFile);
@@ -19,8 +21,8 @@ export interface Engine {
 }
 
 export const ENGINE_IMAGE = "clots-engine:dev";
-/** The measured peak and 30% (see the plan of stage 1a). */
-export const ENGINE_MEMORY = "930m";
+/** The measured peak and 30%: 1,027 MB with twelve of Claude's processes on long sessions. `scripts/preflight.mjs` asks for as much. */
+export const ENGINE_MEMORY = "1340m";
 /** The folder of no Clot in which the plugin is tried first. */
 export const PROBE_FOLDER = "/engine/clots";
 /** What the plugin must have replaced, or it would run in the engine. */
@@ -28,6 +30,11 @@ export const REPLACED_TOOLS = ["edit", "glob", "grep", "patch", "read", "shell",
 /** What a session never has: tools that run code or reach other sessions past the daemon, and those the daemon has its own of. */
 export const DENIED = ["execute", "question", "opencode_*", "automation_*"];
 
+/**
+ * Kills Claude's process of a session and waits, five seconds at most, until OpenCode has reaped it: a request sent before that is
+ * handed to the dying one and fails with it. The brackets keep this shell's own line from matching.
+ */
+const END_CLAUDE = 'p=$(pgrep -f "[c]laude.*$1"); s=$?; [ $s = 1 ] && exit 0; [ $s = 0 ] || exit $s; kill -KILL $p 2>/dev/null; for i in $(seq 100); do l=; for one in $p; do [ -e /proc/$one ] && l=1; done; [ -z "$l" ] && exit 0; sleep 0.05; done; exit 1';
 const PLUGIN = fileURLToPath(new URL("../../engine/plugin/", import.meta.url));
 
 /** The plugin's version is what its files are: `versionOf` in engine/plugin/channel.js works it out the same way. */
@@ -56,6 +63,8 @@ export function engineConfig(providers?: Record<string, unknown>): Record<string
 
 export type EngineStateName = "starting" | "ready" | "restarting" | "failed";
 
+export const ENGINE_CONTAINER = "clots-engine";
+
 export interface EngineContainerOptions {
   /** Where the password and ID of the running engine are kept, for the next daemon to join it. */
   state: { get(): string | undefined; set(value: string): void };
@@ -63,6 +72,11 @@ export interface EngineContainerOptions {
   name?: string;
   image?: string;
   memory?: string;
+  /**
+   * What Claude's sessions need of the engine: the volume with the sign-in, and the token they run on while nobody is signed in there.
+   * Undefined while none runs on it: the sign-in is then another's to use, and is not there. Read at each start.
+   */
+  claude?: () => { volume: string; token?: string } | undefined;
   /** Extra environment and provider settings, for tests. */
   env?: Record<string, string>;
   providers?: Record<string, unknown>;
@@ -88,11 +102,42 @@ fetch("http://127.0.0.1:4096/api/credential", { headers }).then((r) => r.json())
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** Docker's own word that there is no such thing. Any other failure of its command says nothing of the container or the image. */
 const isAbsent = (error: unknown): boolean => /no such (object|container|image)/i.test(String((error as { stderr?: unknown }).stderr ?? ""));
+/** Why the engine cannot start, in words for a person, with what to do about it. The log has what was really said. */
+export function plainReason(said: string): string {
+  const image = "run `pnpm run image`";
+  if (/^the image .* is missing/.test(said)) return said;
+  if (said.startsWith("the plugin check failed: its version is")) return `its image belongs to another version of Clots: ${image}`;
+  if (said.startsWith("the plugin check failed")) return `the part of it that checks every tool call is missing or broken: ${image}`;
+  if (said === "the API does not answer") return `its container is running but does not answer. Its image may be the wrong one: ${image}`;
+  if (said.includes("without the password")) return `it can be reached without its password. Its image may be the wrong one: ${image}`;
+  if (said.startsWith("the container ended")) return said.includes("it ran out of memory") ? "it ran out of memory. Close other programs or give Docker more memory" : `its container stops right after it starts (${/exit code \d+/.exec(said)?.[0] ?? "its state could not be read"}). Its image may be broken: ${image}`;
+  if (/^(Command failed: |spawn )docker/.test(said)) return "Docker refused a command or did not answer. Check that Docker is running";
+  return said;
+}
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+interface Found {
+  running: boolean;
+  image: string;
+  /** In bytes. */
+  memory: number;
+  /** The volume at /home/clot, "" for none. */
+  home: string;
+  port?: string;
+}
+
+const UNITS: Record<string, number> = { "": 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+/** Docker's way of writing a size ("930m"), in bytes. */
+const bytesOf = (size: string): number => {
+  const [, number, unit] = /^(\d+)([kmg]?)$/i.exec(size) ?? [];
+  return Number(number) * UNITS[(unit ?? "").toLowerCase()]!;
+};
+/** A value for the shell that reads `run/env`. */
+const quoted = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Starts, checks and restarts the engine's container, and owns the channel to it. A restart starts the same container again, with a new
- * password and ID; another image, or a container that cannot be joined when the daemon starts, is made anew. The volume with the
+ * password and ID; one with another image, memory limit or sign-in volume, or that cannot be joined when the daemon starts, is made anew. The volume with the
  * sign-in and the sessions stays in every case.
  */
 export class EngineContainer {
@@ -110,7 +155,7 @@ export class EngineContainer {
   private folders = new Map<string, Promise<Hello>>();
 
   constructor(private o: EngineContainerOptions) {
-    this.name = o.name ?? "clots-engine";
+    this.name = o.name ?? ENGINE_CONTAINER;
     this.bridge = new Bridge({
       connect: () => {
         const child = spawn("docker", ["exec", "-i", this.name, "node", "/opt/clots/bridge.mjs"], { stdio: ["pipe", "pipe", "ignore"] });
@@ -143,8 +188,10 @@ export class EngineContainer {
 
   /** Resolves once the engine is up and its plugin has refused the test call; tries for as long as it takes. */
   start(): Promise<Engine> {
-    if (this.engine) return Promise.resolve(this.engine);
+    // One that is still being checked is not up yet.
+    if (this.engine && !this.starting) return Promise.resolve(this.engine);
     this.stopped = false;
+    this.bridge.reopen();
     return (this.starting ??= this.keepTrying(true));
   }
 
@@ -158,9 +205,17 @@ export class EngineContainer {
     this.starting = undefined;
   }
 
+  /** Ends the engine. What was known of it is forgotten, as after an outage: it may be made anew before it runs again. */
   async stop(): Promise<void> {
+    const ran = this.engine !== undefined;
+    const starting = this.starting;
     this.detach();
-    await run("docker", ["stop", "-t", "5", this.name]).catch(() => undefined);
+    // A start that is under way ends first: it would go on beside the next one, and could start the container after it was stopped here.
+    await starting?.catch(() => undefined);
+    this.folders.clear();
+    if (ran) for (const cb of this.down) cb();
+    // One that may still run holds the sign-in, so whoever hands that over has to hear of it.
+    await stopContainer(this.name, 5);
   }
 
   /** Checks a folder's plugin, once for each start of the engine, and gives it the daemon's tools. No session is prompted in a folder before. */
@@ -178,10 +233,21 @@ export class EngineContainer {
     this.folders.delete(folder);
   }
 
-  /** Ends the Claude process that serves a session, found by the ID on its command line. */
+  /** Ends the Claude process that serves a session, found by the ID on its command line. Throws when it may still be there. */
   async killClaude(id: string): Promise<void> {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) return;
-    await run("docker", ["exec", this.name, "pkill", "-KILL", "-f", `claude.*${id}`]).catch(() => undefined);
+    await run("docker", ["exec", this.name, "sh", "-c", END_CLAUDE, "sh", id]);
+  }
+
+  /** Starts the engine again on purpose. Its turns are ended and taken up again, as after any outage. */
+  restart(why: string): void {
+    this.wentDown(why);
+  }
+
+  /** Whether what is there is as it would be made now. */
+  async asWanted(): Promise<boolean> {
+    const found = await this.inspect();
+    return found !== undefined && (await this.fits(found));
   }
 
   /** The event stream broke: look now instead of at the next probe. */
@@ -216,16 +282,21 @@ export class EngineContainer {
         if (this.stopped) continue;
         failures += 1;
         this.log(`it did not start: ${message(error)}`);
-        if (failures >= 3) this.o.onState?.("failed", message(error));
+        if (failures >= 3) this.o.onState?.("failed", plainReason(message(error)));
         await Promise.race([wait(Math.min(60, 2 ** (failures - 1)) * 1000), new Promise<void>((resolve) => (this.wake = resolve))]);
       }
     }
   }
 
-  private async inspect(): Promise<{ running: boolean; image: string; port?: string } | undefined> {
-    const { stdout } = await run("docker", ["inspect", "-f", '{{.State.Running}} {{.Image}} {{with index .NetworkSettings.Ports "4096/tcp"}}{{(index . 0).HostPort}}{{end}}', this.name]).catch((error) => (isAbsent(error) ? { stdout: "" } : Promise.reject(error)));
-    const [running, image, port] = stdout.trim().split(" ");
-    return image === undefined ? undefined : { running: running === "true", image, ...(port ? { port } : {}) };
+  private async inspect(): Promise<Found | undefined> {
+    const { stdout } = await run("docker", ["inspect", "-f", '{{.State.Running}} {{.Image}} {{.HostConfig.Memory}} {{range .Mounts}}{{if eq .Destination "/home/clot"}}{{.Name}}{{end}}{{end}}| {{with index .NetworkSettings.Ports "4096/tcp"}}{{(index . 0).HostPort}}{{end}}', this.name]).catch((error) => (isAbsent(error) ? { stdout: "" } : Promise.reject(error)));
+    const [running, image, memory, home, port] = stdout.trim().split(" ");
+    return image === undefined ? undefined : { running: running === "true", image, memory: Number(memory), home: (home ?? "").replace("|", ""), ...(port ? { port } : {}) };
+  }
+
+  /** Whether a container is the one that would be made now: one with another image, limit or sign-in volume is not. */
+  private async fits(found: Found): Promise<boolean> {
+    return found.image === (await this.imageId()) && found.memory === bytesOf(this.o.memory ?? ENGINE_MEMORY) && found.home === (this.o.claude?.()?.volume ?? "");
   }
 
   private async imageId(): Promise<string> {
@@ -236,11 +307,11 @@ export class EngineContainer {
     return stdout.trim();
   }
 
-  /** Joins the engine the last daemon left running, when it is this image's and passes the check. */
+  /** Joins the engine the last daemon left running, when it is as it would be made now and passes the check. */
   private async join(): Promise<Engine | undefined> {
     const saved = this.saved();
     const found = await this.inspect();
-    if (!saved || !found?.running || found.port === undefined || found.image !== (await this.imageId())) return undefined;
+    if (!saved || !found?.running || found.port === undefined || !(await this.fits(found))) return undefined;
     const engine = { url: `http://127.0.0.1:${found.port}`, ...saved };
     try {
       await this.verify(engine);
@@ -261,13 +332,16 @@ export class EngineContainer {
   }
 
   private async launch(anew: boolean): Promise<Engine> {
-    const image = await this.imageId();
+    // Before anything is removed: an image that is missing cannot be replaced.
+    await this.imageId();
     const found = await this.inspect();
-    const make = !found || anew || found.image !== image;
+    const make = !found || anew || !(await this.fits(found));
     if (found) await run("docker", make ? ["rm", "-f", this.name] : ["stop", "-t", "5", this.name]);
     if (make) await this.create();
     const secret = { password: randomBytes(24).toString("base64url"), startId: randomUUID() };
-    await this.put({ "run/env": `OPENCODE_PASSWORD=${secret.password}\nCLOTS_START_ID=${secret.startId}\n`, "config/opencode.json": JSON.stringify(engineConfig(this.o.providers), null, 2) });
+    const token = this.o.claude?.()?.token;
+    // start.sh leaves the token out where the sign-in works, which it would otherwise stand in for.
+    await this.put({ "run/env": `OPENCODE_PASSWORD=${secret.password}\nCLOTS_START_ID=${secret.startId}\n${token ? `CLAUDE_CODE_OAUTH_TOKEN=${quoted(token)}\n` : ""}`, "config/opencode.json": JSON.stringify(engineConfig(this.o.providers), null, 2) });
     this.o.state.set(JSON.stringify(secret));
     await run("docker", ["start", this.name]);
     const port = (await this.inspect())?.port;
@@ -290,10 +364,12 @@ export class EngineContainer {
 
   private async create(): Promise<void> {
     await run("docker", ["network", "create", `${this.name}-net`]).catch(() => undefined);
-    const env = { OPENCODE_CONFIG_DIR: "/engine/config", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", ...this.o.env };
+    // A session has the title it was made with: Claude Code would ask Haiku for one of its own.
+    const claude = this.o.claude?.();
+    const env = { OPENCODE_CONFIG_DIR: "/engine/config", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1", ...CLAUDE_VERSIONS, ...this.o.env };
     await run("docker", [
       "create", "--name", this.name, "--init", "--restart", "no", "--network", `${this.name}-net`,
-      "-p", "127.0.0.1::4096", "-v", `${this.name}-data:/engine/data`, "--memory", this.o.memory ?? ENGINE_MEMORY,
+      "-p", "127.0.0.1::4096", "-v", `${this.name}-data:/engine/data`, ...(claude ? ["-v", `${claude.volume}:/home/clot`] : []), "--memory", this.o.memory ?? ENGINE_MEMORY,
       // A scripted model of the tests is on the host; the engine itself has no use for it.
       ...(this.o.providers ? ["--add-host", "host.docker.internal:host-gateway"] : []),
       ...Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
@@ -319,7 +395,7 @@ export class EngineContainer {
 
   /** Puts a session folder in place whole, in the stead of the one before, and has OpenCode load it anew. No turn runs in it meanwhile. */
   async writeFolder(folder: string, files: Record<string, string>): Promise<void> {
-    if (!/^\/engine\/clots\/[a-z0-9-]+\/(main|workers)$/.test(folder)) throw new Error(`not a session folder: ${folder}`);
+    if (!/^\/engine\/(clots\/[a-z0-9-]+\/(main|workers)|reviews)$/.test(folder)) throw new Error(`not a session folder: ${folder}`);
     if (Object.keys(files).some((name) => name.startsWith("/") || name.split(/[\\/]/).some((part) => part === "" || part === "." || part === ".."))) throw new Error("a file name leads out of the session folder");
     const made = `${folder}.new`;
     const inside = (script: string) => run("docker", ["exec", "-u", "0", this.name, "sh", "-ec", script, "sh", folder]);

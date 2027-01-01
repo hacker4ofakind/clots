@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EngineFolders, engineFolder, fill, namesTool, toolsOf, type FoldersOptions } from "../../src/engine/folder.js";
 import { EngineJudge, type LiveTurn } from "../../src/engine/judge.js";
-import { engineModel } from "../../src/engine/pilot.js";
-import { DEFAULT_MODELS } from "../../src/models.js";
+import { engineModel } from "../../src/engine/models.js";
+import { DEFAULT_MODELS, type Plan } from "../../src/models.js";
 import type { Collected } from "../../src/engine/clot-tools.js";
 import { calls, docker, ENGINE_TESTS, freeWorker, shell, startStage, startWork, type Stage } from "../helpers/engine.js";
 
@@ -12,6 +12,7 @@ let denied: Set<string>;
 let written: { folder: string; files: Record<string, string> }[];
 let warned: string[];
 let chosen = DEFAULT_MODELS.chatgpt;
+let plan: Plan = "chatgpt";
 const item = (kind: Collected["kind"], name: string, text: string, prefix = "", folder = `/home/clot/.claude/${kind}s/${name}`): Collected => ({ kind, prefix, name, folder, text });
 const make = (more: Partial<FoldersOptions> = {}) =>
   new EngineFolders({
@@ -20,6 +21,7 @@ const make = (more: Partial<FoldersOptions> = {}) =>
     pluginDirs: () => ["/opt/clots/plugins/tidy"],
     userRules: () => "THE-RULES",
     mayRead: async (_clot, file) => (denied.has(file) ? { ok: false, reason: "Refused by the permission rule X." } : { ok: true }),
+    plan: () => plan,
     models: () => ({ everyday: engineModel(chosen.everyday), light: engineModel(chosen.light), hard: engineModel(chosen.hard) }),
     warn: (_clot, warnings) => void (warned = warnings),
     ...more,
@@ -32,6 +34,7 @@ beforeEach(() => {
   written = [];
   warned = [];
   chosen = DEFAULT_MODELS.chatgpt;
+  plan = "chatgpt";
 });
 
 describe("a Clot's folder in the engine", () => {
@@ -42,12 +45,28 @@ describe("a Clot's folder in the engine", () => {
     expect(folder).toBe("/engine/clots/my-clot/main");
     expect(Object.keys(files).sort()).toEqual([".opencode/skills/clots.browser/SKILL.md", ".opencode/skills/deploy/SKILL.md", "AGENTS.md", "opencode.json"]);
     expect(files[".opencode/skills/clots.browser/SKILL.md"]).toBe("---\nname: clots.browser\ndescription: Use {env:PATH}\n---\nLoaded by the daemon.\n");
-    expect(JSON.parse(files["opencode.json"]!)).toEqual({ compaction: { auto: false } });
+    expect(JSON.parse(files["opencode.json"]!)).toEqual({ compaction: { auto: false }, websearch: false });
+  });
+
+  it("offers a skill or command whose file a rule keeps back by its name alone, with none of its words", async () => {
+    items = [item("skill", "open", "---\ndescription: Says so\n---\nB"), item("skill", "kept", "---\ndescription: SECRET-ONE\n---\nB"), item("command", "shut", "---\ndescription: SECRET-TWO\n---\nB", "", "/home/clot/.claude/commands")];
+    denied.add("/home/clot/.claude/skills/kept/SKILL.md").add("/home/clot/.claude/commands/shut.md");
+    await make().sync("x");
+    const { files } = written[0]!;
+    expect(files[".opencode/skills/open/SKILL.md"]).toContain("description: Says so");
+    expect(files[".opencode/skills/kept/SKILL.md"]).toContain("description: kept");
+    expect(files[".opencode/skills/shut/SKILL.md"]).toContain("description: shut");
+    expect(JSON.stringify(files)).not.toContain("SECRET");
+    // A folder above it is a link to a place the rules keep back.
+    items = [{ ...item("skill", "linked", "---\ndescription: SECRET-THREE\n---\nB"), real: "/etc/hidden/SKILL.md" }];
+    denied.add("/etc/hidden/SKILL.md");
+    await make().sync("y");
+    expect(written[1]!.files[".opencode/skills/linked/SKILL.md"]).toContain("description: linked");
   });
 
   it("compacts workers and lowers their window when asked", async () => {
     await make({ workerWindow: 30_000 }).sync("x", "workers");
-    expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } }, "gpt-6.1-terra": { limit: { context: 30_000 } } } } } });
+    expect(JSON.parse(written[0]!.files["opencode.json"]!)).toEqual({ compaction: { auto: true }, websearch: false, providers: { openai: { models: { "gpt-6.3-astra": { limit: { context: 30_000 } }, "gpt-6.2-sol": { limit: { context: 30_000 } }, "gpt-6.1-terra": { limit: { context: 30_000 } } } } } });
   });
 
   it("gives an agent the model now chosen for its kind of work", async () => {
@@ -71,6 +90,58 @@ describe("a Clot's folder in the engine", () => {
     folders.forget();
     await folders.sync("x");
     expect(written).toHaveLength(3);
+  });
+
+  it("gives an agent of a Clot on Claude the Claude model it names, at the effort it names", async () => {
+    plan = "claude";
+    chosen = { ...DEFAULT_MODELS.claude, hard: { model: "opus", effort: "low" } };
+    items = [item("agent", "careful", "---\nmodel: claude-opus-4-1\neffort: xhigh\n---\nP"), item("agent", "plain", "---\nmodel: opus\n---\nP")];
+    await make({ workerWindow: 30_000 }).sync("x", "workers");
+    const { files } = written[0]!;
+    expect(files[".opencode/agents/careful.md"]).toContain("providerID: claude-agent\n  model: opus\n  variant: xhigh");
+    expect(files[".opencode/agents/plain.md"]).toContain("model: opus\n  variant: low");
+    // A search on the person's own plan: with no provider named it would be cancelled.
+    expect(JSON.parse(files["opencode.json"]!).websearch).toEqual({ provider: "claude-agent" });
+    expect(Object.keys(JSON.parse(files["opencode.json"]!).providers["claude-agent"].models)).toEqual(["opus", "sonnet", "haiku"]);
+  });
+
+  it("fills in Claude Code's variables in a plugin's texts as it does, and offers its commands beside its skills", async () => {
+    const all = "${CLAUDE_PLUGIN_ROOT}|${CLAUDE_PLUGIN_DATA}|${CLAUDE_SKILL_DIR}|${CLAUDE_SESSION_ID}|${CLAUDE_EFFORT}|${CLAUDE_PROJECT_DIR}|$CLAUDE_PLUGIN_ROOT";
+    const at = "/opt/clots/plugins/tidy";
+    items = [
+      item("command", "sweep", `---\ndescription: Sweeps\n---\n${all} [$ARGUMENTS] $0`, "tidy:", `${at}/commands`),
+      item("skill", "dust", `---\ndescription: Dusts \${CLAUDE_PLUGIN_ROOT}\n---\n${all}`, "tidy:", `${at}/skills/dust`),
+      item("agent", "maid", `---\ntools: Read, Bash(git:*)\n---\n${all}`, "tidy:", `${at}/agents`),
+      item("skill", "own", all), item("agent", "mine", `---\n---\n${all}`), item("command", "dust", "shadowed", "", "/home/clot/.claude/commands"), item("skill", "dust", "SKILL"),
+    ];
+    const made: string[] = [];
+    const folders = make({ makeFolder: async (_clot, folder) => void made.push(folder) });
+    await folders.sync("x");
+    const session = { id: "sess-1", effort: "low" };
+    const data = "/home/clot/.claude/plugins/data/tidy-inline";
+    const load = async (id: string) => (await folders.skill("x", "main", id, "/workspace/repo", session)).content ?? "";
+    expect(await load("tidy.dust")).toContain(`${at}|${data}|${at}/skills/dust|sess-1|low|/workspace/repo|$CLAUDE_PLUGIN_ROOT`);
+    expect(await load("own")).toContain("${CLAUDE_PLUGIN_ROOT}|${CLAUDE_PLUGIN_DATA}|/home/clot/.claude/skills/own|sess-1|low|/workspace/repo|$CLAUDE_PLUGIN_ROOT");
+    // A command the model loads itself: the tool brings it no arguments, and says so.
+    expect(await load("tidy.sweep")).toContain(`${at}|${data}|\${CLAUDE_SKILL_DIR}|sess-1|low|/workspace/repo|$CLAUDE_PLUGIN_ROOT [$ARGUMENTS] $0\n\nNo arguments are passed here`);
+    expect(await load("dust")).toContain("SKILL");
+    expect(await folders.typed("x", "main", "/tidy:sweep a b", "/workspace/repo", session)).toBe(`${at}|${data}|\${CLAUDE_SKILL_DIR}|sess-1|low|/workspace/repo|$CLAUDE_PLUGIN_ROOT [a b] a`);
+    expect(made).toContain(data);
+    const { files } = written[0]!;
+    expect(files[".opencode/skills/tidy.sweep/SKILL.md"]).toContain("description: Sweeps");
+    expect(files[".opencode/skills/tidy.dust/SKILL.md"]).toContain("Dusts ${CLAUDE_PLUGIN_ROOT}");
+    expect(files[".opencode/agents/tidy.maid.md"]).toContain(`${at}|${data}|\${CLAUDE_SKILL_DIR}|\${CLAUDE_SESSION_ID}|\${CLAUDE_EFFORT}|/workspace/repo|$CLAUDE_PLUGIN_ROOT`);
+    expect(files[".opencode/agents/mine.md"]).toContain(all);
+    // As on Claude Code, an agent is not held to a part of a tool.
+    expect(folders.agentTools("x", "main", "tidy.maid")).toEqual({ only: new Set(["Read", "Bash"]), not: new Set() });
+  });
+
+  it("puts a typed skill's arguments where its text has a place for them", async () => {
+    items = [item("skill", "review", "Review $ARGUMENTS"), item("skill", "plain", "Plain")];
+    const folders = make();
+    await folders.sync("x");
+    expect(await folders.typed("x", "main", "/review PR 7", "/workspace/repo")).toBe("Base directory for this skill: /home/clot/.claude/skills/review\n\nReview PR 7");
+    expect(await folders.typed("x", "main", "/plain now", "/workspace/repo")).toBe("Use the skill plain. now");
   });
 
   it("makes agents of fixed fields, with the model of the same rank", async () => {
@@ -149,7 +220,7 @@ describe("a message the person typed", () => {
   });
 
   it("writes a command out with its arguments and leaves its shell blocks as text", async () => {
-    items = [item("command", "fix", "---\nallowed-tools: Bash\n---\nFix $1 of $ARGUMENTS\n!`touch /tmp/ran`\n@secret", "tidy:")];
+    items = [item("command", "fix", "---\nallowed-tools: Bash\n---\nFix $0 of $ARGUMENTS\n!`touch /tmp/ran`\n@secret", "tidy:")];
     texts["/workspace/repo/secret"] = "SECRET";
     const folders = make();
     await folders.sync("x");
@@ -178,20 +249,21 @@ describe("a message the person typed", () => {
 
   it("fills in what a command has no place for at its end", () => {
     expect(fill("Do it", "now")).toBe("Do it\n\nARGUMENTS: now");
-    expect(fill("Do $2", "a")).toBe("Do ");
+    // The first is $0, and a place nothing was given for stays.
+    expect(fill("Do $0 $1 $2", "a b")).toBe("Do a b $2");
     expect(fill("Do $ARGUMENTS[1]", "a b")).toBe("Do b");
   });
 });
 
 describe("an agent's tools", () => {
   it("are read from a list or a line, and one allowed only in part is left out", () => {
-    expect(toolsOf("Read, Bash(git:*, ls)")).toEqual({ tools: { only: new Set(["Read"]), not: new Set() }, scoped: ["Bash(git:*, ls)"] });
-    expect(toolsOf(["Read"], "Write, Bash(rm:*)")).toEqual({ tools: { only: new Set(["Read"]), not: new Set(["Write", "Bash"]) }, scoped: [] });
-    expect(toolsOf("Task", "Task(x)")).toEqual({ tools: { only: new Set(["Agent"]), not: new Set(["Agent"]) }, scoped: [] });
+    expect(toolsOf("Read, Bash(git:*, ls)")).toEqual({ only: new Set(["Read", "Bash"]), not: new Set() });
+    expect(toolsOf(["Read"], "Write, Bash(rm:*)")).toEqual({ only: new Set(["Read"]), not: new Set(["Write", "Bash"]) });
+    expect(toolsOf("Task", "Task(x)")).toEqual({ only: new Set(["Agent"]), not: new Set(["Agent"]) });
     expect(["mcp__clots", "mcp__clots__*", "mcp__*", "mcp__clots__a"].map((one) => namesTool(new Set([one]), "mcp__clots__a"))).toEqual([true, true, true, true]);
     expect(["mcp__clot", "clots", "Read"].map((one) => namesTool(new Set([one]), "mcp__clots__a"))).toEqual([false, false, false]);
-    expect(toolsOf(undefined)).toEqual({ scoped: [] });
-    expect(toolsOf("*", "Write")).toEqual({ tools: { not: new Set(["Write"]) }, scoped: [] });
+    expect(toolsOf(undefined)).toBeUndefined();
+    expect(toolsOf("*", "Write")).toEqual({ not: new Set(["Write"]) });
   });
 
   it("hold its session", async () => {

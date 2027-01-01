@@ -96,7 +96,7 @@ export function ClaudeSection({ windows = [], children }: { windows?: UsageWindo
           />
         </DialogContent>
       </Dialog>
-      <ConfirmDialog open={leaving} onOpenChange={setLeaving} title="Sign out of Claude?" description="Your Clots go on with the server's token, without your claude.ai connectors." confirmLabel="Sign out" onConfirm={() => void signOut()} />
+      <ConfirmDialog open={leaving} onOpenChange={setLeaving} title="Sign out of Claude?" description="Your Clots go on with the server's token." confirmLabel="Sign out" onConfirm={() => void signOut()} />
       <ConfirmDialog open={asking} onOpenChange={setAsking} title="Stop signing in?" description="The sign-in is cancelled, and you can start it again." confirmLabel="Stop signing in" cancelLabel="Keep going" onConfirm={() => void stopAndClose()} />
     </Section>
   );

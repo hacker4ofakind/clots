@@ -16,7 +16,6 @@ const rules = new PermissionRules(() => list);
 const key = (call: { name: string; args: Record<string, unknown>; cwd?: string }) => `${call.name} ${JSON.stringify(call.args)}${call.cwd ? ` in ${call.cwd}` : ""}`;
 const gate: CallGate = {
   take: (call) => yes.delete(key(call)),
-  ask: async () => "Put to the user.",
   askRule: async (call, rule) => (asked.push({ name: call.name, rule: rule?.rule }), `Asked about ${rule?.rule}.`),
 };
 const options: RunnerOptions = {
@@ -156,6 +155,16 @@ describe("the permission rules, matched by the daemon alone", () => {
     const turn = engine("worker", { resolve: async (file) => (file.endsWith("/link") ? "/home/clot/keys/a" : file) });
     expect(await turn.refusal("read", { path: "link" })).toContain("Refused by the permission rule");
     expect(await turn.refusal("read", { path: "plain" })).toBeUndefined();
+  });
+
+  it("covers a shell line that names such a link, and refuses one whose files cannot be looked up", async () => {
+    list = [{ rule: "Read(~/keys/**)", action: "deny" }];
+    const turn = engine("worker", { resolve: async (file) => (file.endsWith("/link") ? "/home/clot/keys/a" : file) });
+    expect(await turn.refusal("shell", { command: "cat plain link" })).toContain("Refused by the permission rule");
+    expect(await turn.refusal("shell", { command: "cat plain" })).toBeUndefined();
+    expect(await turn.refusal("shell", { command: `cat ${Array.from({ length: 300 }, (_, i) => `f${i}`).join(" ")} link` })).toContain("names too many of them");
+    const broken = engine("worker", { resolve: async () => Promise.reject(new Error("the helper is gone")) });
+    await expect(broken.refusal("shell", { command: "cat link" })).rejects.toThrow("the helper is gone");
   });
 
   it("gives a search the files it must leave out", async () => {

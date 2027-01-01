@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EngineContainer } from "../../src/engine/container.js";
+import { EngineContainer, plainReason } from "../../src/engine/container.js";
 import { calls, docker, ENGINE_TESTS, engineOptions, freeWorker, removeEngine, shell, startStage, startWork, testName, until, type Stage } from "../helpers/engine.js";
 import { startScriptedModel, type ScriptedModel } from "../helpers/scripted-model.js";
 
@@ -122,6 +122,20 @@ describe.skipIf(!ENGINE_TESTS)("the channel to the real engine", { timeout: 60_0
   }, 120_000);
 });
 
+describe("why the engine cannot start, for a person", () => {
+  it.each([
+    ["the image clots-engine:dev is missing: run `pnpm run image`", "the image clots-engine:dev is missing: run `pnpm run image`"],
+    ["the API does not answer", /is running but does not answer.*`pnpm run image`/],
+    ["the plugin check failed: there is no channel to the engine", /checks every tool call is missing or broken: run `pnpm run image`/],
+    ["the plugin check failed: its version is a, not b: run `pnpm run image`", /another version of Clots: run `pnpm run image`/],
+    ["/api/session answered 200 without the password", /without its password/],
+    ["the container ended at once: exit code 3: Error: at line 1", /^its container stops right after it starts \(exit code 3\)\. .*`pnpm run image`$/],
+    ["the container ended: it ran out of memory", /^it ran out of memory\. /],
+    ["Command failed: docker cp C:\\x/. clots-engine:/engine/", /^Docker refused a command or did not answer\. Check that Docker is running$/],
+    ["spawn docker ENOENT", /Docker/],
+  ])("%s", (said, shown) => expect(plainReason(said)).toMatch(shown));
+});
+
 describe.skipIf(!ENGINE_TESTS)("an engine whose plugin is not what it should be", () => {
   let model: ScriptedModel;
   beforeAll(async () => void (model = await startScriptedModel()));
@@ -134,7 +148,7 @@ describe.skipIf(!ENGINE_TESTS)("an engine whose plugin is not what it should be"
     ["another version", "echo '// more' >> /opt/clots/plugin/tools.js"],
     // The line it says at every start is not given as the reason.
     ["ending", "printf '#!/bin/sh\\necho server listening on http://0.0.0.0:4096\\nsleep 1\\nexit 3\\n' > /opt/clots/start.sh", "exit code 3"],
-  ])("does not start: %s", async (_what, spoil, reason = "plugin check failed") => {
+  ])("does not start: %s", async (_what, spoil, reason = "pnpm run image") => {
     const name = testName("bad");
     const image = `${name}:x`;
     try {

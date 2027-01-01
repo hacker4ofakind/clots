@@ -216,6 +216,17 @@ describe("evidence and admission", () => {
     expect(h.cards()).toEqual([]);
   });
 
+  it("lists the user's messages to cite, but none that still waits for its own turn", () => {
+    const first = h.owner("home", "Use gh for GitHub.");
+    expect(h.service.history("home")).toContain(first);
+    // Sent while a worker's report runs: that turn must not learn of it, or it is answered twice.
+    const waits = h.owner("home", "What is the second test word?");
+    h.store.enqueue({ id: waits, clot: "home", text: "What is the second test word?", receivedAt: 1 });
+    expect(h.service.history("home")).not.toContain("second test word");
+    h.store.setInboxStatus(waits, "running");
+    expect(h.service.history("home")).toContain("second test word");
+  });
+
   it("refuses credentials in any field or in the memory it would change, without repeating or keeping them", async () => {
     const secret = "ghp_abcdefghijklmnop123456";
     for (const field of ["title", "description", "text", "reason", "evidenceSummary", "whyScope"] as const) {

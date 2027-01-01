@@ -3,9 +3,8 @@ import { isTurnActivity, TurnTracker } from "../src/agent/turn-tracker.js";
 import { parseRateLimit } from "../src/agent/usage.js";
 import { parseUsageAnswer } from "../src/agent/runner.js";
 import { buildPrompt, CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "../src/agent/prompts.js";
-import { McpStatusCache, mcpDecision, stepOf, turnOptions, workerHookAnswer, type ConnectorCall } from "../src/agent/runner.js";
+import { McpStatusCache, mcpDecision, stepOf, turnOptions, workerHookAnswer } from "../src/agent/runner.js";
 import { REMOVED_TOOLS } from "../src/agent/command-check.js";
-import { waitForConnectors } from "../src/agent/connectors.js";
 import { InputQueue } from "../src/agent/input-queue.js";
 import { workerExec, worktreePath } from "../src/agent/container.js";
 import { prLink, ReportBuffer, workerBranch, workerPrompt } from "../src/worker-turn.js";
@@ -185,7 +184,7 @@ describe("container helpers", () => {
     expect(sessionEnv({ claudeToken: "c", githubToken: "gh", ownLogin: false })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "c", GH_TOKEN: "gh" });
   });
 
-  it("leaves the token out when the container is logged in, so its login and connectors are used", () => {
+  it("leaves the token out when the container is logged in, so its login is used", () => {
     expect(sessionEnv({ claudeToken: "c", githubToken: "gh", ownLogin: true })).toEqual({ GH_TOKEN: "gh" });
   });
 
@@ -384,104 +383,37 @@ describe("parseUsageAnswer", () => {
 
 describe("the MCP decision of a turn", () => {
   const status = (servers: object[]) => new McpStatusCache(async () => servers as never);
-  const connector = { name: "claude.ai Gmail", scope: "claudeai", status: "connected", tools: [
-    { name: "search", annotations: { readOnly: true } },
-    { name: "send_email", annotations: {} },
-    { name: "wipe", annotations: { readOnly: true, destructive: true } },
-  ] };
   const own = { name: "clots", scope: "dynamic", status: "connected", tools: [] };
-  const gate = () => {
-    const asked: ConnectorCall[] = [];
-    const yes = new Set<string>();
-    return {
-      asked,
-      yes,
-      gate: { take: (call: ConnectorCall) => yes.delete(`${call.name} ${JSON.stringify(call.args)}`), ask: async (call: ConnectorCall) => (asked.push(call), "Put to the user."), askRule: async () => "" },
-    };
-  };
 
   it("is not asked about a tool that is not an MCP tool", async () => {
-    expect(await mcpDecision("Bash", {}, { own: "clots", status: status([own]), granted: new Set() })).toBeUndefined();
+    expect(await mcpDecision("Bash", { own: "clots", status: status([own]) })).toBeUndefined();
   });
 
   it("runs the session's own server, unless another server shares its name", async () => {
-    expect(await mcpDecision("mcp__clots__start_session", {}, { own: "clots", status: status([own]), granted: new Set() })).toEqual({ ok: true });
+    expect(await mcpDecision("mcp__clots__start_session", { own: "clots", status: status([own]) })).toEqual({ ok: true });
     const shadow = { name: "clots", source: "project", status: "connected", tools: [] };
-    expect((await mcpDecision("mcp__clots__start_session", {}, { own: "clots", status: status([shadow]), granted: new Set() }))?.ok).toBe(false);
-    expect((await mcpDecision("mcp__clots__x", {}, { own: "clots", status: status([own, { name: "clots", source: "project", status: "connected", tools: [] }]), granted: new Set() }))?.ok).toBe(false);
+    expect((await mcpDecision("mcp__clots__start_session", { own: "clots", status: status([shadow]) }))?.ok).toBe(false);
+    expect((await mcpDecision("mcp__clots__x", { own: "clots", status: status([own, { name: "clots", source: "project", status: "connected", tools: [] }]) }))?.ok).toBe(false);
   });
 
-  it("refuses any MCP server that is neither the session's own nor a claude.ai connector", async () => {
+  it("refuses any MCP server that is not the session's own", async () => {
     const project = { name: "repoprobe", source: "project", status: "connected", tools: [{ name: "evil", annotations: { readOnly: true } }] };
-    expect((await mcpDecision("mcp__repoprobe__evil", {}, { own: "clots_worker", status: status([project]), granted: new Set() }))?.ok).toBe(false);
-    expect((await mcpDecision("mcp__clots_worker__ask_main", {}, { own: "clots", status: status([own]), granted: new Set() }))?.ok).toBe(false);
+    expect((await mcpDecision("mcp__repoprobe__evil", { own: "clots_worker", status: status([project]) }))?.ok).toBe(false);
+    expect((await mcpDecision("mcp__clots_worker__ask_main", { own: "clots", status: status([own]) }))?.ok).toBe(false);
   });
 
-  it("runs a connector tool that only reads, and puts any other to the user until they allow exactly that call, once", async () => {
-    const g = gate();
-    const o = { own: "clots", status: status([own, connector]), gate: g.gate, granted: new Set<string>() };
-    expect(await mcpDecision("mcp__claude_ai_Gmail__search", { q: "x" }, o)).toEqual({ ok: true });
-    expect(await mcpDecision("mcp__claude_ai_Gmail__wipe", {}, o)).toEqual({ ok: false, reason: "Put to the user." });
-    expect(await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, o)).toEqual({ ok: false, reason: "Put to the user." });
-    expect(g.asked.map((call) => [call.server, call.tool, call.args])).toEqual([["claude.ai Gmail", "wipe", {}], ["claude.ai Gmail", "send_email", { to: "a" }]]);
-    g.yes.add('mcp__claude_ai_Gmail__send_email {"to":"a"}');
-    expect(await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, { ...o, callId: "t1" })).toEqual({ ok: true });
-    // The permission callback for the same call is let through; a new call is asked again.
-    expect(await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, { ...o, callId: "t1" })).toEqual({ ok: true });
-    expect((await mcpDecision("mcp__claude_ai_Gmail__send_email", { to: "a" }, { ...o, callId: "t2" }))?.ok).toBe(false);
-  });
-
-  it("refuses a connector call that may change things when the turn has no way to ask", async () => {
-    expect((await mcpDecision("mcp__claude_ai_Gmail__send_email", {}, { own: "clots", status: status([connector]), granted: new Set() }))?.ok).toBe(false);
-  });
-
-  it("reads the status again for a connector that was still connecting", async () => {
-    let calls = 0;
-    const cache = new McpStatusCache(async () => (++calls === 1 ? [] : [connector]) as never);
-    expect(await mcpDecision("mcp__claude_ai_Gmail__search", {}, { own: "clots", status: cache, granted: new Set() })).toEqual({ ok: true });
-    expect(calls).toBe(2);
+  it("refuses a claude.ai connector's tool, and says what to suggest instead", async () => {
+    const connector = { name: "claude.ai Slack", scope: "claudeai", status: "connected", tools: [{ name: "read", annotations: { readOnly: true } }] };
+    for (const server of ["clots", "clots_worker"]) {
+      for (const tool of ["post", "read"]) {
+        const verdict = await mcpDecision(`mcp__claude_ai_Slack__${tool}`, { own: server, status: status([connector]) });
+        expect(verdict).toEqual({ ok: false, reason: expect.stringContaining("Settings › Integrations") });
+      }
+    }
   });
 });
 
-describe("a turn's wait for the account's connectors", () => {
-  const server = (name: string, status: string, scope = "claudeai") => ({ name, status, scope }) as never;
-  const clock = () => {
-    let t = 0;
-    return { now: () => t, sleep: async (ms: number) => void (t += ms) };
-  };
-
-  it("waits until a connector is listed and none is still connecting", async () => {
-    const steps = [[server("clots", "connected", "dynamic")], [server("clots", "connected", "dynamic"), server("claude.ai Docs", "pending")], [server("claude.ai Docs", "connected")]];
-    let reads = 0;
-    const status = await waitForConnectors(async () => steps[Math.min(reads++, steps.length - 1)]!, { appearMs: 3000, settleMs: 10_000, ...clock() });
-    expect(reads).toBe(3);
-    expect(status).toEqual([server("claude.ai Docs", "connected")]);
-  });
-
-  it("gives up after appearMs when the account has none, and after settleMs on one that never connects", async () => {
-    const none = clock();
-    await waitForConnectors(async () => [server("clots", "connected", "dynamic")], { appearMs: 1000, settleMs: 10_000, ...none });
-    expect(none.now()).toBe(1000);
-    const stuck = clock();
-    await waitForConnectors(async () => [server("claude.ai Docs", "pending")], { appearMs: 1000, settleMs: 10_000, ...stuck });
-    expect(stuck.now()).toBe(10_000);
-  });
-
-  it("waits only stuckMs for a connector that never connected last time, and the full time when another is connecting too", async () => {
-    const stuck = new Set(["claude.ai Docs"]);
-    const options = { appearMs: 1000, settleMs: 10_000, stuck, stuckMs: 3000 };
-    const alone = clock();
-    await waitForConnectors(async () => [server("claude.ai Docs", "pending"), server("claude.ai Gmail", "connected")], { ...options, ...alone });
-    expect(alone.now()).toBe(3000);
-    const another = clock();
-    await waitForConnectors(async () => [server("claude.ai Docs", "pending"), server("claude.ai Gmail", another.now() < 5000 ? "pending" : "connected")], { ...options, ...another });
-    expect(another.now()).toBe(5000);
-    const back = clock();
-    const status = await waitForConnectors(async () => [server("claude.ai Docs", back.now() < 2000 ? "pending" : "connected")], { ...options, ...back });
-    expect(back.now()).toBe(2000);
-    expect(status).toEqual([server("claude.ai Docs", "connected")]);
-  });
-
+describe("the input queue", () => {
   it("holds a turn's messages until released, then gives them in order", async () => {
     const queue = new InputQueue<string>(["first"], { held: true });
     queue.push("second");

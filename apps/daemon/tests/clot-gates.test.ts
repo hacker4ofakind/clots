@@ -394,7 +394,7 @@ describe("the spend log", () => {
 
 describe("a new session's recap", () => {
   const CHECK = "Before you answer or act on it, check the current state of everything it names as open or in progress (pull requests, issues, emails, workers), and tell the user what has changed.";
-  const HOW = "`gh issue view`, `gh pr view` and the connectors that read work while you are locked";
+  const HOW = "`gh issue view` and `gh pr view` work while you are locked";
 
   it("is checked by the new session itself: a /close runs the recap turn and nothing else, and the next prompt says to check", async () => {
     await clot.onMessage(msg("start"));

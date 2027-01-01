@@ -57,7 +57,7 @@ const ROWS: { path: string; rule: string; run: (rules: PermissionRules) => Promi
   { path: "a main session's read-only command", rule: "Bash(git log:*)", run: (r) => inSession("main", r, "Bash", { command: "git log" }), floor: (r) => inSession("main", r, "Bash", { command: "git log && touch a" }) },
   { path: "a worker's delete", rule: "Delete(**)", run: (r) => inSession("worker", r, "Bash", { command: "rm ~/a" }), floor: (r) => inSession("worker", r, "Bash", { command: "rm ~/.claude/.credentials.json" }) },
   { path: "a daemon tool", rule: "Clots(email_draft)", run: (r) => inSession("main", r, "mcp__clots__email_draft", {}) },
-  { path: "a connector tool", rule: "mcp__claude_ai_Slack__read", run: (r) => inSession("worker", r, "mcp__claude_ai_Slack__read", {}) },
+  { path: "a tool by its full name", rule: "mcp__clots_worker__email_draft", run: (r) => inSession("worker", r, "mcp__clots_worker__email_draft", {}) },
   { path: "composio_run", rule: "Composio(LINEAR_UPDATE_*)", run: (r) => composio(r, "LINEAR_UPDATE_ISSUE") },
   { path: "mcp_call", rule: "Mcp(*:search)", run: (r) => mcp(r, "docs"), floor: (r) => mcp(r, "watched") },
   { path: "a browser press", rule: "Browser(shop.example)", run: (r) => browser(r, "Confirm order") },

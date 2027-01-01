@@ -30,7 +30,6 @@ vi.mock("../src/agent/container.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/agent/container.js")>()),
   sessionExists: () => false,
   killSession: async () => undefined,
-  deleteSession: async () => undefined,
   makeSpawn: () => () => ({}),
 }));
 
@@ -87,15 +86,5 @@ describe("a turn's prompt and pushes", () => {
     expect((await sent(2)).map((m) => m.client_composed)).toEqual([undefined, true]);
     turn.stop();
     await turn.done;
-  });
-});
-
-describe("a one-shot session", () => {
-  it("sends the sweep's prompt verbatim", async () => {
-    // It sends its prompt only when a connector is there to read.
-    fake.servers = [{ name: "claude.ai Docs", status: "connected", scope: "claudeai", tools: [{ name: "search", annotations: { readOnly: true } }] }];
-    await runner().runOneOff({ prompt: canary, systemPrompt: "s", model: "m", effort: "low", schema: {}, timeoutMs: 60_000 });
-    expect(fake.options.at(-1).verbatimPrompts).toBe(true);
-    expect(fake.sent.map((message) => message.client_composed)).toEqual([true]);
   });
 });

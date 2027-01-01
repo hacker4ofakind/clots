@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { accountRun, ClaudeAccount, DEAD_LOGIN_MESSAGE, type LoginCopy, type LoginHome } from "../src/agent/claude-account.js";
+import { ClaudeAccount, DEAD_LOGIN_MESSAGE, type LoginCopy, type LoginHome } from "../src/agent/claude-account.js";
 
 const TOKEN_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "tok", GH_TOKEN: "g" };
 const LOGIN_ENV = { GH_TOKEN: "g" };
@@ -310,8 +310,27 @@ describe("ClaudeAccount", () => {
     await s.account.keepFresh();
     expect(s.held.Pilot).toBeNull();
     expect([...s.ownLogins]).toEqual(["Home"]);
+    // One that cannot be reached is tried again until its copy is out, whoever is signed in.
+    await s.account.attach("Pilot");
     s.down.add("Pilot");
-    await expect(s.account.leaveOut("Pilot")).rejects.toThrow();
+    await s.account.leaveOut("Pilot");
+    expect(s.held.Pilot).not.toBeNull();
+    s.down.delete("Pilot");
+    await s.account.clearLeft();
+    expect(s.held.Pilot).not.toBeNull();
+    s.advance(HOUR);
+    await s.account.clearLeft();
+    expect(s.held.Pilot).toBeNull();
+  });
+
+  it("gives its login up only once a renewal under way is over", async () => {
+    const s = setup();
+    await s.ready("Home");
+    const order: string[] = [];
+    s.advance(24 * HOUR);
+    const renewing = s.account.keepFresh().then(() => order.push("renewed"));
+    await Promise.all([renewing, s.account.release(async () => void order.push("stopped"))]);
+    expect(order).toEqual(["renewed", "stopped"]);
   });
 
   it("forgets a Clot that is removed", async () => {
@@ -322,42 +341,5 @@ describe("ClaudeAccount", () => {
     await s.account.onSignedIn();
     expect(s.writes).toEqual(["Home"]);
     expect([...s.ownLogins]).toEqual(["Home"]);
-  });
-});
-
-describe("accountRun (the sweep's run)", () => {
-  const request = {} as never;
-
-  it("skips when no Clot holds the login", async () => {
-    const run = accountRun({ names: () => ["Home", "Test"], ownLogins: new Set<string>(), runnerOf: () => ({ runOneOff: async (): Promise<Result> => ({ ok: true }) }) });
-    const result = await run(request);
-    expect(result.ok).toBe(false);
-    expect(result.error).toBe("no claude.ai login");
-  });
-
-  it("runs in the first Clot that holds the login, looked up at each call, with no restart", async () => {
-    const ownLogins = new Set<string>();
-    const ran: string[] = [];
-    const told: string[] = [];
-    const run = accountRun({
-      names: () => ["Home", "Test", "Other"],
-      ownLogins,
-      ran: (clot) => void told.push(clot),
-      runnerOf: (clot) => ({
-        runOneOff: async (): Promise<Result> => {
-          ran.push(clot);
-          return { ok: true };
-        },
-      }),
-    });
-    expect((await run(request)).ok).toBe(false);
-    ownLogins.add("Other");
-    ownLogins.add("Test");
-    expect((await run(request)).ok).toBe(true);
-    expect(ran).toEqual(["Test"]);
-    ownLogins.delete("Test");
-    await run(request);
-    expect(ran).toEqual(["Test", "Other"]);
-    expect(told).toEqual(["Test", "Other"]);
   });
 });

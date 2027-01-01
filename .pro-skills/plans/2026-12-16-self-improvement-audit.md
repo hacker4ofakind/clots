@@ -165,8 +165,8 @@ Expose auditPrompt(cause, budget, items) and a confined TurnRequest mode bound t
 **Build**
 
 - Persist last measured context with the session, distinguishing unavailable telemetry from zero. Budget against actual model window,
-  reserving 10% for recap when requested and 2% safety margin. Require 4096 usable tokens, cap audit at 8192 incremental tokens,
-  eight model requests and 90 seconds. Check before each request including bounded tool output and output allowance.
+  reserving 10% for recap when requested and 2% safety margin. Require 12,288 usable tokens, cap audit at 32,768 incremental tokens,
+  a reply at 2,048 (Claude's thinking counts as one), twelve model requests with the CLI's own, and 90 seconds. Check before each request including bounded tool output and output allowance.
   If bounds or remaining space cannot be established, yield to handoff. Test an existing session with no stored measurement.
 - Post exactly the §2 note before dispatch as the Clot's own message (kind `clot`), substituting “Before we close” for “Before we roll over” on request.
   Supply cause, remaining allowance, session and weekly items, §1 and §§3–5 rubric, previous decisions, owner evidence IDs,

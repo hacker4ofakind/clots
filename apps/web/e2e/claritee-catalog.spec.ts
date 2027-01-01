@@ -18,6 +18,8 @@ for (const theme of ["light", "dark"] as const) {
     test(`every component is drawn the same as the approved baseline, ${theme}, ${width}px`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.setViewportSize({ width, height: 900 });
+      // The day the baselines were approved: the calendar shows today's month, and some months take a row more.
+      await page.clock.setFixedTime(new Date(2026, 10, 29, 12));
       for (const id of SAMPLES) {
         await open(page, `sample=${id}`);
         const section = page.locator(`[data-sample="${id}"]`);

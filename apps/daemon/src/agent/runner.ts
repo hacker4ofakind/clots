@@ -5,17 +5,17 @@ import { ActivityCollector } from "./activity.js";
 import type { DaemonTools, WorkerTools } from "../tools.js";
 import { isClapboardFile } from "../clapboards/hook.js";
 import { DEAD_TOKEN_MESSAGE } from "./claude-account.js";
-import { AUDIT_TOOL_SERVER, CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, isMemoryPath, LOCK_REMOVED_TOOLS, lockDecision, MEMORY_REFUSAL, mentionsCredentials, memoryReads, REMOVED_TOOLS, sweepDecision, type Verdict } from "./command-check.js";
-import { connectorTools, findConnectorTool, isClaudeAiConnector, ownServerAlone, settledStatus, stillConnecting, waitForConnectors, type Connectors } from "./connectors.js";
+import { AUDIT_TOOL_SERVER, CREDENTIALS_REFUSAL, DAEMON_TOOL_SERVER, hookAnswer, isMemoryPath, LOCK_REMOVED_TOOLS, lockDecision, MEMORY_REFUSAL, mentionsCredentials, memoryReads, ownServerAlone, REMOVED_TOOLS, type Verdict } from "./command-check.js";
 import { memoryDir } from "./memory-folder.js";
 import { askRuleFor, ruleAsked, ruleRefusal, type TurnRules } from "../permissions/gate.js";
 import { FIRST_PUSH_TIMEOUT_MS, pushRules, type LiveQueries } from "../permissions/live.js";
 import type { NativeRules, ResolvedRules, ValidRule } from "../permissions/rules.js";
+import { isConnectorTool } from "@clots/ui-api-schemas";
 import { confinedToolServer, toolServer, WORKER_TOOL_SERVER, workerToolServer } from "./tool-server.js";
 import { confinedToolSpecs } from "../audit/tool-specs.js";
 import type { ConfinedTools } from "../audit/tools.js";
 import { MAX_REQUESTS, type TurnGuard } from "../audit/budget.js";
-import { containerName, deleteSession, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
+import { containerName, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
 import { planCut } from "./rewind.js";
 import { CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "./prompts.js";
 import { InputQueue } from "./input-queue.js";
@@ -63,18 +63,8 @@ interface TurnBase {
    * mentions from a message's last text block only, so none is read here even when the prompt is typed.
    */
   context?: string;
-  /** How a call that needs the user's say (a connector's write, an ask rule's) is put to them. Without it such a call is refused. */
+  /** How a call an ask rule covers is put to the user. Without it such a call is refused. */
   calls?: CallGate;
-}
-
-/** A call of a claude.ai connector's tool, exactly as the session made it. */
-export interface ConnectorCall {
-  /** The name the session calls it by: `mcp__<server>__<tool>`. */
-  name: string;
-  server: string;
-  tool: string;
-  args: Record<string, unknown>;
-  description: string;
 }
 
 /**
@@ -84,8 +74,6 @@ export interface ConnectorCall {
 export interface CallGate {
   /** Takes the user's yes to exactly this call, if there is one: it may then run, once. */
   take(call: { name: string; args: Record<string, unknown>; cwd?: string }): boolean;
-  /** Puts a connector's write to the user. Returns what the session is told. */
-  ask(call: ConnectorCall): Promise<string>;
   /** Puts a call an ask rule covers to the user; `rule` is undefined when which one could not be told. Returns what the session is told. */
   askRule(call: { name: string; args: Record<string, unknown>; cwd?: string }, rule: ValidRule | undefined): Promise<string>;
 }
@@ -212,8 +200,6 @@ export interface RewindResult {
 export interface AgentRunner {
   /** The keys `onText` and `onTextDelta` are called with mean the same text for good, across restarts too. */
   readonly stableKeys?: boolean;
-  /** How many requests it may make by itself after a reply, which a confined turn's budget keeps room for; `CHAIN` when not said. */
-  readonly unasked?: number;
   startTurn(req: TurnRequest): TurnHandle;
   /**
    * Cuts the session's transcript to what it held before the message sent under `promptId`, with no model call.
@@ -229,36 +215,10 @@ export interface SessionIo {
   truncate(container: string, sessionId: string, keepLines: number): Promise<void>;
 }
 
-/**
- * A session that is not a turn of a Clot: it answers once, with JSON that fits a schema, and leaves nothing
- * behind. The sweep runs one to read the claude.ai connectors, which hold what strangers wrote.
- */
-export interface OneOffRequest {
-  /** Built once the connectors are known: their names, as the MCP status gives them. */
-  prompt: string | ((connectors: string[]) => string);
-  systemPrompt: string;
-  model: string;
-  effort: Effort;
-  cwd?: string;
-  schema: Record<string, unknown>;
-  timeoutMs: number;
-}
-
-export interface OneOffResult {
-  ok: boolean;
-  /** The structured output of a successful run. */
-  output?: unknown;
-  totalCostUsd?: number;
-  limit?: LimitInfo;
-  error?: string;
-  /** The connectors the session could read from, by the names the MCP status gave. */
-  connectors?: string[];
-}
-
-export const ONE_OFF_MAX_TURNS = 30;
-
 const NO_TOOLS_REFUSAL = "Refused: this turn uses no tools. Answer in words.";
 const CWD = "/workspace/repo";
+/** Keeps the connectors of the signed-in claude.ai account out of a session, which could not use them. */
+const NO_CONNECTORS = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
 const MAX_STEP = 120;
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
@@ -329,41 +289,28 @@ export function workerHookAnswer(toolName: string, input: unknown, guard: GuardC
   return {};
 }
 
-/** Reads a turn's MCP status once, and again when a tool is not in it (a connector that finished connecting since). */
+/** Reads a turn's MCP status once. */
 export class McpStatusCache {
   private last: Promise<McpServerStatus[]> | undefined;
 
   constructor(private read: () => Promise<McpServerStatus[]>) {}
 
-  get(fresh = false): Promise<McpServerStatus[]> {
-    if (fresh || this.last === undefined) this.last = this.read().catch(() => []);
-    return this.last;
+  get(): Promise<McpServerStatus[]> {
+    return (this.last ??= this.read().catch(() => []));
   }
 }
 
 /**
  * The verdict on an MCP tool call, main session's or worker's alike; undefined for a tool that is not an MCP tool. The session's own
- * daemon server (`own`) runs, unless another server shares its name. A claude.ai connector's tool that declares itself read-only runs;
- * any other is put to the user through `gate`, and runs once they allowed exactly that call. Any other MCP server's tool is refused.
- * `granted` keeps, for the turn, the ids of the calls a yes let through, so the permission callback that may follow for the same
- * call (`callId`) does not ask again: a yes is taken once.
+ * daemon server (`own`) runs, unless another server shares its name. Any other server's tool is refused.
  */
-export async function mcpDecision(toolName: string, input: Record<string, unknown>, o: { own: string; status: McpStatusCache; gate?: CallGate; granted: Set<string>; callId?: string }): Promise<Verdict | undefined> {
+export async function mcpDecision(toolName: string, o: { own: string; status: McpStatusCache }): Promise<Verdict | undefined> {
   if (!toolName.startsWith("mcp__")) return undefined;
   if (toolName.startsWith(`mcp__${o.own}__`)) {
     return ownServerAlone(await o.status.get(), o.own) ? { ok: true } : { ok: false, reason: `Refused: another MCP server is named ${o.own}, so none of its tools is called. Tell the user.` };
   }
-  const found = findConnectorTool(await o.status.get(), toolName) ?? findConnectorTool(await o.status.get(true), toolName);
-  if (!found) return { ok: false, reason: `Refused: ${toolName} is not available. Only the daemon's tools and those of the user's claude.ai connectors are.` };
-  if (found.readOnly) return { ok: true };
-  const call: ConnectorCall = { name: toolName, server: found.server, tool: found.tool, args: input, description: found.description };
-  if (o.callId !== undefined && o.granted.has(o.callId)) return { ok: true };
-  if (o.gate?.take(call)) {
-    if (o.callId !== undefined) o.granted.add(o.callId);
-    return { ok: true };
-  }
-  if (!o.gate) return { ok: false, reason: `Refused: ${found.tool} on ${found.server} may change things, and it cannot be put to the user from this turn.` };
-  return { ok: false, reason: await o.gate.ask(call) };
+  if (isConnectorTool(toolName)) return { ok: false, reason: `Refused: ${toolName} is not available. claude.ai connectors are not supported: suggest that the user connects the service in Settings › Integrations.` };
+  return { ok: false, reason: `Refused: ${toolName} is not available. Only the daemon's tools are.` };
 }
 
 export interface RunnerOptions {
@@ -386,9 +333,12 @@ export interface RunnerOptions {
   clapboardPathOk?: (path: string) => Promise<boolean>;
   /** Reads and cuts transcripts for `rewindSession`; the Clot's container by default. */
   sessionIo?: SessionIo;
-  /** Called once for each turn or one-off run on the Claude sign-in that ends in an authentication error: that sign-in may no longer work. */
-  onAuthError?: () => void;
-  /** The imported plugins synced into this Clot's container, for main sessions and workers. One-off sessions get none. */
+  /**
+   * Called once for each turn on the Claude sign-in that ends in an authentication error: that sign-in may no longer work. On the engine
+   * also for a turn on the server's token, and "again" means that what was wrong is being put right: the turn is run again.
+   */
+  onAuthError?: () => void | "again";
+  /** The imported plugins synced into this Clot's container, for main sessions and workers. */
   pluginDirs?: () => string[];
   /** The user's imported rules, as one block of the system prompt; "" when there are none. Read as each turn starts. */
   userRules?: () => string;
@@ -422,7 +372,7 @@ async function postToolAnswer(o: RunnerOptions, hook: { tool_name: string; tool_
   return context === undefined ? {} : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context } };
 }
 
-/** What a turn's hooks read from its running session: its MCP status, and the connector calls a yes let through. */
+/** What a turn's hooks read from its running session: its MCP status, and the calls a yes let through. */
 export interface TurnLive {
   status: McpStatusCache;
   granted: Set<string>;
@@ -441,6 +391,8 @@ export interface CallUnderLock {
   root?: string;
   /** Its input with every link in its path followed, when that is another. */
   resolved?: Record<string, unknown>;
+  /** The same for the files a shell line names. */
+  links?: ReadonlyMap<string, string>;
 }
 
 /** What the lock needs of a turn beside its request. */
@@ -452,7 +404,7 @@ export interface LockContext {
 }
 
 const ruledCall = async (t: LockContext, call: CallUnderLock, o: { own: string; worktree?: string }): Promise<Verdict | undefined> =>
-  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, root: call.root, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved }));
+  t.rules && (await ruleRefusal(t.rules, call.name, asRecord(call.input), { cwd: call.cwd, root: call.root, worktree: o.worktree, own: o.own, callId: call.callId, also: call.resolved, links: call.links }));
 
 /** The verdict on a worker's call: the guard, a push that would lose a commit, revoked skills, the permission rules, and the MCP tools' own. */
 export async function workerVerdict(req: WorkerTurnRequest, t: LockContext, call: CallUnderLock): Promise<Verdict> {
@@ -467,7 +419,7 @@ export async function workerVerdict(req: WorkerTurnRequest, t: LockContext, call
   if (gone) return { ok: false, reason: gone };
   const refused = await ruledCall(t, call, { own: WORKER_TOOL_SERVER, worktree: req.cwd });
   if (refused) return refused;
-  return (await mcpDecision(call.name, asRecord(call.input), { own: WORKER_TOOL_SERVER, status: t.live.status, gate: req.calls, granted: t.live.granted, callId: call.callId })) ?? { ok: true };
+  return (await mcpDecision(call.name, { own: WORKER_TOOL_SERVER, status: t.live.status })) ?? { ok: true };
 }
 
 /** A side session's question quotes a stranger: it may call nothing, whatever else its request says. */
@@ -476,7 +428,7 @@ const withoutTools = (req: MainTurnRequest): boolean => req.noTools === true || 
 /** The lock's verdict on a call: an MCP tool's from mcpDecision, any other's from the lock's rules. */
 async function lockVerdict(req: MainTurnRequest, t: LockContext, call: Pick<CallUnderLock, "name" | "input" | "callId">): Promise<Verdict> {
   if (withoutTools(req)) return { ok: false, reason: NO_TOOLS_REFUSAL };
-  return (await mcpDecision(call.name, asRecord(call.input), { own: DAEMON_TOOL_SERVER, status: t.live.status, gate: req.calls, granted: t.live.granted, callId: call.callId })) ?? lockDecision(call.name, asRecord(call.input), t.o.testCommand);
+  return (await mcpDecision(call.name, { own: DAEMON_TOOL_SERVER, status: t.live.status })) ?? lockDecision(call.name, asRecord(call.input), t.o.testCommand);
 }
 
 /** The verdict on a main session's call: revoked skills, the lock as a floor, the permission rules, the lock's say, and where a Clapboard file really is. */
@@ -521,7 +473,7 @@ export async function afterCall(req: TurnRequest, o: RunnerOptions, call: { name
   return (await postToolAnswer(o, { tool_name: call.name, tool_input: call.input })).hookSpecificOutput?.additionalContext;
 }
 
-/** The SDK options for a turn, apart from its input and session ID. `live` is read by its hooks; without it no connector tool is found. */
+/** The SDK options for a turn, apart from its input and session ID. `live` is read by its hooks. */
 export function turnOptions(req: TurnRequest, o: RunnerOptions, live: TurnLive = { status: new McpStatusCache(async () => []), granted: new Set() }): Options {
   const cwd = req.cwd ?? o.cwd ?? CWD;
   const container = containerName(o.clot);
@@ -549,7 +501,7 @@ ${rules}`) },
     plugins: [{ type: "local" as const, path: PLUGIN_DIR }, ...imported],
   };
   if (req.role === "worker") {
-    const env = { ...o.env, ...req.env };
+    const env = { ...o.env, ...NO_CONNECTORS, ...req.env };
     return {
       ...common,
       mcpServers: { [WORKER_TOOL_SERVER]: workerToolServer(req.workerTools) },
@@ -650,7 +602,7 @@ ${rules}`) },
       }
       return verdict.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: verdict.reason };
     },
-    spawnClaudeCodeProcess: makeSpawn({ container, cwd, env: o.env }),
+    spawnClaudeCodeProcess: makeSpawn({ container, cwd, env: { ...o.env, ...NO_CONNECTORS } }),
   };
 }
 
@@ -672,7 +624,7 @@ function confinedOptions(
   const verdict = (name: string, input: unknown, callId: string | undefined): Promise<Verdict> => confinedVerdict(tools, { o, live: t.live, rules: t.turnRules() }, { name, input, callId, cwd: t.folderOf(callId) });
   const env: Record<string, string> = {
     ...o.env,
-    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    ...NO_CONNECTORS,
     DISABLE_AUTO_COMPACT: "1",
     CLAUDE_CODE_DISABLE_REFUSAL_RETRY: "1",
     ...(guard ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(guard.budget.maxOutput) } : {}),
@@ -767,10 +719,6 @@ export class SdkRunner implements AgentRunner {
   private stopKillMs: number;
   /** How many times the sessions have been given the Claude sign-in, renewals included: a failure counts only against the one its session started on. */
   private logins = 0;
-  /** Whether the last session to wait for the account's connectors found any: undefined before the first, and after a sign-in. */
-  private connectorsSeen: boolean | undefined;
-  /** The connectors that were still connecting when the last session's wait for them ended. */
-  private stuckConnectors = new Set<string>();
 
   constructor(private o: RunnerOptions) {
     this.graceMs = o.graceMs ?? 15_000;
@@ -780,7 +728,6 @@ export class SdkRunner implements AgentRunner {
   /** The secrets sessions get, changed by a sign-in or a dead login: sessions started from now on use them, and a running one keeps what it started with. */
   setEnv(env: Record<string, string>): void {
     this.o = { ...this.o, env };
-    this.connectorsSeen = undefined;
     if (this.onOwnLogin()) this.logins++;
   }
 
@@ -792,7 +739,7 @@ export class SdkRunner implements AgentRunner {
     return this.o.env.CLAUDE_CODE_OAUTH_TOKEN === undefined;
   }
 
-  /** Tells the owner of this runner, once per turn or run, that the Claude sign-in failed. A failing hook never reaches the turn. */
+  /** Tells the owner of this runner, once per turn, that the Claude sign-in failed. A failing hook never reaches the turn. */
   private authFailed(): void {
     try {
       this.o.onAuthError?.();
@@ -807,13 +754,10 @@ export class SdkRunner implements AgentRunner {
   }
 
   startTurn(req: TurnRequest): TurnHandle {
-    // On the Claude sign-in the session has the account's connectors, which connect after it starts: its first message waits for them.
-    // A confined turn has none, and waits for none.
     const confined = req.role === "main" ? req.confined : undefined;
-    const waitForLogin = this.onOwnLogin() && !confined;
-    // And for the permission rules, which the session has to hold before its first request.
+    // The first message waits for the permission rules, which the session has to hold before its first request.
     const rules = this.o.permissions;
-    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId, req.typed, req.context)], { held: waitForLogin || rules !== undefined });
+    const input = new InputQueue<SDKUserMessage>([userMessage(req.prompt, req.images, req.promptId, req.typed, req.context)], { held: rules !== undefined });
     const finish = () => input.close();
 
     // A first turn cut off by a daemon restart leaves its transcript behind, and
@@ -838,7 +782,7 @@ export class SdkRunner implements AgentRunner {
       options: { ...turnOptions(req, this.o, live), ...sessionIdentity(req, resume) },
     });
     running = session;
-    const unregister = this.giveRules(session, rules, input, { connectors: waitForLogin ? () => this.connectorsReady(session) : undefined });
+    const unregister = this.giveRules(session, rules, input);
 
     let stopTimer: NodeJS.Timeout | undefined;
     // An interrupt sent before the session has begun (before its init message) finds no turn to end and is lost: it waits for the init.
@@ -954,22 +898,17 @@ export class SdkRunner implements AgentRunner {
   }
 
   /**
-   * Gives a new session its permission rules and keeps it for later changes, then lets its first message go (after `connectors`, when
-   * it waits for those too). A session that will not take its rules is ended with nothing sent: it must not run without its denies.
+   * Gives a new session its permission rules and keeps it for later changes, then lets its first message go. A session that will not take its rules is ended with nothing sent: it must not run without its denies.
    * Returns what takes the session out of the running ones.
    */
-  private giveRules(session: Query, rules: RunnerPermissions | undefined, input: InputQueue<SDKUserMessage>, o: { connectors?: () => Promise<void> }): () => void {
-    const first = rules?.native();
+  private giveRules(session: Query, rules: RunnerPermissions | undefined, input: InputQueue<SDKUserMessage>): () => void {
+    if (rules === undefined) return () => undefined;
+    const first = rules.native();
     // Sent before the session is registered, with nothing awaited between: a later change is sent after it and so wins.
-    const pushed = first && first.ask.length + first.deny.length > 0 ? pushRules(session, first, FIRST_PUSH_TIMEOUT_MS) : Promise.resolve();
-    const unregister = rules?.live.register(this.o.clot, session) ?? (() => undefined);
-    const connected = o.connectors?.().catch(() => undefined);
-    if (rules === undefined && connected === undefined) return unregister;
+    const pushed = first.ask.length + first.deny.length > 0 ? pushRules(session, first, FIRST_PUSH_TIMEOUT_MS) : Promise.resolve();
+    const unregister = rules.live.register(this.o.clot, session);
     void pushed.then(
-      async () => {
-        await connected;
-        input.release();
-      },
+      () => input.release(),
       (error) => {
         console.error(`[${this.o.clot}] a session did not take its permission rules and was ended: ${error instanceof Error ? error.message : String(error)}`);
         input.discard();
@@ -977,19 +916,6 @@ export class SdkRunner implements AgentRunner {
       },
     );
     return unregister;
-  }
-
-  /**
-   * Waits for a new session's claude.ai connectors, so its first request carries their tools: one sent before they connect tells the
-   * model they were removed. An account with none is waited for only briefly once that is known, and so is a connector that did not
-   * finish connecting the last time.
-   */
-  private async connectorsReady(session: Query): Promise<void> {
-    const appearMs = this.connectorsSeen === undefined ? 3_000 : this.connectorsSeen ? 5_000 : 1_000;
-    const status = await waitForConnectors(() => session.mcpServerStatus(), { appearMs, settleMs: 10_000, stuck: this.stuckConnectors, stuckMs: 3_000 }).catch(() => undefined);
-    if (status === undefined) return;
-    this.connectorsSeen = status.some(isClaudeAiConnector);
-    this.stuckConnectors = new Set(stillConnecting(status));
   }
 
   async rewindSession(sessionId: string, promptId: string): Promise<RewindResult> {
@@ -1017,166 +943,37 @@ export class SdkRunner implements AgentRunner {
     if (message.type === "result" && typeof message.total_cost_usd === "number") result.totalCostUsd = message.total_cost_usd;
   }
 
-  /**
-   * Runs a one-off session in this Clot's container: a fresh session, no daemon tools, read-only connector
-   * tools and nothing else, at most 30 turns and `timeoutMs`. A run
-   * that times out has its process stopped inside the container. Its transcript is deleted when it ends.
-   */
-  async runOneOff(req: OneOffRequest): Promise<OneOffResult> {
-    const container = containerName(this.o.clot);
-    const sessionId = randomUUID();
-    const cwd = req.cwd ?? this.o.cwd ?? CWD;
-    const abort = new AbortController();
-    const input = new InputQueue<SDKUserMessage>([]);
-    // The sweep has no use for GitHub, and reads text strangers wrote: it does not get the token.
-    const env: Record<string, string> = { ...this.o.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
-    delete env.GH_TOKEN;
-    const ownLogin = this.onOwnLogin();
-    const login = this.logins;
-    let authFailed = false;
-    let allowed: ReadonlySet<string> = new Set();
-    let ready: Promise<Connectors> = Promise.resolve({ tools: new Set<string>(), servers: [] });
-    const record = (args: unknown) => (typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {});
-
-    // A one-off session cannot put anything to the user: it gets the deny rules, and no more.
-    const rules = this.o.permissions;
-    const denied = async (name: string, args: Record<string, unknown>): Promise<Verdict> => {
-      const verdict = sweepDecision(name, allowed);
-      if (!verdict.ok || !rules) return verdict;
-      const turn: TurnRules = { rules: { deny: rules.rules().deny, ask: [] }, granted: new Set() };
-      return (await ruleRefusal(turn, name, args, { cwd })) ?? verdict;
-    };
-
-    const session = query({
-      prompt: input,
-      options: {
-        model: req.model,
-        effort: req.effort,
-        cwd,
-        sessionId,
-        abortController: abort,
-        maxTurns: ONE_OFF_MAX_TURNS,
-        verbatimPrompts: true,
-        allowDangerouslySkipPermissions: true,
-        systemPrompt: { type: "preset", preset: "claude_code", append: req.systemPrompt },
-        outputFormat: { type: "json_schema", schema: req.schema },
-        permissionMode: "default",
-        settings: { autoMemoryEnabled: false } as Options["settings"],
-        // No built-in tool at all.
-        tools: [],
-        disallowedTools: [...REMOVED_TOOLS, ...LOCK_REMOVED_TOOLS],
-        hooks: {
-          PreToolUse: [
-            {
-              hooks: [
-                async (hook) => {
-                  if (hook.hook_event_name !== "PreToolUse") return {};
-                  await ready;
-                  return hookAnswer(await denied(hook.tool_name, record(hook.tool_input)));
-                },
-              ],
-            },
-          ],
-        },
-        canUseTool: async (toolName: string, toolInput: Record<string, unknown>) => {
-          await ready;
-          const verdict = await denied(toolName, toolInput);
-          return verdict.ok ? { behavior: "allow" as const, updatedInput: toolInput } : { behavior: "deny" as const, message: verdict.reason };
-        },
-        spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
-      },
-    });
-    // Read at once, waiting for connectors that are still connecting: the hook waits for it before the first tool call.
-    // A container logged in with claude /login has connectors to wait for; one using the token has none.
-    ready = settledStatus(() => session.mcpServerStatus(), { expectServers: env.CLAUDE_CODE_OAUTH_TOKEN === undefined })
-      .then(connectorTools)
-      .catch(() => ({ tools: new Set<string>(), servers: [] }));
-
-    const native = rules?.native().deny ?? [];
-    const pushed = native.length > 0 ? pushRules(session, { ask: [], deny: native }, FIRST_PUSH_TIMEOUT_MS) : Promise.resolve();
-    const unregister = rules?.live.register(this.o.clot, session, { denyOnly: true });
-    // Looked at below, before the prompt goes.
-    void pushed.catch(() => undefined);
-
-    let timedOut = false;
-    const stop = () => {
-      abort.abort();
-      void killSession(container, sessionId);
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stop();
-    }, req.timeoutMs);
-    const result: OneOffResult = { ok: false };
-    try {
-      const connectors = await ready;
-      allowed = connectors.tools;
-      result.connectors = connectors.servers;
-      if (connectors.tools.size === 0) {
-        // Nothing was sent, so closing its input ends the session without a model call.
-        result.error = "no connector available";
-        return result;
-      }
-      await pushed;
-      input.push(userMessage(typeof req.prompt === "string" ? req.prompt : req.prompt(connectors.servers)));
-      for await (const message of session) {
-        if (!authFailed && isAuthError(message)) {
-          authFailed = true;
-          if (ownLogin && login === this.logins) this.authFailed();
-        }
-        this.observe(message, result);
-        if (message.type !== "result") continue;
-        if (isSuccessfulResult(message) && message.subtype === "success" && message.structured_output !== undefined) {
-          result.ok = true;
-          result.output = message.structured_output;
-        } else {
-          result.error = message.subtype === "success" ? "no structured output" : message.subtype;
-        }
-        input.close();
-      }
-      if (result.limit) result.ok = false;
-    } catch (error) {
-      result.ok = false;
-      result.error = timedOut ? "timed out" : error instanceof Error ? error.message : String(error);
-    } finally {
-      clearTimeout(timer);
-      unregister?.();
-      input.close();
-      if (timedOut) result.error = "timed out";
-      // The SDK's error can quote the CLI's ("Please run /login"), and a repeated failure's reason is posted in the chat.
-      if (authFailed) result.error = ownLogin ? "the Claude sign-in stopped working" : "the server's Claude token isn't working";
-      await deleteSession(container, sessionId);
-    }
-    return result;
+  /** The plan's use, read in this Clot's container. */
+  readUsage(): Promise<UsageSnapshot | undefined> {
+    return readUsage(containerName(this.o.clot), "/workspace", this.o.env);
   }
+}
 
-  /**
-   * Reads the account's five-hour and seven-day utilization with the SDK's experimental usage call, in
-   * this Clot's container, without sending a prompt. Undefined on any failure, after 20 seconds at most.
-   * Only a session logged in with `claude /login` has plan limits to read.
-   */
-  async readUsage(): Promise<UsageSnapshot | undefined> {
-    const container = containerName(this.o.clot);
-    const sessionId = randomUUID();
-    const abort = new AbortController();
-    const input = new InputQueue<SDKUserMessage>([]);
-    const session = query({
-      prompt: input,
-      options: { cwd: "/workspace", sessionId, abortController: abort, spawnClaudeCodeProcess: makeSpawn({ container, cwd: "/workspace", env: this.o.env }) },
-    });
-    const timer = setTimeout(() => {
-      abort.abort();
-      void killSession(container, sessionId);
-    }, 20_000);
-    try {
-      return parseUsageAnswer(await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), Date.now());
-    } catch {
-      void killSession(container, sessionId);
-      return undefined;
-    } finally {
-      clearTimeout(timer);
-      input.close();
-    }
+/**
+ * Reads the account's five-hour and seven-day utilization with the SDK's experimental usage call, in
+ * a container that has the sign-in, without sending a prompt. Undefined on any failure, after 20 seconds at most.
+ * Only a session logged in with `claude /login` has plan limits to read.
+ */
+export async function readUsage(container: string, cwd: string, env: Record<string, string>): Promise<UsageSnapshot | undefined> {
+  const sessionId = randomUUID();
+  const abort = new AbortController();
+  const input = new InputQueue<SDKUserMessage>([]);
+  const session = query({
+    prompt: input,
+    options: { cwd, sessionId, abortController: abort, spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }) },
+  });
+  const timer = setTimeout(() => {
+    abort.abort();
+    void killSession(container, sessionId);
+  }, 20_000);
+  try {
+    return parseUsageAnswer(await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), Date.now());
+  } catch {
+    void killSession(container, sessionId);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    input.close();
   }
 }
 

@@ -68,6 +68,20 @@ export class EngineSessions {
     return this.get(sessionId)!;
   }
 
+  /**
+   * For a session that is to begin again under its ID: it gets a new one in the engine, and the one it had stays on record under a name
+   * nothing uses, so that it is deleted with the others. Its cost goes on.
+   */
+  setAside(sessionId: string, now = Date.now()): void {
+    const old = this.get(sessionId);
+    if (!old) return;
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE engine_sessions SET session_id = ?, cost = 0 WHERE session_id = ?").run(`${sessionId}~${old.engineId}`, sessionId);
+      this.db.prepare("DELETE FROM engine_messages WHERE session_id = ?").run(sessionId);
+      this.db.prepare("INSERT INTO engine_sessions (session_id, clot, engine_id, created_at, cost) VALUES (?, ?, ?, ?, ?)").run(sessionId, old.clot, engineIdentifier("ses"), now, old.cost);
+    })();
+  }
+
   all(): EngineSessionRow[] {
     return this.db.prepare("SELECT * FROM engine_sessions").all().map((r) => this.row(r)!);
   }

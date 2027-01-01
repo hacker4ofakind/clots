@@ -100,9 +100,9 @@ describe("which tools each caller gets", () => {
   });
 
   it("is admitted by the worker's MCP decision, which refuses other servers' tools", async () => {
-    const o = { own: WORKER_TOOL_SERVER, status: new McpStatusCache(async () => [{ name: WORKER_TOOL_SERVER, scope: "dynamic", status: "connected" }] as never), granted: new Set<string>() };
-    for (const t of browserToolList(set, { access: "worker" })) expect(await mcpDecision(`${WORKER_TOOL_PREFIX}${t.name}`, {}, o)).toEqual({ ok: true });
-    expect((await mcpDecision("mcp__other__browser_click", {}, o))?.ok).toBe(false);
+    const o = { own: WORKER_TOOL_SERVER, status: new McpStatusCache(async () => [{ name: WORKER_TOOL_SERVER, scope: "dynamic", status: "connected" }] as never) };
+    for (const t of browserToolList(set, { access: "worker" })) expect(await mcpDecision(`${WORKER_TOOL_PREFIX}${t.name}`, o)).toEqual({ ok: true });
+    expect((await mcpDecision("mcp__other__browser_click", o))?.ok).toBe(false);
   });
 
   it("adds no tools when there is no browser", () => {

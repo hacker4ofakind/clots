@@ -5,6 +5,7 @@ import { Store, type InboxInsert } from "../src/store.js";
 import { makeSharedTools, makeTools, type ToolDeps, type TurnContext } from "../src/tools.js";
 import type { TurnActivity } from "../src/types.js";
 import { pushVerdict } from "../src/agent/worker-guard.js";
+import type { GateState } from "../src/gates.js";
 import { PEER_MESSAGES_PER_DAY, Workers, type WorkersDeps } from "../src/workers.js";
 
 /** A live worker turn the test ends by hand. */
@@ -838,9 +839,9 @@ describe("the main session's worker tools", () => {
     expect(runner.turns.at(-1)!.req.prompt).not.toContain("[From the main session]");
   });
 
-  it("gives a worker's turn the connector gate, marked with the worker, its outsider mark and the turn's number", async () => {
+  it("gives a worker's turn a gate for its calls, marked with the worker, its outsider mark and the turn's number", async () => {
     const asked: unknown[] = [];
-    await rebuild({ calls: (clot, w) => (asked.push({ clot, ...w }), { take: () => false, ask: async () => "", askRule: async () => "" }) });
+    await rebuild({ calls: (clot, w) => (asked.push({ clot, ...w }), { take: () => false, askRule: async () => "" }) });
     await workers.start("graphite", fix);
     expect(asked).toEqual([{ clot: "graphite", id: "00000001-0000-0000-0000-000000000000", title: "Fix X", outsider: false, turn: 1, worktree: "/workspace/worktrees/00000001-0000-0000-0000-000000000000" }]);
     expect(runner.turns.at(-1)!.req.calls).toBeDefined();
@@ -1122,26 +1123,35 @@ describe("workers on the engine", () => {
     store.upsertClot("graphite");
     store.setPausedUntil("graphite", clock / 1000 + 600);
     ready = true;
-    await rebuild({ engine: engine() });
+    await rebuild({ models, engine: engine() });
     await advance(60_000);
     expect(runner.turns).toHaveLength(0);
   });
 
-  it("begin again from their brief once the Clot has left the engine", async () => {
-    await workers.start("graphite", onChatGpt);
-    finishTurn(runner.turns[0]);
+  it("are held by Claude's gates and its limit, as any other's, where the Clot is on a Claude plan", async () => {
+    let gate: GateState = { holds: "scarce", until: 0 };
+    const both = { has: () => true, ready: () => true };
+    await rebuild({ models: (clot) => (clot === "shop" ? { plan: "chatgpt", choices: DEFAULT_MODELS.chatgpt } : { plan: "claude", choices: DEFAULT_MODELS.claude }), engine: both, gate: () => gate });
+    expect(await workers.start("graphite", { ...fix, gateOk: false })).toContain("usage is tight");
+    gate = { holds: null };
+    workers.wake();
     await settle();
-    const id = store.workersOf("graphite")[0].id;
-    store.engine.begin(id, "graphite");
-    await rebuild({});
-    await workers.message("graphite", id, "Also b.ts.");
-    await advance(60_000);
+    expect(runner.turns[0]!.req).toMatchObject({ model: "claude-sonnet-5-6", effort: "medium" });
+    await workers.start("shop", { ...onChatGpt, role: "light", gateOk: true });
+    expect(workers.lines("shop")[0]).toContain("Sol medium");
+    // Claude's limit: every Claude Clot's workers wait, the ChatGPT Clot's do not.
+    finishTurn(runner.turns[0]!, { ok: false, responded: true, limit: { resetsAt: clock / 1000 + 3600 } });
     await settle();
-    const req = runner.turns.at(-1)!.req;
-    expect(req.role === "worker" && req.newSessionId).toBe(id);
-    expect(req.prompt).toContain(fix.brief);
-    // The turn's number goes on, so no yes or report of an earlier turn stands for this one.
-    expect(store.getWorker(id)!.turnSeq).toBe(2);
+    expect(workers.isPaused()).toBe(true);
+    await workers.start("graphite", { ...fix, title: "Another" });
+    expect(runner.turns).toHaveLength(2);
+    // And the other way: ChatGPT's holds that Clot alone.
+    finishTurn(runner.turns[1]!, { ok: false, responded: true, limit: { resetsAt: clock / 1000 + 7200 } });
+    await settle();
+    await advance(3_600_001);
+    await settle();
+    expect(runner.turns.slice(2).every((turn) => turn.req.model.startsWith("claude-"))).toBe(true);
+    expect(runner.turns.length).toBeGreaterThan(2);
   });
 
   it("wait while the engine is away, with nothing used up, and start when it is back", async () => {

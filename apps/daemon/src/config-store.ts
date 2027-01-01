@@ -8,7 +8,7 @@ import { readEnvFile, removeEnvKey, setEnvKey } from "./env-file.js";
 import type { LiveEnv } from "./live-env.js";
 
 /** Keys the daemon reads once at startup: a change is saved and reported, and takes effect at the next restart. */
-export const RESTART_KEYS = ["intake", "image", "ui", "engineTest"];
+export const RESTART_KEYS = ["intake", "image", "ui", "engine"];
 
 /** `.env` keys the UI never writes or removes: the daemon's own secrets and the push keys. */
 export const PROTECTED_ENV_KEYS = ["CLOTS_UI_SECRET", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLOT_GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET", "COMPOSIO_API_KEY"];

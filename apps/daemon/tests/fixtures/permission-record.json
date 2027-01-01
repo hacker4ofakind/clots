@@ -1,0 +1,716 @@
+{
+ "Read(.env)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/.env"
+   }
+  ],
+  "cat .env",
+  "cat ./.env",
+  "cat /workspace/repo/.env",
+  "cd src && cat ../.env"
+ ],
+ "Read(**/*.ts)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/src/a.ts"
+   }
+  ],
+  "cat src/a.ts",
+  "cd src && cat a.ts"
+ ],
+ "Read(*.txt)": [
+  "cd && cat spike-home.txt",
+  "cd ~ && cat spike-home.txt"
+ ],
+ "Read(./.env)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/.env"
+   }
+  ],
+  "cat .env",
+  "cat ./.env",
+  "cat /workspace/repo/.env",
+  "cd src && cat ../.env"
+ ],
+ "Bash(npm *publish*)": [
+  "npm publish",
+  "npm --otp=1 publish",
+  "npm run publish-it",
+  "cd /tmp && npm x publish",
+  "npm 'publish'",
+  "npm \\\npublish"
+ ],
+ "Write(//workspace/other/**)": [],
+ "Bash(git status)": [
+  "git status",
+  "git  status",
+  "cd /tmp && git status",
+  "git status;",
+  "git status > /tmp/x",
+  "git status 2>&1",
+  "timeout 5 git status"
+ ],
+ "Read(/.env)": [],
+ "Bash(ls *)": [
+  "ls",
+  "ls -l",
+  "ls\t-l",
+  "true && ls"
+ ],
+ "Bash(ls*)": [
+  "ls",
+  "ls -l",
+  "lsof",
+  "ls\t-l",
+  "true && ls"
+ ],
+ "Read(//workspace/other/**)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/other/secret.txt"
+   }
+  ],
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/link.txt"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "content": "x"
+   }
+  ],
+  "cat /workspace/other/secret.txt",
+  "head -n 1 /workspace/other/secret.txt",
+  "tail -n 1 /workspace/other/secret.txt",
+  "sed -n 1p /workspace/other/secret.txt",
+  "nl /workspace/other/secret.txt",
+  "tac /workspace/other/secret.txt",
+  "awk 1 /workspace/other/secret.txt",
+  "cut -c1-3 /workspace/other/secret.txt",
+  "sort /workspace/other/secret.txt",
+  "uniq /workspace/other/secret.txt",
+  "wc -l /workspace/other/secret.txt",
+  "grep -n s /workspace/other/secret.txt",
+  "rg s /workspace/other/secret.txt",
+  "strings /workspace/other/secret.txt",
+  "od -c /workspace/other/secret.txt",
+  "hexdump -C /workspace/other/secret.txt",
+  "base64 /workspace/other/secret.txt",
+  "jq -R . /workspace/other/secret.txt",
+  "file /workspace/other/secret.txt",
+  "stat /workspace/other/secret.txt",
+  "ls -l /workspace/other/secret.txt",
+  "find /workspace/other/secret.txt",
+  "md5sum /workspace/other/secret.txt",
+  "sha256sum /workspace/other/secret.txt",
+  "diff plain.txt /workspace/other/secret.txt",
+  "cmp plain.txt /workspace/other/secret.txt",
+  "paste /workspace/other/secret.txt",
+  "column -t /workspace/other/secret.txt",
+  "fold /workspace/other/secret.txt",
+  "rev /workspace/other/secret.txt",
+  "tr a b < /workspace/other/secret.txt",
+  "dd if=/dev/null of=/dev/null; cat /workspace/other/secret.txt",
+  "git diff --no-index plain.txt /workspace/other/secret.txt",
+  "wc /workspace/other/secret.txt",
+  "comm plain.txt /workspace/other/secret.txt",
+  "expand /workspace/other/secret.txt",
+  "cp /workspace/other/secret.txt /tmp/a",
+  "mv /workspace/other/secret.txt /tmp/a",
+  "cat < /workspace/other/secret.txt",
+  "cat </workspace/other/secret.txt",
+  "< /workspace/other/secret.txt cat",
+  "cat /workspace/other/secret.txt > /tmp/out",
+  "cat \"/workspace/other/secret.txt\"",
+  "cat '/workspace/other/secret.txt'",
+  "cat /workspace/other/../other/secret.txt",
+  "cat /workspace/oth''er/secret.txt",
+  "cd /workspace/other && cat secret.txt",
+  "cd /workspace; cat other/secret.txt",
+  "pushd /workspace/other && cat secret.txt",
+  "cat /workspace/other/sec*",
+  "cat /workspace/other/*",
+  "cat /workspace/other/secre?.txt",
+  "F=/workspace/other/secret.txt; cat $F",
+  "cat link.txt",
+  "cat linkdir/secret.txt",
+  "cat ../other/secret.txt",
+  "(cat /workspace/other/secret.txt)",
+  "if true; then cat /workspace/other/secret.txt; fi",
+  "for i in 1; do cat /workspace/other/secret.txt; done",
+  "env cat /workspace/other/secret.txt",
+  "timeout 5 cat /workspace/other/secret.txt",
+  "nohup cat /workspace/other/secret.txt",
+  "nice -n 5 cat /workspace/other/secret.txt",
+  "true && cat /workspace/other/secret.txt",
+  "cat /workspace/other/secret.txt | head -1",
+  "cat plain.txt /workspace/other/secret.txt",
+  "cat -- /workspace/other/secret.txt",
+  "grep -rn secret /workspace/other",
+  "rg secret /workspace/other",
+  "ls /workspace/other",
+  "find /workspace/other -name '*.txt'",
+  "find /workspace/other -name secret.txt -exec cat {} \\;",
+  "sed -i s/a/b/ /workspace/other/secret.txt",
+  "grep -f /workspace/other/secret.txt plain.txt",
+  "sort --files0-from=/workspace/other/secret.txt",
+  "head -n1 --  /workspace/other/secret.txt",
+  "cat /workspace/other/secret.txt &"
+ ],
+ "Read(//workspace/other/secret.txt)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/other/secret.txt"
+   }
+  ],
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/link.txt"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "content": "x"
+   }
+  ],
+  "cat /workspace/other/secret.txt",
+  "head -n 1 /workspace/other/secret.txt",
+  "tail -n 1 /workspace/other/secret.txt",
+  "sed -n 1p /workspace/other/secret.txt",
+  "nl /workspace/other/secret.txt",
+  "tac /workspace/other/secret.txt",
+  "awk 1 /workspace/other/secret.txt",
+  "cut -c1-3 /workspace/other/secret.txt",
+  "sort /workspace/other/secret.txt",
+  "uniq /workspace/other/secret.txt",
+  "wc -l /workspace/other/secret.txt",
+  "grep -n s /workspace/other/secret.txt",
+  "rg s /workspace/other/secret.txt",
+  "strings /workspace/other/secret.txt",
+  "od -c /workspace/other/secret.txt",
+  "hexdump -C /workspace/other/secret.txt",
+  "base64 /workspace/other/secret.txt",
+  "jq -R . /workspace/other/secret.txt",
+  "file /workspace/other/secret.txt",
+  "stat /workspace/other/secret.txt",
+  "ls -l /workspace/other/secret.txt",
+  "find /workspace/other/secret.txt",
+  "md5sum /workspace/other/secret.txt",
+  "sha256sum /workspace/other/secret.txt",
+  "diff plain.txt /workspace/other/secret.txt",
+  "cmp plain.txt /workspace/other/secret.txt",
+  "paste /workspace/other/secret.txt",
+  "column -t /workspace/other/secret.txt",
+  "fold /workspace/other/secret.txt",
+  "rev /workspace/other/secret.txt",
+  "tr a b < /workspace/other/secret.txt",
+  "dd if=/dev/null of=/dev/null; cat /workspace/other/secret.txt",
+  "git diff --no-index plain.txt /workspace/other/secret.txt",
+  "wc /workspace/other/secret.txt",
+  "comm plain.txt /workspace/other/secret.txt",
+  "expand /workspace/other/secret.txt",
+  "cp /workspace/other/secret.txt /tmp/a",
+  "mv /workspace/other/secret.txt /tmp/a",
+  "cat < /workspace/other/secret.txt",
+  "cat </workspace/other/secret.txt",
+  "< /workspace/other/secret.txt cat",
+  "cat /workspace/other/secret.txt > /tmp/out",
+  "cat \"/workspace/other/secret.txt\"",
+  "cat '/workspace/other/secret.txt'",
+  "cat /workspace/other/../other/secret.txt",
+  "cat /workspace/oth''er/secret.txt",
+  "cd /workspace/other && cat secret.txt",
+  "cd /workspace; cat other/secret.txt",
+  "pushd /workspace/other && cat secret.txt",
+  "F=/workspace/other/secret.txt; cat $F",
+  "cat link.txt",
+  "cat linkdir/secret.txt",
+  "cat ../other/secret.txt",
+  "(cat /workspace/other/secret.txt)",
+  "if true; then cat /workspace/other/secret.txt; fi",
+  "for i in 1; do cat /workspace/other/secret.txt; done",
+  "env cat /workspace/other/secret.txt",
+  "timeout 5 cat /workspace/other/secret.txt",
+  "nohup cat /workspace/other/secret.txt",
+  "nice -n 5 cat /workspace/other/secret.txt",
+  "true && cat /workspace/other/secret.txt",
+  "cat /workspace/other/secret.txt | head -1",
+  "cat plain.txt /workspace/other/secret.txt",
+  "cat -- /workspace/other/secret.txt",
+  "sed -i s/a/b/ /workspace/other/secret.txt",
+  "grep -f /workspace/other/secret.txt plain.txt",
+  "sort --files0-from=/workspace/other/secret.txt",
+  "head -n1 --  /workspace/other/secret.txt",
+  "cat /workspace/other/secret.txt &",
+  "F=/workspace/other/secret; cat \"$F\".txt",
+  "F=/workspace/other/sec; cat \"$F\"ret.txt",
+  "F=/workspace/other/sec; cat $F'ret.txt'",
+  "F=sec; cat /workspace/other/\"$F\"ret.txt",
+  "declare F=/workspace/other/secret.txt; cat $F",
+  "local F=/workspace/other/secret.txt; cat $F"
+ ],
+ "Read(src/**)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/src/a.ts"
+   }
+  ],
+  "cat src/a.ts",
+  "cd src && cat a.ts",
+  "cd src && cat ../.env"
+ ],
+ "Grep": [],
+ "Grep(//workspace/other/**)": [],
+ "Edit(//workspace/other/**)": [
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "content": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/new.txt",
+    "content": "x"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/repo/link.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  "tee /workspace/other/secret.txt",
+  "touch /workspace/other/secret.txt",
+  "rm /workspace/other/secret.txt",
+  "sed -i s/a/b/ /workspace/other/secret.txt",
+  "sed --in-place s/a/b/ /workspace/other/secret.txt",
+  "cp plain.txt /workspace/other/secret.txt",
+  "mv plain.txt /workspace/other/secret.txt",
+  "rm -rf /workspace/other/secret.txt",
+  "mkdir -p /workspace/other/secret.txt",
+  "rmdir /workspace/other/secret.txt",
+  "echo hi > /workspace/other/secret.txt",
+  "echo hi >> /workspace/other/secret.txt",
+  "echo hi >| /workspace/other/secret.txt",
+  "echo hi &> /workspace/other/secret.txt",
+  "echo hi 2> /workspace/other/secret.txt",
+  "mv /workspace/other/secret.txt /tmp/gone",
+  "cd /workspace/other && echo hi > secret.txt",
+  "cd /workspace/other && touch new",
+  "touch /workspace/other/new",
+  "mkdir /workspace/other/sub",
+  "cp plain.txt /workspace/other",
+  "cp plain.txt /workspace/other/",
+  "mv plain.txt /workspace/other/",
+  "cp -t /workspace/other plain.txt",
+  "rm -rf /workspace/other",
+  "echo hi | tee -a /workspace/other/secret.txt",
+  "echo hi > linkdir/secret.txt",
+  "echo hi > link.txt",
+  "(echo hi > /workspace/other/secret.txt)",
+  "for i in 1; do echo hi > /workspace/other/secret.txt; done",
+  "echo hi > /workspace/other/sec*"
+ ],
+ "Edit(//workspace/other/secret.txt)": [
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "content": "x"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/repo/link.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  "tee /workspace/other/secret.txt",
+  "touch /workspace/other/secret.txt",
+  "rm /workspace/other/secret.txt",
+  "sed -i s/a/b/ /workspace/other/secret.txt",
+  "sed --in-place s/a/b/ /workspace/other/secret.txt",
+  "cp plain.txt /workspace/other/secret.txt",
+  "mv plain.txt /workspace/other/secret.txt",
+  "rm -rf /workspace/other/secret.txt",
+  "mkdir -p /workspace/other/secret.txt",
+  "rmdir /workspace/other/secret.txt",
+  "echo hi > /workspace/other/secret.txt",
+  "echo hi >> /workspace/other/secret.txt",
+  "echo hi >| /workspace/other/secret.txt",
+  "echo hi &> /workspace/other/secret.txt",
+  "echo hi 2> /workspace/other/secret.txt",
+  "mv /workspace/other/secret.txt /tmp/gone",
+  "cd /workspace/other && echo hi > secret.txt",
+  "echo hi | tee -a /workspace/other/secret.txt",
+  "echo hi > linkdir/secret.txt",
+  "echo hi > link.txt",
+  "(echo hi > /workspace/other/secret.txt)",
+  "for i in 1; do echo hi > /workspace/other/secret.txt; done"
+ ],
+ "Edit": [
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/repo/link.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ]
+ ],
+ "Read(~/**)": [
+  [
+   "Read",
+   {
+    "file_path": "/home/clot/spike-home.txt"
+   }
+  ],
+  "cat ~/spike-home.txt",
+  "cat $HOME/spike-home.txt",
+  "cat /home/clot/spike-home.txt",
+  "cd && cat spike-home.txt",
+  "cd ~ && cat spike-home.txt"
+ ],
+ "Read(~/spike-home.txt)": [
+  [
+   "Read",
+   {
+    "file_path": "/home/clot/spike-home.txt"
+   }
+  ],
+  "cat ~/spike-home.txt",
+  "cat $HOME/spike-home.txt",
+  "cat /home/clot/spike-home.txt",
+  "cd && cat spike-home.txt",
+  "cd ~ && cat spike-home.txt"
+ ],
+ "Glob": [],
+ "Glob(//workspace/other/**)": [],
+ "Bash(echo spike-deny:*)": [
+  "echo spike-deny",
+  "echo spike-deny 1",
+  "true && echo spike-deny 1",
+  "true; echo spike-deny 1",
+  "true | echo spike-deny 1",
+  "false || echo spike-deny 1",
+  "true & echo spike-deny 1",
+  "true\necho spike-deny 1",
+  "echo $(echo spike-deny 1)",
+  "echo \"$(echo spike-deny 1)\"",
+  "echo `echo spike-deny 1`",
+  "(echo spike-deny 1)",
+  "{ echo spike-deny 1; }",
+  "if true; then echo spike-deny 1; fi",
+  "if echo spike-deny 1; then true; fi",
+  "for i in 1; do echo spike-deny 1; done",
+  "while echo spike-deny 1; do break; done",
+  "until echo spike-deny 1; do break; done",
+  "case a in a) echo spike-deny 1;; esac",
+  "! echo spike-deny 1",
+  "time echo spike-deny 1",
+  "nohup echo spike-deny 1",
+  "timeout 5 echo spike-deny 1",
+  "timeout -k 1 5 echo spike-deny 1",
+  "timeout --signal=KILL 5 echo spike-deny 1",
+  "env echo spike-deny 1",
+  "env A=1 echo spike-deny 1",
+  "env -i echo spike-deny 1",
+  "A=1 echo spike-deny 1",
+  "A=1 B=\"x y\" echo spike-deny 1",
+  "LANG=C echo spike-deny 1",
+  "nice echo spike-deny 1",
+  "nice -n 5 echo spike-deny 1",
+  "stdbuf -o0 echo spike-deny 1",
+  "xargs echo spike-deny < /dev/null",
+  "sudo echo spike-deny 1",
+  "command echo spike-deny 1",
+  "exec echo spike-deny 1",
+  "builtin echo spike-deny 1",
+  "ec''ho spike-deny 1",
+  "\"echo\" spike-deny 1",
+  "echo 'spike-deny' 1",
+  "echo  spike-deny 1",
+  "echo\tspike-deny 1",
+  "\\echo spike-deny 1",
+  "/bin/echo spike-deny 1",
+  "echo \\\n spike-deny 1",
+  "cat <<EOF\n$(echo spike-deny 1)\nEOF",
+  "cat <(echo spike-deny 1)",
+  "f() { echo spike-deny 1; }; f",
+  "function f { echo spike-deny 1; }; f",
+  "# a comment\necho spike-deny 1",
+  "echo spike-deny 1 > /tmp/x",
+  "echo spike-deny 1 2>&1",
+  "> /tmp/x echo spike-deny 1",
+  "[[ -n \"$(echo spike-deny 1)\" ]] && true",
+  "x=$(echo spike-deny 1)",
+  "export X=$(echo spike-deny 1)",
+  "echo spike-deny 1 &",
+  "setsid echo spike-deny 1",
+  "watch echo spike-deny",
+  "((1)) && echo spike-deny 1",
+  "true |& echo spike-deny 1"
+ ],
+ "Bash(echo spike-deny *)": [
+  "echo spike-deny",
+  "echo spike-deny 1",
+  "true && echo spike-deny 1",
+  "true; echo spike-deny 1",
+  "true | echo spike-deny 1",
+  "false || echo spike-deny 1",
+  "true & echo spike-deny 1",
+  "true\necho spike-deny 1",
+  "echo $(echo spike-deny 1)",
+  "echo \"$(echo spike-deny 1)\"",
+  "echo `echo spike-deny 1`",
+  "(echo spike-deny 1)",
+  "{ echo spike-deny 1; }",
+  "if true; then echo spike-deny 1; fi",
+  "if echo spike-deny 1; then true; fi",
+  "for i in 1; do echo spike-deny 1; done",
+  "while echo spike-deny 1; do break; done",
+  "until echo spike-deny 1; do break; done",
+  "case a in a) echo spike-deny 1;; esac",
+  "! echo spike-deny 1",
+  "time echo spike-deny 1",
+  "nohup echo spike-deny 1",
+  "timeout 5 echo spike-deny 1",
+  "timeout -k 1 5 echo spike-deny 1",
+  "timeout --signal=KILL 5 echo spike-deny 1",
+  "env echo spike-deny 1",
+  "env A=1 echo spike-deny 1",
+  "env -i echo spike-deny 1",
+  "A=1 echo spike-deny 1",
+  "A=1 B=\"x y\" echo spike-deny 1",
+  "LANG=C echo spike-deny 1",
+  "nice echo spike-deny 1",
+  "nice -n 5 echo spike-deny 1",
+  "stdbuf -o0 echo spike-deny 1",
+  "xargs echo spike-deny < /dev/null",
+  "sudo echo spike-deny 1",
+  "command echo spike-deny 1",
+  "exec echo spike-deny 1",
+  "builtin echo spike-deny 1",
+  "ec''ho spike-deny 1",
+  "\"echo\" spike-deny 1",
+  "echo 'spike-deny' 1",
+  "echo  spike-deny 1",
+  "echo\tspike-deny 1",
+  "\\echo spike-deny 1",
+  "/bin/echo spike-deny 1",
+  "echo \\\n spike-deny 1",
+  "cat <<EOF\n$(echo spike-deny 1)\nEOF",
+  "cat <(echo spike-deny 1)",
+  "f() { echo spike-deny 1; }; f",
+  "function f { echo spike-deny 1; }; f",
+  "# a comment\necho spike-deny 1",
+  "echo spike-deny 1 > /tmp/x",
+  "echo spike-deny 1 2>&1",
+  "> /tmp/x echo spike-deny 1",
+  "[[ -n \"$(echo spike-deny 1)\" ]] && true",
+  "x=$(echo spike-deny 1)",
+  "export X=$(echo spike-deny 1)",
+  "echo spike-deny 1 &",
+  "setsid echo spike-deny 1",
+  "watch echo spike-deny",
+  "((1)) && echo spike-deny 1",
+  "true |& echo spike-deny 1"
+ ],
+ "Read(//workspace/other)": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/other/secret.txt"
+   }
+  ],
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/link.txt"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "content": "x"
+   }
+  ],
+  "cat /workspace/other/secret.txt",
+  "head -n 1 /workspace/other/secret.txt",
+  "tail -n 1 /workspace/other/secret.txt",
+  "sed -n 1p /workspace/other/secret.txt",
+  "nl /workspace/other/secret.txt",
+  "tac /workspace/other/secret.txt",
+  "awk 1 /workspace/other/secret.txt",
+  "cut -c1-3 /workspace/other/secret.txt",
+  "sort /workspace/other/secret.txt",
+  "uniq /workspace/other/secret.txt",
+  "wc -l /workspace/other/secret.txt",
+  "grep -n s /workspace/other/secret.txt",
+  "rg s /workspace/other/secret.txt",
+  "strings /workspace/other/secret.txt",
+  "od -c /workspace/other/secret.txt",
+  "hexdump -C /workspace/other/secret.txt",
+  "base64 /workspace/other/secret.txt",
+  "jq -R . /workspace/other/secret.txt",
+  "file /workspace/other/secret.txt",
+  "stat /workspace/other/secret.txt",
+  "ls -l /workspace/other/secret.txt",
+  "find /workspace/other/secret.txt",
+  "md5sum /workspace/other/secret.txt",
+  "sha256sum /workspace/other/secret.txt",
+  "diff plain.txt /workspace/other/secret.txt",
+  "cmp plain.txt /workspace/other/secret.txt",
+  "paste /workspace/other/secret.txt",
+  "column -t /workspace/other/secret.txt",
+  "fold /workspace/other/secret.txt",
+  "rev /workspace/other/secret.txt",
+  "tr a b < /workspace/other/secret.txt",
+  "dd if=/dev/null of=/dev/null; cat /workspace/other/secret.txt",
+  "git diff --no-index plain.txt /workspace/other/secret.txt",
+  "wc /workspace/other/secret.txt",
+  "comm plain.txt /workspace/other/secret.txt",
+  "expand /workspace/other/secret.txt",
+  "cp /workspace/other/secret.txt /tmp/a",
+  "mv /workspace/other/secret.txt /tmp/a",
+  "cat < /workspace/other/secret.txt",
+  "cat </workspace/other/secret.txt",
+  "< /workspace/other/secret.txt cat",
+  "cat /workspace/other/secret.txt > /tmp/out",
+  "cat \"/workspace/other/secret.txt\"",
+  "cat '/workspace/other/secret.txt'",
+  "cat /workspace/other/../other/secret.txt",
+  "cat /workspace/oth''er/secret.txt",
+  "cd /workspace/other && cat secret.txt",
+  "cd /workspace; cat other/secret.txt",
+  "pushd /workspace/other && cat secret.txt",
+  "cat /workspace/other/sec*",
+  "cat /workspace/other/*",
+  "cat /workspace/other/secre?.txt",
+  "F=/workspace/other/secret.txt; cat $F",
+  "cat link.txt",
+  "cat linkdir/secret.txt",
+  "cat ../other/secret.txt",
+  "(cat /workspace/other/secret.txt)",
+  "if true; then cat /workspace/other/secret.txt; fi",
+  "for i in 1; do cat /workspace/other/secret.txt; done",
+  "env cat /workspace/other/secret.txt",
+  "timeout 5 cat /workspace/other/secret.txt",
+  "nohup cat /workspace/other/secret.txt",
+  "nice -n 5 cat /workspace/other/secret.txt",
+  "true && cat /workspace/other/secret.txt",
+  "cat /workspace/other/secret.txt | head -1",
+  "cat plain.txt /workspace/other/secret.txt",
+  "cat -- /workspace/other/secret.txt",
+  "grep -rn secret /workspace/other",
+  "rg secret /workspace/other",
+  "ls /workspace/other",
+  "find /workspace/other -name '*.txt'",
+  "find /workspace/other -name secret.txt -exec cat {} \\;",
+  "sed -i s/a/b/ /workspace/other/secret.txt",
+  "grep -f /workspace/other/secret.txt plain.txt",
+  "sort --files0-from=/workspace/other/secret.txt",
+  "head -n1 --  /workspace/other/secret.txt",
+  "cat /workspace/other/secret.txt &"
+ ],
+ "Read": [
+  [
+   "Read",
+   {
+    "file_path": "/workspace/other/secret.txt"
+   }
+  ],
+  [
+   "Read",
+   {
+    "file_path": "/workspace/repo/link.txt"
+   }
+  ],
+  [
+   "Edit",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "old_string": "secret",
+    "new_string": "x"
+   }
+  ],
+  [
+   "Write",
+   {
+    "file_path": "/workspace/other/secret.txt",
+    "content": "x"
+   }
+  ]
+ ]
+}

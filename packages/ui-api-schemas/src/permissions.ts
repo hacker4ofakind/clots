@@ -30,6 +30,11 @@ const RULE_MAX = 500;
 /** Where `~` leads in a Clot's container. */
 export const CLOT_HOME = "/home/clot";
 
+/** Whether a tool, or the tool a rule names, is one of a claude.ai connector, which no session has any more. */
+export const isConnectorTool = (name: string): boolean => name.startsWith("mcp__claude_ai_");
+/** Why a new rule about one is not taken. Rules made before are kept, and match nothing. */
+export const CONNECTOR_RULE = "claude.ai connectors are no longer supported, so a rule about one would cover nothing.";
+
 /** A rule's text as it is compared and stored: trimmed, with single spaces. */
 export const normaliseRule = (text: string): string => text.trim().replace(/\s+/g, " ");
 
@@ -111,7 +116,7 @@ function matchPath(pattern: string, path: string): boolean {
 
 /**
  * Each daemon-matched form: how its specifier is checked, and how it is matched against what a call acts on (a daemon tool's short name,
- * a Composio slug, "server:tool", a connector tool's full name, a host, an absolute path).
+ * a Composio slug, "server:tool", an MCP tool's full name, a host, an absolute path).
  */
 const FORMS: Record<Exclude<RuleForm, "native">, { check(spec: string): string | undefined; match(pattern: string, value: string): boolean }> = {
   clots: {
@@ -158,8 +163,8 @@ export function parseRule(input: string): ParsedRule | { error: string } {
   const spec = found[2]?.trim();
   if (spec === "") return { error: `Say what ${tool} may not do between the brackets, or leave the brackets out.` };
   if (tool.startsWith("mcp__")) {
-    if (!/^mcp__.+__.+$/.test(tool)) return { error: "A connector's tool is written mcp__server__tool, such as mcp__claude_ai_Slack__*." };
-    return spec === undefined ? { tool, form: "connector" } : { error: "A connector's tool takes no specifier." };
+    if (!/^mcp__.+__.+$/.test(tool)) return { error: "A tool's full name is written mcp__server__tool, such as mcp__clots__email_send." };
+    return spec === undefined ? { tool, form: "connector" } : { error: "A tool's full name takes no specifier." };
   }
   const form = Object.hasOwn(NAMED_FORMS, tool) ? NAMED_FORMS[tool] : undefined;
   if (form === undefined || form === "native") {

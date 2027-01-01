@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { control } from "./helpers";
 
-/** The one Clot whose sessions run on the engine says so when its engine is away; no other page does. */
+/** A Clot says so when its engine is away or could not be changed; the page of one that is fine says nothing. */
 test.describe("the engine's banner", () => {
   test.afterEach(({ request }) => control(request, "/engine", { clot: "Truecast" }));
 
@@ -23,6 +23,12 @@ test.describe("the engine's banner", () => {
       // Told again to a page that is opened now.
       await page.reload();
       await expect(banner).toHaveText(/can't start/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+      await control(request, "/engine", { clot: "Truecast", engine: { state: "switch-failed", reason: "the new one can't start. The image clots-engine:dev is missing: run `pnpm run image`. Restart the daemon to try again" } });
+      await expect(banner).toHaveText("Still on the old engine: the new one can't start. The image clots-engine:dev is missing: run pnpm run image. Restart the daemon to try again.");
+      await expect(banner.locator("code")).toHaveText("pnpm run image");
+      await expect(box).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
       await control(request, "/engine", { clot: "Truecast", engine: { state: "signed-out" } });

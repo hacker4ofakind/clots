@@ -2,7 +2,7 @@ import type { McpServerStatus, Options } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { McpStatusCache, turnOptions, type Confinement } from "../src/agent/runner.js";
 import { parseRule, type ParsedRule } from "@clots/ui-api-schemas";
-import { AUDIT_CAP, estimateTokens, planBudget, TurnGuard } from "../src/audit/budget.js";
+import { AUDIT_CAP, CHAIN, chainOf, estimateTokens, planBudget, TurnGuard } from "../src/audit/budget.js";
 import { Inventory } from "../src/audit/inventory.js";
 import { confinedTools, inspect, permitted, type ConfinedContext, type ConfinedDeps, type Snapshot } from "../src/audit/tools.js";
 import type { ResolvedRules } from "../src/permissions/rules.js";
@@ -24,11 +24,11 @@ function running(o: { tokens?: number; window?: number; input?: number } = {}) {
 }
 
 describe("the audit's budget", () => {
-  it("keeps 10% for a recap and 2% spare, caps what an audit adds, and needs 4096 tokens to run", () => {
+  it("keeps 10% for a recap and 2% spare, caps what an audit adds, and needs 12,288 tokens to run", () => {
     expect(planBudget({ tokens: 100_000, window: 200_000, summary: true })).toMatchObject({ limit: 100_000 + AUDIT_CAP, usable: AUDIT_CAP });
-    expect(planBudget({ tokens: 171_000, window: 200_000, summary: true })).toMatchObject({ limit: 176_000, usable: 5000 });
-    expect(planBudget({ tokens: 191_000, window: 200_000, summary: false })).toMatchObject({ usable: 5000 });
-    expect(planBudget({ tokens: 172_000, window: 200_000, summary: true })).toBeUndefined();
+    expect(planBudget({ tokens: 163_000, window: 200_000, summary: true })).toMatchObject({ limit: 176_000, usable: 13_000 });
+    expect(planBudget({ tokens: 183_000, window: 200_000, summary: false })).toMatchObject({ usable: 13_000 });
+    expect(planBudget({ tokens: 164_000, window: 200_000, summary: true })).toBeUndefined();
   });
 
   it("cannot be set from a measurement that is missing, which is not the same as none", () => {
@@ -38,16 +38,16 @@ describe("the audit's budget", () => {
   });
 
   it("dispatches only when the first request fits with everything it may set off", () => {
-    const guard = new TurnGuard(planBudget({ tokens: 171_000, window: 200_000, summary: true })!);
-    expect(guard.admits(2000)).toBe(true);
-    expect(guard.admits(4000)).toBe(false);
+    const guard = new TurnGuard(planBudget({ tokens: 163_000, window: 200_000, summary: true })!);
+    expect(guard.admits(6000)).toBe(true);
+    expect(guard.admits(8000)).toBe(false);
   });
 
   it("lets a next request go only when what it would hold fits", () => {
     const { guard } = running();
     guard.observe(delta("tool_use"));
     expect(guard.afterBatch()).toBe(true);
-    const full = running({ input: 100_000 + 6000 });
+    const full = running({ input: 100_000 + 24_000 });
     full.guard.observe(delta("tool_use", 500));
     expect(full.guard.afterBatch()).toBe(false);
     expect(full.guard.exhausted).toBe(true);
@@ -77,7 +77,7 @@ describe("the audit's budget", () => {
     guard.observe(block("tool_use"));
     guard.observe(delta("tool_use"));
     expect(guard.afterBatch()).toBe(true);
-    guard.observe(start(38_000 + 6000));
+    guard.observe(start(38_000 + 24_000));
     guard.observe(block("tool_use"));
     guard.observe(delta("tool_use", 500));
     expect(guard.afterBatch()).toBe(false);
@@ -85,7 +85,7 @@ describe("the audit's budget", () => {
 
   it("stops at the last request it may make, counting the CLI's own, and when a request's size is not reported", () => {
     const { guard } = running();
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 7; i += 1) {
       guard.observe(delta("tool_use", 1));
       expect(guard.afterBatch(), `request ${i + 1}`).toBe(true);
       guard.observe(start(102_000));
@@ -113,14 +113,36 @@ describe("the audit's budget", () => {
   });
 
   it("bounds what concurrent tool calls return, together", async () => {
-    const { plan, guard } = running({ tokens: 171_000, input: 171_000 + 1500 });
+    const { plan, guard } = running({ tokens: 163_000, input: 163_000 + 1500 });
     guard.observe(delta("tool_use", 100));
     const big = "x".repeat(plan.usable);
     const [one, two] = await Promise.all([guard.fit(big), guard.fit(big)]);
-    expect(Buffer.byteLength(one!) + Buffer.byteLength(two!)).toBeLessThan(2 * (plan.limit - 172_600 - 2 * plan.maxOutput));
+    expect(Buffer.byteLength(one!) + Buffer.byteLength(two!)).toBeLessThan(2 * (plan.limit - 164_600 - 2 * plan.maxOutput));
     expect(one).toContain("[cut short");
     expect(two).toContain("no room left");
     expect(guard.afterBatch()).toBe(true);
+  });
+
+  it("has room for a proposal in a reply, with what Claude thinks first, after reading for several rounds", async () => {
+    // 512 tokens, which a reply once had, went on thinking alone.
+    const plan = planBudget({ tokens: 57_000, window: 432_000, summary: true })!;
+    expect(plan.maxOutput).toBe(2048);
+    const guard = new TurnGuard(plan);
+    // The prompt and the tools of a real review.
+    expect(guard.admits(5000)).toBe(true);
+    let input = 62_000;
+    for (let round = 1; round <= 4; round += 1) {
+      guard.observe(start(input));
+      guard.observe(block("tool_use"));
+      guard.observe(delta("tool_use", 700));
+      expect(await guard.fit("a memory\n".repeat(330)), `round ${round}`).not.toContain("cut short");
+      expect(guard.afterBatch(), `round ${round}`).toBe(true);
+      input += 700 + 1000;
+    }
+  });
+
+  it("keeps room for requests of Claude Code's own wherever Claude runs, and for none of another model's", () => {
+    expect([chainOf("claude"), chainOf("chatgpt")]).toEqual([CHAIN, 0]);
   });
 
   it("estimates text it has not been told the size of generously", () => {
@@ -305,7 +327,7 @@ describe("a confined turn's options", () => {
 
   it("gives no built-in tool, other server, setting, plugin or memory of its own", () => {
     const o = options({ tools, guard: guard() });
-    expect(o).toMatchObject({ tools: [], strictMcpConfig: true, settingSources: [], plugins: [], permissionMode: "default", maxTurns: 8, includePartialMessages: true, settings: { autoMemoryEnabled: false } });
+    expect(o).toMatchObject({ tools: [], strictMcpConfig: true, settingSources: [], plugins: [], permissionMode: "default", maxTurns: 12, includePartialMessages: true, settings: { autoMemoryEnabled: false } });
     expect(Object.keys(o.mcpServers!)).toEqual(["clots_audit"]);
     expect(Object.keys(options({}).mcpServers!)).toEqual([]);
   });

@@ -7,8 +7,8 @@ import { slugOf } from "../clot-name.js";
 import { frontmatterOf } from "../import/plugin-copy.js";
 import { absolute } from "./canonical.js";
 import type { Collected } from "./clot-tools.js";
-import { MODELS, modelsOf, roleOfModel, type WorkerRole } from "../models.js";
-import type { EngineModel } from "./pilot.js";
+import { EFFORTS, modelsOf, roleOfModel, type Plan, type WorkerRole } from "../models.js";
+import { engineModel, PROVIDERS, type EngineModel } from "./models.js";
 import type { ToolOutput } from "./protocol.js";
 
 export type FolderKind = "main" | "workers";
@@ -30,10 +30,14 @@ export interface FoldersOptions {
   userRules(clot: string): string;
   /** Whether a file may be read into the instructions, a skill or a typed message: a verdict as on a `Read` call. */
   mayRead(clot: string, file: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-  /** The model of each kind of work, which an agent's file names by its rank on Claude. Read at each sync. */
-  models(): Record<WorkerRole, EngineModel>;
+  /** Whose models the Clot's sessions run on. */
+  plan(clot: string): Plan;
+  /** The model that stands for each of Claude's ranks, which an agent's file names. Read at each sync. */
+  models(clot: string, kind: FolderKind): Record<WorkerRole, EngineModel>;
   /** A lower window for the models of workers, to try compaction by hand. */
   workerWindow?: number;
+  /** Makes a plugin's data folder in the Clot's container, before a text that names it is given out. */
+  makeFolder?(clot: string, folder: string): Promise<void>;
   /** Told of what could not be taken over, for the import page. */
   warn?(clot: string, warnings: string[]): void;
 }
@@ -43,7 +47,39 @@ export interface SkillEntry {
   /** Its name on Claude Code, which rules and records know it by. */
   name: string;
   folder: string;
+  /** The file it is in. A command can be loaded as a skill can, as on Claude Code. */
+  file: string;
+  command?: true;
   text: string;
+  plugin?: PluginPlace;
+}
+
+/** Where a plugin is in the Clot's container, and the folder it may keep data in. */
+interface PluginPlace {
+  root: string;
+  data: string;
+}
+
+/** Of the session a text is for. */
+export interface ForSession {
+  id: string;
+  effort: string;
+}
+
+/**
+ * Claude Code's variables in a text, as it fills them in (seen in CLI 2.1.335): a plugin's folders in the plugin's own texts, a skill's
+ * folder in a skill, the session in all but an agent. What is not known for a text stays as written, and so does `$NAME` without braces.
+ */
+function filled(text: string, o: { plugin?: PluginPlace; skill?: string; session?: ForSession; project?: string }): string {
+  const values: Record<string, string | undefined> = {
+    CLAUDE_PLUGIN_ROOT: o.plugin?.root,
+    CLAUDE_PLUGIN_DATA: o.plugin?.data,
+    CLAUDE_SKILL_DIR: o.skill,
+    CLAUDE_SESSION_ID: o.session?.id,
+    CLAUDE_EFFORT: o.session?.effort,
+    CLAUDE_PROJECT_DIR: o.project,
+  };
+  return text.replace(/\$\{(CLAUDE_[A-Z_]+)\}/g, (whole, name: string) => values[name] ?? whole);
 }
 
 interface Loaded {
@@ -51,7 +87,7 @@ interface Loaded {
   skills: Map<string, SkillEntry>;
   /** The calls an agent is held to, by Claude Code's names; undefined for one without a limit. */
   agents: Map<string, AgentTools | undefined>;
-  commands: Map<string, { file: string; text: string }>;
+  commands: Map<string, SkillEntry>;
 }
 
 /** OpenCode 2.7.0's own agents that can run as a subagent. */
@@ -109,30 +145,46 @@ export class EngineFolders {
     ];
     const items = await this.o.source.collect(clot, roots);
     const next: Loaded = { digest: "", skills: new Map(), agents: new Map(), commands: new Map() };
-    const files: Record<string, string> = { "AGENTS.md": `${whereNote(kind === "main" ? cwd : "the one your task names")}\n`, "opencode.json": `${JSON.stringify(this.settings(kind), null, 2)}\n` };
+    const files: Record<string, string> = { "AGENTS.md": `${whereNote(kind === "main" ? cwd : "the one your task names")}\n`, "opencode.json": `${JSON.stringify(this.settings(clot, kind), null, 2)}\n` };
     const warnings: string[] = [];
+    const plugins = new Map(roots.filter((root) => root.prefix !== "").map(({ root, prefix }) => [prefix, { root, data: `/home/clot/.claude/plugins/data/${prefix.slice(0, -1)}-inline` }]));
+    /** A skill, or a command as one, unless one before it has the name. */
+    const offer = async (id: string, entry: SkillEntry, front: Record<string, unknown>, real = entry.file) => {
+      if (next.skills.has(id)) return;
+      next.skills.set(id, entry);
+      // What its file says of itself is text of the file: the rules on it hold for that too.
+      const may = async (file: string) => (await this.o.mayRead(clot, file)).ok;
+      const said = (await may(entry.file)) && (real === entry.file || (await may(real))) ? line(front.description) : undefined;
+      // The model may load one that says otherwise only when it is told to by name.
+      const hidden = front["disable-model-invocation"] === true;
+      files[`.opencode/skills/${id}/SKILL.md`] = markdown({ name: id, description: said ?? entry.name, ...(hidden ? { "disable-model-invocation": true } : {}) }, "Loaded by the daemon.");
+    };
+    const commands: (() => Promise<void>)[] = [];
     for (const item of items) {
       const name = `${item.prefix}${item.name}`;
       const id = engineId(name);
       const front = fields(item.text);
-      if (item.kind === "skill") {
-        if (next.skills.has(id)) continue;
-        next.skills.set(id, { name, folder: item.folder, text: bodyOf(item.text) });
-        // The model may load one that says otherwise only when it is told to by name.
-        const hidden = front["disable-model-invocation"] === true;
-        files[`.opencode/skills/${id}/SKILL.md`] = markdown({ name: id, description: line(front.description) ?? name, ...(hidden ? { "disable-model-invocation": true } : {}) }, "Loaded by the daemon.");
-      } else if (item.kind === "agent") {
+      const plugin = plugins.get(item.prefix);
+      if (item.kind === "skill") await offer(id, { name, folder: item.folder, file: `${item.folder}/SKILL.md`, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) }, front, item.real);
+      else if (item.kind === "agent") {
         if (next.agents.has(id)) continue;
         // Its text becomes the agent's prompt: the rules on its file hold for that too.
         if ("refused" in (await this.read(clot, `${item.folder}/${item.name}.md`))) continue;
-        const model = this.agentModel(front.model);
+        const model = this.agentModel(clot, kind, front.model, front.effort);
         if (model === null) warnings.push(`The agent ${name} asks for the model ${line(front.model, 60)}, which is not known here: it runs on the session's.`);
-        const { tools, scoped } = toolsOf(front.tools, front.disallowedTools);
-        if (scoped.length > 0) warnings.push(`The agent ${name} may use ${scoped.join(", ")} only in part, which cannot be held to here: it does not get ${scoped.length === 1 ? "it" : "them"}.`);
-        next.agents.set(id, tools);
-        files[`.opencode/agents/${id}.md`] = markdown({ name: id, description: line(front.description) ?? name, mode: "subagent", ...(model ? { model: { providerID: model.providerID, model: model.id, variant: model.variant } } : {}) }, bodyOf(item.text));
-      } else if (!next.commands.has(name)) next.commands.set(name, { file: `${item.folder}/${item.name}.md`, text: bodyOf(item.text) });
+        const partly = (toolList(front.tools) ?? []).filter((one) => one.includes("("));
+        if (partly.length > 0) warnings.push(`The agent ${name} names ${partly.join(", ")}: as on Claude Code, it has the whole tool, under the Clot's own limits.`);
+        next.agents.set(id, toolsOf(front.tools, front.disallowedTools));
+        files[`.opencode/agents/${id}.md`] = markdown({ name: id, description: line(front.description) ?? name, mode: "subagent", ...(model ? { model: { providerID: model.providerID, model: model.id, ...(model.variant === "" ? {} : { variant: model.variant }) } } : {}) }, filled(bodyOf(item.text), { plugin, ...(plugin ? { project: kind === "main" ? cwd : "." } : {}) }));
+        if (plugin && item.text.includes("${CLAUDE_PLUGIN_DATA}")) await this.o.makeFolder?.(clot, plugin.data).catch(() => undefined);
+      } else if (!next.commands.has(name)) {
+        const entry: SkillEntry = { name, folder: item.folder, file: `${item.folder}/${item.name}.md`, command: true, text: bodyOf(item.text), ...(plugin ? { plugin } : {}) };
+        next.commands.set(name, entry);
+        // A skill of the same name goes first, wherever it stands.
+        commands.push(() => offer(id, entry, front, item.real));
+      }
     }
+    for (const add of commands) await add();
     next.digest = createHash("sha256").update(JSON.stringify(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)))).digest("hex");
     if (this.loaded.get(at)?.digest !== next.digest) await this.o.write(at, files);
     this.loaded.set(at, next);
@@ -144,22 +196,29 @@ export class EngineFolders {
     for (const loaded of this.loaded.values()) loaded.digest = "";
   }
 
-  private settings(kind: FolderKind): Record<string, unknown> {
+  private settings(clot: string, kind: FolderKind): Record<string, unknown> {
     const window = kind === "workers" ? this.o.workerWindow : undefined;
-    const ids = modelsOf("chatgpt").map((name) => MODELS[name].id);
+    const plan = this.o.plan(clot);
+    const ids = modelsOf(plan).map((model) => engineModel({ model, effort: "low" }).id);
     return {
       // The daemon replaces a main session before it is full; nothing replaces a worker.
       compaction: { auto: kind === "workers" },
-      ...(window === undefined ? {} : { providers: { openai: { models: Object.fromEntries(ids.map((id) => [id, { limit: { context: window } }])) } } }),
+      // With none named, OpenCode asks the person to choose one, which nobody here can: the turn then hangs, or the search is
+      // cancelled. A ChatGPT plan brings none of its own, so there the tool is off.
+      websearch: plan === "claude" ? { provider: PROVIDERS.claude } : false,
+      ...(window === undefined ? {} : { providers: { [PROVIDERS[plan]]: { models: Object.fromEntries(ids.map((id) => [id, { limit: { context: window } }])) } } }),
     };
   }
 
   /** The model an agent's file names, as the one of the same rank here; null for one that is not known, undefined for the session's. */
-  private agentModel(named: unknown): EngineModel | null | undefined {
+  private agentModel(clot: string, kind: FolderKind, named: unknown, effort: unknown): EngineModel | null | undefined {
     const name = line(named)?.toLowerCase();
     if (name === undefined || name === "inherit") return undefined;
     const rank = (["opus", "sonnet", "haiku"] as const).find((one) => name === one || name.startsWith(`claude-${one}-`));
-    return rank ? this.o.models()[roleOfModel(rank)] : null;
+    if (!rank) return null;
+    const model = this.o.models(clot, kind)[roleOfModel(rank)];
+    // An effort of the file's own is one of Claude's, for Claude.
+    return this.o.plan(clot) === "claude" && EFFORTS.some((one) => one === effort) ? { ...model, variant: effort as string } : model;
   }
 
   /** In today's order: the Clot's prompt with the roster, the person's rules, the repository's instructions, the memory index, where files are. */
@@ -219,17 +278,26 @@ export class EngineFolders {
     return this.loaded.get(engineFolder(clot, kind))?.skills.get(id)?.name;
   }
 
+  /** A skill's or a command's text as it is now, for a session. What the rules keep back says so. */
+  private async textOf(clot: string, entry: SkillEntry, cwd: string, session: ForSession | undefined): Promise<{ text: string } | { refused: string }> {
+    // As it is now: an extension may have changed since the folder was written.
+    const now = await this.read(clot, entry.file);
+    if ("refused" in now) return now;
+    // Reached through a link, it is not the one that was offered.
+    const text = "text" in now && now.path === entry.file ? bodyOf(now.text) : entry.text;
+    if (entry.plugin && text.includes("${CLAUDE_PLUGIN_DATA}")) await this.o.makeFolder?.(clot, entry.plugin.data).catch(() => undefined);
+    return { text: filled(text, { plugin: entry.plugin, ...(entry.command ? {} : { skill: entry.folder }), session, project: cwd }) };
+  }
+
   /** What loading a skill gives: its text, with the folder it has in the Clot's container, where its scripts run. */
-  async skill(clot: string, kind: FolderKind, id: string): Promise<ToolOutput> {
+  async skill(clot: string, kind: FolderKind, id: string, cwd = REPO, session?: ForSession): Promise<ToolOutput> {
     const skill = this.loaded.get(engineFolder(clot, kind))?.skills.get(id);
     if (!skill) return { error: `Unable to load skill ${id}` };
-    // As it is now: an extension may have changed since the folder was written.
-    const at = `${skill.folder}/SKILL.md`;
-    const now = await this.read(clot, at);
+    const now = await this.textOf(clot, skill, cwd, session);
     if ("refused" in now) return { error: now.refused };
-    // Reached through a link, it is not the skill that was offered.
-    const body = ("text" in now && now.path === at ? bodyOf(now.text) : skill.text).replaceAll("${CLAUDE_SKILL_DIR}", skill.folder);
-    const content = [`<skill_content name="${skill.name}">`, `# Skill: ${skill.name}`, "", body, "", `Base directory for this skill: ${skill.folder}`, "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.", "</skill_content>"].join("\n");
+    // OpenCode's tool takes an ID alone.
+    const open = /\$ARGUMENTS|\$\d/.test(now.text) ? ["", "No arguments are passed here: where this text stands for some ($ARGUMENTS, $0), use what you were asked for."] : [];
+    const content = [`<skill_content name="${skill.name}">`, `# Skill: ${skill.name}`, "", now.text, ...open, "", `Base directory for this skill: ${skill.folder}`, "Relative paths in this skill (e.g., scripts/, reference/) are relative to this base directory.", "</skill_content>"].join("\n");
     return { output: { directory: skill.folder, content }, content, metadata: { name: skill.name, directory: skill.folder } };
   }
 
@@ -244,7 +312,7 @@ export class EngineFolders {
    * A chat message the person typed, as the session gets it: a command of theirs written out, with its arguments and nothing run, and
    * the files it mentions by `@path` after it. In any other message both stay as written.
    */
-  async typed(clot: string, kind: FolderKind, message: string, cwd: string): Promise<string> {
+  async typed(clot: string, kind: FolderKind, message: string, cwd: string, session?: ForSession): Promise<string> {
     const called = /^\/([A-Za-z0-9][A-Za-z0-9._:-]*)(?:\s+([\s\S]*))?$/.exec(message.trim());
     const loaded = this.loaded.get(engineFolder(clot, kind));
     const command = called && loaded?.commands.get(called[1]!);
@@ -252,10 +320,13 @@ export class EngineFolders {
     let text = message;
     if (called && command) {
       // Its file under the rules as they are now, as a skill's is.
-      const now = await this.read(clot, command.file);
-      text = "refused" in now ? `${message}\n\nThe command's file is not shown. ${now.refused}` : fill("text" in now && now.path === command.file ? bodyOf(now.text) : command.text, called[2] ?? "");
+      const now = await this.textOf(clot, command, cwd, session);
+      text = "refused" in now ? `${message}\n\nThe command's file is not shown. ${now.refused}` : fill(now.text, called[2] ?? "");
+    } else if (called && skill) {
+      const now = /\$ARGUMENTS|\$\d/.test(skill.text) ? await this.textOf(clot, skill, cwd, session) : undefined;
+      // One that has a place for its arguments gets them there; the tool that loads a skill takes none.
+      text = now && "text" in now ? `Base directory for this skill: ${skill.folder}\n\n${fill(now.text, called[2] ?? "")}` : `Use the skill ${engineId(skill.name)}.${called[2] ? ` ${called[2]}` : ""}`;
     }
-    else if (called && skill) text = `Use the skill ${engineId(skill.name)}.${called[2] ? ` ${called[2]}` : ""}`;
     const notes: string[] = [];
     const seen = new Set<string>();
     // What the person wrote, not what a command's file says.
@@ -272,16 +343,19 @@ export class EngineFolders {
   }
 }
 
-const markdown = (front: Record<string, unknown>, body: string): string => `---\n${stringify(front, { lineWidth: 0 })}---\n${body}\n`;
+export const markdown = (front: Record<string, unknown>, body: string): string => `---\n${stringify(front, { lineWidth: 0 })}---\n${body}\n`;
 
-/** A command's text with its arguments. A shell block in it stays text: nothing here or in the engine runs it. */
+/**
+ * A command's text with its arguments, the first of which is `$0`; a place for one that was not given stays as written. A shell block in
+ * it stays text: nothing here or in the engine runs it.
+ */
 export function fill(command: string, args: string): string {
   const words = [...args.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]!);
   let used = false;
-  const text = command.replace(/\$ARGUMENTS(?:\[(\d+)\])?|\$(\d+)/g, (_, index?: string, place?: string) => {
-    used = true;
-    if (index === undefined && place === undefined) return args;
-    return words[Number(index ?? place) - (index === undefined ? 1 : 0)] ?? "";
+  const text = command.replace(/\$ARGUMENTS(?:\[(\d+)\])?|\$(\d+)/g, (whole, index?: string, place?: string) => {
+    const word = index === undefined && place === undefined ? args : words[Number(index ?? place)];
+    used ||= word !== undefined;
+    return word ?? whole;
   });
   return used || args.trim() === "" ? text : `${text}\n\nARGUMENTS: ${args}`;
 }
@@ -297,16 +371,19 @@ export interface AgentTools {
 export const namesTool = (list: Set<string>, tool: string): boolean =>
   [...list].some((one) => one === tool || (one.startsWith("mcp__") && !one.slice(5).includes("__") && tool.startsWith(`${one}__`)) || (one.includes("*") && globMatch(one, tool, { sep: "" })));
 
-/** Reads an agent's `tools` and `disallowedTools`. A tool allowed only for some calls (`Bash(git:*)`) is left out and named in `scoped`. */
-export function toolsOf(allowed: unknown, disallowed?: unknown): { tools?: AgentTools; scoped: string[] } {
-  // A comma inside brackets is part of a scope.
-  const list = (value: unknown): string[] | undefined => (typeof value === "string" ? value.split(/,(?![^(]*\))/) : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined)?.map((one) => one.trim()).filter((one) => one !== "");
-  const mine = list(allowed);
+/** The entries of a list of tools. A comma inside brackets is part of a scope. */
+const toolList = (value: unknown): string[] | undefined => (typeof value === "string" ? value.split(/,(?![^(]*\))/) : Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : undefined)?.map((one) => one.trim()).filter((one) => one !== "");
+
+/**
+ * Reads an agent's `tools` and `disallowedTools`; undefined when they hold it to nothing. Claude Code does not hold an agent to a part of
+ * a tool: one allowed in part (`Bash(git:*)`) is allowed, and one disallowed in part is not there. So it is here, where the agent's calls
+ * are under the session's own lock and rules in any case.
+ */
+export function toolsOf(allowed: unknown, disallowed?: unknown): AgentTools | undefined {
+  const mine = toolList(allowed);
   // The tool's old name on Claude Code.
   const name = (one: string) => one.replace(/\(.*$/s, "").replace(/^Task$/, "Agent");
-  // Refused in part is refused whole.
-  const not = new Set((list(disallowed) ?? []).map(name));
-  const scoped = (mine ?? []).filter((one) => one.includes("("));
-  if (mine === undefined || mine.includes("*")) return { scoped: [], ...(not.size === 0 ? {} : { tools: { not } }) };
-  return { scoped, tools: { only: new Set(mine.filter((one) => !one.includes("(")).map(name)), not } };
+  const not = new Set((toolList(disallowed) ?? []).map(name));
+  if (mine === undefined || mine.includes("*")) return not.size === 0 ? undefined : { not };
+  return { only: new Set(mine.map(name)), not };
 }

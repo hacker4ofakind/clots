@@ -14,6 +14,50 @@ const deletes = (command: string, cwd?: string, rule = "Delete(**)") => matchCal
 const native = (rule: string, tool: string, input: Record<string, unknown>) => matchCall(one(rule), { kind: "tool", tool, input, cwd: WORKTREE }) !== undefined;
 const bash = (rule: string, command: string) => native(rule, "Bash", { command });
 
+describe("a file rule on a shell line", () => {
+  const covers = (rule: string, command: string) => matchCall(one(rule), { kind: "tool", tool: "Bash", input: { command }, cwd: WORKTREE, alone: true }) !== undefined;
+
+  it("looks for git's paths in the folder that -C or --work-tree names", () => {
+    for (const command of ["git -C /etc/app diff secret", "git --work-tree /etc/app show secret", "git --work-tree=/etc/app diff secret", "git -C /etc -C app blame secret"]) {
+      expect(covers("Read(//etc/app/secret)", command), command).toBe(true);
+    }
+    expect(covers("Read(//etc/app/secret)", "git -C /etc/other diff secret")).toBe(false);
+    expect(covers(`Read(/${WORKTREE}/secret)`, "git --work-tree /etc/app diff secret")).toBe(true);
+    expect(covers("Read(//etc/app/secret)", "git --config-env a=B -C /etc/app diff secret")).toBe(true);
+    expect(covers("Read(//etc/app/secret)", "while true; do git -C . diff secret; cd /etc/app; done")).toBe(true);
+    expect(covers("Read(//etc/app/secret)", "git --work-tree app -C /etc diff secret")).toBe(true);
+    // It is git's folder alone: what stands beside it on the line is where the shell is.
+    expect(covers("Edit(//etc/app/notes)", "git -C /etc/app diff x; echo hi > notes")).toBe(false);
+    expect(covers("Read(//etc/app/secret)", "git -C /etc/app diff x && cat secret")).toBe(false);
+  });
+
+  it("counts packing a file in place as writing it, and reading it out as reading only", () => {
+    for (const command of ["gzip notes.txt", "gzip -9 notes.txt", "xz notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gunzip notes.txt.gz")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip notes.txt")).toBe(true);
+    // Kept, it is not written: what comes beside it is.
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gzip -k notes.txt")).toBe(false);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip -k notes.txt")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt.old)`, "gzip -S .old notes.txt")).toBe(true);
+    // Unpacking, the name without its ending is the file written, and compressing outdoes a look.
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gunzip -k notes.txt")).toBe(true);
+    expect(covers(`Read(/${WORKTREE}/notes.txt.gz)`, "gunzip -c notes.txt")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.tar)`, "gunzip notes.tgz")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "xz -tz notes.txt")).toBe(true);
+    // What an unpacker writes is not worked out, so any file rule covers it; reading out is known.
+    for (const command of ["gunzip notes.gz", "gzip -dN x.gz", "xz -td -d x.xz", "F=x.gz; gunzip $F"]) expect(covers("Edit(//etc/other)", command), command).toBe(true);
+    expect(covers("Edit(//etc/other)", "gzip -dc x.gz")).toBe(false);
+    for (const command of ["gzip -c notes.txt", "gzip --stdout notes.txt", "gzip -l notes.txt", "gzip -tv notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(false);
+  });
+
+  it("takes an option's value for no flag, and counts what is read out as read", () => {
+    for (const command of ["gzip -Sc notes.txt", "gzip -S -c notes.txt", "gzip --suffix=.c -l -S c notes.txt", "xz -Ccrc32 notes.txt", "gzip -- -c notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    for (const command of ["gzip -c notes.txt", "xz -dc notes.txt", "bzip2 -c notes.txt", "gunzip -c notes.txt", "bzcat notes.txt", "xzcat notes.txt", "lzcat notes.txt"]) {
+      expect(covers(`Read(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    }
+  });
+});
+
 describe("Delete", () => {
   it.each(DELETES)("matches %s", (command) => expect(deletes(command)).toBe(true));
 
@@ -91,7 +135,9 @@ describe("the daemon's forms", () => {
     expect(matchCall(one("Clots(email_send)"), { kind: "composio", slug: "email_send" })).toBeUndefined();
     expect(matchCall(one("Composio(SLACK_*)"), { kind: "composio", slug: "SLACK_SEND_MESSAGE" })).toBeDefined();
     expect(matchCall(one("Mcp(files:*)"), { kind: "mcp", server: "files", tool: "read" })).toBeDefined();
-    expect(matchCall(one("mcp__claude_ai_Slack__*"), { kind: "connector", name: "mcp__claude_ai_Slack__send" })).toBeDefined();
+    expect(matchCall(one("mcp__clots__*"), { kind: "connector", name: "mcp__clots__email_send" })).toBeDefined();
+    // No session has a claude.ai connector any more: no rule covers one, one with a wildcard included.
+    for (const rule of ["mcp__claude_ai_Slack__*", "mcp__*__send"]) expect(matchCall(one(rule), { kind: "connector", name: "mcp__claude_ai_Slack__send" })).toBeUndefined();
     expect(matchCall(one("Browser(*.chase.com)"), { kind: "browser", host: "www.chase.com" })).toBeDefined();
   });
 });

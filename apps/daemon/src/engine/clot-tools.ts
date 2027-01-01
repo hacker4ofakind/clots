@@ -39,6 +39,8 @@ const collectedSchema = z.object({
       /** The folder it is in, in the container. */
       folder: z.string(),
       text: z.string(),
+      /** Where its file really is. */
+      real: z.string().optional(),
     }),
   ),
 });

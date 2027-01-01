@@ -1,4 +1,4 @@
-import { normaliseRule, parseRule, PERMISSION_NOTE_MAX, ruleKey, type PermissionAction } from "@clots/ui-api-schemas";
+import { CONNECTOR_RULE, isConnectorTool, normaliseRule, parseRule, PERMISSION_NOTE_MAX, ruleKey, type PermissionAction } from "@clots/ui-api-schemas";
 import type { PermissionPayload } from "../asks/permission.js";
 import { labelOf } from "../clot-name.js";
 import type { PermissionEdits, Wanted } from "./edits.js";
@@ -58,6 +58,7 @@ export class ClotPermissions {
     const said = a.note?.replace(/\s+/g, " ").trim();
     const note = said ? `Note from ${labelOf(ctx.clot)}: ${said}`.slice(0, PERMISSION_NOTE_MAX) : undefined;
     const current = this.find(clot, rule);
+    if (!current && isConnectorTool(rule)) return `Refused: ${CONNECTOR_RULE}`;
     if (current) return current.action === a.action ? `That rule is already in force: ${a.action} ${rule} for ${scopeName(clot)}.` : this.set(ctx, clot, current, { action: a.action, note });
     if (ctx.outsider && clot === undefined) return this.put(ctx, { op: "add", rule, to: a.action, note });
     return this.apply(ctx, clot, rule, undefined, { action: a.action, note }, "added");

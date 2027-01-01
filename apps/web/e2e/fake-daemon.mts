@@ -253,7 +253,7 @@ const configStore = new ConfigStore({
   env: liveEnv,
   onChanged: (e) => void bus.emit("config.changed", { keys: e.keys.filter((k) => !e.needsRestart.includes(k)), needsRestart: e.needsRestart, fromFile: e.fromFile, ...(e.error === undefined ? {} : { error: e.error }) }),
 });
-configStore.onChange(["timeZone", "rolloverPercent", "maxWorkers", "maxProposals", "askTimeoutMinutes", "gates", "sweep", "spend", "hold"], () => undefined);
+configStore.onChange(["timeZone", "rolloverPercent", "maxWorkers", "maxProposals", "askTimeoutMinutes", "gates", "spend", "hold"], () => undefined);
 configStore.onChange(["permissions"], () => undefined);
 configStore.watch();
 const permissionRules = new PermissionRules(() => configStore.current.permissions, (clot) => excludedRules(store.setup, clot));

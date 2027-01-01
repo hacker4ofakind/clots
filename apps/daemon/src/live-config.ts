@@ -15,8 +15,6 @@ export interface LiveTargets {
   timeZone(zone: string): void;
   /** The windows in which the Clots step back. */
   gates(gates: Config["gates"]): void;
-  /** The periodic read of the claude.ai connectors. */
-  sweep(sweep: Config["sweep"]): void;
   /** The weekly spend warning. */
   spend(spend: Config["spend"]): void;
   /** How long automated events are held. */
@@ -47,7 +45,6 @@ export function registerLiveConfig(store: Pick<ConfigStore, "onChange">, t: Live
   store.onChange(["rolloverPercent"], (next) => t.rolloverPercent(next.rolloverPercent));
   store.onChange(["timeZone"], (next) => t.timeZone(next.timeZone));
   store.onChange(["gates"], (next) => t.gates(next.gates));
-  store.onChange(["sweep"], (next) => t.sweep(next.sweep));
   store.onChange(["spend"], (next) => t.spend(next.spend));
   store.onChange(["hold"], (next) => t.hold(next.hold));
   store.onChange(["publicUrl"], (next) => t.publicUrl(next.publicUrl));

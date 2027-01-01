@@ -13,7 +13,6 @@ import { Hold } from "../src/hold.js";
 import { diffClots, diffServers, registerLiveConfig, type LiveTargets } from "../src/live-config.js";
 import { LiveEnv } from "../src/live-env.js";
 import { McpHub, type McpSession, type Opener } from "../src/mcp/hub.js";
-import { Sweeper } from "../src/sweep.js";
 import { SpendLog } from "../src/spend.js";
 import { Store } from "../src/store.js";
 import { MailboxListener, type ImapClient } from "../src/sources/imap.js";
@@ -35,7 +34,6 @@ const targets = (): LiveTargets => {
     rolloverPercent: record("rolloverPercent"),
     timeZone: record("timeZone"),
     gates: record("gates"),
-    sweep: record("sweep"),
     permissions: record("permissions"),
     spend: record("spend"),
     hold: record("hold"),
@@ -64,7 +62,6 @@ describe("every key of the configuration file is either live or reported as wait
       ["rolloverPercent", 70, "rolloverPercent"],
       ["timeZone", "Europe/Zurich", "timeZone"],
       ["gates", { scarce: { mon: "15:00-16:00" }, leadIn: {}, leadInPercent: 40 }, "gates"],
-      ["sweep", { enabled: false, everyMinutes: 60 }, "sweep"],
       ["spend", { weeklyWarnUsd: 5 }, "spend"],
       ["hold", { quietSeconds: 5, capSeconds: 10 }, "hold"],
       ["publicUrl", "https://box.tail.ts.net/", "publicUrl"],
@@ -83,8 +80,16 @@ describe("every key of the configuration file is either live or reported as wait
     expect(calls.publicUrl![0]).toEqual(["https://box.tail.ts.net"]);
     expect(calls.timeZone![0]).toEqual(["Europe/Zurich"]);
     expect(calls.hold![0]![0]).toEqual({ quietMs: 5000, capMs: 10_000 });
-    expect(calls.sweep![0]![0]).toEqual({ enabled: false, everyMinutes: 60 });
     expect(store.current.askTimeoutMinutes).toBe(3);
+  });
+
+  it("drops the old sweep key at the next save, with no restart", async () => {
+    store.close();
+    fs.writeFileSync(file, JSON.stringify({ ...base, sweep: { enabled: true, everyMinutes: 180 } }));
+    store = new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}) });
+    registerLiveConfig(store, targets());
+    expect(await store.save({ maxWorkers: 2 })).toEqual({ ok: true, applied: ["maxWorkers"], needsRestart: [] });
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).not.toHaveProperty("sweep");
   });
 
   it("applies a file that still has choiceTimeoutMinutes live: the value carries over and the first save drops the old key without a restart", async () => {
@@ -166,31 +171,13 @@ describe("the parts that apply a change", () => {
   it("the gate ticker reads new windows at once and wakes what waits when the gate moved", () => {
     // 2026-11-09 is a Monday: 12:00 UTC is inside 09:00-18:00 only for the new windows.
     const noon = Date.UTC(2026, 10, 9, 12, 0, 0);
-    const d = { meter: { refresh: async () => undefined, snapshot: () => ({}) }, gates: { scarce: {}, leadIn: {}, leadInPercent: 50 } as GateConfig, timeZone: "UTC", now: () => noon, kickAll: vi.fn(), wakeWorkers: vi.fn(), sweep: async () => undefined };
+    const d = { meter: { refresh: async () => undefined, snapshot: () => ({}) }, gates: { scarce: {}, leadIn: {}, leadInPercent: 50 } as GateConfig, timeZone: "UTC", now: () => noon, kickAll: vi.fn(), wakeWorkers: vi.fn() };
     const ticker = new GateTicker(d);
     ticker.recheck();
     expect(d.kickAll).toHaveBeenCalledTimes(1);
     ticker.configure({ gates: GATES });
     expect(ticker.gate().holds).not.toBeNull();
     expect(d.kickAll).toHaveBeenCalledTimes(2);
-  });
-
-  it("the sweeper reads its on/off and its interval at the next tick", async () => {
-    const db = new Store(":memory:");
-    let now = 10 * 3_600_000;
-    const run = vi.fn(async () => ({ ok: true }) as never);
-    const sweeper = new Sweeper({ store: db, now: () => now, enabled: false, everyMinutes: 180, run, clots: () => [], skip: () => [], held: () => false, deliver: async () => undefined, tell: async () => undefined, book: async () => undefined, onLimit: () => undefined });
-    await sweeper.tick();
-    expect(run).not.toHaveBeenCalled();
-    sweeper.configure({ enabled: true, everyMinutes: 15 });
-    await sweeper.tick().catch(() => undefined);
-    expect(run).toHaveBeenCalledTimes(1);
-    now += 10 * 60_000;
-    await sweeper.tick().catch(() => undefined);
-    expect(run).toHaveBeenCalledTimes(1);
-    now += 10 * 60_000;
-    await sweeper.tick().catch(() => undefined);
-    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it("the hold waits the new time for the groups that start after the change", () => {

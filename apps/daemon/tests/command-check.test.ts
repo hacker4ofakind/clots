@@ -1,6 +1,6 @@
 import { APPROVED, REFUSED } from "./helpers/lock-cases.js";
 import { describe, expect, it } from "vitest";
-import { checkCommand, lockDecision, lockHookAnswer, mcpToolName, splitCommandLine, sweepDecision, MEMORY_REFUSAL } from "../src/agent/command-check.js";
+import { checkCommand, lockDecision, lockHookAnswer, splitCommandLine, MEMORY_REFUSAL } from "../src/agent/command-check.js";
 
 
 
@@ -112,36 +112,10 @@ describe("lockHookAnswer", () => {
   });
 });
 
-describe("the lock with connector tools", () => {
-  const connectors = new Set(["mcp__claude_ai_Docs__search", "mcp__claude_ai_Docs__read_doc"]);
-
-  it("approves a listed connector tool in the lock, and still refuses an unlisted one", () => {
-    expect(lockDecision("mcp__claude_ai_Docs__search", {}, undefined, connectors).ok).toBe(true);
-    expect(lockDecision("mcp__claude_ai_Docs__delete_doc", {}, undefined, connectors).ok).toBe(false);
-    expect(lockDecision("mcp__claude_ai_Docs__search", {}).ok).toBe(false);
-    expect(lockHookAnswer("mcp__claude_ai_Docs__search", {}, undefined, connectors)).toEqual({});
-  });
-
+describe("the lock with MCP resources", () => {
   it("lets a locked turn list and read MCP resources, and nothing else that runs or writes", () => {
     for (const name of ["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"]) expect(lockDecision(name, { server: "claude.ai Docs", uri: "docs://x" }).ok).toBe(true);
     for (const name of ["Monitor", "CronCreate", "NotebookEdit"]) expect(lockDecision(name, { command: "ls" }).ok).toBe(false);
-  });
-
-  it("sweeps with a connector tool and the answer tool, and nothing else", () => {
-    expect(sweepDecision("mcp__claude_ai_Docs__search", connectors).ok).toBe(true);
-    expect(sweepDecision("StructuredOutput", connectors).ok).toBe(true);
-    expect(lockDecision("StructuredOutput", {}).ok).toBe(false);
-    for (const name of ["Bash", "Read", "WebFetch", "WebSearch", "Task", "Agent", "Skill", "Write", "Edit", "mcp__clots__show", "mcp__claude_ai_Docs__delete_doc"]) {
-      expect(sweepDecision(name, connectors).ok).toBe(false);
-    }
-  });
-
-});
-
-describe("mcpToolName", () => {
-  it("replaces every character outside letters, digits, _ and - with _", () => {
-    expect(mcpToolName("claude.ai Docs", "read doc")).toBe("mcp__claude_ai_Docs__read_doc");
-    expect(mcpToolName("notion", "search-pages")).toBe("mcp__notion__search-pages");
   });
 });
 

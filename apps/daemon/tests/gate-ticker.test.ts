@@ -19,7 +19,7 @@ function make(over: Partial<ConstructorParameters<typeof GateTicker>[0]> = {}) {
     now: () => clock.now,
     kickAll: vi.fn(),
     wakeWorkers: vi.fn(),
-    sweep: vi.fn(async () => undefined),
+    keepWarm: vi.fn(async () => undefined),
     ...over,
   };
   return { ticker: new GateTicker(d), clock, d, refresh, setUsage: (u: UsageSnapshot) => (usage = u) };
@@ -83,21 +83,21 @@ describe("GateTicker", () => {
   });
 
   it("catches an error in any step and goes on", async () => {
-    const { ticker, d } = make({ sweep: vi.fn(async () => Promise.reject(new Error("sweep"))), kickAll: vi.fn(() => { throw new Error("kick"); }) });
+    const { ticker, d } = make({ keepWarm: vi.fn(async () => Promise.reject(new Error("ping"))), kickAll: vi.fn(() => { throw new Error("kick"); }) });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await expect(ticker.tick()).resolves.toBeUndefined();
-    expect(d.sweep).toHaveBeenCalled();
+    expect(d.keepWarm).toHaveBeenCalled();
     const refreshing = make({ meter: { refresh: async () => { throw new Error("read"); }, snapshot: () => ({}) } });
     refreshing.clock.now = at(11, 0);
     await expect(refreshing.ticker.tick()).resolves.toBeUndefined();
     expect(refreshing.d.kickAll).toHaveBeenCalled();
   });
 
-  it("does not wait for the sweep", async () => {
+  it("does not wait for the keep-warm pings", async () => {
     let finish!: () => void;
-    const { ticker, d } = make({ sweep: vi.fn(() => new Promise<void>((r) => (finish = r))) });
+    const { ticker, d } = make({ keepWarm: vi.fn(() => new Promise<void>((r) => (finish = r))) });
     await ticker.tick();
-    expect(d.sweep).toHaveBeenCalled();
+    expect(d.keepWarm).toHaveBeenCalled();
     finish();
   });
 });

@@ -11,7 +11,7 @@ export const SOURCE_KINDS = {
   calendar: ["reminder"],
   sentry: ["error_alert", "error_new"],
   vercel: ["deploy_failed"],
-  // What the periodic read of the claude.ai connectors found.
+  // Nothing produces these any more: a rule file written while the claude.ai connectors were read can still name them.
   sweep: ["finding"],
   // A Composio toolkit with no source of its own (slack, posthog, say) is a source under its slug, not listed here: its kinds are its recipe's, or `trigger`.
 } as const satisfies Record<string, readonly string[]>;

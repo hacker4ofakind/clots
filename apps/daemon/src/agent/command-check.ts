@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { isClapboardFile } from "../clapboards/hook.js";
 
 /**
@@ -255,7 +256,7 @@ export const CREDENTIALS_REFUSAL = "Refused: the Claude sign-in files are not av
 /** Tools a locked turn may use without a further check: they read, search or look things up. */
 const LOCKED_TOOLS = new Set([
   ...["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Task", "Agent", "Skill", "ToolSearch"],
-  // The resources of the MCP servers the session has (the daemon's and the claude.ai connectors; a project's own are never loaded): they only read.
+  // The resources of the MCP servers the session has (the daemon's; a project's own are never loaded): they only read.
   ...["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"],
   // Claude Code's own bookkeeping: its to-do list, and watching or stopping what it started itself.
   ...["TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "BashOutput", "KillShell"],
@@ -320,18 +321,8 @@ export const AUDIT_TOOL_SERVER = "clots_audit";
  */
 export const DAEMON_TOOL_PREFIX = `mcp__${DAEMON_TOOL_SERVER}__`;
 
-/** The tools of one session's connectors that only read, by the name a hook sees: mcp__<server>__<tool>. */
-export type ConnectorTools = ReadonlySet<string>;
-
-/** Claude Code names a tool mcp__<server>__<tool>, with every character outside letters, digits, _ and - in either name replaced by _. */
-export function mcpToolName(server: string, tool: string): string {
-  const clean = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return `mcp__${clean(server)}__${clean(tool)}`;
-}
-
-/** The daemon's answer to a tool request made during a locked turn. A connector tool the session's MCP status listed as read-only is approved too. */
-export function lockDecision(toolName: string, input: Record<string, unknown>, testCommand?: string, connectorTools?: ConnectorTools): Verdict {
-  if (connectorTools?.has(toolName)) return OK;
+/** The daemon's answer to a tool request made during a locked turn. */
+export function lockDecision(toolName: string, input: Record<string, unknown>, testCommand?: string): Verdict {
   if (mentionsCredentials(input)) return no(CREDENTIALS_REFUSAL);
   if (toolName === "Bash") {
     if (typeof input.command !== "string") return no("Refused: the command could not be read.");
@@ -346,12 +337,14 @@ export function lockDecision(toolName: string, input: Record<string, unknown>, t
   return no(`Refused: ${toolName} is not available while locked. Nothing can be changed or sent until the lock is off.`);
 }
 
-/** The tool Claude Code gives a session to hand in its structured answer. A one-off session needs it to answer at all. */
-const ANSWER_TOOL = "StructuredOutput";
-
-/** The sweep may call a connector tool that reads, and nothing else: no shell, no files, no web, no subagents, no skills, no memory. */
-export function sweepDecision(toolName: string, connectorTools: ConnectorTools): Verdict {
-  return toolName === ANSWER_TOOL || connectorTools.has(toolName) ? OK : no(`Refused: ${toolName} is not available. Only read-only connector tools may be called.`);
+/**
+ * Whether the session's own daemon server (`own`, passed in by the SDK) is the only server its tools' prefix can mean. Any other
+ * server whose name Claude Code would clean to the same prefix (a project's `.mcp.json`, which the managed settings keep out) shares
+ * the tool names, and then none of them is trusted.
+ */
+export function ownServerAlone(statuses: Pick<McpServerStatus, "name" | "scope" | "source">[], own: string): boolean {
+  const clean = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return statuses.every((server) => clean(server.name) !== own || (server.name === own && (server.scope === "dynamic" || server.source === "sdk")));
 }
 
 /**
@@ -360,8 +353,8 @@ export function sweepDecision(toolName: string, connectorTools: ConnectorTools):
  * nothing Claude Code would approve by itself, gets past the lock. An empty answer lets the
  * call go on to the usual permission check.
  */
-export function lockHookAnswer(toolName: string, input: unknown, testCommand?: string, connectorTools?: ConnectorTools): HookDeny {
-  return hookAnswer(lockDecision(toolName, asRecord(input), testCommand, connectorTools));
+export function lockHookAnswer(toolName: string, input: unknown, testCommand?: string): HookDeny {
+  return hookAnswer(lockDecision(toolName, asRecord(input), testCommand));
 }
 
 type HookDeny = { hookSpecificOutput?: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expandHome, globMatch, matchesRule, type ParsedRule } from "@clots/ui-api-schemas";
+import { expandHome, globMatch, isConnectorTool, matchesRule, type ParsedRule } from "@clots/ui-api-schemas";
 import { parseDeletes, type DeleteTarget } from "./deletes.js";
 import type { ResolvedRules, ValidRule } from "./rules.js";
 import { filesIn, namesIn, UNREADABLE } from "./shell-reading.js";
@@ -16,9 +16,10 @@ export type DaemonCall =
   /**
    * A built-in tool's call, for the rules Claude Code matches itself: the daemon reads them to name the one that asked. `alone` says
    * that nothing else matches them, as on the engine: then all that such a rule covers is looked for here. `root` is the session's own
-   * folder, where a relative rule begins, when the call is made in another.
+   * folder, where a relative rule begins, when the call is made in another. `links` is where files a shell line names really are, for
+   * those that are links or reached through one.
    */
-  | { kind: "tool"; tool: string; input: Record<string, unknown>; cwd: string; root?: string; alone?: boolean };
+  | { kind: "tool"; tool: string; input: Record<string, unknown>; cwd: string; root?: string; alone?: boolean; links?: ReadonlyMap<string, string> };
 
 /** The first rule that covers the call: the deny rules are looked at first. */
 export function matchCall(rules: ResolvedRules, call: DaemonCall): ValidRule | undefined {
@@ -36,7 +37,8 @@ function matcher(call: DaemonCall): (rule: ParsedRule) => boolean {
     case "mcp":
       return on("mcp", `${call.server}:${call.tool}`);
     case "connector":
-      return on("connector", call.name);
+      // No session has a claude.ai connector any more: a rule about one is kept and covers nothing.
+      return isConnectorTool(call.name) ? () => false : on("connector", call.name);
     case "browser":
       return on("browser", call.host);
     case "bash": {
@@ -44,7 +46,7 @@ function matcher(call: DaemonCall): (rule: ParsedRule) => boolean {
       return (rule) => rule.form === "delete" && targets.some((target) => covers(rule, target, call.worktree));
     }
     case "tool":
-      return (rule) => rule.form === "native" && (matchesNative(rule, call.tool, call.input, call.cwd, call.root) || (call.alone === true && matchesBeyond(rule, call.tool, call.input, call.cwd, call.root)));
+      return (rule) => rule.form === "native" && (matchesNative(rule, call.tool, call.input, call.cwd, call.root) || (call.alone === true && matchesBeyond(rule, call.tool, call.input, call.cwd, call.root, call.links)));
   }
 }
 
@@ -107,7 +109,7 @@ export function matchesNative(rule: ParsedRule, tool: string, input: Record<stri
  * What Claude Code stops besides, once it has a rule: a file rule on the files a shell line names, a `Read` rule on what would write
  * the file, and a `Bash` rule on the commands inside substitutions, subshells and loops.
  */
-function matchesBeyond(rule: ParsedRule, tool: string, input: Record<string, unknown>, cwd: string, root = cwd): boolean {
+function matchesBeyond(rule: ParsedRule, tool: string, input: Record<string, unknown>, cwd: string, root = cwd, links?: ReadonlyMap<string, string>): boolean {
   const { spec } = rule;
   if (SHELL_TOOLS.has(tool) && typeof input.command === "string") {
     const { command } = input;
@@ -117,11 +119,19 @@ function matchesBeyond(rule: ParsedRule, tool: string, input: Record<string, unk
     if (rule.tool === "Bash") return spec !== undefined && matchesCommand(spec, command, names);
     const files = filesIn(command, cwd);
     if (files === null) return true;
-    return (rule.tool === "Read" ? [...files.read, ...files.write] : files.write).some((file) => matchesFile(spec!, file, root));
+    return (rule.tool === "Read" ? [...files.read, ...files.write] : files.write).some((file) => matchesFile(spec!, file, root) || (links?.has(file) === true && matchesFile(spec!, links.get(file)!, root)));
   }
   if (rule.tool !== "Read" || !FILE_TOOLS.Edit!.includes(tool)) return false;
   const file = input.file_path ?? input.notebook_path;
   return spec === undefined || (typeof file === "string" && matchesFile(spec, path.posix.resolve(cwd, file), root));
+}
+
+/** The files a shell line names, where a rule could be about one of them: its links are then to be followed. Empty when none could. */
+export function filesToFollow(rules: ResolvedRules, tool: string, input: Record<string, unknown>, cwd: string): string[] {
+  if (!SHELL_TOOLS.has(tool) || typeof input.command !== "string") return [];
+  if (![...rules.deny, ...rules.ask].some(({ parsed }) => parsed.form === "native" && parsed.spec !== undefined && FILE_TOOLS[parsed.tool] !== undefined)) return [];
+  const files = filesIn(input.command, cwd);
+  return files === null ? [] : [...new Set([...files.read, ...files.write])];
 }
 
 /** The files a search must leave out: those a `Read` rule covers, each as the pattern of absolute paths it is. */

@@ -16,7 +16,6 @@
     "leadIn": { "mon": "10:00-15:00", "tue": "10:00-15:00", "wed": "10:00-15:00", "thu": "10:00-15:00", "fri": "10:00-15:00" },
     "leadInPercent": 50
   },
-  "sweep": { "enabled": true, "everyMinutes": 180 },
   "spend": { "weeklyWarnUsd": 50 },
   "clots": [
     { "name": "home", "about": "Anything that belongs to no project." },
@@ -103,7 +102,7 @@
       "hard": { "model": "astra", "effort": "high" }
     }
   },
-  "engineTest": null,
+  "engine": "opencode",
   "sources": {
     "email": [{ "account": "gmail", "shared": true, "address": "you@gmail.com", "password": "EMAIL_GMAIL_PASSWORD", "mailboxes": ["Clots"] }],
     "composio": [

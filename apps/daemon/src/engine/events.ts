@@ -1,3 +1,4 @@
+import type { RateLimitState } from "../agent/usage.js";
 import type { ClotTools } from "./clot-tools.js";
 import { engineApi, engineHeaders } from "./api.js";
 import type { Engine, EngineContainer } from "./container.js";
@@ -5,6 +6,7 @@ import type { AgentTools, EngineFolders } from "./folder.js";
 import { namesTool } from "./folder.js";
 import { EngineHands } from "./hands.js";
 import type { LiveTurn, Ticket } from "./judge.js";
+import { planOfProvider, type EngineModel } from "./models.js";
 import type { Requests, ToolSpec } from "./protocol.js";
 import type { EngineSessions } from "./sessions.js";
 
@@ -63,6 +65,15 @@ export class EngineHub {
   readonly hands: EngineHands;
   /** The latest windows of the ChatGPT plan. */
   plan: PlanWindow[] = [];
+  /** Those of the Claude plan, as its turns last told them. What is shown and gated by is the usage meter's. */
+  private claudePlan: PlanWindow[] = [];
+  /** The windows known of the plan a model is on, for when a refusal does not say when it ends. */
+  planOf(model: EngineModel): PlanWindow[] {
+    return planOfProvider(model.providerID) === "chatgpt" ? this.plan : this.claudePlan;
+  }
+  claudeSaid({ windows }: RateLimitState): void {
+    if (windows) this.claudePlan = Object.values(windows).map(({ utilization, resetsAt }) => ({ usedPercent: utilization, resetsAt }));
+  }
   /** Told when the plan said how much of it is used. */
   onPlan: () => void = () => undefined;
   private running = new Map<string, HubTurn>();
@@ -119,6 +130,11 @@ export class EngineHub {
     this.hands.judge.forget(turn.live);
   }
 
+  /** Resolves once no turn runs, or after this long. */
+  async quiet(ms: number): Promise<void> {
+    for (const end = Date.now() + ms; this.running.size > 0 && Date.now() < end; ) await wait(200);
+  }
+
   isRunning(engineId: string): boolean {
     return this.running.has(engineId);
   }
@@ -139,6 +155,11 @@ export class EngineHub {
     await ready;
     if (known !== undefined && fresh && known !== text) await this.engine.bridge.ask(folder, "tools", { specs });
     if (known === undefined || fresh) this.offered.set(folder, text);
+  }
+
+  /** Whether a folder was laid out and checked since the engine started, as it is before each turn. One that never was may not even be there. */
+  laidOut(folder: string): boolean {
+    return this.offered.has(folder);
   }
 
   /** The running subagents of a session, whatever their depth. */

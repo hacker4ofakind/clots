@@ -44,7 +44,6 @@ vi.mock("../src/agent/container.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/agent/container.js")>()),
   sessionExists: () => false,
   makeSpawn: () => () => ({}),
-  deleteSession: async () => undefined,
 }));
 
 import { McpStatusCache, SdkRunner, turnOptions, type CallGate, type RunnerPermissions, type TurnRequest } from "../src/agent/runner.js";
@@ -61,18 +60,17 @@ const rules = new PermissionRules(() => list);
 const key = (call: { name: string; args: Record<string, unknown> }) => `${call.name} ${JSON.stringify(call.args)}`;
 const gate: CallGate = {
   take: (call) => yes.delete(key(call)),
-  ask: async () => "Put to the user.",
   askRule: async (call, rule) => (asked.push({ name: call.name, rule: rule?.rule }), `Asked about ${rule?.rule ?? "a rule"}.`),
 };
 const base = { prompt: "go", effort: "low" as const, model: "m", onText: () => undefined, calls: gate };
 const WORKTREE = "/workspace/worktrees/w1";
 const worker = (): TurnRequest => ({ ...base, role: "worker", cwd: WORKTREE, systemPrompt: "W", guard: { branch: "b", base: "main", repo: "o/r" }, workerTools: {} as never, onStep: () => undefined, newSessionId: "w1" });
 const main = (): TurnRequest => ({ ...base, role: "main", newSessionId: "m1" });
-const connectors = new McpStatusCache(async () => [{ name: "claude.ai Slack", scope: "claudeai", status: "connected", tools: [{ name: "send", annotations: {} }] }] as never);
+const servers = new McpStatusCache(async () => []);
 
 /** The hook and the permission callback of a turn, called as Claude Code calls them. */
 function session(req: TurnRequest) {
-  const options = turnOptions(req, { clot: "graphite", env: {}, testCommand: "npm test", permissions }, { status: connectors, granted: new Set() }) as any;
+  const options = turnOptions(req, { clot: "graphite", env: {}, testCommand: "npm test", permissions }, { status: servers, granted: new Set() }) as any;
   let n = 0;
   return {
     options,
@@ -108,20 +106,22 @@ describe("the hook before a call", () => {
     expect(await turn.hook("WebSearch", { query: "x" })).toContain("Refused by the permission rule WebSearch.");
   });
 
-  it("refuses a connector tool a rule denies before it is put to the user", async () => {
-    list = [{ rule: "mcp__claude_ai_Slack__*", action: "deny" }];
-    expect(await session(worker()).hook("mcp__claude_ai_Slack__send", {})).toBe("Refused by the permission rule mcp__claude_ai_Slack__*.");
+  it("refuses a claude.ai connector's tool whatever a rule about it says, and puts nothing to the user", async () => {
+    for (const action of ["ask", "deny"]) {
+      list = [{ rule: "mcp__claude_ai_Slack__*", action }];
+      for (const req of [worker(), main()]) expect(await session(req).hook("mcp__claude_ai_Slack__post", {})).toContain("claude.ai connectors are not supported");
+    }
     expect(asked).toEqual([]);
   });
 
   it("asks about a daemon form's call, lets the allowed repeat through once, and asks again after", async () => {
-    list = [{ rule: "mcp__claude_ai_Slack__send", action: "ask" }];
+    list = [{ rule: "Clots(email_send)", action: "ask" }];
     const turn = session(worker());
-    expect(await turn.hook("mcp__claude_ai_Slack__send", { text: "hi" })).toBe("Asked about mcp__claude_ai_Slack__send.");
-    yes.add(key({ name: "mcp__claude_ai_Slack__send", args: { text: "hi" } }));
-    // The one yes covers both the rule and the connector's own check of the same call.
-    expect(await turn.hook("mcp__claude_ai_Slack__send", { text: "hi" }, "again")).toBeUndefined();
-    expect(await turn.hook("mcp__claude_ai_Slack__send", { text: "hi" })).toBe("Asked about mcp__claude_ai_Slack__send.");
+    const name = "mcp__clots_worker__email_send";
+    expect(await turn.hook(name, { text: "hi" })).toBe("Asked about Clots(email_send).");
+    yes.add(key({ name, args: { text: "hi" } }));
+    expect(await turn.hook(name, { text: "hi" }, "again")).toBeUndefined();
+    expect(await turn.hook(name, { text: "hi" })).toBe("Asked about Clots(email_send).");
     expect(asked).toHaveLength(2);
   });
 
@@ -258,19 +258,5 @@ describe("Claude Code's rules in a running session", () => {
     await live.push("all", () => rules.native("graphite"));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("did not take the new permission rules"));
     warn.mockRestore();
-  });
-
-  it("are the denies only in a one-off session, which also refuses what they refuse", async () => {
-    list = [{ rule: "Read(~/x)", action: "deny" }, { rule: "WebSearch", action: "ask" }, { rule: "mcp__claude_ai_Docs__*", action: "deny" }];
-    // A one-off session sends its prompt only when there is a connector to read.
-    fake.servers = [{ name: "claude.ai Docs", status: "connected", scope: "claudeai", tools: [{ name: "search", annotations: { readOnly: true } }] }];
-    const done = runner().runOneOff({ prompt: "check", systemPrompt: "s", model: "m", effort: "low", schema: { type: "object" }, timeoutMs: 60_000 });
-    await vi.waitFor(() => expect(fake.log).toEqual(['push {"permissions":{"ask":[],"deny":["Read(~/x)"]}}', "prompt check"]));
-    const hook = fake.options[0].hooks.PreToolUse[0].hooks[0];
-    // A connector tool that reads, which the one-off session could otherwise call.
-    const answer = await hook({ hook_event_name: "PreToolUse", tool_name: "mcp__claude_ai_Docs__search", tool_input: {}, tool_use_id: "a", cwd: "/workspace/repo" }, "a", {});
-    expect(answer.hookSpecificOutput.permissionDecisionReason).toBe("Refused by the permission rule mcp__claude_ai_Docs__*.");
-    fake.finish!();
-    await done;
   });
 });

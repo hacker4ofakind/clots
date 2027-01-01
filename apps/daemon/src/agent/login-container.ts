@@ -14,6 +14,8 @@ import { containerStep, ensureNetwork, networkName } from "./container.js";
 const run = promisify(execFile);
 
 export const LOGIN_CONTAINER = "clots-claude";
+/** Keeps the login. Mounted by this container, or by the engine's while that serves: never by both at work. */
+export const LOGIN_VOLUME = `${LOGIN_CONTAINER}-home`;
 const HOME = "/home/clot";
 
 /** Every `docker exec` here gives up after this long, but a renewal, which waits on the network. */
@@ -30,7 +32,7 @@ export async function ensureLoginContainer(image: string): Promise<void> {
   if (step === "recreate") await run("docker", ["rm", "-f", LOGIN_CONTAINER]);
   if (step === "create" || step === "recreate") {
     await ensureNetwork(LOGIN_CONTAINER);
-    await run("docker", ["run", "-d", "--init", "--name", LOGIN_CONTAINER, "--restart", "unless-stopped", "--network", networkName(LOGIN_CONTAINER), "-v", `${LOGIN_CONTAINER}-home:${HOME}`, image]);
+    await run("docker", ["run", "-d", "--init", "--name", LOGIN_CONTAINER, "--restart", "unless-stopped", "--network", networkName(LOGIN_CONTAINER), "-v", `${LOGIN_VOLUME}:${HOME}`, image]);
   } else if (step === "start") await run("docker", ["start", LOGIN_CONTAINER]);
 }
 
@@ -185,6 +187,12 @@ attempt(() => {
 process.stdout.write(fs.existsSync(credentials) || workFolders(home).length > 0 ? "left" : "clean");
 `;
 
+/** Argument: the home folder. Prints "left" when files that may hold a login are there. It reads none of them. */
+export const LEFTOVER_SCRIPT = `${MOVE_LOGIN}
+const home = process.argv[1];
+process.stdout.write(fs.existsSync(path.join(home, ".claude", ".credentials.json")) || workFolders(home).length > 0 ? "left" : "clean");
+`;
+
 /**
  * Arguments: the home folder and the CLI as a JSON array. Exchanges the refresh token (`claude auth login` takes it from the environment)
  * into a folder of its own and moves the result into place, printing "renewed", "rejected" or "failed". The exchange replaces the token,
@@ -284,6 +292,33 @@ export async function writeLoginCopy(container: string, login: LoginCopy | null)
   await node(container, WRITE_COPY_SCRIPT, [HOME], JSON.stringify({ login }));
 }
 
+/** Records that the login in a container's home does not work any more, for a restart to know. A new sign-in takes the mark away. */
+export async function markExpired(container: string): Promise<void> {
+  await run("docker", ["exec", "-u", "clot", container, "touch", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS });
+}
+
+/** Ends the login in a container's home with Anthropic and removes it there. */
+export async function removeLogin(container: string): Promise<{ ended: boolean; clean: boolean }> {
+  // The CLI ends the login with Anthropic. Without a network it cannot, and the login is removed here all the same.
+  const ended = await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, container, "claude", "auth", "logout"], { timeout: EXEC_TIMEOUT_MS }).then(() => true, () => false);
+  const said = await node(container, REMOVE_LOGIN_SCRIPT, [HOME]).catch(() => "unknown");
+  return { ended, clean: said === "clean" };
+}
+
+/**
+ * Whose login a container's home holds, in the CLI's own words: no token is read for it. `expired`: it was found dead. `leftover`:
+ * nobody is signed in, but files that may hold a token are there.
+ */
+export async function loginStatus(container: string): Promise<{ state: "signed-in" | "signed-out" | "expired"; email?: string; leftover?: boolean }> {
+  const marked = await run("docker", ["exec", "-u", "clot", container, "sh", "-c", 'if [ -e "$1/.claude/.clots-expired" ]; then echo expired; fi', "sh", HOME], { timeout: EXEC_TIMEOUT_MS });
+  if (marked.stdout.trim() === "expired") return { state: "expired" };
+  // It exits with 1 when nobody is signed in, and says so all the same.
+  const { stdout } = await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, container, "claude", "auth", "status", "--json"], { timeout: EXEC_TIMEOUT_MS }).catch((error) => (typeof error?.stdout === "string" && error.stdout.includes("loggedIn") ? (error as { stdout: string }) : Promise.reject(error)));
+  const said = JSON.parse(stdout) as { loggedIn?: boolean; email?: string | null };
+  if (said.loggedIn) return { state: "signed-in", ...(said.email ? { email: said.email } : {}) };
+  return { state: "signed-out", leftover: (await node(container, LEFTOVER_SCRIPT, [HOME])) === "left" };
+}
+
 export function loginHome(image: () => string): LoginHome {
   return {
     ensure: () => ensureLoginContainer(image()),
@@ -292,12 +327,7 @@ export function loginHome(image: () => string): LoginHome {
       const word = await node(LOGIN_CONTAINER, RENEW_SCRIPT, [HOME, JSON.stringify(["claude"])], "", RENEW_TIMEOUT_MS);
       return word === "renewed" || word === "rejected" ? word : "failed";
     },
-    markExpired: async () => void (await run("docker", ["exec", "-u", "clot", LOGIN_CONTAINER, "touch", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS })),
-    remove: async () => {
-      // The CLI ends the login with Anthropic. Without a network it cannot, and the login is removed here all the same.
-      const ended = await run("docker", ["exec", "-u", "clot", "-e", `HOME=${HOME}`, LOGIN_CONTAINER, "claude", "auth", "logout"], { timeout: EXEC_TIMEOUT_MS }).then(() => true, () => false);
-      const said = await node(LOGIN_CONTAINER, REMOVE_LOGIN_SCRIPT, [HOME]).catch(() => "unknown");
-      return { ended, clean: said === "clean" };
-    },
+    markExpired: () => markExpired(LOGIN_CONTAINER),
+    remove: () => removeLogin(LOGIN_CONTAINER),
   };
 }

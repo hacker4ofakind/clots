@@ -78,6 +78,16 @@ describe("permission_add", () => {
     expect(list()).toEqual([]);
   });
 
+  it("takes no new rule about a claude.ai connector, from a Clot or the page, and keeps one there is", async () => {
+    const gone = "claude.ai connectors are no longer supported, so a rule about one would cover nothing.";
+    expect(await add("mcp__claude_ai_Slack__*")).toBe(`Refused: ${gone}`);
+    const before = [{ rule: "mcp__claude_ai_Gmail__*", action: "deny" as const }];
+    await config.save({ permissions: before });
+    expect(await edits.setAll([...before, { rule: "mcp__claude_ai_Slack__*", action: "deny" }], edits.version())).toEqual({ ok: false, error: gone });
+    expect(await edits.setAll([{ ...before[0]!, action: "ask" }], edits.version())).toMatchObject({ ok: true });
+    expect(list()).toEqual([{ rule: "mcp__claude_ai_Gmail__*", action: "ask" }]);
+  });
+
   it("says a rule is already in force, and takes another action as a change", async () => {
     await add("WebSearch", "ask");
     expect(await add("WebSearch", "ask")).toContain("already in force");

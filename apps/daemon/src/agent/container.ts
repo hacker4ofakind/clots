@@ -44,7 +44,7 @@ export function pickSdkEnv(env: Record<string, string | undefined>): Record<stri
 
 /**
  * The secrets a session in the container receives. A container that holds the Claude login (see login-container.ts)
- * uses it, which also brings the account's connectors (such as Claude Docs); the token from `claude setup-token`
+ * uses it, which also brings the plan's limits; the token from `claude setup-token`
  * carries none, and would override the login if passed.
  */
 export function sessionEnv(o: { claudeToken: string; githubToken: string; ownLogin: boolean }): Record<string, string> {
@@ -320,7 +320,7 @@ export const PLUGINS_DIR = "/opt/clots/plugins";
 /**
  * Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the
  * lock. No MCP server from a project's `.mcp.json` or the user's own settings loads: one would start a program in the container and
- * could take the name of the daemon's server. The claude.ai connectors and the servers the SDK passes still load.
+ * could take the name of the daemon's server. The servers the SDK passes still load.
  */
 export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true, strictPluginOnlyCustomization: ["mcp"] });
 
@@ -455,6 +455,7 @@ export const workerExec = {
   killSession: (container: string, sessionId: string) => ["exec", container, "pkill", "-f", sessionId],
   deleteSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   sessionExists: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
+  removeSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
   readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cat "$f"', "sh", sessionId],
   // The part cut away is kept beside the transcript (one backup, overwritten by the next cut) as evidence. With 0 lines to keep the transcript goes: the session begins again.
   truncateSession: (container: string, sessionId: string, keepLines: number) => [
@@ -522,9 +523,14 @@ export async function refreshMainCheckout(container: string, githubToken: string
 }
 
 /** Stops every Claude Code process left in the container: a `docker exec` can outlive the daemon that started it. */
-/** Stops a Clot's container. Its volumes stay, so a Clot of the same name later finds them again. */
-export async function stopContainer(container: string): Promise<void> {
-  await run("docker", ["stop", container]).catch(() => undefined);
+/**
+ * Stops a container. Its volumes stay, so a Clot of the same name later finds them again. Throws when it may still run; one that is
+ * not there is stopped.
+ */
+export async function stopContainer(container: string, seconds?: number): Promise<void> {
+  await run("docker", ["stop", ...(seconds === undefined ? [] : ["-t", String(seconds)]), container]).catch((error) => {
+    if (!/no such container/i.test(`${(error as { stderr?: string }).stderr ?? ""} ${(error as Error).message}`)) throw error;
+  });
 }
 
 export async function killStrayClaude(container: string): Promise<void> {
@@ -549,6 +555,11 @@ export async function sessionExistsAsync(container: string, sessionId: string): 
     () => true,
     () => false,
   );
+}
+
+/** Removes Claude Code's transcript of a session, if it has one. */
+export async function removeSession(container: string, sessionId: string): Promise<void> {
+  await docker(workerExec.removeSession(container, sessionId));
 }
 
 /** A session's transcript as Claude Code wrote it (one JSON entry per line), or undefined when the container holds none. */

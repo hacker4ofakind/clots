@@ -34,7 +34,6 @@ interface General {
   askTimeoutMinutes: number;
   publicUrl: string;
   hold: { quietSeconds: number; capSeconds: number };
-  sweep: { enabled: boolean; everyMinutes: number };
   /** `null`: no warning. */
   spend: { weeklyWarnUsd: number | null };
   error?: string;
@@ -217,16 +216,6 @@ export function GeneralSettings() {
           <FieldRow label="Longest wait" help="A batch goes out after this, even if events keep coming" htmlFor="hold-cap" error={errors["hold.capSeconds"]}>
             <Stepper id="hold-cap" label="Longest wait" value={form.hold.capSeconds} min={0} max={3600} unit="s" digits={4} onChange={(v) => set("hold", { ...form.hold, capSeconds: v })} />
           </FieldRow>
-          <FieldRow label="Look through claude.ai connectors" htmlFor="sweep-on" error={errors["sweep.enabled"]}>
-            <Switch id="sweep-on" checked={form.sweep.enabled} onCheckedChange={(on) => set("sweep", { ...form.sweep, enabled: on })} />
-          </FieldRow>
-          {form.sweep.enabled ? (
-            <div className="pl-4">
-              <FieldRow label="Look every" htmlFor="sweep-every" error={errors["sweep.everyMinutes"]}>
-                <TimeInput id="sweep-every" label="Look every" value={form.sweep.everyMinutes} onChange={(m) => set("sweep", { ...form.sweep, everyMinutes: m })} />
-              </FieldRow>
-            </div>
-          ) : null}
         </div>
       </Section>
       <Section title="Spending">

@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { PlusIcon, TrashIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { normaliseRule, parseRule, PERMISSION_NOTE_MAX, permissionsViewSchema, ruleKey, type PermissionAction, type PermissionEntry, type PermissionsView } from "@clots/ui-api-schemas";
+import { CONNECTOR_RULE, isConnectorTool, normaliseRule, parseRule, PERMISSION_NOTE_MAX, permissionsViewSchema, ruleKey, type PermissionAction, type PermissionEntry, type PermissionsView } from "@clots/ui-api-schemas";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +38,7 @@ function AddRule({ clot, listed, onAdd }: { clot: string | undefined; listed: Pe
   const errorId = useId();
   const scope = scopeName(clot);
   const parsed = rule.trim() === "" ? undefined : parseRule(rule);
-  const error = parsed === undefined ? undefined : "error" in parsed ? parsed.error : listed.some((r) => r.rule === normaliseRule(rule)) ? "That rule is already listed." : undefined;
+  const error = parsed === undefined ? undefined : "error" in parsed ? parsed.error : listed.some((r) => r.rule === normaliseRule(rule)) ? "That rule is already listed." : isConnectorTool(rule.trim()) ? CONNECTOR_RULE : undefined;
 
   return (
     <form
@@ -75,7 +75,7 @@ function RuleRow({ entry, onAction, onRemove }: { entry: PermissionEntry; onActi
       <div className={cn(RULE_COLUMNS, "@max-xl:gap-y-1")}>
         <span className="font-mono text-code break-words">{entry.rule}</span>
         <Segmented label={`Action of ${entry.rule}`} value={entry.action} options={ACTIONS} onValueChange={onAction} />
-        <span className={cn(RULE_NOTE_CELL, "text-label font-normal break-words text-muted-foreground @max-xl:empty:hidden")}>{entry.note}</span>
+        <span className={cn(RULE_NOTE_CELL, "text-label font-normal break-words text-muted-foreground @max-xl:empty:hidden")}>{isConnectorTool(entry.rule) ? ["No longer used", entry.note].filter(Boolean).join(" · ") : entry.note}</span>
         <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${entry.rule}`} onClick={onRemove}>
           <TrashIcon />
         </Button>

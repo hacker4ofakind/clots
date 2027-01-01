@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CUT_OFF_TEXT } from "../../src/agent/prompts.js";
 import { promptIdOf, RewindRefusedError } from "../../src/agent/rewind.js";
 import type { MainTurnRequest, RunnerOptions, TurnHandle, TurnResult, WorkerTurnRequest } from "../../src/agent/runner.js";
-import { planBudget, TurnGuard } from "../../src/audit/budget.js";
+import { CHAIN, chainOf, MAX_REQUESTS, planBudget, TurnGuard } from "../../src/audit/budget.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
 import { EngineContainer } from "../../src/engine/container.js";
 import { EngineHub } from "../../src/engine/events.js";
@@ -12,7 +12,7 @@ import { EngineRunner, limitOf, mayRead, wasAnswered } from "../../src/engine/ru
 import { EngineSessions } from "../../src/engine/sessions.js";
 import { costOf } from "../../src/engine/prices.js";
 import { calls, docker, ENGINE_TESTS, engineOptions, quietly, removeEngine, scriptedProviders, shell, startWork, testName, until } from "../helpers/engine.js";
-import { startScriptedModel, type ScriptedModel } from "../helpers/scripted-model.js";
+import { startScriptedModel, type ScriptedModel, type ModelRequest } from "../helpers/scripted-model.js";
 
 describe("a limit's end", () => {
   const now = 1_000_000_000;
@@ -103,7 +103,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
     engine = new EngineContainer(engineOptions(name, model, { providers: scriptedProviders(model, { "gpt-scripted": 200_000, "gpt-small": 40_000 }), state: { get: () => state, set: (value) => void (state = value) } }));
     sessions = new EngineSessions(db);
     const tools = new ClotTools(() => ["docker", "exec", "-i", "-u", "clot", work, "node", "/usr/local/lib/clot-tools.mjs"]);
-    const folders = new EngineFolders({ source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: () => ({ everyday: one("gpt-scripted"), light: one("gpt-small"), hard: one("gpt-scripted") }) });
+    const folders = new EngineFolders({ plan: () => "chatgpt", source: tools, write: (folder, files) => engine.writeFolder(folder, files), pluginDirs: () => [], userRules: () => "", mayRead: (_clot, file) => mayRead(options, file), models: () => ({ everyday: one("gpt-scripted"), light: one("gpt-small"), hard: one("gpt-scripted") }) });
     hub = new EngineHub({ engine, sessions, folders, container: () => work, tools, log: () => undefined });
   };
   const options: RunnerOptions = { clot: "x", env: {}, systemPrompt: "YOU-ARE-A-CLOT", testCommand: "sleep 2; echo RESULT" };
@@ -179,6 +179,19 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
     expect(await count()).toBe(before + 3);
     expect(docker("exec", work, "sh", "-c", "ls /workspace/repo")).not.toContain("no");
   });
+
+  it("pings and asks a session before any turn has run there since the engine was made anew", async () => {
+    const id = session();
+    await run(main(id, "ground before"));
+    const was = engine.current!.startId;
+    docker("rm", "-f", name);
+    await until(() => engine.current !== undefined && engine.current.startId !== was, 90_000, "the engine again");
+    // Its container is a new one, with no session folder in it yet.
+    const ping = await run(main(id, "PING-FIRST", { noTools: true }));
+    expect({ ok: ping.ok, missing: ping.missing ?? false }).toEqual({ ok: true, missing: false });
+    expect(JSON.stringify(about("PING-FIRST").at(-1)!.body)).toContain("ground before");
+    expect(await run(main(id, "ASK-NEXT", { noTools: true, side: { id: "side-2", abort: new AbortController() } }))).toMatchObject({ ok: true });
+  }, 120_000);
 
   it("answers a side question of a Clot without a session, in one that goes again", async () => {
     const { seen, hooks } = watch();
@@ -368,9 +381,12 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       expect(result.interrupted).toBeFalsy();
       expect(guard.exhausted).toBe(true);
       const sent = model.requests.slice(count);
-      expect(sent.length).toBeLessThanOrEqual(4);
+      // Fewer when a request's size is told late, as it is then taken to be at its longest.
+      expect(sent.length).toBeLessThanOrEqual(MAX_REQUESTS - CHAIN);
       expect(sent[0]!.body.max_output_tokens).toBe(budget.maxOutput);
-      expect(JSON.stringify(sent.at(-1)!.body.input).match(/y/g)!.length).toBeLessThan(20_000);
+      // As this model counts them, with the longest reply there could be.
+      const tokens = (request: ModelRequest) => Math.ceil(JSON.stringify(request.body).length / 4);
+      expect(tokens(sent.at(-1)!) - tokens(sent[0]!) + budget.maxOutput).toBeLessThan(budget.usable);
       // Nothing holds the session's next turn.
       await run(main(id, "after the review"));
       expect(about("after the review").at(-1)!.body.max_output_tokens).not.toBe(budget.maxOutput);
@@ -380,7 +396,7 @@ describe.skipIf(!ENGINE_TESTS)("turns on the real engine", { timeout: 60_000 }, 
       const id = session();
       const before = await run(main(id, "some context"));
       const budget = planBudget({ tokens: before.context!.tokens, window: 200_000, summary: true })!;
-      const guard = new TurnGuard(budget, runner().unasked);
+      const guard = new TurnGuard(budget, chainOf("chatgpt"));
       // As long as a real review's opening is.
       const opening = "words to read ".repeat(300);
       expect(guard.admits(2_000)).toBe(true);

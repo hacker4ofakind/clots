@@ -39,13 +39,16 @@ export interface LoginHome {
  * turn that ends in an authentication error has the login renewed; a rejected renewal means the login is dead, which moves every Clot back
  * to the token and is said once in a chat.
  *
- * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter, the sweep). Everything that changes the
+ * `ownLogins` is shared with the daemon, which looks things up in it at each use (the usage meter). Everything that changes the
  * login or a copy runs one at a time.
  */
 export class ClaudeAccount {
   private readonly clots = new Set<string>();
   /** The Clots whose container may still hold a copy that is to go: tried again until it is out. */
   private readonly toClear = new Set<string>();
+  /** The Clots that get no copy, and whose container may still hold one: tried again until it is out, whoever is signed in. */
+  private readonly leaving = new Set<string>();
+  private leaveFrom = 0;
   /** Nobody is signed in, but something of a login is still in its home, as read there: removing it is tried until it is gone. */
   private unclean = false;
   private status: "unread" | ClaudeAccountState["state"] = "unread";
@@ -102,22 +105,48 @@ export class ClaudeAccount {
   attach(clot: string): Promise<void> {
     return this.serial(async () => {
       this.clots.add(clot);
+      this.leaving.delete(clot);
       await this.hand(clot);
     });
   }
 
-  /** A Clot whose sessions do not run on Claude: its container holds no login, and none that an earlier start left there. */
+  /** A Clot whose sessions do not run in its container: that holds no login, and none that an earlier start left there. One that cannot be reached is tried again. */
   leaveOut(clot: string): Promise<void> {
     return this.serial(async () => {
       this.clots.delete(clot);
       this.toClear.delete(clot);
       this.o.ownLogins.delete(clot);
-      await this.o.writeCopy(clot, null);
+      this.leaving.add(clot);
+      await this.takeOut(clot);
+    });
+  }
+
+  private async takeOut(clot: string): Promise<void> {
+    await this.o.writeCopy(clot, null).then(
+      () => this.leaving.delete(clot),
+      (error) => {
+        this.leaveFrom = this.now() + RETRY_MS;
+        this.o.log?.(`[${clot}] the Claude sign-in could not be taken out of its container; it is tried again: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    );
+  }
+
+  /** Gives the login up to the engine: `stop` ends its container, once a renewal under way is over, which would otherwise lose it. */
+  release(stop: () => Promise<void>): Promise<void> {
+    return this.serial(stop);
+  }
+
+  /** Called every minute, whichever engine serves: takes out the copies that could not be taken out before. Reads nothing of the login. */
+  async clearLeft(): Promise<void> {
+    if (this.leaving.size === 0 || this.now() < this.leaveFrom) return;
+    await this.serial(async () => {
+      for (const clot of [...this.leaving]) await this.takeOut(clot);
     });
   }
 
   /** The Clot is gone. */
   detach(clot: string): void {
+    this.leaving.delete(clot);
     this.clots.delete(clot);
     this.toClear.delete(clot);
     this.o.ownLogins.delete(clot);
@@ -275,24 +304,4 @@ export class ClaudeAccount {
     this.queue = run.catch(() => undefined);
     return run;
   }
-}
-
-/**
- * The sweep's `run`: a one-off session in the first Clot that holds the login, looked up at each call so a
- * sign-in takes effect without a restart. With none, it skips.
- */
-export function accountRun<Req, Res extends { ok: boolean; error?: string }>(o: {
-  names: () => string[];
-  ownLogins: ReadonlySet<string>;
-  runnerOf: (clot: string) => { runOneOff(req: Req): Promise<Res> } | undefined;
-  /** Told which Clot a run started in, since the first with a login can change while it runs. */
-  ran?: (clot: string) => void;
-}): (req: Req) => Promise<Res> {
-  return async (req) => {
-    const clot = o.names().find((name) => o.ownLogins.has(name));
-    const runner = clot === undefined ? undefined : o.runnerOf(clot);
-    if (runner !== undefined) o.ran?.(clot!);
-    // The type is the caller's one-off result: it has `ok` and `error`, and the skip says nothing else.
-    return runner === undefined ? ({ ok: false, error: "no claude.ai login" } as Res) : runner.runOneOff(req);
-  };
 }

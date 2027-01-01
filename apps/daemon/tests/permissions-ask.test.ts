@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Asks } from "../src/asks.js";
-import { ConnectorCalls, mainTurnKey, workerTurnKey } from "../src/asks/connector.js";
-import { toolKind, type ToolPayload } from "../src/asks/tool.js";
+import { CALL_YES_MS, mainTurnKey, RepeatCalls, toolKind, type ToolPayload, workerTurnKey } from "../src/asks/tool.js";
 import { PermissionRules } from "../src/permissions/rules.js";
 import { Store } from "../src/store.js";
 import { FakeConversation } from "./helpers/conversation.js";
 
 let store: Store;
 let asks: Asks;
-let calls: ConnectorCalls;
+let calls: RepeatCalls;
 let told: { id: string; text: string }[];
 let denied: string | undefined;
+let clock: number;
 
 const rule = new PermissionRules(() => [{ rule: "Bash(npm *publish*)", action: "ask", note: "Publishing a package" }]).forClot("graphite").ask[0]!;
 const publish = (over: Record<string, unknown> = {}) => ({ name: "Bash", args: { command: "npm publish --token=sekrit123", description: "Publish", ...over } });
@@ -24,7 +24,8 @@ beforeEach(() => {
   store.createSession({ id: "s1", clot: "graphite", seed: null });
   told = [];
   denied = undefined;
-  calls = new ConnectorCalls({ store, ask: async () => "", askTool: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), mask: (value) => JSON.parse(JSON.stringify(value).replaceAll("sekrit123", "***")), now: () => 1000 });
+  clock = 1000;
+  calls = new RepeatCalls({ store, ask: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), mask: (value) => JSON.parse(JSON.stringify(value).replaceAll("sekrit123", "***")), now: () => clock });
   const kind = toolKind({ calls, denied: () => denied, tellWorker: async (_clot, id, text) => (told.push({ id, text }), 3) });
   asks = new Asks({ store, conv: new FakeConversation(), now: () => 1000, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 600_000, kinds: [kind] });
 });
@@ -121,11 +122,18 @@ describe("a shell yes and its folder", () => {
   it("does not hand the call over when the worker that asked is gone", async () => {
     const kind = toolKind({ calls, denied: () => undefined, tellWorker: async () => undefined });
     asks = new Asks({ store, conv: new FakeConversation(), now: () => 1000, kick: () => undefined, after: () => () => undefined, emit: () => undefined, timeoutMs: () => 600_000, kinds: [kind] });
-    calls = new ConnectorCalls({ store, ask: async () => "", askTool: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), now: () => 1000 });
+    calls = new RepeatCalls({ store, ask: (clot, payload, o) => asks.open(kind, clot, payload, { ...o, max: 5 }), now: () => 1000 });
     await workerGate(2).askRule(at(worktree), rule);
     await asks.answer(open()[0]!.id, { action: "allow" });
     expect(open()).toEqual([]);
     expect(store.nextPending("graphite")?.text ?? "").not.toContain("yours to make");
     expect(toldGate().take(at(worktree))).toBe(false);
+  });
+
+  it("lets a yes lapse when its turn has not run for a day", async () => {
+    await gate().askRule(publish(), rule);
+    await asks.answer(open()[0]!.id, { action: "allow" });
+    clock += CALL_YES_MS + 1;
+    expect(toldGate().take(publish())).toBe(false);
   });
 });

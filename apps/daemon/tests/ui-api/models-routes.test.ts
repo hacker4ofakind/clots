@@ -17,7 +17,6 @@ let dir: string;
 let store: ConfigStore;
 let api: UiApi;
 let engine: { state: EngineState; up: boolean; ready: boolean } | undefined;
-let refused: string | undefined;
 let did: string[];
 let fails: boolean;
 let call: (at: string, method?: string, body?: unknown) => Promise<{ status: number; body: any }>;
@@ -31,12 +30,10 @@ beforeEach(async () => {
   store = new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}) });
   registerLiveConfig(store, {} as LiveTargets);
   engine = { state: { state: "ready" }, up: true, ready: true };
-  refused = undefined;
   did = [];
   fails = false;
   api = new UiApi({ secret: () => "s", bus: new EventBus("b") });
   const chatgpt: ModelRouteDeps["chatgpt"] = () => {
-    if (refused !== undefined) return { clot: "x", refused };
     const at = engine;
     if (at === undefined) return undefined;
     return {
@@ -106,8 +103,6 @@ describe("the ChatGPT plan", () => {
     expect(await state()).toMatchObject({ state: "failed", reason: "no image" });
     engine = undefined;
     expect(await state()).toEqual({ state: "unused", windows: [], attempt: null });
-    refused = "Choose a new Clot for the engine test.";
-    expect(await state()).toMatchObject({ state: "failed", reason: refused });
   });
 
   it("starts and signs out, and none of it without a running engine", async () => {

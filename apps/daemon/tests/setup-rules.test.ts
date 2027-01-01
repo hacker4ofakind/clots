@@ -118,7 +118,7 @@ describe("enforcement", () => {
     expect(prompt(h, "graphite")).toContain("publishing");
   });
 
-  it.each(["Composio(LINEAR_UPDATE_*)", "Mcp(docs:*)", "Browser(*.chase.com)", "mcp__claude_ai_Slack__send", "Delete(~/exports/**)", "Write(/etc/**)"])("keeps the words beside %s, which is not the only way", async (rule) => {
+  it.each(["Composio(LINEAR_UPDATE_*)", "Mcp(docs:*)", "Browser(*.chase.com)", "mcp__clots__email_send", "Delete(~/exports/**)", "Write(/etc/**)"])("keeps the words beside %s, which is not the only way", async (rule) => {
     const h = setupHarness({ imported: [PUBLISH] });
     await h.propose("home", { ...toRule, to: { family: "permission", id: rule } });
     const [mine] = h.view(h.latestCard().id).proposal!.choices;

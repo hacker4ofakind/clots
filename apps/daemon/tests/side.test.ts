@@ -116,7 +116,6 @@ describe("a side request", () => {
   });
 
   it("sends its question verbatim", async () => {
-    // On the server's token there are no connectors to wait for, so the question goes at once.
     const runner = new SdkRunner({ clot: "graphite", env: { CLAUDE_CODE_OAUTH_TOKEN: "t" } });
     const turn = runner.startTurn(request({ prompt: "see @/srv/clots/.env", noTools: true, side: sideOf("44444444-4444-4444-8444-444444444444") }));
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1));

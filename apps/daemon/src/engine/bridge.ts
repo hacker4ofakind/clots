@@ -114,6 +114,11 @@ export class Bridge {
     });
   }
 
+  /** It may be opened again after it was closed. */
+  reopen(): void {
+    this.stopped = false;
+  }
+
   close(): void {
     this.stopped = true;
     clearTimeout(this.retry);

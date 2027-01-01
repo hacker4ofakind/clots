@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { containerName, MEMORY_ROOT, runArgs } from "../src/agent/container.js";
 import { DockerMemoryFolders } from "../src/agent/memory-folder.js";
-import { TurnGuard } from "../src/audit/budget.js";
+import { CHAIN, MAX_REQUESTS, TurnGuard } from "../src/audit/budget.js";
 import { SdkRunner, type MainTurnRequest, type TurnRequest, type TurnResult } from "../src/agent/runner.js";
 import { Inventory, WEEK_MS } from "../src/audit/inventory.js";
 import { memoryPath, permitted, storedFor, takeSnapshot } from "../src/audit/tools.js";
@@ -204,10 +204,10 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
   it("MV-13 sends nothing past its budget, however the model tries to go on", async () => {
     // The last element: the interrupt is taken away, as if it lost every race, so that all the CLI's own requests are made.
     const cases: [string, Reply, number, boolean?][] = [
-      ["results that fill the room", { tools: Array.from({ length: 3 }, () => ({ name: "mcp__clots_audit__memory_inspect", input: { command: "cat big.md" } })) }, 4],
+      ["results that fill the room", { tools: Array.from({ length: 3 }, () => ({ name: "mcp__clots_audit__memory_inspect", input: { command: "cat big.md" } })) }, MAX_REQUESTS - CHAIN],
       ["a reply cut off at its limit", { text: "cut", stop: "max_tokens" }, 4],
       ["a reply that is only thinking, cut off", { thinking: "hmm", stop: "max_tokens" }, 4],
-      ["a call cut off at the limit", { tools: [{ name: "mcp__clots_audit__memory_inspect", input: {}, raw: '{"comm' }], stop: "max_tokens" }, 4],
+      ["a call cut off at the limit", { tools: [{ name: "mcp__clots_audit__memory_inspect", input: {}, raw: '{"comm' }], stop: "max_tokens" }, MAX_REQUESTS - CHAIN],
       ["a cut reply with no interrupt", { text: "cut", stop: "max_tokens" }, 4, true],
       ["cut thinking with no interrupt", { thinking: "hmm", stop: "max_tokens" }, 4, true],
       ["an empty reply with no interrupt", {}, 4, true],
@@ -220,9 +220,9 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
       });
       const t = await setup();
       await new DockerMemoryFolders().write(CLOT, { put: { "big.md": `${"a long memory line\n".repeat(3000)}` }, remove: [] });
-      // Room for about 6,500 tokens: among the smallest audits that run.
+      // Room for about 13,000 tokens: among the smallest audits that run.
       const before = t.store.activeSession(CLOT)!.contextTokens!;
-      t.store.setContext(t.first.id, { tokens: before, window: Math.ceil((before + 6500) / 0.88) });
+      t.store.setContext(t.first.id, { tokens: before, window: Math.ceil((before + 13_000) / 0.88) });
       model.requests.length = 0;
       model.script.length = 0;
       for (let i = 0; i < 12; i += 1) model.script.push((request) => (isRecap(request) ? { text: "RECAP" } : reply));
@@ -235,8 +235,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
       // longest reply to it, never reaches what the audit may add.
       const tokens = (request: ModelRequest) => Math.ceil(JSON.stringify(request).length / 4);
       const sizes = audit.map((request) => tokens(request) - tokens(audit[0]!) + request.max_tokens);
-      process.stdout.write(`MV-13 ${name}: ${audit.length} audit requests, each adding at most ${sizes.join(", ")} of 6500 tokens\n`);
-      for (const size of sizes) expect(size, name).toBeLessThanOrEqual(6500);
+      process.stdout.write(`MV-13 ${name}: ${audit.length} audit requests, each adding at most ${sizes.join(", ")} of 13000 tokens\n`);
+      for (const size of sizes) expect(size, name).toBeLessThanOrEqual(13_000);
       expect(handoff.audit, name).toBe("budget");
       expect(model.requests.length - audit.length, name).toBe(1);
       vi.restoreAllMocks();

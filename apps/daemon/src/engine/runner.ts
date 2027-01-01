@@ -1,10 +1,11 @@
 import type { AgentRunner, ImageInput, MainTurnRequest, RewindResult, RunnerOptions, TurnHandle, TurnRequest, TurnResult } from "../agent/runner.js";
 import { stepOf } from "../agent/runner.js";
+import { DEAD_TOKEN_MESSAGE } from "../agent/claude-account.js";
 import { lockDecision, type Verdict } from "../agent/command-check.js";
 import { CLOT_SYSTEM_PROMPT, CUT_OFF_TEXT, PR_ATTRIBUTION } from "../agent/prompts.js";
 import { promptIdOf, RewindRefusedError } from "../agent/rewind.js";
 import { confinedTools, mainTools, toolSpecs, workerTools, type RunnableTool } from "../agent/tool-server.js";
-import { parseRateLimit } from "../agent/usage.js";
+import { parseRateLimit, type RateLimitState } from "../agent/usage.js";
 import type { ConfinedTools } from "../audit/tools.js";
 import { ruleRefusal } from "../permissions/gate.js";
 import type { LimitInfo, TurnActivity } from "../types.js";
@@ -14,7 +15,7 @@ import type { EngineEvent, EngineHub, HubTurn } from "./events.js";
 import { engineFolder, type FolderKind } from "./folder.js";
 import type { LiveTurn } from "./judge.js";
 import { parsePatch } from "./patch.js";
-import type { EngineModel } from "./pilot.js";
+import { engineModelOf, fullId, notOffered, planOfProvider, type EngineModel } from "./models.js";
 import { costOf, totalOf, type Tokens } from "./prices.js";
 import type { Requests } from "./protocol.js";
 import type { EngineSessions, EngineSessionRow } from "./sessions.js";
@@ -36,7 +37,7 @@ const missingSession = (error: unknown): boolean => error instanceof EngineApiEr
 interface StoredMessage {
   id: string;
   type: string;
-  content?: { type: string; text?: string; state?: ToolState }[];
+  content?: { type: string; text?: string; state?: ToolState; native?: { sessionID?: string } }[];
   /** How a reply ended: "tool-calls" when another follows it. */
   finish?: string;
   metadata?: { shellID?: string; childID?: string; state?: string };
@@ -84,6 +85,10 @@ export function wasAnswered(messages: StoredMessage[]): boolean {
   return waiting.size === 0;
 }
 
+/** Claude Code says that its login is missing or dead in words alone, under no type of its own. */
+const isAuth = (error: SessionFailure): boolean => error.type === "provider.auth" || error.status === 401 || /not logged in|failed to authenticate|claude auth login/i.test(error.message);
+/** A reply longer than it may be is cut off elsewhere; Claude Code makes an error of it, once its own tries are spent. */
+const isTooLong = (error: SessionFailure): boolean => /exceeded the \d+ output token maximum/i.test(error.message);
 const LIMIT_TYPES = new Set(["provider.quota", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit"]);
 
 /** When a plan's limit ends, from the error, else from what the plan last said of itself. */
@@ -106,6 +111,16 @@ export function limitOf(error: SessionFailure, plan: { usedPercent: number; rese
   return { resetsAt: spent.length > 0 ? Math.max(...spent) : seconds + 5 * 3600 };
 }
 
+/** What Claude says of its plan with a refusal. */
+function rateLimitOf(error: SessionFailure): RateLimitState | undefined {
+  try {
+    const body = JSON.parse(error.response?.body ?? "") as Record<string, unknown> | null;
+    return parseRateLimit({ type: "rate_limit_event", rate_limit_info: body?.rateLimit ?? body });
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a file of the Clot's may be read for by the daemon in its place: the same verdict as on a `Read` of a main session. */
 export async function mayRead(options: RunnerOptions, file: string): Promise<Verdict> {
   const locked = lockDecision("Read", { file_path: file });
@@ -118,7 +133,7 @@ const AUDIT_SPECS = () => toolSpecs(confinedTools(new Proxy({}, { get: () => asy
 
 export interface EngineRunnerDeps {
   hub: EngineHub;
-  /** What a turn runs on. Absent: the ChatGPT model and effort it asks for. */
+  /** What a turn runs on. Absent: the model and effort it asks for. */
   modelOf?: (req: TurnRequest) => EngineModel;
   stopMs?: number;
 }
@@ -126,7 +141,6 @@ export interface EngineRunnerDeps {
 /** Runs a Clot's sessions on the engine. The daemon's session IDs stay what they are; `EngineSessions` maps them. */
 export class EngineRunner implements AgentRunner {
   readonly stableKeys = true;
-  readonly unasked = 0;
 
   constructor(
     private o: RunnerOptions,
@@ -142,7 +156,7 @@ export class EngineRunner implements AgentRunner {
   }
 
   modelOf(req: TurnRequest): EngineModel {
-    return this.d.modelOf?.(req) ?? { providerID: "openai", id: req.model, variant: req.effort };
+    return this.d.modelOf?.(req) ?? engineModelOf(req.model, req.effort);
   }
 
   startTurn(req: TurnRequest): TurnHandle {
@@ -165,12 +179,13 @@ export class EngineRunner implements AgentRunner {
         const kept = req.resume === undefined ? undefined : hub.sessions.get(req.resume);
         if (req.resume !== undefined && !kept) return { ...result, missing: true };
         let engineId = kept?.engineId;
-        if (engineId === undefined) {
-          // A session with nothing in it yet has no context to ask in: a new one, that goes again.
+        // As before a turn: OpenCode answers that there is no such session when its folder is not there. Beside a turn that runs it is.
+        if (engineId === undefined || !hub.laidOut(engineFolder(this.o.clot, "main"))) {
           const { path, instructions } = await hub.folders.sync(this.o.clot, "main", req.cwd ?? this.o.cwd ?? CWD, promptOf(req, this.o));
           await hub.offer(path, specsOf(req), false);
           await modelListed(hub, path, model, over.signal);
-          engineId = made = await createSession(hub, path, model, instructions);
+          // A session with nothing in it yet has no context to ask in: a new one, that goes again.
+          engineId ??= made = await createSession(hub, path, model, instructions);
         }
         req.onBegin?.();
         const text = req.context ? `${req.context}\n\n${req.prompt}` : req.prompt;
@@ -186,10 +201,13 @@ export class EngineRunner implements AgentRunner {
         // Nothing is what a try at a tool comes back as: no answer.
         if (data.text.trim() !== "") req.onText(data.text, undefined);
       } catch (error) {
-        if (missingSession(error)) result.missing = true;
-        else if (!hub.engine.current) result.interrupted = true;
+        if (missingSession(error)) {
+          result.missing = true;
+          console.error(`[${this.o.clot}] a side call on the engine found no session: ${problem(error)}`);
+        } else if (!hub.engine.current) result.interrupted = true;
         else if (!over.signal.aborted) {
-          const limit = /usage limit|quota/i.test(problem(error)) ? limitOf({ type: "provider.quota", message: "" }, hub.plan) : undefined;
+          if (isAuth({ type: "", message: problem(error) })) this.o.onAuthError?.();
+          const limit = /usage limit|quota/i.test(problem(error)) ? limitOf({ type: "provider.quota", message: "" }, hub.planOf(model)) : undefined;
           if (limit) result.limit = limit;
           console.error(`[${this.o.clot}] a side call on the engine failed: ${problem(error)}`);
         }
@@ -254,7 +272,7 @@ async function modelListed(hub: EngineHub, folder: string, model: EngineModel, s
     const { data } = await hub.api<{ data: { id: string; providerID: string; limit: { context: number } }[] }>("GET", "/api/model", { folder, signal });
     const found = data.find((one) => one.id === model.id && one.providerID === model.providerID);
     if (found) return found.limit;
-    if (Date.now() > end) throw new Error(`the ChatGPT plan does not offer ${model.id}: choose another model under Settings › Models`);
+    if (Date.now() > end) throw new Error(notOffered(model));
     await wait(500);
   }
 }
@@ -353,6 +371,8 @@ class EngineTurn implements HubTurn {
   private claudeId: string | undefined;
   private reading: Promise<void> = Promise.resolve();
   private own: Map<string, RunnableTool>;
+  /** What gave the answer that was there before the turn. */
+  private answered: EngineModel | undefined;
 
   constructor(
     private req: TurnRequest,
@@ -381,10 +401,14 @@ class EngineTurn implements HubTurn {
       resolve: (file) => hands.tools.resolve(o.clot, file),
       owns: (id) => this.hub.isBelow(id, this.engineId),
       skillName: (id) => folders.skillName(o.clot, this.kind, id),
-      skill: (id) => folders.skill(o.clot, this.kind, id),
+      skill: (id) => folders.skill(o.clot, this.kind, id, this.cwd, this.forSession),
       callTool: async (name, input) => (await this.own.get(name)?.run(input)) ?? { error: `Refused: ${name} is not available in this turn.` },
     };
     this.done = this.run();
+  }
+
+  private get forSession() {
+    return { id: this.sessionId, effort: this.req.effort };
   }
 
   private get guard() {
@@ -407,7 +431,7 @@ class EngineTurn implements HubTurn {
     clearTimeout(this.killTimer);
     // A cleanup that hangs holds up nobody.
     await Promise.race([this.leave().catch((error) => console.error(`[${this.o.clot}] clearing up after a turn failed: ${problem(error)}`)), wait(this.stopping ? 1_000 : 5_000)]);
-    if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.result.answeredBy ? { ...this.model, id: this.result.answeredBy.id } : this.model, this.tokens), wait(2_000)]);
+    if (this.tokens) await Promise.race([measure(this.hub, result, engineFolder(this.o.clot, this.kind), this.answered ?? this.model, this.tokens), wait(2_000)]);
     if (this.sessions.get(this.sessionId)) result.totalCostUsd = this.sessions.cost(this.sessionId);
     const lost = [...this.undelivered.values(), ...this.early.map((one) => one.promptId), ...this.failed].filter((id) => id !== undefined);
     if (lost.length > 0) result.undelivered = [...new Set(lost)];
@@ -453,7 +477,8 @@ class EngineTurn implements HubTurn {
 
     hub.add(this.engineId, this);
     const guard = this.guard;
-    await hub.engine.bridge.ask(path, "session", { sessionId: this.engineId, ...(guard ? { maxTokens: guard.budget.maxOutput, guarded: true } : {}) });
+    const { relimited } = (await hub.engine.bridge.ask(path, "session", { sessionId: this.engineId, ...(guard ? { maxTokens: guard.budget.maxOutput, guarded: true } : {}) })) as { relimited?: boolean };
+    if (relimited && planOfProvider(this.model.providerID) === "claude") await this.endClaude();
     const row = req.promptId ?? (req.rowId === undefined ? undefined : promptIdOf(req.rowId));
     const before = row === undefined || !there ? "new" : await this.earlier(row);
     if (before === "answered") return false;
@@ -470,8 +495,23 @@ class EngineTurn implements HubTurn {
     return true;
   }
 
+  /**
+   * Ends Claude's process of the session, which the next request starts again. It was started with the limit of its replies, and
+   * OpenCode keeps one that waits for a tool's result whatever the limit is now: a turn that was ended there left it waiting.
+   */
+  private async endClaude(): Promise<void> {
+    const { data } = await this.hub.api<{ data: StoredMessage[] }>("GET", `/api/session/${this.engineId}/message?order=desc&limit=100`);
+    const id = data.flatMap((message) => message.content?.map((part) => part.native?.sessionID) ?? []).find((one) => one !== undefined);
+    if (id === undefined) return;
+    await this.hub.engine.killClaude(id).catch((error) => {
+      // One that stays would take the next request under the old limit. The engine starts again, and the turn with it.
+      this.hub.engine.restart("Claude's process of a session would not end");
+      throw error;
+    });
+  }
+
   private async textOf(one: { prompt: string; context?: string; typed?: boolean }): Promise<string> {
-    const text = one.typed ? await this.hub.folders.typed(this.o.clot, this.kind, one.prompt, this.cwd) : one.prompt;
+    const text = one.typed ? await this.hub.folders.typed(this.o.clot, this.kind, one.prompt, this.cwd, this.forSession) : one.prompt;
     return one.context ? `${one.context}\n\n${text}` : text;
   }
 
@@ -499,7 +539,10 @@ class EngineTurn implements HubTurn {
     this.result.ok = this.result.responded = true;
     // Answered before this turn began, by what ran then.
     const { model } = after.filter((message) => message.type === "assistant" && message.model !== undefined).at(-1) ?? {};
-    if (model) this.result.answeredBy = { id: model.id, ...(model.variant === undefined ? {} : { effort: model.variant }) };
+    if (model) {
+      this.answered = { providerID: model.providerID, id: model.id, variant: model.variant ?? "" };
+      this.result.answeredBy = { id: fullId(model.id), ...(model.variant === undefined ? {} : { effort: model.variant }) };
+    }
     return "answered";
   }
 
@@ -598,7 +641,7 @@ class EngineTurn implements HubTurn {
     });
     hub.cleaning.set(engineId, cleaned);
     // Claude's process can hold the interrupt back while a tool of its own runs: it is ended by the ID it names on its command line.
-    this.killTimer = setTimeout(() => this.claudeId !== undefined && void hub.engine.killClaude(this.claudeId), this.o.stopKillMs ?? 5_000);
+    this.killTimer = setTimeout(() => this.claudeId !== undefined && void hub.engine.killClaude(this.claudeId).catch((error) => console.error(`[${this.o.clot}] ending Claude's process failed: ${problem(error)}`)), this.o.stopKillMs ?? 5_000);
     this.stopTimer = setTimeout(() => this.finish(), this.d.stopMs ?? STOP_MS);
   }
 
@@ -718,13 +761,23 @@ class EngineTurn implements HubTurn {
       else this.result.interrupted = true;
       return this.finish();
     }
-    if (error) {
-      const limit = limitOf(error, this.hub.plan);
+    if (error && this.guard && isTooLong(error)) this.guard.halt();
+    else if (error) {
+      // A refusal for the limit is no finished step: what it says of Claude's windows comes with the error.
+      const state = planOfProvider(this.model.providerID) === "claude" ? rateLimitOf(error) : undefined;
+      if (state) this.o.onRateLimit?.(state);
+      const limit = limitOf(error, this.hub.planOf(this.model));
       if (limit) this.result.limit = limit;
-      else if (error.type === "provider.auth" || error.status === 401) this.o.onAuthError?.();
+      else if (isAuth(error)) this.authFailed();
       if (!limit) console.error(`[${this.o.clot}] the engine's turn failed: ${error.type}: ${error.message.slice(0, 300)}`);
     }
     this.finish();
+  }
+
+  /** The sign-in was refused. Where that is put right meanwhile the turn is run again; on the server's own token only a person can. */
+  private authFailed(): void {
+    if (this.o.onAuthError?.() === "again") this.result.interrupted = true;
+    else if (planOfProvider(this.model.providerID) === "claude") this.say(`auth:${this.firstSent}`, DEAD_TOKEN_MESSAGE);
   }
 
   onEvent({ type, data }: EngineEvent): void {
@@ -777,7 +830,10 @@ class EngineTurn implements HubTurn {
         const tokens = data.tokens as Tokens | undefined;
         if (tokens) this.step(data.assistantMessageID, this.model.id, tokens, true);
         const state = parseRateLimit({ type: "rate_limit_event", rate_limit_info: data.native?.rateLimit ?? data.native?.["claude-agent"]?.rateLimit });
-        if (state) this.o.onRateLimit?.(state);
+        if (state) {
+          this.hub.claudeSaid(state);
+          this.o.onRateLimit?.(state);
+        }
         if (guard && tokens) {
           const input = tokens.input + tokens.cache.read + tokens.cache.write;
           // Late, when the next request has begun: the estimate it began with stays.
