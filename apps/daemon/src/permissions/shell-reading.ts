@@ -196,17 +196,21 @@ const GIT_SHOW = new Set(["diff", "show", "blame", "grep"]);
 const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", "rm", "chmod", "chown", "mkdir", "rmdir", "unlink", "shred", "rsync"]);
 /** Commands that put a packed or unpacked file in the stead of the one they are given, unless an option says to leave it. */
 const REPACK = new Set(["gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma"]);
-/** The options of theirs that take no value. Any other may take what follows it (`-Sc` is a suffix, not `-c`), so the file then counts as written. */
-const NO_VALUE = /^(?:-[cdefhklLnNqrtvz0-9]+|--(?:stdout|to-stdout|list|test|keep|force|quiet|verbose|decompress|uncompress|compress))$/;
-const READS_OUT = /^(?:-[^-]*[clt].*|--(?:stdout|to-stdout|list|test))$/;
-const KEEPS = /^(?:-[^-]*k.*|--keep)$/;
-function repackOptions(args: string[]): { readsOut: boolean; keeps: boolean; suffix?: string } {
-  const end = args.indexOf("--");
-  const before = args.slice(0, end < 0 ? args.length : end);
-  const options = before.filter((word) => word.startsWith("-") && word.length > 1);
-  const plain = options.every((word) => NO_VALUE.test(word));
-  const suffix = before.map((word, i) => (word === "-S" || word === "--suffix" ? before[i + 1] : /^(?:-S|--suffix=)(.+)$/.exec(word)?.[1])).find((one) => one !== undefined);
-  return { readsOut: plain && options.some((word) => READS_OUT.test(word)), keeps: plain && options.some((word) => KEEPS.test(word)), ...(suffix === undefined ? {} : { suffix }) };
+/** The options of theirs that are known to take no value. With any other, what the command does to which file is not known. */
+const PACK_OPTION = /^(?:-[cdefhklLnNqrtvz0-9]+|--(?:stdout|to-stdout|list|test|keep|force|quiet|verbose|best|fast|recursive|decompress|uncompress|compress))$/;
+const UNPACKERS = new Set(["gunzip", "bunzip2", "unxz", "unlzma"]);
+const packSuffix = (name: string): string => (name.includes("bzip2") || name === "bunzip2" ? ".bz2" : name.includes("xz") ? ".xz" : name.includes("lzma") ? ".lzma" : ".gz");
+const unpacked = (file: string): string => file.replace(/\.(?:tgz|taz|txz|tbz2?)$/, ".tar").replace(/\.(?:gz|bz2|xz|lzma|Z)$/, "");
+
+/** What one of them does with the files it is given; undefined when its options do not tell. */
+function repack(name: string, words: string[]): { readsOut: boolean; keeps: boolean; unpacks: boolean } | undefined {
+  const end = words.indexOf("--");
+  const options = words.slice(0, end < 0 ? words.length : end).filter((word) => word.startsWith("-") && word.length > 1);
+  if (!options.every((word) => PACK_OPTION.test(word))) return undefined;
+  const has = (letter: string, ...long: string[]) => options.some((word) => (word.startsWith("--") ? long.includes(word.slice(2)) : word.includes(letter)));
+  // Asked to compress as well, which of the two holds is the later one: then it counts as writing.
+  const looks = (has("l", "list") || has("t", "test")) && !has("z", "compress");
+  return { readsOut: has("c", "stdout", "to-stdout") || looks, keeps: has("k", "keep"), unpacks: UNPACKERS.has(name) || has("d", "decompress", "uncompress") };
 }
 
 /** The words that can name a file: all but the options, and what an option is given with `=`. */
@@ -436,6 +440,8 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
   const note = (into: Set<string>, files: string[]) => {
     for (const file of files.flatMap(spelled)) into.add(file);
   };
+  /** What git shows from folders its own options name, which are worked out once every folder of the line is known. */
+  const elsewhere: NonNullable<ReturnType<typeof gitFolders>>[] = [];
   const whole = walk(line, (_, { from, to }, runs) => {
     note(read, from);
     note(write, to);
@@ -450,29 +456,19 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
         const inside = gitFolders(run);
         // Paths after `-C` or `--work-tree` are in that folder, for this command alone.
         if (inside === undefined) note(read, args);
-        else {
-          let from = [...folders];
-          const trees: string[] = [];
-          for (const { moves, folder } of inside.named) {
-            const next = spelled(folder).flatMap((to) => from.map((one) => path.posix.resolve(one, home(to))));
-            // A work tree is where git's paths may be; where it stands stays one they may be in too.
-            if (moves) from = next;
-            else trees.push(...next);
-          }
-          const at = [...new Set([...from, ...trees])];
-          if (at.length > FOLDERS) return false;
-          note(read, inside.rest.flatMap(spelled).flatMap((file) => at.map((folder) => path.posix.resolve(folder, home(file)))));
-        }
+        else elsewhere.push(inside);
       }
       // The file it is given is read, whatever the options. Unless they say to read it out, another comes beside it, and it goes
       // unless they say to keep it.
       if (REPACK.has(name)) {
         note(read, args);
-        const does = repackOptions(run.slice(1));
+        const does = repack(name, run.slice(1));
+        if (does === undefined) return false;
+        // Named without its ending, an unpacker takes the packed file of that name, and writes the one named.
+        if (does.unpacks) note(read, args.map((file) => (unpacked(file) === file ? `${file}${packSuffix(name)}` : file)));
         if (!does.readsOut) {
           if (!does.keeps) note(write, args);
-          const suffix = does.suffix ?? `.${name === "bzip2" ? "bz2" : name === "xz" || name === "lzma" ? name : "gz"}`;
-          note(write, args.map((file) => (/\.(?:gz|bz2|xz|lzma)$/.test(file) ? file.replace(/\.\w+$/, "") : `${file}${suffix}`)));
+          note(write, args.map((file) => (does.unpacks ? unpacked(file) : `${file}${packSuffix(name)}`)));
         }
       }
       if (folders.size > FOLDERS) return false;
@@ -481,6 +477,19 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
     }
     return true;
   });
+  for (const { named, rest } of elsewhere) {
+    let from = [...folders];
+    const trees: string[] = [];
+    for (const { moves, folder } of named) {
+      const next = spelled(folder).flatMap((to) => from.map((one) => path.posix.resolve(one, home(to))));
+      // A work tree is where git's paths may be; where it stands stays one they may be in too.
+      if (moves) from = next;
+      else trees.push(...next);
+      if (from.length + trees.length > FOLDERS) return null;
+    }
+    const at = [...new Set([...from, ...trees])];
+    for (const file of rest.flatMap(spelled)) for (const folder of at) read.add(path.posix.resolve(folder, home(file)));
+  }
   if (!whole || tooMany) return null;
   return { read: [...read].flatMap(paths), write: [...write].flatMap(paths) };
 }

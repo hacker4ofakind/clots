@@ -24,6 +24,7 @@ describe("a file rule on a shell line", () => {
     expect(covers("Read(//etc/app/secret)", "git -C /etc/other diff secret")).toBe(false);
     expect(covers(`Read(/${WORKTREE}/secret)`, "git --work-tree /etc/app diff secret")).toBe(true);
     expect(covers("Read(//etc/app/secret)", "git --config-env a=B -C /etc/app diff secret")).toBe(true);
+    expect(covers("Read(//etc/app/secret)", "while true; do git -C . diff secret; cd /etc/app; done")).toBe(true);
     // It is git's folder alone: what stands beside it on the line is where the shell is.
     expect(covers("Edit(//etc/app/notes)", "git -C /etc/app diff x; echo hi > notes")).toBe(false);
     expect(covers("Read(//etc/app/secret)", "git -C /etc/app diff x && cat secret")).toBe(false);
@@ -37,6 +38,11 @@ describe("a file rule on a shell line", () => {
     expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gzip -k notes.txt")).toBe(false);
     expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip -k notes.txt")).toBe(true);
     expect(covers(`Edit(/${WORKTREE}/notes.txt.old)`, "gzip -S .old notes.txt")).toBe(true);
+    // Unpacking, the name without its ending is the file written, and compressing outdoes a look.
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "gunzip -k notes.txt")).toBe(true);
+    expect(covers(`Read(/${WORKTREE}/notes.txt.gz)`, "gunzip -c notes.txt")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.tar)`, "gunzip notes.tgz")).toBe(true);
+    expect(covers(`Edit(/${WORKTREE}/notes.txt)`, "xz -tz notes.txt")).toBe(true);
     for (const command of ["gzip -c notes.txt", "gzip --stdout notes.txt", "gzip -l notes.txt", "gzip -tv notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(false);
   });
 
