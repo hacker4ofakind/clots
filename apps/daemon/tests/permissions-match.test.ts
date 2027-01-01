@@ -30,6 +30,13 @@ describe("a file rule on a shell line", () => {
     expect(covers(`Edit(/${WORKTREE}/notes.txt.gz)`, "gzip notes.txt")).toBe(true);
     for (const command of ["gzip -c notes.txt", "gzip --stdout notes.txt", "gzip -l notes.txt", "gzip -tv notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(false);
   });
+
+  it("takes an option's value for no flag, and counts what is read out as read", () => {
+    for (const command of ["gzip -Sc notes.txt", "gzip -S -c notes.txt", "gzip --suffix=.c -l -S c notes.txt", "xz -Ccrc32 notes.txt", "gzip -- -c notes.txt"]) expect(covers(`Edit(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    for (const command of ["gzip -c notes.txt", "xz -dc notes.txt", "bzip2 -c notes.txt", "gunzip -c notes.txt", "bzcat notes.txt", "xzcat notes.txt", "lzcat notes.txt"]) {
+      expect(covers(`Read(/${WORKTREE}/notes.txt)`, command), command).toBe(true);
+    }
+  });
 });
 
 describe("Delete", () => {

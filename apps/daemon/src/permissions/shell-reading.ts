@@ -189,14 +189,21 @@ function tick(source: string, from: number): number {
 }
 
 /** Commands whose arguments are files they show. */
-const SHOW = new Set(["cat", "head", "tail", "sed", "less", "more", "nl", "tac", "awk", "gawk", "cut", "sort", "uniq", "wc", "grep", "egrep", "fgrep", "rg", "strings", "xxd", "od", "hexdump", "base64", "diff", "cmp", "comm", "join", "paste", "column", "fold", "fmt", "rev", "expand", "unexpand", "iconv", "split", "jq", "cp", "mv", "ln", "source", ".", "file", "stat", "ls", "dir", "tree", "du", "find", "readlink", "realpath", "md5sum", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "cksum", "sum", "shasum", "zcat", "gzip"]);
+const SHOW = new Set(["cat", "head", "tail", "sed", "less", "more", "nl", "tac", "awk", "gawk", "cut", "sort", "uniq", "wc", "grep", "egrep", "fgrep", "rg", "strings", "xxd", "od", "hexdump", "base64", "diff", "cmp", "comm", "join", "paste", "column", "fold", "fmt", "rev", "expand", "unexpand", "iconv", "split", "jq", "cp", "mv", "ln", "source", ".", "file", "stat", "ls", "dir", "tree", "du", "find", "readlink", "realpath", "md5sum", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "b2sum", "cksum", "sum", "shasum", "zcat", "bzcat", "xzcat", "lzcat"]);
 /** Git's commands whose arguments can be files they show. */
 const GIT_SHOW = new Set(["diff", "show", "blame", "grep"]);
 /** Commands whose arguments are files they write. */
 const WRITE = new Set(["tee", "touch", "truncate", "cp", "mv", "ln", "install", "rm", "chmod", "chown", "mkdir", "rmdir", "unlink", "shred", "rsync"]);
 /** Commands that put a packed or unpacked file in the stead of the one they are given, unless an option says to leave it. */
 const REPACK = new Set(["gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma"]);
-const LEAVES_IT = /^(?:-[a-zA-Z0-9]*[clt][a-zA-Z0-9]*|--(?:stdout|to-stdout|list|test))$/;
+/** The options of theirs that take no value. Any other may take what follows it (`-Sc` is a suffix, not `-c`), so the file then counts as written. */
+const NO_VALUE = /^(?:-[cdefhklLnNqrtvz0-9]+|--(?:stdout|to-stdout|list|test|keep|force|quiet|verbose|decompress|uncompress|compress))$/;
+const LEAVES_IT = /^(?:-[^-]*[clt].*|--(?:stdout|to-stdout|list|test))$/;
+function leavesIt(args: string[]): boolean {
+  const end = args.indexOf("--");
+  const options = args.slice(0, end < 0 ? args.length : end).filter((word) => word.startsWith("-") && word.length > 1);
+  return options.every((word) => NO_VALUE.test(word)) && options.some((word) => LEAVES_IT.test(word));
+}
 
 /** A word so far, where a quote or a backslash ends the name of a variable that what follows would go on with (`"$F"more`). */
 const ended = (word: string, next: string | undefined): string => (/\w/.test(next ?? "") ? word.replace(/\$([A-Za-z_]\w*)$/, "${$1}") : word);
@@ -421,8 +428,9 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
         });
         if (args.some((word) => GIT_SHOW.has(word))) note(read, args);
       }
-      // The file it is given goes, and another comes beside it.
-      if (REPACK.has(name) && !run.some((word) => LEAVES_IT.test(word))) {
+      // The file it is given is read, whatever the options. Unless they say to leave it, it goes and another comes beside it.
+      if (REPACK.has(name)) note(read, args);
+      if (REPACK.has(name) && !leavesIt(run.slice(1))) {
         note(write, args);
         note(write, args.map((file) => (/\.(?:gz|bz2|xz|lzma)$/.test(file) ? file.replace(/\.\w+$/, "") : `${file}.${name === "bzip2" ? "bz2" : name === "xz" || name === "lzma" ? name : "gz"}`)));
       }
