@@ -20,7 +20,7 @@ Code directly. The daemon keeps everything that makes a Clot a Clot.
 Success means:
 
 - With only a Claude plan connected, Clots does everything it does today except the
-  claude.ai connectors.
+  claude.ai connectors and the skills of Claude Code's own.
 - With only a ChatGPT plan connected, setup finishes and the main chat, workers, triage,
   reviews, rewind and session close all work.
 - A self-hosted model behind an OpenAI-style API can hold a chat and call tools.
@@ -35,7 +35,8 @@ move the daemon to Rust.
    - **1a.** The engine is built and proved with one test Clot on a ChatGPT plan. Every
      other Clot stays on Claude Code as it is.
    - **1b.** The Clots on Claude move to the engine. The only visible changes are that
-     the connectors are gone, and the skills of Claude Code's own (section 3). The old engine is removed after two weeks of daily use.
+     the connectors are gone, and the skills of Claude Code's own (section 3). The old engine
+     is removed after two weeks of daily use.
 2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, the composer
    picker, the plan new Clots start on, and setup for any provider. The roles and the Models page exist before 1b, for the
    Claude plan and the test Clot's ChatGPT plan, and this stage extends them.
@@ -138,7 +139,10 @@ switched-off tools carry one.
 
 Claude Code matches some permission rules itself; on the engine the daemon matches them all,
 more widely. A file rule on a shell line matches the words of the line: a glob, a variable or a
-link already in the workspace reaches a file without naming it.
+link already in the workspace reaches a file without naming it. The daemon works out the
+variables a line sets and follows links, and refuses what Claude Code refuses; what a line
+computes (`$( )`, a loop, `xargs`) gets past a file rule, as it does past Claude Code. These
+rules are a guard, not a sandbox.
 
 ### When the plugin is missing
 
@@ -172,12 +176,14 @@ execute in the daemon, so a server's keys stay there.
 | Checks before a reply is shown (Claritee) | The plugin's `idle` hook, which can add a message and carry on |
 | Stop | Session interrupt; a command still running in the Clot's container is killed |
 | Rewind | Revert to the message without touching files, then commit. The daemon still withdraws asks and deletes chat rows itself |
-| Close: audit, decision window, recap | The same stages. During the audit every tool but the audit's own is refused when it is called, and none is hidden, so the cached prompt still matches |
+| Close: audit, decision window, recap | The same stages. A reply of the audit has a limit, which ends with it: Claude's process is ended when the limit changes, and a reply over it counts as over budget, not as a failure. During the audit every tool but the audit's own is refused when it is called, and none is hidden, so the cached prompt still matches |
 | Context rollover | The daemon still closes a main session before it is full, so automatic compaction is off for main sessions. Workers have no rollover: theirs is on |
 | Skills and agents from imports | The same allow-list copies, given to the engine per Clot |
 | Commands | Expanded by the daemon and sent as a prompt. OpenCode would run shell blocks inside them in the engine |
 
 - The daemon records which OpenCode message belongs to which chat message, for rewind.
+- Web search runs on the Claude plan for a Clot on Claude. A Clot on a ChatGPT plan has none,
+  since that route brings no search.
 - The daemon's own record decides what happened in a turn. After losing the event stream
   it reads the session's messages before it does anything else.
 - A Clot's imported skills, rules and agents are visible to that Clot's sessions only.
@@ -198,7 +204,9 @@ Only one engine may use the Claude sign-in at a time, since both would renew it.
 Clot on ChatGPT does not touch it, so in part 1a both engines run. The switch
 waits until every Clot has its recap; a usage limit makes it wait, and Clots work on the
 old engine meanwhile. A Clot whose recap fails three times gets one made by the daemon from
-its last messages, and its chat says so.
+its last messages, and its chat says so. An engine that does not get ready leaves every Clot
+on the old one, and the app says why and what to do; while it is tried, for two to four
+minutes, the Clots on Claude do not answer.
 
 The old engine stays selectable with `engine: "claude-code"` in the configuration for two
 weeks of daily use after the move. Going back works the same way in reverse. Then the old
@@ -355,4 +363,13 @@ Part 1a proved these on the laptop and the Pi:
 - Claude's plan usage and ChatGPT's reach the daemon.
 - Instructions and skills stay with their Clot, and a model works in the Clot's paths.
 
-Not yet seen: a real ChatGPT limit error.
+Part 1b proved these on the laptop, with the real Clots and the owner's Claude plan:
+
+- The Clots move to the engine and back from recaps, with chats, workers, pull requests and
+  the sign-in kept, and a message sent during the move is known afterwards.
+- Two plans work side by side on one engine, at a measured peak of about 1,030 MB with twelve
+  of Claude's processes.
+- The Claude sign-in lives in the engine alone: no Clot's container holds any of it.
+
+Not yet seen: a real ChatGPT limit error, a renewal of Claude's login in the engine when its
+access token runs out, and the engine with Claude on the Pi.
