@@ -479,15 +479,15 @@ export function filesIn(line: string, cwd: string): { read: string[]; write: str
   });
   for (const { named, rest } of elsewhere) {
     let from = [...folders];
-    const trees: string[] = [];
+    const under = (folder: string) => spelled(folder).flatMap((to) => from.map((one) => path.posix.resolve(one, home(to))));
     for (const { moves, folder } of named) {
-      const next = spelled(folder).flatMap((to) => from.map((one) => path.posix.resolve(one, home(to))));
-      // A work tree is where git's paths may be; where it stands stays one they may be in too.
-      if (moves) from = next;
-      else trees.push(...next);
-      if (from.length + trees.length > FOLDERS) return null;
+      if (moves) from = under(folder);
+      if (from.length > FOLDERS) return null;
     }
-    const at = [...new Set([...from, ...trees])];
+    // A work tree is taken from where every `-C` has led, wherever it stands among them. It is where git's paths may be; where git
+    // stands stays a place they may be in too.
+    const at = [...new Set([...from, ...named.filter(({ moves }) => !moves).flatMap(({ folder }) => under(folder))])];
+    if (at.length > FOLDERS) return null;
     for (const file of rest.flatMap(spelled)) for (const folder of at) read.add(path.posix.resolve(folder, home(file)));
   }
   if (!whole || tooMany) return null;
