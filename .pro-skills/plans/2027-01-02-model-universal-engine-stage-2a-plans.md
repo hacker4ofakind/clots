@@ -61,7 +61,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - A new worker goes to the other plan when the Clot's is spent or its fullest five-hour or weekly window is at 90% or more (`ROLLOVER_PERCENT`), and the other is connected, ready, not spent and under 90%. Otherwise it is queued as today.
 - A gate is the person's wish to keep the plan free at certain hours, not a shortage. A worker held by a gate stays held and does not go elsewhere.
 - An explicit model in `start_session`, when the person's own words ask for it (`namedByUser`), may be of the other plan if that is connected. It is then not moved by overflow.
-- Gates read the meter of the main chat's plan for a main chat, and of the worker's plan for a worker. ChatGPT's windows come in `codex.rate_limits` with a length in minutes; those of 300 and 10,080 minutes are the two the gates know. Others are shown and gate nothing.
+- Gates read the meter of the main chat's plan for a main chat, and of the worker's plan for a worker. ChatGPT's windows come in `codex.rate_limits` with a length in minutes; those of 300 and 10,080 minutes are the two the gates know. Others are shown and gate nothing. On 2027-01-02 the owner's plan reported only the weekly one, so a missing five-hour window is normal and gates nothing.
 - `usageRollover` starts a fresh session when Claude's five-hour window is nearly used up. It stays Claude's alone: on ChatGPT it was not measured to help.
 - An engine banner is per plan already (`EngineState` by plan). A Clot whose chat is on a plan that is not signed in waits; its workers on the other plan go on.
 
@@ -183,10 +183,10 @@ export const QUICK: Record<Plan, { id: string; effort: Effort }>;  // models.ts
 - [ ] Task 4 complete
 
 ### Task 5: Quick checks and the OpenAI column
-**Files:** `src/engine/ask-model.ts`, `browser/reviewer.ts`, `composio/reviewer.ts`, `composio/actions.ts`, `daemon.ts`, `scripts/unattended.ts` (create), the spec (section 6)
+**Files:** `src/engine/ask-model.ts`, `browser/reviewer.ts`, `composio/reviewer.ts`, `composio/actions.ts`, `daemon.ts`, the spec (section 6)
 **Build:**
 - The reviewer's model by plan with the fallback, its cost booked as now, its name in the reason.
-- Run both live suites, put results and cost in the spec's section 6, and change `QUICK` or `DEFAULT_MODELS` where they say so. Saved choices of the person are never changed.
+- Both live suites have run, and their results are in the spec's section 6: `QUICK` and `DEFAULT_MODELS` stand as written there.
 
 **Tests (behaviours):**
 - A ChatGPT Clot's check runs on Luna, and on Haiku while ChatGPT is not ready

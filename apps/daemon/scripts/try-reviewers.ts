@@ -28,7 +28,9 @@ const env = execFileSync("docker", ["exec", ENGINE_CONTAINER, "cat", "/engine/ru
 const read = (key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(env)![1]!;
 const home = execFileSync("docker", ["inspect", "-f", '{{range .Mounts}}{{if eq .Destination "/home/clot"}}{{.Name}}{{end}}{{end}}', ENGINE_CONTAINER], { encoding: "utf8" }).trim();
 const state = JSON.stringify({ password: read("OPENCODE_PASSWORD"), startId: read("CLOTS_START_ID") });
-const engine = new EngineContainer({ state: { get: () => state, set: () => { throw new Error("the running engine could not be joined"); } }, ...(home ? { claude: () => ({ volume: home }) } : {}) });
+const engine = new EngineContainer({ state: { get: () => state, set: () => undefined }, ...(home ? { claude: () => ({ volume: home }) } : {}) });
+// The engine is only ever joined: a start of its own would remove the running one.
+(engine as unknown as { launch(): Promise<never> }).launch = () => Promise.reject(new Error("the running engine could not be joined, and it is left as it is"));
 await engine.start();
 
 const times: number[] = [];

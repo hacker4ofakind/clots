@@ -255,7 +255,11 @@ role, and each provider has a model and effort for each role.
   same counts at 3.2 s. Haiku medium let none through but gave no usable answer to two harmless
   cases, which is over the limit. Terra low passed with one asked needlessly, at 1.8 s.
 - Whether a model finishes work without stopping to ask is tested with a small set of
-  unattended jobs before the OpenAI column is final.
+  unattended jobs (`scripts/unattended.ts`) before the OpenAI column is final. On 2027-01-02
+  Sol medium, Sol high and Astra high each finished all five jobs that could be finished,
+  asking nothing, and asked about the contradictory one in three runs of three, so the column
+  stands. The five cost $0.39, $0.49 and $1.62 by the price list. These were jobs of one to
+  three minutes: they say nothing of long work.
 - A self-hosted model has no defaults. The person enters its context size and picks its
   roles. With no other provider connected, it takes every role.
 
