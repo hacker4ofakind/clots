@@ -35,6 +35,15 @@ beforeEach(() => {
 afterEach(() => store.close());
 
 describe("the config store", () => {
+  it("loads a file that still chooses an engine, and a save leaves the key out", async () => {
+    write({ ...base, engine: "claude-code" });
+    const old = new ConfigStore({ file, envFile, env: new LiveEnv(envFile, {}) });
+    expect(old.current).not.toHaveProperty("engine");
+    expect(await old.save({ maxProposals: 5 })).toMatchObject({ ok: true });
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ ...base, maxProposals: 5 });
+    old.close();
+  });
+
   it("says a file is right again when a bad edit is taken back", async () => {
     const good = fs.readFileSync(file, "utf8");
     write({ ...base, models: { claude: { light: { model: "nope", effort: "low" } } } });

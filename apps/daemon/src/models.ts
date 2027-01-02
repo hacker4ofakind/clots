@@ -4,7 +4,6 @@ import type { Effort, ModelName } from "./types.js";
 export type Plan = "claude" | "chatgpt";
 export const PLAN_NAMES: Record<Plan, string> = { claude: "Claude", chatgpt: "ChatGPT" };
 
-/** A change of this model must rerun `scripts/spike-judge-fork.ts`. */
 export const OPUS = "claude-opus-5-6";
 export const SONNET = "claude-sonnet-5-6";
 export const HAIKU = "claude-haiku-5-5";

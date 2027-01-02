@@ -4,7 +4,7 @@ import { claudeLoginStatusSchema } from "@clots/ui-api-schemas";
 import { EventBus } from "../../src/ui-api/events.js";
 import { registerClaudeLoginRoutes } from "../../src/ui-api/routes/claude-login.js";
 import { UiApi } from "../../src/ui-api/server.js";
-import type { ClaudeAccountState } from "../../src/agent/claude-account.js";
+import type { ClaudeAccountState } from "../../src/engine/account.js";
 import type { LoginAttempt } from "../../src/agent/claude-login.js";
 
 let api: UiApi;

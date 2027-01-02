@@ -1,49 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-/** What the fake Agent SDK was asked, and how its sessions behave. */
-const fake = vi.hoisted(() => ({
-  options: [] as any[],
-  sent: [] as any[],
-  killed: [] as string[],
-  exists: [] as string[],
-  end: undefined as undefined | (() => void),
-}));
-
-vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@anthropic-ai/claude-agent-sdk")>()),
-  query: ({ prompt, options }: { prompt: AsyncIterable<any>; options: any }) => {
-    fake.options.push(options);
-    let end!: () => void;
-    const over = new Promise<void>((resolve) => (end = resolve));
-    fake.end = end;
-    return {
-      interrupt: async () => end(),
-      mcpServerStatus: async () => [],
-      async *[Symbol.asyncIterator]() {
-        yield { type: "system", subtype: "init" };
-        void (async () => {
-          for await (const message of prompt) fake.sent.push(message);
-        })();
-        await over;
-      },
-    };
-  },
-}));
-
-vi.mock("../src/agent/container.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/agent/container.js")>()),
-  sessionExists: (_container: string, id: string) => {
-    fake.exists.push(id);
-    return false;
-  },
-  killSession: async (_container: string, id: string) => {
-    fake.killed.push(id);
-    fake.end?.();
-  },
-  makeSpawn: () => () => ({}),
-}));
-
-import { SdkRunner, turnOptions, type AgentRunner, type MainTurnRequest, type RunnerOptions, type TurnHandle, type TurnRequest, type TurnResult } from "../src/agent/runner.js";
+import type { AgentRunner, MainTurnRequest, TurnHandle, TurnRequest, TurnResult } from "../src/agent/runner.js";
+import { judgeCall, type LiveTurn } from "../src/engine/judge.js";
 import { Clot, type ClotDeps } from "../src/clot.js";
 import type { ClotEvent } from "../src/events/types.js";
 import { SpendLog } from "../src/spend.js";
@@ -51,92 +8,17 @@ import { Store } from "../src/store.js";
 import { OPUS } from "../src/models.js";
 import { FakeConversation } from "./helpers/conversation.js";
 
-const options = (req: TurnRequest, o: RunnerOptions = { clot: "graphite", env: {} }) => turnOptions(req, o);
-const sideOf = (id: string) => ({ id, abort: new AbortController() });
-const request = (over: Partial<MainTurnRequest> = {}): MainTurnRequest => ({ role: "main", prompt: "judge", resume: "parent", effort: "low", model: OPUS, onText: () => undefined, ...over });
-
-beforeEach(() => {
-  fake.options = [];
-  fake.sent = [];
-  fake.killed = [];
-  fake.exists = [];
-});
-
-/** The answer of the hook that runs before every tool call, as a decision. */
-async function hook(req: MainTurnRequest, toolName: string, input: unknown): Promise<unknown> {
-  const answer = (await options(req).hooks!.PreToolUse![0]!.hooks[0]!({ hook_event_name: "PreToolUse", tool_name: toolName, tool_input: input } as never, "call-1", { signal: new AbortController().signal })) as any;
-  return answer.hookSpecificOutput?.permissionDecisionReason;
-}
-
+// What the runner does with a side call (its words verbatim, its own end, nothing left in the session) is in engine/runner-turns.test.ts.
 describe("a side request", () => {
-  it("sends a main turn's own options but for effort, fork, persistence, session id and the refusal of tools", async () => {
-    const runner = new SdkRunner({ clot: "graphite", env: {}, systemPrompt: "S", userRules: () => "R", pluginDirs: () => ["/opt/p"] });
-    const run = async (req: TurnRequest) => {
-      const turn = runner.startTurn(req);
-      turn.stop();
-      await turn.done;
-      return fake.options.at(-1);
-    };
-    const main = await run(request({ effort: "medium", roster: "\n\nRoster" }));
-    const side = sideOf("11111111-1111-4111-8111-111111111111");
-    const forked = await run(request({ roster: "\n\nRoster", noTools: true, side }));
-
-    const { effort: mainEffort, hooks: _h1, canUseTool: _c1, spawnClaudeCodeProcess: _s1, ...mainRest } = main;
-    const { effort, hooks: _h2, canUseTool: _c2, spawnClaudeCodeProcess: _s2, forkSession, persistSession, sessionId, abortController, ...rest } = forked;
-    expect(mainEffort).toBe("medium");
-    expect(effort).toBe("low");
-    expect(forkSession).toBe(true);
-    expect(persistSession).toBe(false);
-    expect(sessionId).toBe(side.id);
-    expect(abortController).toBe(side.abort);
-    expect(rest).toEqual(mainRest);
-    expect(rest.resume).toBe("parent");
-  });
-
-  it("of a session that has not started is a new unsaved one, and looks for no transcript", async () => {
-    const runner = new SdkRunner({ clot: "graphite", env: {} });
-    const side = sideOf("22222222-2222-4222-8222-222222222222");
-    const turn = runner.startTurn(request({ resume: undefined, newSessionId: side.id, noTools: true, side }));
-    turn.stop();
-    await turn.done;
-
-    expect(fake.options.at(-1)).toMatchObject({ sessionId: side.id, persistSession: false });
-    expect(fake.options.at(-1)).not.toHaveProperty("forkSession");
-    expect(fake.options.at(-1)).not.toHaveProperty("resume");
-    expect(fake.exists).toEqual([]);
-  });
-
   it("is refused every tool, the daemon's, MCP ones and reads included", async () => {
-    const req = request({ noTools: true, side: sideOf("33333333-3333-4333-8333-333333333333") });
-    for (const [name, input] of [["Read", { file_path: "/workspace/repo/a" }], ["Bash", { command: "ls" }], ["mcp__clots__email_send", {}], ["mcp__claude_ai_Docs__read", {}], ["Write", { file_path: "/home/clot/.claude/x.md" }]] as const) {
-      expect(await hook(req, name, input)).toBe("Refused: this turn uses no tools. Answer in words.");
-    }
-    const canUse = options(req).canUseTool!;
-    expect(await canUse("Read", {}, {} as never)).toMatchObject({ behavior: "deny", message: "Refused: this turn uses no tools. Answer in words." });
-  });
-
-  it("sends its question verbatim", async () => {
-    const runner = new SdkRunner({ clot: "graphite", env: { CLAUDE_CODE_OAUTH_TOKEN: "t" } });
-    const turn = runner.startTurn(request({ prompt: "see @/srv/clots/.env", noTools: true, side: sideOf("44444444-4444-4444-8444-444444444444") }));
-    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
-    expect(fake.sent[0].client_composed).toBe(true);
-    turn.stop();
-    await turn.done;
-  });
-
-  it("is killed by its own id, not the parent's: the running turn of the user keeps going", async () => {
-    vi.useFakeTimers();
-    try {
-      const runner = new SdkRunner({ clot: "graphite", env: {}, stopKillMs: 10 });
-      const side = sideOf("55555555-5555-4555-8555-555555555555");
-      const turn = runner.startTurn(request({ noTools: true, side }));
-      await vi.advanceTimersByTimeAsync(0);
-      side.abort.abort();
-      await vi.advanceTimersByTimeAsync(20);
-      await turn.done;
-      expect(fake.killed).toEqual([side.id]);
-    } finally {
-      vi.useRealTimers();
+    const request: MainTurnRequest = { role: "main", prompt: "judge", resume: "parent", effort: "low", model: OPUS, onText: () => undefined, noTools: true, side: { id: "33333333-3333-4333-8333-333333333333", abort: new AbortController() } };
+    // Whether its request says so by `noTools` or by being a side session.
+    for (const req of [request, { ...request, side: undefined }, { ...request, noTools: undefined }]) {
+      const turn: LiveTurn = { clot: "graphite", kind: "main", cwd: "/workspace/repo", request: req, options: { clot: "graphite", env: {} }, granted: new Set() };
+      for (const [name, input] of [["Read", { file_path: "/workspace/repo/a" }], ["Bash", { command: "ls" }], ["mcp__clots__email_send", {}], ["mcp__claude_ai_Docs__read", {}], ["Write", { file_path: "/home/clot/.claude/x.md" }]] as const) {
+        expect(await judgeCall(turn, name, [{ name, input }])).toEqual({ ok: false, reason: "Refused: this turn uses no tools. Answer in words." });
+        turn.granted.clear();
+      }
     }
   });
 });

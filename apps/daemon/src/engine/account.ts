@@ -1,5 +1,11 @@
-import { DEAD_LOGIN_MESSAGE, type ClaudeAccountState } from "../agent/claude-account.js";
-import type { loginStatus } from "../agent/login-container.js";
+import type { loginStatus } from "./claude-home.js";
+
+/** What Settings shows for the Claude sign-in. `email` is empty when the CLI left a login but not whose it is. */
+export type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
+
+export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › Models.";
+/** Stands in for the CLI's own error when a session on the `.env` token cannot authenticate: its text says to run `/login`, which a Clots user cannot. */
+export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › Models, or replace the token in the server's `.env` file.";
 
 /** What failed is not tried again sooner than this. */
 const RETRY_MS = 5 * 60_000;
@@ -26,7 +32,7 @@ export interface EngineAccountOptions {
 }
 
 /**
- * The Claude sign-in while Clots on Claude run on the engine. It is Claude Code's own, which renews it by itself: nothing here reads a
+ * The Claude sign-in, which only the engine holds. It is Claude Code's own, which renews it by itself: nothing here reads a
  * token or hands one out. What is known of it comes from `claude auth status`, and that it is dead from a turn that it failed.
  */
 export class EngineClaudeAccount {
@@ -67,6 +73,8 @@ export class EngineClaudeAccount {
   onSignedIn(): Promise<string | undefined> {
     return this.serial(async () => {
       await this.read();
+      // A turn that still runs on what was there before says nothing of the new login when it is refused.
+      this.mending = this.now.state === "signed-in";
       this.o.restart();
       return this.now.state === "signed-in" && this.now.email !== "" ? this.now.email : undefined;
     });

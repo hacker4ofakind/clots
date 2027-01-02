@@ -36,8 +36,6 @@ export interface TurnRules {
   rules: ResolvedRules;
   gate?: CallGate;
   granted: Set<string>;
-  /** Set where no Claude Code matches its own forms of rules: the daemon's reading is then the only one. */
-  alone?: boolean;
 }
 
 const NOT_FROM_HERE = "Refused: a permission rule asks before this, and it cannot be put to the user from this turn.";
@@ -54,28 +52,17 @@ async function allowedOrAsked(turn: TurnRules, name: string, args: Record<string
 }
 
 /**
- * The rules' say before a call runs: a deny of any form, and an ask that Claude Code will not put itself (a daemon form's, and anything
- * run by Monitor). Returns the refusal, or undefined for the call to go on. `also` is the call as it would be with its links followed: a
+ * The rules' say before a call runs, a deny or an ask of any form. Returns the refusal, or undefined for the call to go on. `also` is the call as it would be with its links followed: a
  * rule that covers either covers the call. `links` does the same for the files a shell line names.
  */
 export async function ruleRefusal(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; root?: string; worktree?: string; own?: string; callId?: string; also?: Record<string, unknown>; links?: ReadonlyMap<string, string> }): Promise<Verdict | undefined> {
-  const calls = [input, ...(o.also ? [o.also] : [])].flatMap((one) => callsOf(toolName, one, { ...o, alone: turn.alone }));
+  const calls = [input, ...(o.also ? [o.also] : [])].flatMap((one) => callsOf(toolName, one, { ...o, alone: true }));
   const hit = applyRules(turn.rules, calls);
   if (hit?.action === "deny") return { ok: false, reason: denyText(hit.entry) };
-  const mine = turn.alone || toolName === "Monitor" ? turn.rules.ask : turn.rules.ask.filter((r) => r.parsed.form !== "native");
-  const ask = applyRules({ deny: [], ask: mine }, calls);
-  if (!ask) return undefined;
-  const verdict = await allowedOrAsked(turn, toolName, input, o.cwd, o.callId, ask.entry);
+  if (hit === undefined) return undefined;
+  const verdict = await allowedOrAsked(turn, toolName, input, o.cwd, o.callId, hit.entry);
   return verdict.ok ? undefined : verdict;
 }
-
-/** The answer for a call one of Claude Code's own ask rules sent to the permission callback. */
-export async function ruleAsked(turn: TurnRules, toolName: string, input: Record<string, unknown>, o: { cwd: string; callId?: string }): Promise<Verdict> {
-  return allowedOrAsked(turn, toolName, input, o.cwd, o.callId, askRuleFor(turn.rules, toolName, input, o.cwd));
-}
-
-/** Which of Claude Code's ask rules covers a call, as far as the daemon can tell. */
-export const askRuleFor = (rules: ResolvedRules, toolName: string, input: Record<string, unknown>, cwd: string): ValidRule | undefined => matchCall({ deny: [], ask: rules.ask }, { kind: "tool", tool: toolName, input, cwd });
 
 /** What a refused call is told. */
 export const denyText = (entry: PermissionEntry): string => `Refused by the permission rule ${entry.rule}.${entry.note ? ` (${entry.note})` : ""}`;

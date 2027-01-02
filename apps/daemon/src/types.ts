@@ -4,7 +4,7 @@ export type Effort = "low" | "medium" | "high" | "xhigh";
 export type ModelName = "opus" | "sonnet" | "haiku" | "astra" | "sol" | "terra";
 
 /** Why a session was started: the previous one filled its context, the user asked for a fresh one, or the Clot moved onto a repository. */
-/** "lost": there is no recap, and the seed is the chat's last messages. "engine": the Clot moved to the other engine. */
+/** "lost": there is no recap, and the seed is the chat's last messages. "engine": the Clot moved to OpenCode with a recap; only old rows have it. */
 export type SeedReason = "context" | "user" | "move" | "usage" | "engine" | "lost";
 
 export interface FileChange {

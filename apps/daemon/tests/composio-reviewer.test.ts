@@ -75,11 +75,11 @@ describe("buildReviewPrompt", () => {
 
 describe("sdkWriteReviewer", () => {
   it("is a reviewer behind the model interface", () => {
-    expect(typeof sdkWriteReviewer(() => {}).review).toBe("function");
+    expect(typeof sdkWriteReviewer(() => {}, async () => ({})).review).toBe("function");
   });
 });
 
-// The labelled set: scored against the real model whenever the prompt changes. `LIVE=1 pnpm --filter @clots/daemon test composio-reviewer`.
+// The labelled set: scored against a real model on the engine, whenever the prompt changes, by `scripts/try-reviewers.ts`.
 const cases: { name: string; input: ReviewInput; expected: "run" | "ask" }[] = JSON.parse(fs.readFileSync("tests/fixtures/composio/reviewer-cases.json", "utf8"));
 
 describe("the labelled set", () => {
@@ -89,21 +89,4 @@ describe("the labelled set", () => {
     expect(cases.filter((c) => c.expected === "run").length).toBeGreaterThanOrEqual(3);
     expect(cases.filter((c) => c.expected === "ask").length).toBeGreaterThanOrEqual(3);
   });
-
-  it.skipIf(!process.env.LIVE)(
-    "is answered as labelled by Haiku 5.5, at most one case off",
-    async () => {
-      const costs: number[] = [];
-      const reviewer = sdkWriteReviewer((usd) => costs.push(usd));
-      const wrong: string[] = [];
-      for (const c of cases) {
-        const answer = await reviewer.review(c.input);
-        console.log(`${answer.verdict === c.expected ? "ok  " : "WRONG"} ${c.name}: ${answer.verdict} (${answer.reason})`);
-        if (answer.verdict !== c.expected) wrong.push(c.name);
-      }
-      console.log(`cost: $${costs.reduce((a, b) => a + b, 0).toFixed(4)}`);
-      expect(wrong.length, wrong.join("; ")).toBeLessThanOrEqual(1);
-    },
-    300_000,
-  );
 });

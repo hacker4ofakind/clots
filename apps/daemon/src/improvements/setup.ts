@@ -34,7 +34,6 @@ export interface SetupParts {
   permissionList: () => unknown[];
   edits: Pick<PermissionEdits, "swap"> & { coupled?: PermissionEdits["coupled"] };
   /** Gives running sessions the rules now in force; how many did not take them. */
-  push: (clots: string[] | "all") => Promise<number>;
   skills: SkillStore;
   /** The daemon's shipped plugin folder. */
   plugin: string;
@@ -61,7 +60,7 @@ export function createSetup(p: SetupParts) {
     [
       memoryDestination({ store: p.store, folders: p.folders, locks: p.locks, memory: p.memory, clots: p.clots, ...(p.denied ? { denied: p.denied } : {}), readable: (clot, file) => readable(clot, memoryPath(file)) }),
       guidance.destination(),
-      permissionDestination({ edits: p.edits, list: p.permissionList, push: p.push, setup: p.store.setup }),
+      permissionDestination({ edits: p.edits, list: p.permissionList, setup: p.store.setup }),
       skillDestination(skills),
       extensionDestination(skills),
       subscriptions.destination(),

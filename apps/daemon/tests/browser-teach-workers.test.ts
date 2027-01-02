@@ -65,7 +65,6 @@ beforeEach(async () => {
       addWorktree: async (_c, o) => `/workspace/worktrees/${o.workerId}`,
       removeWorktree: async (_c, p) => void removed.push(p),
       worktreeExists: async () => true,
-      sessionExists: async () => false,
     },
     knows: () => true,
     repoOf: () => "o/r",

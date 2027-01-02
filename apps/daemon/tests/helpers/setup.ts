@@ -86,8 +86,6 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
   let records: Store | undefined;
   const rules = new PermissionRules(() => config.current.permissions, (clot) => (records ? excludedRules(records.setup, clot) : new Map()));
   const skills = new SkillStore(dirs.skills);
-  const pushes: (string[] | "all")[] = [];
-  const state = { pushFails: 0 };
   const api = o.api ?? scriptedProvider();
   const told: string[] = [];
   const writes: unknown[] = [];
@@ -125,10 +123,6 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
       rules,
       permissionList: () => config.current.permissions,
       edits,
-      push: async (which) => {
-        pushes.push(which);
-        return state.pushFails;
-      },
       skills,
       plugin: dirs.plugin,
       imported: () => imported,
@@ -163,8 +157,6 @@ export function setupEnv<F extends MemoryFolders = FakeFolders>(o: SetupOptions<
     config,
     rules,
     skills,
-    pushes,
-    state,
     api,
     told,
     writes,
@@ -222,7 +214,7 @@ export function setupHarness<F extends MemoryFolders = FakeFolders>(o: SetupOpti
   };
   const proposal = (id: number) => store.improvements.latest(id)!;
   const latestCard = (clot = "home") => h.cards(clot).at(-1)!;
-  return { ...h, dirs: env.dirs, config: env.config, rules: env.rules, edits: env.edits, skills: env.skills, composio, api: env.api, setup, folders, pushes: env.pushes, state: env.state, writes: env.writes, watches: env.watches, shadowed: env.shadowed, told: env.told, imported: env.imported, propose, connect, proposal, latestCard };
+  return { ...h, dirs: env.dirs, config: env.config, rules: env.rules, edits: env.edits, skills: env.skills, composio, api: env.api, setup, folders, writes: env.writes, watches: env.watches, shadowed: env.shadowed, told: env.told, imported: env.imported, propose, connect, proposal, latestCard };
 }
 
 export type SetupHarness = ReturnType<typeof setupHarness>;

@@ -10,11 +10,10 @@ import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { REVIEWER_SYSTEM_PROMPT as BROWSER_RULES, sdkBrowserReviewer } from "../src/browser/reviewer.js";
 import { REVIEWER_SYSTEM_PROMPT as WRITE_RULES, sdkWriteReviewer } from "../src/composio/reviewer.js";
-import { AskModel } from "../src/engine/ask-model.js";
+import { AskModel, MAX_CONCURRENT_CALLS, type StructuredCall } from "../src/engine/ask-model.js";
 import { engineApi } from "../src/engine/api.js";
 import { ENGINE_CONTAINER, EngineContainer } from "../src/engine/container.js";
 import type { EngineHub } from "../src/engine/events.js";
-import { MAX_CONCURRENT_CALLS, type StructuredCall } from "../src/structured-query.js";
 
 const [model, effort = "low", runs = "3"] = process.argv.slice(2);
 if (!model) throw new Error("name a model, such as gpt-6-luna");

@@ -2,15 +2,10 @@ import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { promptIdOf } from "../../src/agent/rewind.js";
-import { loginStatus } from "../../src/agent/login-container.js";
-import { readUsage, SdkRunner, type AgentRunner, type MainTurnRequest, type RunnerOptions, type WorkerTurnRequest } from "../../src/agent/runner.js";
+import { readUsage, type AgentRunner, type MainTurnRequest, type RunnerOptions, type WorkerTurnRequest } from "../../src/agent/runner.js";
 import { CHAIN, planBudget, TurnGuard } from "../../src/audit/budget.js";
-import { Clot } from "../../src/clot.js";
-import type { EngineName } from "../../src/config.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
-import { EngineSwitch } from "../../src/engine/switch.js";
-import { Store } from "../../src/store.js";
-import { FakeConversation } from "../helpers/conversation.js";
+import { loginStatus } from "../../src/engine/claude-home.js";
 import { EngineContainer, PROBE_FOLDER } from "../../src/engine/container.js";
 import { EngineHub } from "../../src/engine/events.js";
 import { EngineFolders } from "../../src/engine/folder.js";
@@ -23,7 +18,7 @@ import { AskModel } from "../../src/engine/ask-model.js";
 import { docker, ENGINE_TESTS, engineOptions, quietly, removeEngine, scriptedProviders, startWork, testName, until } from "../helpers/engine.js";
 import { startScriptedModel, type Call, type ModelRequest, type ScriptedModel } from "../helpers/scripted-model.js";
 
-/** What `clot.ts` and `workers.ts` rely on, whichever runner they were given. Each runs its real program against the scripted model. */
+/** What `clot.ts` and `workers.ts` rely on of the runner. Each driver runs the real engine against the scripted model. */
 interface Driver {
   /** A real model on a real plan: it is asked in words for the calls the scripted one makes. */
   live?: EngineHub;
@@ -94,13 +89,6 @@ async function engineDriver(model: ScriptedModel, provider: "openai" | "claude" 
 }
 
 const DRIVERS: Record<string, (model: ScriptedModel) => Promise<Driver>> = {
-  "Claude Code through the SDK": async (model) => ({
-    runner: new SdkRunner({ clot: CLOT, env: { CLAUDE_CODE_OAUTH_TOKEN: "scripted", ANTHROPIC_BASE_URL: model.url }, graceMs: 3_000, ...EXTRAS }),
-    skill: (skill) => ({ name: "Skill", args: { skill } }),
-    agent: (agent, prompt) => ({ name: "Agent", args: { subagent_type: agent, description: "d", prompt } }),
-    shell: (command) => ({ name: "Bash", args: { command, description: "d" } }),
-    end: async () => undefined,
-  }),
   "the engine with an OpenAI model": (model) => engineDriver(model, "openai"),
   "the engine with Claude": (model) => engineDriver(model, "claude"),
   ...(LIVE ? { "the engine with Claude, live": (model: ScriptedModel) => engineDriver(model, "live") } : {}),
@@ -112,7 +100,7 @@ function layOut(container: string): void {
   docker("exec", "-u", "0", container, "sh", "-c", "chmod -R a+rX /opt/clots; chown -R clot:clot /home/clot/.claude /workspace");
 }
 
-describe.skipIf(!ENGINE_TESTS)("both runners keep one contract", () => {
+describe.skipIf(!ENGINE_TESTS)("the runner keeps its contract", () => {
   beforeAll(() => {
     startWork(`clot-${CLOT}`, ["--add-host", "host.docker.internal:host-gateway"]);
     layOut(`clot-${CLOT}`);
@@ -271,63 +259,6 @@ describe.skipIf(!ENGINE_TESTS)("both runners keep one contract", () => {
         expect(limit(model.requests.filter((r) => r.prompt.includes("RECAP")).at(-1)!)).not.toBe(budget.maxOutput);
       });
     });
-  });
-});
-
-/** A Clot that moves to the engine and back, each real, over one container: what it has of its own is there each time. */
-describe.skipIf(!ENGINE_TESTS || LIVE)("a Clot that moves between the engines", { timeout: 180_000 }, () => {
-  const name = `clot-${CLOT}`;
-  let model: ScriptedModel;
-  let drivers: Record<EngineName, Driver>;
-  beforeAll(async () => {
-    startWork(name, ["--add-host", "host.docker.internal:host-gateway"]);
-    layOut(name);
-    model = await startScriptedModel();
-    const [old, engine] = await Promise.all([DRIVERS["Claude Code through the SDK"]!(model), DRIVERS["the engine with Claude"]!(model)]);
-    drivers = { "claude-code": old, opencode: engine };
-  }, 150_000);
-  afterAll(async () => {
-    await Promise.all(Object.values(drivers ?? {}).map((driver) => driver.end()));
-    await model?.close();
-    quietly("rm", "-f", name);
-  });
-
-  it("has its imported plugin, its skills, agents and commands and the person's rules before, after, and when it is back", async () => {
-    const store = new Store(":memory:");
-    store.setState("engine:current", "claude-code");
-    let on: EngineName = "claude-code";
-    const conv = new FakeConversation();
-    const clot: Clot = new Clot({
-      name: CLOT, store, conv, timeZone: "UTC", rolloverPercent: 65, now: () => new Date(), newId: () => randomUUID(), schedule: () => undefined,
-      runner: { startTurn: (req) => drivers[on].runner.startTurn(req) }, onEngine: () => on === "opencode", held: () => move.holdsChats(),
-    });
-    const move = new EngineSwitch({
-      store, clots: () => new Map([[CLOT, clot]]), workers: { ended: async () => undefined, move: () => undefined, engineBack: () => undefined },
-      engines: { start: async () => undefined, serve: async (to) => void (on = to) },
-      post: async () => undefined, clock: () => "", now: Date.now, after: () => undefined, onState: () => undefined, log: () => undefined,
-    });
-    await clot.init();
-    const loaded = ["tidy:dust", "tidy:wash", "clots:shipped", "taught-all-pay", "build"];
-    const words = ["THE-PERSONS-RULES", ...Object.values(FILES).flatMap((file) => file.match(/LISTED-[A-Z-]+|(?:PLUGIN|SHIPPED|TAUGHT|REPO)-(?:SKILL|COMMAND|AGENT)(?= at|$)/g) ?? [])];
-    expect(words.length).toBeGreaterThan(12);
-    const check = async (word: string) => {
-      const from = model.requests.length;
-      const driver = drivers[on];
-      model.answer = (r) => {
-        if (r.results.length > 0) return undefined;
-        return r.prompt.includes(`${word}-SKILLS`) ? { calls: loaded.map((skill) => driver.skill(skill)) } : r.prompt.includes(`${word}-AGENT`) ? { calls: [driver.agent("tidy:maid", "Say hello.")] } : undefined;
-      };
-      for (const what of ["SKILLS", "AGENT"]) await clot.onMessage({ id: `${word}-${what}`, text: `${word}-${what}`, at: new Date() });
-      const heard = model.requests.slice(from).map((r) => JSON.stringify(r.body)).join("\n");
-      expect(words.filter((one) => !heard.includes(one)), word).toEqual([]);
-      model.answer = (r) => (r.prompt.includes("Write a recap") ? { text: `RECAP-AFTER-${word}` } : undefined);
-    };
-    await check("FIRST");
-    expect(await move.switchEngine("opencode")).toBe("done");
-    await check("SECOND");
-    expect(await move.switchEngine("claude-code")).toBe("done");
-    await check("THIRD");
-    expect(conv.posts.filter((post) => post.recap).map((post) => post.text.split("\n").at(-1))).toEqual(["RECAP-AFTER-FIRST", "RECAP-AFTER-SECOND"]);
   });
 });
 

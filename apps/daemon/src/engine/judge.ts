@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Verdict } from "../agent/command-check.js";
-import { afterCall, confinedVerdict, mainVerdict, McpStatusCache, workerVerdict, type CallGate, type CallUnderLock, type LockContext, type RunnerOptions, type TurnRequest } from "../agent/runner.js";
+import { afterCall, confinedVerdict, mainVerdict, workerVerdict, type CallGate, type CallUnderLock, type LockContext, type RunnerOptions, type TurnRequest } from "../agent/runner.js";
 import { filesToFollow, hiddenFrom } from "../permissions/match.js";
 import type { ResolvedRules } from "../permissions/rules.js";
 import type { ValidRule } from "../permissions/rules.js";
@@ -39,9 +39,6 @@ export const NO_CALLS = "Refused: this turn uses no tools. Answer in words.";
 export const JUDGED_BEFORE = "Refused: this call was judged before. Make a new one.";
 const FOREIGN_SUBAGENT = "Refused: that is not one of this session's own subagents.";
 const PATH_KEYS = ["file_path", "path"] as const;
-
-/** The daemon's tools are its own here, with no other server beside them. */
-const ALONE = new McpStatusCache(async () => []);
 
 /** A call with the links in its path followed, when it then names another file. */
 async function resolved(turn: LiveTurn, call: CanonicalCall, seen?: Map<string, string>): Promise<Record<string, unknown> | undefined> {
@@ -103,8 +100,8 @@ export async function judgeCall(turn: LiveTurn, callId: string, calls: Canonical
   const pass = async (gate: CallGate | undefined): Promise<Verdict> => {
     const req = { ...request, calls: gate } as TurnRequest;
     for (const call of seen) {
-      const rules = options.permissions ? { rules: options.permissions.rules(), gate, granted: new Set<string>(), alone: true } : undefined;
-      const context: LockContext = { o: options, live: { status: ALONE, granted: new Set() }, rules };
+      const rules = options.permissions ? { rules: options.permissions.rules(), gate, granted: new Set<string>() } : undefined;
+      const context: LockContext = { o: options, rules };
       const verdict = await (req.role === "worker" ? workerVerdict(req, context, call) : turn.kind === "confined" ? confinedVerdict(req.confined?.tools, context, call) : mainVerdict(req, context, call));
       if (!verdict.ok) return verdict;
     }

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { control } from "./helpers";
 
-/** A Clot says so when its engine is away or could not be changed; the page of one that is fine says nothing. */
+/** A Clot says so when its engine is away; the page of one that is fine says nothing. */
 test.describe("the engine's banner", () => {
   test.afterEach(({ request }) => control(request, "/engine", { clot: "Truecast" }));
 
@@ -18,17 +18,12 @@ test.describe("the engine's banner", () => {
       await expect(banner).toHaveText("Restarting the engine. Messages will wait.");
       await expect(box).toBeEnabled();
 
-      await control(request, "/engine", { clot: "Truecast", engine: { state: "failed", reason: "the image clots-engine:dev is missing" } });
-      await expect(banner).toHaveText("The engine can't start: the image clots-engine:dev is missing. Check the server log.");
+      await control(request, "/engine", { clot: "Truecast", engine: { state: "failed", reason: "the image clots-engine:dev is missing: run `pnpm run image`" } });
+      await expect(banner).toHaveText("The engine can't start: the image clots-engine:dev is missing: run pnpm run image. Check the server log.");
+      await expect(banner.locator("code")).toHaveText("pnpm run image");
       // Told again to a page that is opened now.
       await page.reload();
       await expect(banner).toHaveText(/can't start/);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-
-      await control(request, "/engine", { clot: "Truecast", engine: { state: "switch-failed", reason: "the new one can't start. The image clots-engine:dev is missing: run `pnpm run image`. Restart the daemon to try again" } });
-      await expect(banner).toHaveText("Still on the old engine: the new one can't start. The image clots-engine:dev is missing: run pnpm run image. Restart the daemon to try again.");
-      await expect(banner.locator("code")).toHaveText("pnpm run image");
-      await expect(box).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
       await control(request, "/engine", { clot: "Truecast", engine: { state: "signed-out" } });

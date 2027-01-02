@@ -10,12 +10,6 @@ export interface ResolvedRules {
   ask: ValidRule[];
 }
 
-/** What Claude Code is given: the built-in tools' rules, which it matches itself. */
-export type NativeRules = {
-  ask: string[];
-  deny: string[];
-};
-
 function readEntry(raw: unknown): { rule: ValidRule } | { skipped: SkippedRule } {
   const e = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const clot = typeof e.clot === "string" ? e.clot : undefined;
@@ -61,12 +55,6 @@ export class PermissionRules {
     const out = this.excluded?.(clot);
     const mine = this.all().filter((r) => r.clot === clot || (r.clot === undefined && out?.get(r.rule) !== r.action));
     return { deny: mine.filter((r) => r.action === "deny"), ask: mine.filter((r) => r.action === "ask") };
-  }
-
-  native(clot: string): NativeRules {
-    const { ask, deny } = this.forClot(clot);
-    const texts = (rules: ValidRule[]) => rules.filter((r) => r.parsed.form === "native").map((r) => r.rule);
-    return { ask: texts(ask), deny: texts(deny) };
   }
 
   /** The entries of the file that are not applied, and why. */

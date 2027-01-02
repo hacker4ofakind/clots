@@ -14,7 +14,7 @@
 - Only one engine may use the Claude sign-in at a time.
 - Clots never reads or copies a Claude token while the engine is in use.
 - UI text, docs and features stay the same except where the connectors are removed, where the move is announced, and where Claude Code's own skills are said to be missing.
-- The old engine is removed only after two weeks of daily use on the new one, on the owner's word (Task 6).
+- The old engine is removed on the owner's word (Task 6), which came on 2027-01-02.
 
 ## File Map
 
@@ -246,7 +246,7 @@ Read the 1a plan's Key Decisions first, with the proof results recorded there. T
 **Files:** delete the SDK turns in `src/agent/runner.ts` (the verdicts both engines share and `readUsage` stay), `src/structured-query.ts`, `src/agent/input-queue.ts` (unless `readUsage` still needs it), `turn-tracker.ts`, `rewind.ts`, `login-container.ts` (its sign-in and sign-out steps move where Task 3 uses them), the renewal and copies in `claude-account.ts`, the session and spawn functions in `container.ts` that `readUsage` does not use, the reverse path in `src/engine/switch.ts`, `scripts/spike-judge-fork.ts`, `spike-claude-login.ts`, `spike-permissions.ts`, their tests; modify `src/config.ts`, `docker/Dockerfile`, `package.json`, `README.md`, `CLAUDE.md`, `CONTRIBUTING.md`
 
 **Build:**
-- Its own pull request, two weeks or more after Tasks 1 to 5 were deployed, and only when the owner says so. Those tasks are finished and merged without it.
+- Its own pull request. Tasks 1 to 5 are finished and merged without it.
 - Drop `engine` from the configuration (an old one loads with a line in the log). Drop Claude Code from the Clot image unless the importer still uses its plugin command there.
 - The Agent SDK stays a dependency for the usage reading and the daemon tools' `tool()` definitions; nothing else runs a session through it.
 - An install that skipped the versions between still has `claude-code` sessions. For it the switch keeps one path: a new session from the last chat messages, with the same line in the chat.

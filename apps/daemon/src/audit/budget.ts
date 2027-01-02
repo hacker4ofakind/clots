@@ -1,17 +1,11 @@
 /**
  * The budget of a confined turn: how much it may add to its session, and the bound that keeps it there.
  *
- * What the SDK enforces, measured against a local model transport (`tests/audit-integration.test.ts` holds it to this):
- * a `PostToolBatch` hook that answers `continue: false` stops the next request after tool calls; `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
- * bounds a reply. A reply without calls can still be followed by requests of the CLI's own: up to three after a reply cut off
- * at its limit, one after an empty one. `maxTurns` does not count them, and no hook is asked before them that has seen why
- * the reply ended, so nothing can be relied on to stop them. So every request the turn is let to make has room for its
- * reply and for each of those (`CHAIN`): the bound covers every continuation there can be. The turn is still interrupted
- * at a reply nothing should follow, which saves those requests when it is in time.
- *
- * OpenCode makes no request by itself (`tests/engine/runner.test.ts` holds it to that) and asks before each one. Claude Code
- * goes on making its own inside one reply of OpenCode's (`tests/engine/contract.test.ts`), so room is kept for them wherever
- * Claude runs, and for none with another model (`chainOf`). What a request holds is told only at its end: until then it is `expect`ed.
+ * OpenCode asks before each request it makes and makes none by itself (`tests/engine/runner.test.ts` holds it to that). Claude Code goes
+ * on making its own inside one reply of OpenCode's (`tests/engine/contract.test.ts`): up to three after a reply cut off at its limit,
+ * one after an empty one. Nothing is asked before those, so nothing can be relied on to stop them. So every request a turn is let to
+ * make has room for its reply and for each of those (`CHAIN`) wherever Claude runs, and for none with another model (`chainOf`): the
+ * bound covers every continuation there can be. What a request holds is told only at its end: until then it is `expect`ed.
  *
  * Claude's thinking counts as its reply, also at low effort, and 512 tokens of it held no proposal: a reply has 2,048.
  */
@@ -152,7 +146,7 @@ export class TurnGuard {
     return this.halt();
   }
 
-  /** What a request really took, told late: on the engine a reply's size is known only once its calls are done. */
+  /** What a request really took, told late: a reply's size is known only once its calls are done. */
   measured(input: number, output: number): void {
     this.input = input;
     this.output = output;

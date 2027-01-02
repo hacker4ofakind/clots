@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { EngineName } from "../config.js";
 import type { InboxRow, Store } from "../store.js";
 import type { SeedReason } from "../types.js";
 import type { AuditOutcome, Handoff } from "./store.js";
@@ -32,21 +31,6 @@ export const HANDOFF_TEXT: Record<Exclude<SeedReason, "lost" | "engine">, { noti
   },
 };
 
-/** What a chat is told of its Clot's move to an engine. `stays`: that engine could not be started. */
-export const ENGINE_TEXT: Record<EngineName, { notice: string; intro: string; stays: string; waits: (time: string) => string }> = {
-  opencode: {
-    notice: "Moving to the new engine. Writing a recap…",
-    intro: "New session on the new engine. This is the recap of the previous one.",
-    stays: "The new engine could not be started, so this session goes on with the old one. Nothing was lost.",
-    waits: (time) => `The move to the new engine waits until the usage limit resets at ${time}.`,
-  },
-  "claude-code": {
-    notice: "Moving back to the old engine. Writing a recap…",
-    intro: "New session on the old engine. This is the recap of the previous one.",
-    stays: "The old engine could not be started, so this session goes on with the new one. Nothing was lost.",
-    waits: (time) => `The move back to the old engine waits until the usage limit resets at ${time}.`,
-  },
-};
 export const NOT_SUMMED_UP = "This Clot's session could not be summed up, so it starts again from its last messages.";
 
 /** How long a recap waits, once every card is answered, for the approved writes to reach memory. Never past the deadline. */

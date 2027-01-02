@@ -2,7 +2,6 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PLUGIN_DIR, pluginInstallSteps } from "../src/agent/container.js";
 import { composioNote } from "../src/agent/prompts.js";
-import { turnOptions } from "../src/agent/runner.js";
 
 const SKILL = fs.readFileSync("plugin/skills/composio-integration/SKILL.md", "utf8");
 
@@ -20,23 +19,6 @@ describe("the plugin's install into a container", () => {
     expect(PLUGIN_DIR.startsWith("/home/clot")).toBe(false);
     expect(steps.map((s) => s.inSource)).toEqual([false, true, false]);
     expect(steps[1].args.join(" ")).not.toMatch(/[A-Za-z]:\\/);
-  });
-});
-
-describe("which sessions load the plugin", () => {
-  const req = { prompt: "x", effort: "low" as const, model: "claude-opus-5-6", onText: () => undefined };
-
-  it("gives a main session the plugin at the path in the container", () => {
-    const options = turnOptions({ role: "main", ...req }, { clot: "graphite", env: {} });
-    expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
-  });
-
-  it("gives a worker the plugin too", () => {
-    const options = turnOptions(
-      { role: "worker", ...req, cwd: "/workspace/worktrees/w1", systemPrompt: "x", guard: { worktree: "/workspace/worktrees/w1" } as never, workerTools: { askMain: async () => "" }, onStep: () => undefined },
-      { clot: "graphite", env: {} },
-    );
-    expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
   });
 });
 

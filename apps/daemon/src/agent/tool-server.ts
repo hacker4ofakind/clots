@@ -1,4 +1,4 @@
-import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { EFFORTS, MODEL_NAMES, WORKER_ROLES } from "../models.js";
 import { ComposioRecipeSchema, type WatchRecipe } from "../rulebook.js";
@@ -290,9 +290,6 @@ function sharedToolList(tools: SharedTools, access: "main" | "worker") {
 export const WORKER_TOOL_SERVER = "clots_worker";
 export const WORKER_TOOL_PREFIX = `mcp__${WORKER_TOOL_SERVER}__`;
 
-/** A worker's tools, as an in-process MCP server. The handlers run in the daemon. */
-export const workerToolServer = (tools: WorkerTools) => createSdkMcpServer({ name: WORKER_TOOL_SERVER, version: "1.0.0", tools: workerToolList(tools) });
-
 function workerToolList(tools: WorkerTools) {
   return [
       tool(
@@ -320,9 +317,6 @@ function workerToolList(tools: WorkerTools) {
   ];
 }
 
-/** A confined turn's tools as an in-process MCP server. `fit` cuts each result to what the turn's budget has room for. */
-export const confinedToolServer = (tools: ConfinedTools, fit: (result: string) => Promise<string>) => createSdkMcpServer({ name: AUDIT_TOOL_SERVER, version: "1.0.0", tools: confinedToolList(tools, fit) });
-
 function confinedToolList(tools: ConfinedTools, fit: (result: string) => Promise<string>) {
   return confinedToolSpecs(tools).map((spec) =>
       tool(
@@ -340,9 +334,6 @@ function confinedToolList(tools: ConfinedTools, fit: (result: string) => Promise
       ),
   );
 }
-
-/** The daemon's tools for one turn, as an in-process MCP server. The handlers run in the daemon. */
-export const toolServer = (tools: DaemonTools) => createSdkMcpServer({ name: DAEMON_TOOL_SERVER, version: "1.0.0", tools: mainToolList(tools) });
 
 function mainToolList(tools: DaemonTools) {
   return [

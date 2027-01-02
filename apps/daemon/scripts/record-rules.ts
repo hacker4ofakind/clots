@@ -1,20 +1,36 @@
-// What Claude Code itself matches of the permission rules it is given, next to what the daemon matches where it is alone (the engine).
+// What Claude Code itself matches of the permission rules it is given, next to what the daemon matches, which does it alone on the engine.
 // Real Claude Code in a throwaway container, with a scripted model that makes exactly the calls below: nothing is paid for.
 // Run after a bump of Claude Code: pnpm --filter @clots/daemon exec tsx scripts/record-rules.ts [image]
-// It fails when Claude Code refused a call that the daemon would let through. The findings are in the header of spike-permissions.ts, and
-// what was refused is in tests/fixtures/permission-record.json, which a run for one rule (second argument: part of it, or the whole after "=") updates for that.
+// It fails when Claude Code refused a call that the daemon would let through. What
+// was refused is in tests/fixtures/permission-record.json, which a run for one rule (second argument: part of it, or the whole after "=") updates for that.
+//
+// What Claude Code matches itself (CLI 2.1.358, 2027-01-01). The daemon covers all
+// of it (`matchesBeyond` in permissions/match.ts) and more; the calls are in tests/fixtures/permission-record.json.
+//  - A Read deny covers Read, Edit and Write of the file, by its name and by where links lead. It covers a shell line whose command is one
+//    of a list of programs that show files (cat, head, sed, grep, diff, cp, mv, stat, ls, find, md5sum, comm, ... and git diff) with the
+//    file, a folder of it or a glob over it among the arguments, and `< file`, each also after `cd`, `env`, `timeout`, `nice`, `nohup`,
+//    in `if` and `for`, in `( )`, through a link, and through a variable the line sets.
+//  - It does not cover writing the file from a shell line (`> file`, tee, touch, rm), `source`, python or node, `/bin/cat`, `bash -c`,
+//    `eval`, nor a command inside `$( )`, backticks, `{ }` or `<( )`. A rule on a folder covers a `cd` into it.
+//  - A variable counts wherever its name ends, by a quote too (`"$F"more`). A name that has to be worked out does not: by `$( )` or
+//    backticks, as an argument or as a variable's value, in `$'...'` or `$"..."`, from `for`, `read`, `set --` or `xargs`. The daemon
+//    lets those through as well: a file rule on a shell line is a guard and no sandbox.
+//  - An Edit deny covers Edit, Write and NotebookEdit, redirections, and rm, mv, cp, touch, tee, mkdir, sed -i and their like.
+//    A Write(...) rule matches nothing at all.
+//  - A Bash deny covers each command of a compound line, those in `$( )`, backticks, `( )`, `{ }`, loops, conditions and functions too,
+//    past assignments, timeout (with options), nice, nohup, time, stdbuf, redirections, quotes and a second space.
+//  - The Grep and Glob tools do not exist in these sessions: Claude Code searches with Bash. Rules named so matched no shell line.
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { InputQueue } from "../src/agent/input-queue.js";
-import { turnOptions, type TurnRequest } from "../src/agent/runner.js";
+import { REMOVED_TOOLS } from "../src/agent/command-check.js";
+import { makeSpawn } from "../src/agent/container.js";
 import { HAIKU } from "../src/models.js";
 import { applyRules, callsOf } from "../src/permissions/gate.js";
 import { filesToFollow } from "../src/permissions/match.js";
 import { PermissionRules } from "../src/permissions/rules.js";
-import type { WorkerTools } from "../src/tools.js";
 import { startScriptedModel } from "../tests/helpers/scripted-model.js";
 
 const IMAGE = process.argv[2] ?? "clots-clot:dev";
@@ -82,15 +98,27 @@ async function record(rule: string, cases: Case[], container: string): Promise<{
   const key = `RECORD-${randomUUID()}`;
   const answers = new Map<string, number>();
   scripts.set(key, () => (at < cases.length ? { calls: [callOf(cases[at++]!)] } : { text: "done" }));
-  const req: TurnRequest = { prompt: "", model: HAIKU, effort: "low", newSessionId: randomUUID(), onText: () => undefined, role: "worker", cwd: "/workspace/repo", systemPrompt: "W", guard: { branch: "b", base: "main" }, workerTools: {} as WorkerTools, onStep: () => undefined };
-  const options: Options = turnOptions(req, { clot: container.slice("clot-".length), env: { CLAUDE_CODE_OAUTH_TOKEN: "scripted", ANTHROPIC_BASE_URL: model.url, GH_TOKEN: "" } });
-  delete options.mcpServers;
-  // Each call finds the files as they were, whatever the one before did.
-  options.hooks = { PreToolUse: [{ hooks: [async () => (spawnSync("docker", ["exec", container, "sh", "-c", FIXTURES]), {})] }] };
-  const queue = new InputQueue<SDKUserMessage>([]);
-  const session = query({ prompt: queue, options: { ...options, sessionId: req.newSessionId } });
+  const cwd = "/workspace/repo";
+  const env = { CLAUDE_CODE_OAUTH_TOKEN: "scripted", ANTHROPIC_BASE_URL: model.url, GH_TOKEN: "", ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
+  const options: Options = {
+    model: HAIKU, effort: "low", cwd, sessionId: randomUUID(), permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true, disallowedTools: REMOVED_TOOLS,
+    // Each call finds the files as they were, whatever the one before did.
+    hooks: { PreToolUse: [{ hooks: [async () => (spawnSync("docker", ["exec", container, "sh", "-c", FIXTURES]), {})] }] },
+    spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
+  };
+  // The first message waits until the session holds the rule.
+  let held = (): void => undefined;
+  let over = (): void => undefined;
+  const ready = new Promise<void>((resolve) => (held = resolve));
+  const ended = new Promise<void>((resolve) => (over = resolve));
+  const input = (async function* (): AsyncGenerator<SDKUserMessage> {
+    await ready;
+    yield { type: "user", message: { role: "user", content: key }, parent_tool_use_id: null };
+    await ended;
+  })();
+  const session = query({ prompt: input, options });
   await session.applyFlagSettings({ permissions: { ask: [], deny: [rule] } });
-  queue.push({ type: "user", message: { role: "user", content: key }, parent_tool_use_id: null });
+  held();
   const results: { refused: boolean; text: string }[] = [];
   for await (const message of session) {
     if (message.type === "assistant") for (const block of message.message.content) if (block.type === "tool_use") answers.set(block.id, answers.size);
@@ -103,7 +131,7 @@ async function record(rule: string, cases: Case[], container: string): Promise<{
     }
     if (message.type === "result") break;
   }
-  queue.close();
+  over();
   return results;
 }
 const scripts = new Map<string, () => { calls?: { name: string; args: unknown }[]; text?: string }>();

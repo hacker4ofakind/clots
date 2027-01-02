@@ -14,8 +14,8 @@ export type DaemonCall =
   /** A shell line, for what it deletes. `worktree` is the place of a worker, where deleting is its own business. */
   | { kind: "bash"; command: string; cwd: string; worktree?: string }
   /**
-   * A built-in tool's call, for the rules Claude Code matches itself: the daemon reads them to name the one that asked. `alone` says
-   * that nothing else matches them, as on the engine: then all that such a rule covers is looked for here. `root` is the session's own
+   * A built-in tool's call, for the rules written as Claude Code's. `alone` is a session's call: then all that such a rule covers is
+   * looked for, in a shell line too. `root` is the session's own
    * folder, where a relative rule begins, when the call is made in another. `links` is where files a shell line names really are, for
    * those that are links or reached through one.
    */
@@ -73,11 +73,24 @@ function covers(rule: ParsedRule, target: DeleteTarget, worktree: string | undef
   return matchesRule(rule, target.path) || matchesRule(rule, path.posix.join(target.path, "x")) || above;
 }
 
-// ---- Claude Code's own rules, read as it reads them. It decides what they stop or ask; this only names them.
+// ---- Claude Code's own rules, read as it reads them.
 
 const SHELL_TOOLS = new Set(["Bash", "Monitor"]);
 /** The tools each file rule covers. */
 const FILE_TOOLS: Record<string, string[]> = { Read: ["Read", "Grep", "Glob"], Edit: ["Edit", "Write", "NotebookEdit"], Write: ["Write"] };
+
+/** Claude Code's names for the agents the engine brings. */
+const BUILT_IN_AGENTS: Record<string, string> = { general: "general-purpose", explore: "Explore", plan: "Plan" };
+
+/**
+ * All that a rule may call a skill or an agent, whose name is written with dots here: the engine writes a plugin's agent so. Where the
+ * plugin's name ends cannot be told from that, so what follows each dot counts.
+ */
+function namesOf(name: string, agent: boolean): string[] {
+  const parts = name.split(".");
+  const names = parts.map((_, i) => parts.slice(i).join("."));
+  return agent && BUILT_IN_AGENTS[name] !== undefined ? [...names, BUILT_IN_AGENTS[name]!] : names;
+}
 
 export function matchesNative(rule: ParsedRule, tool: string, input: Record<string, unknown>, cwd: string, root = cwd): boolean {
   const { spec } = rule;
@@ -93,8 +106,16 @@ export function matchesNative(rule: ParsedRule, tool: string, input: Record<stri
     const file = input.file_path ?? input.notebook_path ?? input.path;
     return matchesFile(spec, path.posix.resolve(cwd, typeof file === "string" ? file : "."), root);
   }
-  if (rule.tool !== tool) return false;
+  // Task is what Claude Code called the tool before.
+  if ((rule.tool === "Task" ? "Agent" : rule.tool) !== tool) return false;
   if (spec === undefined) return true;
+  const named = tool === "Skill" ? input.skill : tool === "Agent" ? input.subagent_type : undefined;
+  if (typeof named === "string") {
+    // A rule can name what may follow (`deploy *`, `deploy:*`), or all of a plugin (`tools:*`).
+    const dotted = (name: string) => name.replaceAll(":", ".");
+    const patterns = [spec.replace(/(?: |:)\*$/, ""), ...(spec.endsWith(":*") ? [spec] : [])].map(dotted);
+    return namesOf(dotted(named), tool === "Agent").some((name) => patterns.some((pattern) => globMatch(pattern, name, { sep: "" })));
+  }
   if (tool === "WebFetch" && spec.startsWith("domain:") && typeof input.url === "string") {
     try {
       return matchesRule({ tool: "Browser", form: "browser", spec: spec.slice("domain:".length) }, new URL(input.url).hostname);
@@ -102,7 +123,8 @@ export function matchesNative(rule: ParsedRule, tool: string, input: Record<stri
       return false;
     }
   }
-  return false;
+  // One that cannot be read counts as a match.
+  return true;
 }
 
 /**

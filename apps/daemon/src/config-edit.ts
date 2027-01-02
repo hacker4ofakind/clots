@@ -2,7 +2,7 @@ import { CONFIG_KEYS, loadConfigLeaving } from "./config.js";
 import type { ConfigStore } from "./config-store.js";
 
 /** Keys a Clot may never change: who the daemon is, where it is reached, which bot and server it runs on, where changes may be published without a pull request, and what runs the sessions. */
-export const BLOCKED_KEYS = ["publicUrl", "discord", "image", "ui", "projectPublication", "engine"];
+export const BLOCKED_KEYS = ["publicUrl", "discord", "image", "ui", "projectPublication"];
 
 /** Keys with tools of their own, which decide in code what needs the user's yes: the config tools neither read nor write them. */
 export const PERMISSION_KEYS = ["permissions"];

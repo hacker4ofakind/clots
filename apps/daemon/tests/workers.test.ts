@@ -117,7 +117,6 @@ function build(overrides: Partial<WorkersDeps> = {}): Workers {
         existing.delete(path);
       },
       worktreeExists: async (_clot, path) => existing.has(path),
-      sessionExists: async () => false,
     },
     prsForBranch: async (_clot, branch) => prs.get(branch) ?? [],
     knows: (clot) => clot === "graphite" || clot === "shop" || clot === "home",
@@ -411,7 +410,7 @@ describe("Workers", () => {
     expect(runner.turns).toHaveLength(5);
     const resumed = runner.turns.slice(2).find((t) => t.req.resume === "00000001-0000-0000-0000-000000000000")!;
     expect(resumed.req.prompt.startsWith("[Your previous turn was cut off")).toBe(true);
-    expect(resumed.req.prompt.endsWith("(The usage limit has reset. Continue where you left off.)")).toBe(true);
+    expect(resumed.req.prompt.endsWith("(Continue where you left off.)")).toBe(true);
   });
 
   it("queues instead of starting while a main session's limit holds", async () => {
@@ -618,19 +617,18 @@ describe("Workers cancelled while a turn is being prepared", () => {
     return { promise, resolve };
   }
 
-  it("does not start a stopped worker's turn when its session check resolves", async () => {
+  it("does not start a stopped worker's turn when what came before it resolves", async () => {
     await workers.start("graphite", fix);
     finishTurn(runner.turns[0]);
     await settle();
-    const probe = deferred<boolean>();
-    workers = build({ container: { ...deps.container, sessionExists: () => probe.promise } });
+    const probe = deferred<void>();
+    workers = build({ memory: { beforeTurn: () => probe.promise, afterTurn: async () => undefined } });
     workers.recover();
     await workers.startUp();
-    store.setWorker("00000001-0000-0000-0000-000000000000", { started: false });
     await workers.message("graphite", "00000001", "Carry on.");
     await settle();
     expect(await workers.stop("graphite", "00000001")).toContain("Stopped");
-    probe.resolve(false);
+    probe.resolve();
     await settle();
     expect(runner.turns).toHaveLength(1);
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("stopped");
@@ -664,15 +662,14 @@ describe("Workers cancelled while a turn is being prepared", () => {
     await workers.start("graphite", fix);
     finishTurn(runner.turns[0]);
     await settle();
-    const probe = deferred<boolean>();
-    workers = build({ container: { ...deps.container, sessionExists: () => probe.promise } });
+    const probe = deferred<void>();
+    workers = build({ memory: { beforeTurn: () => probe.promise, afterTurn: async () => undefined } });
     workers.recover();
     await workers.startUp();
-    store.setWorker("00000001-0000-0000-0000-000000000000", { started: false });
     await workers.message("graphite", "00000001", "Carry on.");
     await settle();
     await workers.onPullRequest({ repo: "o/r", branch: "clot/fix-x-1a2b", headRepo: "o/r", number: 9, url: "u", action: "closed" });
-    probe.resolve(false);
+    probe.resolve();
     await settle();
     expect(runner.turns).toHaveLength(1);
     expect(store.getWorker("00000001-0000-0000-0000-000000000000")!.status).toBe("closed");
@@ -1056,7 +1053,7 @@ describe("a worker whose context was compacted", () => {
 
 describe("workers on the engine", () => {
   let ready: boolean;
-  const engine = () => ({ has: (clot: string) => clot === "graphite", ready: () => ready });
+  const engine = () => ({ ready: () => ready });
   const models = (clot: string) => (clot === "graphite" ? { plan: "chatgpt" as const, choices: DEFAULT_MODELS.chatgpt } : { plan: "claude" as const, choices: DEFAULT_MODELS.claude });
   beforeEach(async () => {
     ready = true;
@@ -1130,7 +1127,7 @@ describe("workers on the engine", () => {
 
   it("are held by Claude's gates and its limit, as any other's, where the Clot is on a Claude plan", async () => {
     let gate: GateState = { holds: "scarce", until: 0 };
-    const both = { has: () => true, ready: () => true };
+    const both = { ready: () => true };
     await rebuild({ models: (clot) => (clot === "shop" ? { plan: "chatgpt", choices: DEFAULT_MODELS.chatgpt } : { plan: "claude", choices: DEFAULT_MODELS.claude }), engine: both, gate: () => gate });
     expect(await workers.start("graphite", { ...fix, gateOk: false })).toContain("usage is tight");
     gate = { holds: null };
@@ -1158,12 +1155,13 @@ describe("workers on the engine", () => {
     ready = false;
     expect(await workers.start("graphite", onChatGpt)).toContain("it starts when the engine is ready");
     await workers.start("shop", { ...fix, gateOk: true });
-    expect(runner.turns.map((t) => t.req.cwd)).toHaveLength(1);
+    // The one engine runs every Clot's workers, whatever their plan.
+    expect(runner.turns).toHaveLength(0);
     ready = true;
     workers.engineBack();
-    await settle();
+    await advance(60_000);
     expect(runner.turns).toHaveLength(2);
-    expect(runner.turns[1].req.prompt).toBe(fix.brief);
+    expect(runner.turns.map((t) => t.req.prompt)).toEqual([onChatGpt.brief, fix.brief]);
   });
 
   it("run again after an outage, which is no failure and no retry", async () => {

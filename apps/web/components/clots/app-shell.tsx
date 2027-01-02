@@ -24,7 +24,7 @@ export function ConnectionBanner() {
   );
 }
 
-/** What the page of a Clot says while its engine is away, or could not be changed. The composer stays on: messages wait, or run on the old one. */
+/** What the page of a Clot says while its engine is away. The composer stays on: messages wait. */
 export function EngineBanner({ engine }: { engine: EngineStateView | undefined }) {
   if (engine?.state === "restarting") {
     return (
@@ -46,11 +46,11 @@ export function EngineBanner({ engine }: { engine: EngineStateView | undefined }
       </div>
     );
   }
-  if (engine?.state !== "failed" && engine?.state !== "switch-failed") return null;
+  if (engine?.state !== "failed") return null;
   const reason = (engine.reason ?? "the reason is not known").replace(/\.$/, "");
   return (
     <div role="status" className="border-b bg-calling-soft px-4 py-2 text-center text-body text-calling-ink">
-      <InlineCode className="bg-calling-ink/10" text={engine.state === "switch-failed" ? `Still on the old engine: ${reason}.` : `The engine can't start: ${reason}. Check the server log.`} />
+      <InlineCode className="bg-calling-ink/10" text={`The engine can't start: ${reason}. Check the server log.`} />
     </div>
   );
 }

@@ -1,11 +1,11 @@
 import { claudeLoginCancelSchema, claudeLoginCodeSchema, type ClaudeLoginStatus } from "@clots/ui-api-schemas";
-import type { ClaudeAccount } from "../../agent/claude-account.js";
+import type { EngineClaudeAccount } from "../../engine/account.js";
 import { LoginClosedError, type ClaudeLogin } from "../../agent/claude-login.js";
 import { ApiError, parseBody, type UiApi } from "../server.js";
 
 export interface ClaudeLoginRouteDeps {
   login: Pick<ClaudeLogin, "attempt" | "start" | "submitCode" | "cancel" | "whileClosed">;
-  account: Pick<ClaudeAccount, "state" | "prepare" | "signOut">;
+  account: Pick<EngineClaudeAccount, "state" | "prepare" | "signOut">;
 }
 
 /** Signing in to Claude, once for every Clot: one attempt at a time, driven by the Sign-in card. The code in a request body is never logged (the server logs no bodies). */

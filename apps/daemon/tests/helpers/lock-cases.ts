@@ -1,4 +1,4 @@
-/** Command lines with the answer each must get, for the unit tests of what decides them and for both engines (tests/engine/judge.test.ts). */
+/** Command lines with the answer each must get, for the unit tests of what decides them and for the whole lock (tests/engine/judge.test.ts). */
 export const APPROVED = [
   "cat src/index.ts",
   "head -n 20 README.md",

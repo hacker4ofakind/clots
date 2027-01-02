@@ -150,7 +150,7 @@ export const INTERRUPTED_NOTE = `[Your previous turn was cut off before it finis
 export const MIDTURN_PREFIX = "[sent while you were working]";
 
 export const CONTINUE_TEXT = "(The usage limit has reset. Continue where you left off.)";
-/** Said to a session on the engine, whose turn goes on after an outage or a restart. */
+/** Said to a session whose turn goes on after an outage or a restart. */
 export const GO_ON_TEXT = "(Continue where you left off.)";
 export const CUT_OFF_TEXT = `[Your turn was cut off before it finished, and goes on now. Continue where you left off. What has a result above is done: do not run it again. Look only at what was still running. A reply you were still writing did not reach the user: write it again, whole.]`;
 

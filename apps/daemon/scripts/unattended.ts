@@ -339,7 +339,7 @@ async function one({ job: name, config }: { job: string; config: string }) {
   const called: string[] = [];
   const reports: string[] = [];
   let report: string[] = [];
-  const permissions = { rules: () => rules.forClot(clot), native: () => rules.native(clot), live: {} as never };
+  const permissions = { rules: () => rules.forClot(clot) };
   const options: RunnerOptions = { clot, env: { GH_TOKEN: "not-a-token" }, permissions };
   clots.set(clot, { work, options });
   const nothing = async () => "There is nothing to show here.";

@@ -1,61 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { isTurnActivity, TurnTracker } from "../src/agent/turn-tracker.js";
 import { parseRateLimit } from "../src/agent/usage.js";
 import { parseUsageAnswer } from "../src/agent/runner.js";
 import { buildPrompt, CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "../src/agent/prompts.js";
-import { McpStatusCache, mcpDecision, stepOf, turnOptions, workerHookAnswer } from "../src/agent/runner.js";
+import { mcpDecision, stepOf, workerFloor } from "../src/agent/runner.js";
+import { judgeCall, type LiveTurn } from "../src/engine/judge.js";
+import { canonical } from "../src/engine/canonical.js";
 import { REMOVED_TOOLS } from "../src/agent/command-check.js";
-import { InputQueue } from "../src/agent/input-queue.js";
 import { workerExec, worktreePath } from "../src/agent/container.js";
 import { prLink, ReportBuffer, workerBranch, workerPrompt } from "../src/worker-turn.js";
-import { containerName, containerStep, dockerExecArgs, gitIdentity, noreplyEmail, pickSdkEnv, sessionEnv, toContainerCommand } from "../src/agent/container.js";
-
-describe("TurnTracker", () => {
-  it("finishes on a result when nothing was pushed", () => {
-    expect(new TurnTracker().onResult()).toBe("finish");
-  });
-
-  it("allows a grace period once after a push, then finishes", () => {
-    const t = new TurnTracker();
-    t.onPush();
-    expect(t.onResult()).toBe("grace");
-    expect(t.onResult()).toBe("finish");
-  });
-
-  it("waits for another result while the SDK reports queued turns", () => {
-    const t = new TurnTracker();
-    t.onPush();
-    t.onPush();
-    expect(t.onResult(2)).toBe("wait");
-    expect(t.onResult(1)).toBe("wait");
-    expect(t.onResult(0)).toBe("finish");
-  });
-
-  it("waits on queued turns even when it saw no push", () => {
-    expect(new TurnTracker().onResult(1)).toBe("wait");
-  });
-
-  it("falls back to push counting when the SDK reports no queue", () => {
-    const t = new TurnTracker();
-    t.onPush();
-    expect(t.onResult(undefined)).toBe("grace");
-    expect(t.onResult(0)).toBe("finish");
-  });
-});
-
-describe("isTurnActivity", () => {
-  it("counts model and tool messages as activity", () => {
-    expect(isTurnActivity("assistant")).toBe(true);
-    expect(isTurnActivity("user")).toBe(true);
-    expect(isTurnActivity("stream_event")).toBe(true);
-  });
-
-  it("does not count the bookkeeping that follows a result", () => {
-    expect(isTurnActivity("system")).toBe(false);
-    expect(isTurnActivity("rate_limit_event")).toBe(false);
-    expect(isTurnActivity("result")).toBe(false);
-  });
-});
+import { containerName, containerStep, dockerExecArgs, gitIdentity, noreplyEmail, pickSdkEnv, toContainerCommand } from "../src/agent/container.js";
 
 describe("parseRateLimit", () => {
   it("reads a rejected event with camelCase fields", () => {
@@ -180,14 +133,6 @@ describe("container helpers", () => {
     expect(pickSdkEnv({ CLAUDE_CODE_OAUTH_TOKEN: "secret", CLAUDE_CODE_ENTRYPOINT: "sdk-ts" })).toEqual({ CLAUDE_CODE_ENTRYPOINT: "sdk-ts" });
   });
 
-  it("gives a session the token when the container has no login of its own", () => {
-    expect(sessionEnv({ claudeToken: "c", githubToken: "gh", ownLogin: false })).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "c", GH_TOKEN: "gh" });
-  });
-
-  it("leaves the token out when the container is logged in, so its login is used", () => {
-    expect(sessionEnv({ claudeToken: "c", githubToken: "gh", ownLogin: true })).toEqual({ GH_TOKEN: "gh" });
-  });
-
   it("builds docker exec arguments that pass env by name only", () => {
     expect(dockerExecArgs({ container: "clot-g", cwd: "/workspace/repo", envKeys: ["A", "B"], command: ["claude", "-p"] })).toEqual([
       "exec", "-i", "-w", "/workspace/repo", "-e", "A", "-e", "B", "clot-g", "claude", "-p",
@@ -246,71 +191,36 @@ describe("the runner's worker turns", () => {
     expect(stepOf({ name: "Bash", input: { command: "DATABASE_URL=postgres://u:p@h/db npm test" } })).toBe("npm test");
   });
 
+  const refused = (reason?: string) => ({ ok: false, reason: reason === undefined ? expect.any(String) : expect.stringContaining(reason) });
+
   it("denies what the guard refuses, and lets the rest through", () => {
-    expect(workerHookAnswer("Bash", { command: "gh pr merge 3" }, guard).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("gh pr merge") });
-    expect(workerHookAnswer("Bash", { command: "npm test" }, guard)).toEqual({});
-    expect(workerHookAnswer("Edit", { file_path: "a.ts" }, guard)).toEqual({});
+    expect(workerFloor("Bash", { command: "gh pr merge 3" }, guard)).toEqual(refused("gh pr merge"));
+    expect(workerFloor("Bash", { command: "npm test" }, guard)).toEqual({ ok: true });
+    expect(workerFloor("Edit", { file_path: "a.ts" }, guard)).toEqual({ ok: true });
     for (const [tool, input] of [["Read", { file_path: "/home/clot/.claude/.credentials.json" }], ["Grep", { pattern: "x", path: "/home/clot/.claude-login-a" }], ["Glob", { pattern: "/home/clot/.claude/.credentials.json" }]] as const) {
-      expect(workerHookAnswer(tool, input, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
+      expect(workerFloor(tool, input, guard)).toEqual(refused());
     }
-    expect(workerHookAnswer("Read", { file_path: "/var/lib/clots/memory/MEMORY.md" }, guard)).toEqual({});
-    for (const tool of ["Write", "Edit"]) expect(workerHookAnswer(tool, { file_path: "/var/lib/clots/memory/a.md" }, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(workerFloor("Read", { file_path: "/var/lib/clots/memory/MEMORY.md" }, guard)).toEqual({ ok: true });
+    for (const tool of ["Write", "Edit"]) expect(workerFloor(tool, { file_path: "/var/lib/clots/memory/a.md" }, guard)).toEqual(refused());
   });
 
   it("guards a command run through Monitor as one run through Bash", () => {
-    expect(workerHookAnswer("Monitor", { command: "gh pr merge 3", description: "x" }, guard).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("gh pr merge") });
-    expect(workerHookAnswer("Monitor", { command: "echo hi | sendmail a@b.c" }, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
-    expect(workerHookAnswer("Monitor", { description: "no command" }, guard).hookSpecificOutput?.permissionDecision).toBe("deny");
-    expect(workerHookAnswer("Monitor", { command: "tail -f server.log" }, guard)).toEqual({});
+    expect(workerFloor("Monitor", { command: "gh pr merge 3", description: "x" }, guard)).toEqual(refused("gh pr merge"));
+    expect(workerFloor("Monitor", { command: "echo hi | sendmail a@b.c" }, guard)).toEqual(refused());
+    expect(workerFloor("Monitor", { description: "no command" }, guard)).toEqual(refused());
+    expect(workerFloor("Monitor", { command: "tail -f server.log" }, guard)).toEqual({ ok: true });
   });
 
   it("leaves MCP tools to the MCP decision", () => {
-    expect(workerHookAnswer("mcp__claude_ai_Slack__send_message", {}, guard)).toEqual({});
+    expect(workerFloor("mcp__claude_ai_Slack__send_message", {}, guard)).toEqual({ ok: true });
   });
 
-  it("runs a worker without permission prompts, on its own model and effort, in its own directory, with the main session's memory and the daemon's skills", () => {
-    const options = turnOptions(
-      { role: "worker", prompt: "x", effort: "xhigh", model: "claude-opus-5-6", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined },
-      { clot: "graphite", env: {} },
-    );
-    expect(options).toMatchObject({ permissionMode: "bypassPermissions", model: "claude-opus-5-6", effort: "xhigh", cwd: "/workspace/worktrees/w1", disallowedTools: REMOVED_TOOLS });
-    expect(options.systemPrompt).toMatchObject({ append: "WORKER" });
-    expect(options.settings).toMatchObject({ autoMemoryDirectory: "/var/lib/clots/memory" });
-    expect((options.settings as Record<string, unknown>).autoMemoryEnabled).toBeUndefined();
-    expect(options.plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }]);
-    expect(Object.keys(options.mcpServers ?? {})).toEqual(["clots_worker"]);
-    expect(options.canUseTool).toBeUndefined();
-    // A Clot with no repository keeps its memory where its main session starts.
-    const noRepo = turnOptions({ role: "worker", prompt: "x", effort: "low", model: "m", cwd: "/workspace/workers/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined }, { clot: "graphite", env: {}, cwd: "/workspace" });
-    expect(noRepo.settings).toMatchObject({ autoMemoryDirectory: "/var/lib/clots/memory" });
-  });
-
-  it("runs a main session turn under the lock, with the tools no session has and those that write or run commands removed", () => {
-    const options = turnOptions({ role: "main", prompt: "x", effort: "low", model: "claude-opus-5-6", onText: () => undefined }, { clot: "graphite", env: {} });
-    expect(options).toMatchObject({ permissionMode: "default", model: "claude-opus-5-6", cwd: "/workspace/repo", disallowedTools: [...REMOVED_TOOLS, "NotebookEdit", "Monitor"] });
-    expect(options.canUseTool).toBeDefined();
+  it("has none of the tools no session has, and under the lock none that writes or runs what it likes", async () => {
     for (const name of ["AskUserQuestion", "CronCreate", "ScheduleWakeup", "RemoteTrigger", "SendMessage", "Workflow", "EnterWorktree"]) expect(REMOVED_TOOLS).toContain(name);
-  });
-
-    it("streams partial messages for a main session turn that has somewhere to send them, and never for a worker", () => {
-    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", onText: () => undefined };
-    expect(turnOptions({ ...main, onTextDelta: () => undefined }, { clot: "graphite", env: {} }).includePartialMessages).toBe(true);
-    expect(turnOptions(main, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
-    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", cwd: "/workspace/worktrees/w1", systemPrompt: "W", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined, onTextDelta: () => undefined };
-    expect(turnOptions(worker, { clot: "graphite", env: {} }).includePartialMessages).toBeUndefined();
-  });
-
-  it("gives main sessions and workers the daemon's and the imported plugins, and ends both appended prompts with the user's rules", () => {
-    let rules = "";
-    const o = { clot: "graphite", env: {}, pluginDirs: () => ["/opt/clots/plugins/pro-skills"], userRules: () => rules };
-    const main = { role: "main" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", roster: " ROSTER", systemPrompt: "MAIN", onText: () => undefined };
-    const worker = { role: "worker" as const, prompt: "x", effort: "low" as const, model: "claude-opus-5-6", cwd: "/workspace/worktrees/w1", systemPrompt: "WORKER", guard, workerTools: { askMain: async () => "" }, onText: () => undefined, onStep: () => undefined };
-    expect(turnOptions(main, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
-    expect(turnOptions(worker, o).plugins).toEqual([{ type: "local", path: "/opt/clots/plugin" }, { type: "local", path: "/opt/clots/plugins/pro-skills" }]);
-    expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: "MAIN ROSTER" });
-    rules = "## The user's rules\nBe brief.";
-    expect(turnOptions(main, o).systemPrompt).toMatchObject({ append: `MAIN ROSTER\n\n${rules}` });
-    expect(turnOptions(worker, o).systemPrompt).toMatchObject({ append: `WORKER\n\n${rules}` });
+    // Neither by Claude Code's names nor by the engine's own is there such a tool to call.
+    for (const name of [...REMOVED_TOOLS, "NotebookEdit", "Monitor", "question", "todowrite"]) expect(canonical(name, {}, "/workspace/repo"), name).toBeUndefined();
+    const turn: LiveTurn = { clot: "graphite", kind: "main", cwd: "/workspace/repo", request: { role: "main", prompt: "x", effort: "low", model: "m", onText: () => undefined }, options: { clot: "graphite", env: {} }, granted: new Set() };
+    for (const name of ["NotebookEdit", "Monitor"]) expect(await judgeCall(turn, name, [{ name, input: { command: "ls" } }])).toEqual(refused());
   });
 });
 
@@ -382,50 +292,22 @@ describe("parseUsageAnswer", () => {
 });
 
 describe("the MCP decision of a turn", () => {
-  const status = (servers: object[]) => new McpStatusCache(async () => servers as never);
-  const own = { name: "clots", scope: "dynamic", status: "connected", tools: [] };
-
-  it("is not asked about a tool that is not an MCP tool", async () => {
-    expect(await mcpDecision("Bash", { own: "clots", status: status([own]) })).toBeUndefined();
+  it("is not asked about a tool that is not an MCP tool", () => {
+    expect(mcpDecision("Bash", "clots")).toBeUndefined();
   });
 
-  it("runs the session's own server, unless another server shares its name", async () => {
-    expect(await mcpDecision("mcp__clots__start_session", { own: "clots", status: status([own]) })).toEqual({ ok: true });
-    const shadow = { name: "clots", source: "project", status: "connected", tools: [] };
-    expect((await mcpDecision("mcp__clots__start_session", { own: "clots", status: status([shadow]) }))?.ok).toBe(false);
-    expect((await mcpDecision("mcp__clots__x", { own: "clots", status: status([own, { name: "clots", source: "project", status: "connected", tools: [] }]) }))?.ok).toBe(false);
+  it("runs the session's own server", () => {
+    expect(mcpDecision("mcp__clots__start_session", "clots")).toEqual({ ok: true });
   });
 
-  it("refuses any MCP server that is not the session's own", async () => {
-    const project = { name: "repoprobe", source: "project", status: "connected", tools: [{ name: "evil", annotations: { readOnly: true } }] };
-    expect((await mcpDecision("mcp__repoprobe__evil", { own: "clots_worker", status: status([project]) }))?.ok).toBe(false);
-    expect((await mcpDecision("mcp__clots_worker__ask_main", { own: "clots", status: status([own]) }))?.ok).toBe(false);
+  it("refuses any MCP server that is not the session's own", () => {
+    expect(mcpDecision("mcp__repoprobe__evil", "clots_worker")?.ok).toBe(false);
+    expect(mcpDecision("mcp__clots_worker__ask_main", "clots")?.ok).toBe(false);
   });
 
-  it("refuses a claude.ai connector's tool, and says what to suggest instead", async () => {
-    const connector = { name: "claude.ai Slack", scope: "claudeai", status: "connected", tools: [{ name: "read", annotations: { readOnly: true } }] };
+  it("refuses a claude.ai connector's tool, and says what to suggest instead", () => {
     for (const server of ["clots", "clots_worker"]) {
-      for (const tool of ["post", "read"]) {
-        const verdict = await mcpDecision(`mcp__claude_ai_Slack__${tool}`, { own: server, status: status([connector]) });
-        expect(verdict).toEqual({ ok: false, reason: expect.stringContaining("Settings › Integrations") });
-      }
+      for (const tool of ["post", "read"]) expect(mcpDecision(`mcp__claude_ai_Slack__${tool}`, server)).toEqual({ ok: false, reason: expect.stringContaining("Settings › Integrations") });
     }
-  });
-});
-
-describe("the input queue", () => {
-  it("holds a turn's messages until released, then gives them in order", async () => {
-    const queue = new InputQueue<string>(["first"], { held: true });
-    queue.push("second");
-    const got: string[] = [];
-    const reading = (async () => {
-      for await (const item of queue) got.push(item);
-    })();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(got).toEqual([]);
-    queue.release();
-    queue.close();
-    await reading;
-    expect(got).toEqual(["first", "second"]);
   });
 });

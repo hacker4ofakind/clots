@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { lockDecision } from "../src/agent/command-check.js";
-import { turnOptions } from "../src/agent/runner.js";
+import { judgeCall, type LiveTurn } from "../src/engine/judge.js";
 import { ImgProxy } from "../src/clapboards/img-proxy.js";
 import { assetPath, clapboardSlugOf, isClapboardFile } from "../src/clapboards/hook.js";
 import { GC_GRACE_MS } from "../src/files/store.js";
@@ -66,11 +66,10 @@ describe("the lock for a main session", () => {
   });
 
   it("refuses a path that leads out of ~/clapboards/ through a link, before the write", async () => {
-    const options = turnOptions({ role: "main", prompt: "x", effort: "low", model: "m", onText: () => undefined }, { clot: "graphite", env: {}, clapboardPathOk: async (p) => !p.includes("linked") });
-    const hook = options.hooks!.PreToolUse![0]!.hooks[0]!;
-    const run = (file_path: string) => hook({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path } } as never, undefined, { signal: new AbortController().signal });
-    expect(await run("/home/clot/clapboards/plain.clap")).toEqual({});
-    expect(await run("/home/clot/clapboards/linked.clap")).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    const turn: LiveTurn = { clot: "graphite", kind: "main", cwd: "/workspace/repo", request: { role: "main", prompt: "x", effort: "low", model: "m", onText: () => undefined }, options: { clot: "graphite", env: {}, clapboardPathOk: async (p) => !p.includes("linked") }, granted: new Set() };
+    const run = (file_path: string) => judgeCall(turn, file_path, [{ name: "Write", input: { file_path } }]);
+    expect(await run("/home/clot/clapboards/plain.clap")).toEqual({ ok: true });
+    expect(await run("/home/clot/clapboards/linked.clap")).toEqual({ ok: false, reason: expect.stringContaining("is a link to somewhere else") });
     expect(await service.pathOk("graphite", "/home/clot/clapboards/new.clap")).toBe(true);
     container.files.set(home("clapboards/evil.clap"), { bytes: Buffer.from("x"), real: "/home/clot/.ssh/id_rsa" });
     expect(await service.pathOk("graphite", "/home/clot/clapboards/evil.clap")).toBe(false);
@@ -328,7 +327,7 @@ describe("the image proxy", () => {
 describe("the Clapboard tools", () => {
   it("act on the calling Clot's Clapboards, whatever a tool argument says, and exist on the main session's server and a worker's", async () => {
     const { clapboardTools } = await import("../src/tools.js");
-    const { toolServer, workerToolServer } = await import("../src/agent/tool-server.js");
+    const { mainTools, workerTools } = await import("../src/agent/tool-server.js");
     write("mine", GOOD);
     const mine = clapboardTools(service, "Truecast");
     expect(await mine.publish("mine")).toContain("/c/Truecast/mine");
@@ -338,10 +337,10 @@ describe("the Clapboard tools", () => {
     expect(await mine.state("mine")).toContain("not saved anything");
     expect(await mine.unpublish("mine")).toContain("Unpublished");
 
-    const names = (server: { instance: unknown }) => Object.keys((server.instance as { _registeredTools: Record<string, unknown> })._registeredTools).filter((n) => n.startsWith("clapboard_")).sort();
+    const names = (tools: { name: string }[]) => tools.map(({ name }) => name.split("__").at(-1)!).filter((n) => n.startsWith("clapboard_")).sort();
     const expected = ["clapboard_list", "clapboard_publish", "clapboard_state", "clapboard_unpublish", "clapboard_versions"];
-    expect(names(toolServer({ clapboards: mine } as never))).toEqual(expected);
-    expect(names(workerToolServer({ askMain: async () => "", clapboards: mine }))).toEqual(expected);
-    expect(names(workerToolServer({ askMain: async () => "" }))).toEqual([]);
+    expect(names(mainTools({ clapboards: mine } as never))).toEqual(expected);
+    expect(names(workerTools({ askMain: async () => "", clapboards: mine }))).toEqual(expected);
+    expect(names(workerTools({ askMain: async () => "" }))).toEqual([]);
   });
 });

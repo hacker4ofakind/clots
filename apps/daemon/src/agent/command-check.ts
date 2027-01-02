@@ -1,5 +1,4 @@
 import path from "node:path";
-import type { McpServerStatus } from "@anthropic-ai/claude-agent-sdk";
 import { isClapboardFile } from "../clapboards/hook.js";
 
 /**
@@ -337,30 +336,4 @@ export function lockDecision(toolName: string, input: Record<string, unknown>, t
   return no(`Refused: ${toolName} is not available while locked. Nothing can be changed or sent until the lock is off.`);
 }
 
-/**
- * Whether the session's own daemon server (`own`, passed in by the SDK) is the only server its tools' prefix can mean. Any other
- * server whose name Claude Code would clean to the same prefix (a project's `.mcp.json`, which the managed settings keep out) shares
- * the tool names, and then none of them is trusted.
- */
-export function ownServerAlone(statuses: Pick<McpServerStatus, "name" | "scope" | "source">[], own: string): boolean {
-  const clean = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return statuses.every((server) => clean(server.name) !== own || (server.name === own && (server.scope === "dynamic" || server.source === "sdk")));
-}
-
-/**
- * The answer of the hook that runs before every tool call of a locked turn. A hook is asked
- * before Claude Code looks at its permission rules, so nothing a settings file allows, and
- * nothing Claude Code would approve by itself, gets past the lock. An empty answer lets the
- * call go on to the usual permission check.
- */
-export function lockHookAnswer(toolName: string, input: unknown, testCommand?: string): HookDeny {
-  return hookAnswer(lockDecision(toolName, asRecord(input), testCommand));
-}
-
-type HookDeny = { hookSpecificOutput?: { hookEventName: "PreToolUse"; permissionDecision: "deny"; permissionDecisionReason: string } };
 const asRecord = (input: unknown): Record<string, unknown> => (typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {});
-
-/** A verdict as a hook's answer: empty to let the call go on, a denial otherwise. */
-export function hookAnswer(verdict: Verdict): HookDeny {
-  return verdict.ok ? {} : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } };
-}

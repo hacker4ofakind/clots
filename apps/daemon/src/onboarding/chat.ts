@@ -1,5 +1,5 @@
 import { canonicalTimeZone, type AddressState, type MessageView, type OnboardingAnswer, type OnboardingKeyName, type OnboardingStatus, type SetupCard, type SetupWidgetData, type Use } from "@clots/ui-api-schemas";
-import type { ClaudeAccount } from "../agent/claude-account.js";
+import type { EngineClaudeAccount } from "../engine/account.js";
 import { createChecker } from "../claritee/check.js";
 import { inlineLint } from "../claritee/lint-pool.js";
 import { postedRows } from "../claritee/lint-turn.js";
@@ -31,7 +31,7 @@ export interface OnboardingDeps {
   address: Pick<PublicAddress, "find" | "set">;
   liveEnv: Pick<LiveEnv, "get">;
   creator: Pick<ClotCreator, "create" | "isBuilding">;
-  account: Pick<ClaudeAccount, "state">;
+  account: Pick<EngineClaudeAccount, "state">;
   /** The names of the Clots, in the rail's order. */
   clots: () => string[];
   /** Whether a Clot's container is up and it takes turns. */

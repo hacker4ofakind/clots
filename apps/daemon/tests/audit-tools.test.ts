@@ -1,6 +1,6 @@
-import type { McpServerStatus, Options } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
-import { McpStatusCache, turnOptions, type Confinement } from "../src/agent/runner.js";
+import type { Confinement } from "../src/agent/runner.js";
+import { judgeCall, type LiveTurn } from "../src/engine/judge.js";
 import { parseRule, type ParsedRule } from "@clots/ui-api-schemas";
 import { AUDIT_CAP, CHAIN, chainOf, estimateTokens, planBudget, TurnGuard } from "../src/audit/budget.js";
 import { Inventory } from "../src/audit/inventory.js";
@@ -311,44 +311,21 @@ describe("the confined memory tools", () => {
   });
 });
 
-describe("a confined turn's options", () => {
+describe("what a confined turn may call", () => {
   const tools = { inspect: async () => "", memoryHistory: async () => "", memoryRevise: async () => "", memoryPropose: async () => "", memoryReviewed: async () => "" };
   const rules: ResolvedRules = { deny: [{ rule: "Clots(memory_propose)", action: "deny", parsed: parseRule("Clots(memory_propose)") as ParsedRule }], ask: [] };
-  const statuses = [{ name: "clots_audit", status: "connected", source: "sdk" }] as McpServerStatus[];
-  const options = (confined: Confinement, seen: McpServerStatus[] = statuses) =>
-    turnOptions(
-      { role: "main", resume: "s", prompt: "p", effort: "medium", model: "m", onText: () => undefined, confined },
-      { clot: "home", env: { CLAUDE_CODE_OAUTH_TOKEN: "t", GH_TOKEN: "g" }, pluginDirs: () => ["/opt/clots/plugins/x"], permissions: { rules: () => rules, native: () => ({ ask: [], deny: [] }), live: { register: () => () => undefined, push: async () => undefined } as never } },
-      { status: new McpStatusCache(async () => seen), granted: new Set() },
-    );
-  const guard = () => new TurnGuard(planBudget({ tokens: 1000, window: 200_000, summary: true })!);
-  const allow = async (o: Options, tool: string, input: Record<string, unknown> = {}) => (await o.canUseTool!(tool, input, { toolUseID: "c1" } as never))!.behavior;
-  const hook = async (o: Options, tool: string) => JSON.stringify(await o.hooks!.PreToolUse![0]!.hooks[0]!({ hook_event_name: "PreToolUse", tool_name: tool, tool_input: {} } as never, "c1", {} as never));
+  let calls = 0;
+  const allowed = async (confined: Confinement, tool: string, input: Record<string, unknown> = {}) => {
+    const turn: LiveTurn = { clot: "home", kind: "confined", cwd: "/workspace/repo", request: { role: "main", resume: "s", prompt: "p", effort: "medium", model: "m", onText: () => undefined, confined }, options: { clot: "home", env: {}, permissions: { rules: () => rules } }, granted: new Set() };
+    return (await judgeCall(turn, `c${++calls}`, [{ name: tool, input }])).ok;
+  };
 
-  it("gives no built-in tool, other server, setting, plugin or memory of its own", () => {
-    const o = options({ tools, guard: guard() });
-    expect(o).toMatchObject({ tools: [], strictMcpConfig: true, settingSources: [], plugins: [], permissionMode: "default", maxTurns: 12, includePartialMessages: true, settings: { autoMemoryEnabled: false } });
-    expect(Object.keys(o.mcpServers!)).toEqual(["clots_audit"]);
-    expect(Object.keys(options({}).mcpServers!)).toEqual([]);
-  });
-
-  it("fails closed before a call and at the permission callback, for unknown tools, other servers, collisions and the user's rules", async () => {
-    const o = options({ tools, guard: guard() });
-    for (const tool of ["Read", "Bash", "Task", "Skill", "mcp__clots__memory_propose", "mcp__clots_audit__start_session", "mcp__claude_ai_Gmail__send"]) {
-      expect(await allow(o, tool), tool).toBe("deny");
-      expect(await hook(o, tool)).toContain("deny");
+  it("fails closed for built-in tools, other servers' tools, the user's rules and a turn with none", async () => {
+    for (const tool of ["Read", "Bash", "Task", "Agent", "Skill", "mcp__clots__memory_propose", "mcp__clots_audit__start_session", "mcp__claude_ai_Gmail__send"]) {
+      expect(await allowed({ tools }, tool), tool).toBe(false);
     }
-    expect(await allow(o, "mcp__clots_audit__memory_inspect")).toBe("allow");
-    expect(await allow(o, "mcp__clots_audit__memory_propose")).toBe("deny");
-    const collided = options({ tools }, [...statuses, { name: "clots_audit", status: "connected" } as McpServerStatus]);
-    expect(await allow(collided, "mcp__clots_audit__memory_inspect")).toBe("deny");
-    expect(await allow(options({}), "mcp__clots_audit__memory_inspect")).toBe("deny");
-  });
-
-  it("stops the next request when the batch check says so", async () => {
-    const g = guard();
-    const o = options({ tools, guard: g });
-    g.observe({ type: "message_start", message: { usage: { input_tokens: 999_999 } } });
-    expect(await o.hooks!.PostToolBatch![0]!.hooks[0]!({ hook_event_name: "PostToolBatch", tool_calls: [] } as never, undefined, {} as never)).toMatchObject({ continue: false });
+    expect(await allowed({ tools }, "mcp__clots_audit__memory_inspect")).toBe(true);
+    expect(await allowed({ tools }, "mcp__clots_audit__memory_propose")).toBe(false);
+    expect(await allowed({}, "mcp__clots_audit__memory_inspect")).toBe(false);
   });
 });

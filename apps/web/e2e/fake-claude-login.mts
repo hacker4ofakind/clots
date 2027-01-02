@@ -1,6 +1,6 @@
 /**
- * The Claude sign-in for the end-to-end tests: the real ClaudeLogin, ClaudeAccount and routes, with a fake process in place of the
- * login container's `claude auth login` that replays the captured CLI output (tests/fixtures/claude-login). A code that starts with `good`
+ * The Claude sign-in for the end-to-end tests: the real ClaudeLogin, EngineClaudeAccount and routes, with a fake process in place of the
+ * engine's `claude auth login` that replays the captured CLI output (tests/fixtures/claude-login). A code that starts with `good`
  * signs in as owner@example.com (after a moment, so the "Checking the code…" state can be seen), and one that starts with
  * `good-slow` then takes a while to move into place, when the attempt can no longer be cancelled; any other code gets the
  * CLI's rejection. Each attempt prints its own URL, so a test can tell a restart from the same attempt.
@@ -8,8 +8,8 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
-import { ClaudeAccount, type LoginCopy } from "@clots/daemon/agent/claude-account.js";
 import { ClaudeLogin, type LoginProcess } from "@clots/daemon/agent/claude-login.js";
+import { EngineClaudeAccount } from "@clots/daemon/engine/account.js";
 import { registerClaudeLoginRoutes } from "@clots/daemon/ui-api/routes/claude-login.js";
 import type { UiApi } from "@clots/daemon/ui-api/server.js";
 
@@ -62,17 +62,19 @@ function fakeSpawn(dir: string): LoginProcess {
 
 export function registerFakeClaudeLogin(api: UiApi) {
   const make = () => {
-    let held: LoginCopy | undefined;
-    const signIn = () => void (held = { credentials: { accessToken: "fake", expiresAt: Date.now() + 8 * 60 * 60_000 }, account: { emailAddress: "owner@example.com" } });
-    const account = new ClaudeAccount({
-      ownLogins: new Set<string>(),
-      home: { ensure: async () => undefined, read: async () => (held ? { login: held } : {}), renew: async () => "failed", markExpired: async () => undefined, remove: async () => {
-        held = undefined;
-        return { ended: true, clean: true };
-      } },
-      writeCopy: async () => undefined,
-      runnerOf: () => undefined,
-      envFor: () => ({}),
+    let held = false;
+    const signIn = () => void (held = true);
+    const account = new EngineClaudeAccount({
+      home: {
+        status: async () => (held ? { state: "signed-in", email: "owner@example.com" } : { state: "signed-out" }),
+        markExpired: async () => undefined,
+        remove: async () => {
+          held = false;
+          return { ended: true, clean: true };
+        },
+      },
+      up: () => true,
+      restart: () => undefined,
       post: () => undefined,
     });
     const login = new ClaudeLogin({
@@ -85,7 +87,7 @@ export function registerFakeClaudeLogin(api: UiApi) {
       onSignedIn: () => account.onSignedIn(),
     });
     // Read at once, so the first page asks a sign-in that is known to be signed out.
-    void account.prepare();
+    void account.started();
     return { account, login, signIn };
   };
   let current = make();

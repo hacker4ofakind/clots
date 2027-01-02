@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { LOGIN_VOLUME } from "../src/agent/login-container.js";
+import { LOGIN_VOLUME } from "../src/engine/claude-home.js";
 import { ENGINE_MEMORY } from "../src/engine/container.js";
 import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";

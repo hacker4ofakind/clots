@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { CONTINUE_TEXT, GO_ON_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
+import { GO_ON_TEXT, noRepoWorkerSystemPrompt, workerSystemPrompt } from "./agent/prompts.js";
 import type { AgentRunner, CallGate, TurnHandle, TurnResult } from "./agent/runner.js";
+import { afresh } from "./engine/leave-claude-code.js";
 import { describeGate, type GateState } from "./gates.js";
 import { chooseWorker, DEFAULT_MODELS, modelLabel, MODELS, roleOfModel, type Plan, type RoleChoices, type WorkerRole } from "./models.js";
 import type { BookArgs } from "./spend.js";
@@ -20,8 +21,6 @@ const MAX_LISTED = 20;
 /** The state key that keeps the usage limit's reset, in Unix milliseconds, across a restart. */
 const PAUSE_KEY = "workers-paused-until";
 const MAX_BRIEF = 20_000;
-/** Set while a worker's next turn is to begin a new session, since its Clot moved to another engine. */
-const afresh = (id: string) => `worker-afresh:${id}`;
 const MOVED = "Your session could not come along to the program you run in now";
 /** How many messages a worker may send to other workers in a day. */
 export const PEER_MESSAGES_PER_DAY = 20;
@@ -47,7 +46,7 @@ export interface WorkersDeps {
     workerStopped(workerId: string): void;
   };
   store: Store;
-  /** The Clot's SdkRunner. */
+  /** The Clot's runner. */
   runnerFor(clot: string): AgentRunner;
   /** The worktree steps in a Clot's container (container.ts), injectable for tests. */
   container: {
@@ -55,9 +54,6 @@ export interface WorkersDeps {
     addWorktree(clot: string, o: { workerId: string; branch: string | null; base: string | null }): Promise<string>;
     removeWorktree(clot: string, path: string): Promise<void>;
     worktreeExists(clot: string, path: string): Promise<boolean>;
-    sessionExists(clot: string, sessionId: string): Promise<boolean>;
-    /** Removes Claude Code's record of a session, whose ID a new one is to have. */
-    removeSession?(clot: string, sessionId: string): Promise<void>;
     /** Whether the checkout's history holds a commit. */
     holdsCommit?(clot: string, path: string, sha: string): Promise<boolean>;
   };
@@ -91,12 +87,8 @@ export interface WorkersDeps {
   timeZone?: string;
   /** The spend log: books a worker turn's cost. */
   book?: (a: BookArgs) => Promise<void>;
-  /** The Clots whose sessions run on the engine. */
   engine?: {
-    has(clot: string): boolean;
-    /** The Clots are moving to another engine: no new worker of this one starts, or nothing of its workers does. Absent: never. */
-    moving?(clot: string): "new" | "all" | undefined;
-    /** Whether the Clot's turns can start on it now; `engineBack` is called once they can again. */
+    /** Whether the Clot's turns can start now; `engineBack` is called once they can again. */
     ready(clot: string): boolean;
   };
   /** The plan a Clot runs on, and what is chosen for each kind of work on it. Absent: the defaults on a Claude plan. */
@@ -193,7 +185,7 @@ export class Workers {
       const why = describeGate(this.gate(), this.d.timeZone ?? "UTC", this.d.now());
       return `Queued worker ${short} on branch ${branch}: usage is tight (${why}). It starts when that lifts.${made}`;
     }
-    if (this.heldByEngine(clot) || this.heldByMove(store.getWorker(id)!)) return `Queued worker ${short} on branch ${branch}: it starts when the engine is ready.${made}`;
+    if (this.heldByEngine(clot)) return `Queued worker ${short} on branch ${branch}: it starts when the engine is ready.${made}`;
     if (this.canStartNow(clot)) {
       const failure = await this.begin(store.getWorker(id)!);
       if (failure !== undefined) return `Not started: ${failure}.${made}`;
@@ -428,10 +420,6 @@ export class Workers {
     return this.d.gate?.() ?? { holds: null };
   }
 
-  private onEngine(clot: string): boolean {
-    return this.d.engine?.has(clot) === true;
-  }
-
   /** The Claude plan is every Clot's on it: its limit and the gates hold them all. A Clot on another plan waits for that alone. */
   private sharesPlan(clot: string): boolean {
     return this.models(clot).plan === "claude";
@@ -454,32 +442,7 @@ export class Workers {
 
   /** Its engine is not there, or its plan is spent: the worker waits, and nothing of it is used up. */
   private heldByEngine(clot: string): boolean {
-    return (this.onEngine(clot) && !this.d.engine!.ready(clot)) || (!this.sharesPlan(clot) && (this.spent.get(clot) ?? 0) > this.d.now());
-  }
-
-  private heldByMove(w: WorkerRow): boolean {
-    const moving = this.d.engine?.moving?.(w.clot);
-    return moving === "all" || (moving === "new" && !this.hasPlace(w));
-  }
-
-  /** Resolves once no turn of these Clots' workers is running. */
-  async ended(clots: () => string[]): Promise<void> {
-    for (;;) {
-      const mine = [...this.live.entries()].filter(([id]) => clots().includes(this.d.store.getWorker(id)?.clot ?? ""));
-      if (mine.length === 0) return;
-      // One that is still being prepared has no turn to wait for yet.
-      await Promise.race([...mine.flatMap(([, slot]) => slot.done ?? []), new Promise((resolve) => setTimeout(resolve, 1_000))]);
-    }
-  }
-
-  /** The Clot moves to another engine, in the transaction of the switch: each of its workers begins a new session with its next turn. */
-  move(clot: string): void {
-    for (const w of this.d.store.listedWorkers(clot)) {
-      if (!w.started) continue;
-      this.d.store.setState(afresh(w.id), "1");
-      // The engine may still hold a session of its ID from before: once for each move, so that a turn that is tried again finds one.
-      this.d.store.engine.setAside(w.id);
-    }
+    return this.d.engine?.ready(clot) === false || (!this.sharesPlan(clot) && (this.spent.get(clot) ?? 0) > this.d.now());
   }
 
   /** The engine is there again: its workers start a few seconds apart. */
@@ -592,7 +555,7 @@ export class Workers {
     try {
       do {
         this.again = false;
-        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.pausedFor(w.clot) && !this.heldByGate(w) && !this.branchHeld(w) && !this.heldByEngine(w.clot) && !this.heldByMove(w));
+        const queue = this.d.store.queuedWorkers().filter((w) => this.d.knows(w.clot) && !this.live.has(w.id) && !this.pausedFor(w.clot) && !this.heldByGate(w) && !this.branchHeld(w) && !this.heldByEngine(w.clot));
         if (queue.length === 0) this.pacing = false;
         for (const w of queue) {
           if (this.live.size >= this.d.limit) break;
@@ -666,11 +629,9 @@ export class Workers {
     if (await cancelled(false)) return undefined;
 
     const first = worker.turnSeq === 0 && !worker.started;
-    // Of a Clot that moved to another engine, which has no record of the session, or an old one: the worker begins again from its brief.
+    // From before the engine, which has no record of the session: the worker begins again from its brief.
     const left = store.getState(afresh(w.id)) !== undefined;
-    if (left && !this.onEngine(w.clot)) await this.d.container.removeSession?.(w.clot, w.id).catch((error) => console.error(`[${w.clot}] removing worker ${w.id}'s old session failed:`, error));
-    const resume = !left && (worker.started || (!this.onEngine(w.clot) && (await this.d.container.sessionExists(w.clot, w.id).catch(() => false))));
-    if (await cancelled(false)) return undefined;
+    const resume = !left && worker.started;
     const missing = await this.behind(worker);
     if (await cancelled(false)) return undefined;
     const waiting = store.takeWorkerMessages(w.id);
@@ -689,7 +650,7 @@ export class Workers {
     slot.handle = this.d.runnerFor(w.clot).startTurn({
       role: "worker",
       ...(resume ? { resume: w.id } : { newSessionId: w.id }),
-      prompt: workerPrompt({ interrupted: !left && worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: this.onEngine(w.clot) ? GO_ON_TEXT : CONTINUE_TEXT }),
+      prompt: workerPrompt({ interrupted: !left && worker.interrupted, brief: first ? worker.brief : undefined, messages: missing === undefined ? messages : [`${FROM_DAEMON}\n${advanceNote(missing, branch)}`, ...messages], continueText: GO_ON_TEXT }),
       ...this.runsOn(worker),
       cwd: worker.worktree,
       systemPrompt: (repo === null ? noRepoWorkerSystemPrompt(w.clot, branch) : workerSystemPrompt(w.clot, branch)) + (this.d.promptNote?.() ?? ""),

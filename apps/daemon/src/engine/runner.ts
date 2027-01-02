@@ -1,6 +1,5 @@
 import type { AgentRunner, ImageInput, MainTurnRequest, RewindResult, RunnerOptions, TurnHandle, TurnRequest, TurnResult } from "../agent/runner.js";
 import { stepOf } from "../agent/runner.js";
-import { DEAD_TOKEN_MESSAGE } from "../agent/claude-account.js";
 import { lockDecision, type Verdict } from "../agent/command-check.js";
 import { CLOT_SYSTEM_PROMPT, CUT_OFF_TEXT, PR_ATTRIBUTION } from "../agent/prompts.js";
 import { promptIdOf, RewindRefusedError } from "../agent/rewind.js";
@@ -9,6 +8,7 @@ import { parseRateLimit, type RateLimitState } from "../agent/usage.js";
 import type { ConfinedTools } from "../audit/tools.js";
 import { ruleRefusal } from "../permissions/gate.js";
 import type { LimitInfo, TurnActivity } from "../types.js";
+import { DEAD_TOKEN_MESSAGE } from "./account.js";
 import { EngineApiError } from "./api.js";
 import { canonical } from "./canonical.js";
 import type { EngineEvent, EngineHub, HubTurn } from "./events.js";
@@ -125,7 +125,7 @@ function rateLimitOf(error: SessionFailure): RateLimitState | undefined {
 export async function mayRead(options: RunnerOptions, file: string): Promise<Verdict> {
   const locked = lockDecision("Read", { file_path: file });
   if (!locked.ok || !options.permissions) return locked;
-  return (await ruleRefusal({ rules: options.permissions.rules(), granted: new Set(), alone: true }, "Read", { file_path: file }, { cwd: options.cwd ?? CWD })) ?? locked;
+  return (await ruleRefusal({ rules: options.permissions.rules(), granted: new Set() }, "Read", { file_path: file }, { cwd: options.cwd ?? CWD })) ?? locked;
 }
 
 /** Every tool a closing session may have, whatever one of them brings: a session is offered them all from its start. */

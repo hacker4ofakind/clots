@@ -19,6 +19,7 @@ describe("canonical", () => {
     ["websearch", { query: "q" }, [{ name: "WebSearch", input: { query: "q" } }]],
     ["skill", { id: "browser" }, [{ name: "Skill", input: { skill: "clots:browser" } }]],
     ["subagent", { agent: "general", description: "d", prompt: "p" }, [{ name: "Agent", input: { subagent_type: "general", description: "d", prompt: "p" } }]],
+    ["subagent", { agent: "tools.rev", description: "d", prompt: "p" }, [{ name: "Agent", input: { subagent_type: "tools.rev", description: "d", prompt: "p" } }]],
     ["mcp__clots__email_send", { to: "a" }, [{ name: "mcp__clots__email_send", input: { to: "a" } }]],
     ["mcp__clots_audit__read", {}, [{ name: "mcp__clots_audit__read", input: {} }]],
   ])("translates %s %j", (tool, input, expected) => {
