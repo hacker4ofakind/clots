@@ -1,8 +1,8 @@
 import { APPROVED, DELETES, GUARD_PASSES, GUARD_REFUSES, NO_DELETES, REFUSED } from "../helpers/lock-cases.js";
 import { beforeEach, describe, expect, it } from "vitest";
-import { McpStatusCache, turnOptions, type CallGate, type RunnerOptions, type TurnRequest } from "../../src/agent/runner.js";
-import { EngineJudge, JUDGED_BEFORE, UNKNOWN_SESSION, type LiveTurn } from "../../src/engine/judge.js";
-import { LiveQueries } from "../../src/permissions/live.js";
+import { CREDENTIALS_REFUSAL, MEMORY_REFUSAL } from "../../src/agent/command-check.js";
+import type { CallGate, RunnerOptions, TurnRequest } from "../../src/agent/runner.js";
+import { EngineJudge, JUDGED_BEFORE, NO_CALLS, UNKNOWN_SESSION, type LiveTurn } from "../../src/engine/judge.js";
 import { PermissionRules } from "../../src/permissions/rules.js";
 
 const WORKTREE = "/workspace/worktrees/w1";
@@ -22,13 +22,13 @@ const options: RunnerOptions = {
   clot: "graphite",
   env: {},
   testCommand: "npm test",
-  permissions: { rules: () => rules.forClot("graphite"), native: () => rules.native("graphite"), live: new LiveQueries() },
+  permissions: { rules: () => rules.forClot("graphite") },
   revoked: (tool) => (tool === "Skill" ? gone : undefined),
   clapboardPathOk: async (file) => !file.includes("linked"),
 };
 const base = { prompt: "go", effort: "low" as const, model: "m", onText: () => undefined, calls: gate };
 const requests = {
-  worker: (): TurnRequest => ({ ...base, role: "worker", cwd: WORKTREE, systemPrompt: "W", guard: { branch: "b", base: "main", repo: "o/r" }, workerTools: {} as never, onStep: () => undefined, newSessionId: "w1" }),
+  worker: (): TurnRequest => ({ ...base, role: "worker", cwd: WORKTREE, systemPrompt: "W", guard: { branch: "clot/fix-a1b2", base: "main", repo: "o/r" }, workerTools: {} as never, onStep: () => undefined, newSessionId: "w1" }),
   main: (): TurnRequest => ({ ...base, role: "main", newSessionId: "m1" }),
   side: (): TurnRequest => ({ ...base, role: "main", newSessionId: "m1", noTools: true }),
   confined: (): TurnRequest => ({ ...base, role: "main", newSessionId: "m1", confined: {} }),
@@ -44,13 +44,6 @@ function engine(kind: Kind, extra: Partial<LiveTurn> = {}) {
   return { judge, turn, call, refusal: async (tool: string, input: unknown) => ((answer) => (answer.run ? undefined : answer.reason))(await call(tool, input)) };
 }
 
-/** The same call on Claude Code, refused by the hook before it. */
-async function claude(kind: Kind, name: string, input: unknown): Promise<string | undefined> {
-  const request = requests[kind]();
-  const made = turnOptions(request, options, { status: new McpStatusCache(async () => []), granted: new Set() }) as any;
-  return (await made.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_name: name, tool_input: input, cwd: kind === "worker" ? WORKTREE : REPO }, "t", {})).hookSpecificOutput?.permissionDecisionReason;
-}
-
 beforeEach(() => {
   list = [];
   yes = new Set();
@@ -60,44 +53,46 @@ beforeEach(() => {
 
 const patch = (...lines: string[]) => ({ patchText: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n") });
 
-describe("both engines give the same answers", () => {
+describe("the lock's answers", () => {
   const MEMORY = "/var/lib/clots/memory/a.md";
-  const cases: [Kind, string, unknown, string, unknown, boolean][] = [
-    ["main", "Bash", { command: "git log -1" }, "shell", { command: "git log -1" }, true],
-    ["main", "Bash", { command: "npm test" }, "shell", { command: "npm test" }, true],
-    ["main", "Bash", { command: "touch a" }, "shell", { command: "touch a" }, false],
-    ["main", "Bash", { command: "ls > a" }, "shell", { command: "ls > a" }, false],
-    ["main", "Bash", { command: "cat ~/.claude/.credentials.json" }, "shell", { command: "cat ~/.claude/.credentials.json" }, false],
-    ["main", "Read", { file_path: "/workspace/repo/a" }, "read", { path: "a" }, true],
-    ["main", "Read", { file_path: "/home/clot/.claude/.credentials.json" }, "read", { path: "~/.claude/.credentials.json" }, false],
-    ["main", "Write", { file_path: "/workspace/repo/a", content: "x" }, "write", { path: "a", content: "x" }, false],
-    ["main", "Write", { file_path: MEMORY, content: "x" }, "write", { path: MEMORY, content: "x" }, false],
-    ["main", "Edit", { file_path: MEMORY, old_string: "a", new_string: "b" }, "edit", { path: MEMORY, oldString: "a", newString: "b" }, false],
-    ["main", "Write", { file_path: "/home/clot/clapboards/plan.clap", content: "x" }, "write", { path: "~/clapboards/plan.clap", content: "x" }, true],
-    ["main", "Write", { file_path: "/home/clot/clapboards/linked.clap", content: "x" }, "write", { path: "~/clapboards/linked.clap", content: "x" }, false],
-    ["main", "WebFetch", { url: "https://x.test" }, "webfetch", { url: "https://x.test" }, true],
-    ["main", "WebSearch", { query: "x" }, "websearch", { query: "x" }, true],
-    ["main", "mcp__clots__email_send", {}, "mcp__clots__email_send", {}, true],
-    ["main", "mcp__clots_worker__report", {}, "mcp__clots_worker__report", {}, false],
-    ["worker", "Bash", { command: "npm run build > log" }, "shell", { command: "npm run build > log" }, true],
-    ["worker", "Bash", { command: "git push origin main" }, "shell", { command: "git push origin main" }, false],
-    ["worker", "Bash", { command: "gh pr merge 3" }, "shell", { command: "gh pr merge 3" }, false],
-    ["worker", "Write", { file_path: `${WORKTREE}/a`, content: "x" }, "write", { path: "a", content: "x" }, true],
-    ["worker", "Write", { file_path: `${REPO}/x.txt`, content: "x" }, "write", { path: "../../repo/x.txt", content: "x" }, false],
-    ["worker", "Edit", { file_path: `${REPO}/.git/config`, old_string: "a", new_string: "b" }, "edit", { path: `${REPO}/.git/config`, oldString: "a", newString: "b" }, false],
-    ["worker", "Write", { file_path: "/workspace/repository/a", content: "x" }, "write", { path: "/workspace/repository/a", content: "x" }, true],
-    ["worker", "Read", { file_path: `${REPO}/a` }, "read", { path: `${REPO}/a` }, true],
-    ["worker", "Write", { file_path: MEMORY, content: "x" }, "write", { path: MEMORY, content: "x" }, false],
-    ["worker", "mcp__clots_worker__report", {}, "mcp__clots_worker__report", {}, true],
-    ["worker", "mcp__clots__email_send", {}, "mcp__clots__email_send", {}, false],
-    ["side", "Read", { file_path: "/workspace/repo/a" }, "read", { path: "a" }, false],
-    ["confined", "Read", { file_path: "/workspace/repo/a" }, "read", { path: "a" }, false],
-    ["confined", "mcp__clots__email_send", {}, "mcp__clots__email_send", {}, false],
+  const LOCKED = "ocked";
+  /** The engine's call, and what of the refusal it is given: none for one that runs. */
+  const cases: [Kind, string, unknown, string | undefined][] = [
+    ["main", "shell", { command: "git log -1" }, undefined],
+    ["main", "shell", { command: "npm test" }, undefined],
+    ["main", "shell", { command: "touch a" }, LOCKED],
+    ["main", "shell", { command: "ls > a" }, LOCKED],
+    ["main", "shell", { command: "cat ~/.claude/.credentials.json" }, CREDENTIALS_REFUSAL],
+    ["main", "read", { path: "a" }, undefined],
+    ["main", "read", { path: "~/.claude/.credentials.json" }, CREDENTIALS_REFUSAL],
+    ["main", "write", { path: "a", content: "x" }, LOCKED],
+    ["main", "write", { path: MEMORY, content: "x" }, MEMORY_REFUSAL],
+    ["main", "edit", { path: MEMORY, oldString: "a", newString: "b" }, MEMORY_REFUSAL],
+    ["main", "write", { path: "~/clapboards/plan.clap", content: "x" }, undefined],
+    ["main", "write", { path: "~/clapboards/linked.clap", content: "x" }, "is a link to somewhere else"],
+    ["main", "webfetch", { url: "https://x.test" }, undefined],
+    ["main", "websearch", { query: "x" }, undefined],
+    ["main", "mcp__clots__email_send", {}, undefined],
+    ["main", "mcp__clots_worker__report", {}, "Only the daemon's tools are"],
+    ["worker", "shell", { command: "npm run build > log" }, undefined],
+    ["worker", "shell", { command: "git push origin main" }, "never pushes"],
+    ["worker", "shell", { command: "gh pr merge 3" }, "gh pr merge"],
+    ["worker", "write", { path: "a", content: "x" }, undefined],
+    ["worker", "write", { path: "../../repo/x.txt", content: "x" }, "main session's checkout"],
+    ["worker", "edit", { path: `${REPO}/.git/config`, oldString: "a", newString: "b" }, "main session's checkout"],
+    ["worker", "write", { path: "/workspace/repository/a", content: "x" }, undefined],
+    ["worker", "read", { path: `${REPO}/a` }, undefined],
+    ["worker", "write", { path: MEMORY, content: "x" }, MEMORY_REFUSAL],
+    ["worker", "mcp__clots_worker__report", {}, undefined],
+    ["worker", "mcp__clots__email_send", {}, "Only the daemon's tools are"],
+    ["side", "read", { path: "a" }, NO_CALLS],
+    ["confined", "read", { path: "a" }, "only this review's own tools run here"],
+    ["confined", "mcp__clots__email_send", {}, "only this review's own tools run here"],
   ];
-  it.each(cases)("%s: %s %j", async (kind, name, input, tool, theirs, runs) => {
-    const said = await claude(kind, name, input);
-    expect(said === undefined).toBe(runs);
-    expect(await engine(kind).refusal(tool, theirs)).toBe(said);
+  it.each(cases)("%s: %s %j", async (kind, tool, input, refused) => {
+    const said = await engine(kind).refusal(tool, input);
+    if (refused === undefined) expect(said).toBeUndefined();
+    else expect(said).toContain(refused);
   });
 
   it("keeps a worker off the main checkout through a link, and with a patch", async () => {
@@ -108,19 +103,30 @@ describe("both engines give the same answers", () => {
   });
 
   const commandOf = (one: unknown) => (Array.isArray(one) ? one[0] : one) as string;
-  const lines = [...[...APPROVED, ...REFUSED].map((one) => ["main", commandOf(one)] as const), ...[...GUARD_PASSES, ...GUARD_REFUSES].map((one) => ["worker", commandOf(one)] as const)];
-  it.each(lines)("the lock and the guard, %s: %s", async (kind, command) => {
-    expect(await engine(kind).refusal("shell", { command })).toBe(await claude(kind, "Bash", { command }));
+  it.each(APPROVED.map(commandOf))("the lock lets a main session run: %s", async (command) => {
+    expect(await engine("main").refusal("shell", { command })).toBeUndefined();
   });
-  it.each([...DELETES, ...NO_DELETES])("a delete rule: %s", async (command) => {
+  it.each(REFUSED.map(commandOf))("the lock refuses a main session: %s", async (command) => {
+    expect(await engine("main").refusal("shell", { command })).toMatch(/^Refused/);
+  });
+  it.each(GUARD_PASSES.map(commandOf))("the guard lets a worker run: %s", async (command) => {
+    expect(await engine("worker").refusal("shell", { command })).toBeUndefined();
+  });
+  it.each(GUARD_REFUSES.map(commandOf))("the guard refuses a worker: %s", async (command) => {
+    expect(await engine("worker").refusal("shell", { command })).toMatch(/^Refused/);
+  });
+  it.each(DELETES)("a delete rule covers: %s", async (command) => {
     list = [{ rule: "Delete(**)", action: "deny" }];
-    expect(await engine("worker").refusal("shell", { command })).toBe(await claude("worker", "Bash", { command }));
+    expect(await engine("worker").refusal("shell", { command })).toBe("Refused by the permission rule Delete(**).");
+  });
+  it.each(NO_DELETES)("a delete rule leaves: %s", async (command) => {
+    list = [{ rule: "Delete(**)", action: "deny" }];
+    expect(await engine("worker").refusal("shell", { command })).toBeUndefined();
   });
 
   it("refuses a revoked skill, by the name it has on Claude Code", async () => {
     gone = "That version was replaced.";
     expect(await engine("main").refusal("skill", { id: "x" })).toBe(gone);
-    expect(await claude("main", "Skill", { skill: "x" })).toBe(gone);
   });
 });
 

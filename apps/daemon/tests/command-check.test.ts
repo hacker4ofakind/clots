@@ -1,6 +1,6 @@
 import { APPROVED, REFUSED } from "./helpers/lock-cases.js";
 import { describe, expect, it } from "vitest";
-import { checkCommand, lockDecision, lockHookAnswer, splitCommandLine, MEMORY_REFUSAL } from "../src/agent/command-check.js";
+import { checkCommand, lockDecision, splitCommandLine, MEMORY_REFUSAL } from "../src/agent/command-check.js";
 
 
 
@@ -95,19 +95,17 @@ describe("lockDecision", () => {
   });
 });
 
-describe("lockHookAnswer", () => {
-  it("says nothing about a call the lock approves, so the usual permission check goes on", () => {
-    expect(lockHookAnswer("Read", { file_path: "a.ts" })).toEqual({});
-    expect(lockHookAnswer("Bash", { command: "git status" })).toEqual({});
-    expect(lockHookAnswer("Bash", { command: "npm test" }, "npm test")).toEqual({});
+describe("the lock's decision", () => {
+  it("approves a read and an approved command, the project's test command among them", () => {
+    expect(lockDecision("Read", { file_path: "a.ts" })).toEqual({ ok: true });
+    expect(lockDecision("Bash", { command: "git status" })).toEqual({ ok: true });
+    expect(lockDecision("Bash", { command: "npm test" }, "npm test")).toEqual({ ok: true });
   });
 
   it("denies everything else, with the reason", () => {
-    expect(lockHookAnswer("Bash", { command: "git push" })).toEqual({
-      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("`git push` is not on the approved list") },
-    });
-    for (const [tool, input] of [["Write", { file_path: "a.ts" }], ["mcp__x__send", {}], ["Bash", undefined], ["Bash", "git status"], ["Bash", { command: "file -0C -m magic" }]] as const) {
-      expect(lockHookAnswer(tool, input).hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(lockDecision("Bash", { command: "git push" })).toEqual({ ok: false, reason: expect.stringContaining("`git push` is not on the approved list") });
+    for (const [tool, input] of [["Write", { file_path: "a.ts" }], ["mcp__x__send", {}], ["Bash", {}], ["Bash", { command: "file -0C -m magic" }]] as const) {
+      expect(lockDecision(tool, input).ok).toBe(false);
     }
   });
 });
@@ -132,7 +130,6 @@ describe("the Claude sign-in files", () => {
   ])("refuses %s %j in the lock", (tool, input) => {
     const verdict = lockDecision(tool, input);
     expect(verdict.ok).toBe(false);
-    expect(lockHookAnswer(tool, input).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
   it("still allows reading the memory folder and the rest of ~/.claude", () => {

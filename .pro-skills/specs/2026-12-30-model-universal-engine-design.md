@@ -1,7 +1,7 @@
 # Clots: any model, on one engine
 
 Date: 2026-12-30
-Status: stage 1 built but for the removal of the old engine, with the roles and the Models page of section 7
+Status: stage 1 built, with the roles and the Models page of section 7
 for Claude and the ChatGPT test Clot; the rest of stage 2 designed.
 Parent design: `.pro-skills/specs/2026-10-10-clots-design.md`. Permission rules:
 `.pro-skills/specs/2026-12-09-clots-permission-rules-design.md`. Triage and keep-warm:
@@ -36,7 +36,7 @@ move the daemon to Rust.
      other Clot stays on Claude Code as it is.
    - **1b.** The Clots on Claude move to the engine. The only visible changes are that
      the connectors are gone, and the skills of Claude Code's own (section 3). The old engine
-     is removed after two weeks of daily use.
+     is removed.
 2. **Providers**, in two parts with a plan each.
    - **2a.** Any Clot runs on the Claude or the ChatGPT plan, and an install with one of them
      alone works whole: the composer picker, the plan new Clots start on, workers that go to
@@ -217,9 +217,9 @@ its last messages, and its chat says so. An engine that does not get ready leave
 on the old one, and the app says why and what to do; while it is tried, for two to four
 minutes, the Clots on Claude do not answer.
 
-The old engine stays selectable with `engine: "claude-code"` in the configuration for two
-weeks of daily use after the move. Going back works the same way in reverse. Then the old
-engine is removed, before stage 2 begins.
+The old engine is then removed, and with it the way back. An install that comes from it
+without having moved has no recaps: each of its Clots starts again from its last chat
+messages and says so once, and its workers from their briefs.
 
 ## 6. Models, roles and plans
 

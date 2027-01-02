@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SpawnOptions, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
@@ -35,20 +35,11 @@ export function toContainerCommand(command: string, args: string[]): string[] {
 export function pickSdkEnv(env: Record<string, string | undefined>): Record<string, string> {
   const picked: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
-    // The daemon's own token is in its environment too; a session's credentials come only from sessionEnv.
+    // The daemon's own token is in its environment too: whoever starts a process says which it gets.
     if (key === "CLAUDE_CODE_OAUTH_TOKEN") continue;
     if (value !== undefined && /^(CLAUDE_CODE_|CLAUDE_AGENT_)/.test(key)) picked[key] = value;
   }
   return picked;
-}
-
-/**
- * The secrets a session in the container receives. A container that holds the Claude login (see login-container.ts)
- * uses it, which also brings the plan's limits; the token from `claude setup-token`
- * carries none, and would override the login if passed.
- */
-export function sessionEnv(o: { claudeToken: string; githubToken: string; ownLogin: boolean }): Record<string, string> {
-  return { ...(o.ownLogin ? {} : { CLAUDE_CODE_OAUTH_TOKEN: o.claudeToken }), GH_TOKEN: o.githubToken };
 }
 
 /** `-e NAME` without a value makes docker read it from its own environment, keeping secrets off the command line. */
@@ -59,28 +50,18 @@ export function dockerExecArgs(o: { container: string; cwd: string; envKeys: str
 /** Runs what follows it so that it can change nothing in the main checkout (docker/clot-confine.sh). */
 export const CONFINE = ["sh", "/usr/local/lib/clot-confine.sh"];
 
-/** `confined`: for a worker, whose session may change nothing in the main checkout. */
-export function makeSpawn(o: { container: string; cwd: string; env: Record<string, string>; confined?: boolean }): (s: SpawnOptions) => SpawnedProcess {
+/** Starts Claude Code in a container for the SDK. */
+export function makeSpawn(o: { container: string; cwd: string; env: Record<string, string> }): (s: SpawnOptions) => SpawnedProcess {
   return (s) => {
     const env = { ...pickSdkEnv(s.env), ...o.env };
     const args = dockerExecArgs({
       container: o.container,
       cwd: o.cwd,
       envKeys: Object.keys(env),
-      command: [...(o.confined ? CONFINE : []), ...toContainerCommand(s.command, s.args)],
+      command: toContainerCommand(s.command, s.args),
     });
     return spawn("docker", args, { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"], signal: s.signal });
   };
-}
-
-/** Whether Claude Code already holds a transcript for this session in the container. */
-export function sessionExists(container: string, sessionId: string): boolean {
-  try {
-    execFileSync("docker", ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Where a Clot's memory is in its container: a volume of its own, root's, which only the daemon writes (see `memory-folder.ts`). */
@@ -325,7 +306,7 @@ export const PLUGINS_DIR = "/opt/clots/plugins";
 /**
  * Only hooks from managed settings run (none is set), and no inline `!` command in a skill or command runs, so neither gets around the
  * lock. No MCP server from a project's `.mcp.json` or the user's own settings loads: one would start a program in the container and
- * could take the name of the daemon's server. The servers the SDK passes still load.
+ * could take the name of the daemon's server.
  */
 export const MANAGED_SETTINGS = JSON.stringify({ allowManagedHooksOnly: true, disableSkillShellExecution: true, strictPluginOnlyCustomization: ["mcp"] });
 
@@ -459,19 +440,8 @@ export const workerExec = {
     `git -C ${REPO} fetch origin && { [ -z "$(git -C ${REPO} status --porcelain)" ] || git -C ${REPO} stash push --include-untracked -m "clots: kept before refreshing the main checkout"; } && git -C ${REPO} checkout --detach --force "origin/$1"`,
     "sh", base,
   ],
-  killStray: (container: string) => ["exec", container, "pkill", "-x", "claude"],
   // The session ID is on the claude process's command line (--session-id or --resume), which is how a stray one is found.
   killSession: (container: string, sessionId: string) => ["exec", container, "pkill", "-f", sessionId],
-  deleteSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
-  sessionExists: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'ls /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
-  removeSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'rm -f /home/clot/.claude/projects/*/"$1".jsonl', "sh", sessionId],
-  readSession: (container: string, sessionId: string) => ["exec", container, "sh", "-c", 'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cat "$f"', "sh", sessionId],
-  // The part cut away is kept beside the transcript (one backup, overwritten by the next cut) as evidence. With 0 lines to keep the transcript goes: the session begins again.
-  truncateSession: (container: string, sessionId: string, keepLines: number) => [
-    "exec", container, "sh", "-c",
-    'd=/home/clot/.claude/projects; [ -d "$d" ] || { echo no-projects-dir >&2; exit 45; }; n=0; for g in "$d"/*/"$1".jsonl; do if [ -e "$g" ]; then f="$g"; n=$((n+1)); fi; done; [ "$n" -le 1 ] || { echo ambiguous-transcript >&2; exit 46; }; [ "$n" -eq 1 ] || { echo no-such-transcript >&2; exit 44; }; cp "$f" "$f.rewind-backup" && if [ "$2" -gt 0 ]; then head -n "$2" "$f.rewind-backup" > "$f.rewind-tmp" && mv "$f.rewind-tmp" "$f"; else rm -f "$f"; fi',
-    "sh", sessionId, String(keepLines),
-  ],
   prsForBranch: (container: string, branch: string, repo: string) => ["exec", "-e", "GH_TOKEN", container, "gh", "pr", "list", "-R", repo, "--head", branch, "--state", "all", "--json", "number,url,state,isCrossRepository"],
 };
 
@@ -542,50 +512,10 @@ export async function stopContainer(container: string, seconds?: number): Promis
   });
 }
 
-export async function killStrayClaude(container: string): Promise<void> {
-  // pkill exits 1 when there was nothing to stop.
-  await docker(workerExec.killStray(container)).catch(() => undefined);
-}
-
 /** Stops the Claude Code process of one session, when a `docker exec` was cut off but its process went on. */
 export async function killSession(container: string, sessionId: string): Promise<void> {
   // pkill exits 1 when there was nothing to stop.
   await docker(workerExec.killSession(container, sessionId)).catch(() => undefined);
-}
-
-/** Deletes a finished session's transcript: a one-off session leaves nothing behind. */
-export async function deleteSession(container: string, sessionId: string): Promise<void> {
-  await docker(workerExec.deleteSession(container, sessionId)).catch(() => undefined);
-}
-
-/** Whether Claude Code already holds a transcript for this session, without blocking the daemon. */
-export async function sessionExistsAsync(container: string, sessionId: string): Promise<boolean> {
-  return docker(workerExec.sessionExists(container, sessionId)).then(
-    () => true,
-    () => false,
-  );
-}
-
-/** Removes Claude Code's transcript of a session, if it has one. */
-export async function removeSession(container: string, sessionId: string): Promise<void> {
-  await docker(workerExec.removeSession(container, sessionId));
-}
-
-/** A session's transcript as Claude Code wrote it (one JSON entry per line), or undefined when the container holds none. */
-export async function readSession(container: string, sessionId: string): Promise<string | undefined> {
-  return docker(workerExec.readSession(container, sessionId), undefined, 256 * 1024 * 1024).then(
-    (text) => text,
-    (error: Error) => {
-      // Only a transcript that is not there is "none": a timeout or a full buffer must not look like it.
-      if (error.message.includes("no-such-transcript")) return undefined;
-      throw error;
-    },
-  );
-}
-
-/** Keeps the first `keepLines` lines of a session's transcript; with 0 the transcript is removed. The cut-off part is kept as `<id>.jsonl.rewind-backup`. */
-export async function truncateSession(container: string, sessionId: string, keepLines: number): Promise<void> {
-  await docker(workerExec.truncateSession(container, sessionId, keepLines));
 }
 
 /** The pull requests GitHub has for a branch name, open or not. A fork's branch can share the name: isCrossRepository says so. */

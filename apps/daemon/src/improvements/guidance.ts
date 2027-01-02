@@ -245,8 +245,6 @@ export interface PermissionDestinationDeps {
   edits: Pick<PermissionEdits, "swap">;
   /** The rules of the configuration as they are now. */
   list: () => unknown[];
-  /** Gives running sessions the rules now in force; how many did not take them. */
-  push: (clots: string[] | "all") => Promise<number>;
   /** Where a Clot's exemptions from shared rules are kept. */
   setup: SetupStore;
 }
@@ -257,19 +255,12 @@ export const excludedRules = (setup: SetupStore, clot: string): Map<string, Perm
 export function permissionDestination(d: PermissionDestinationDeps): Destination {
   const key = (id: string, layer: string): ResourceKey => ({ family: "permission", authority: "permission", id, layer });
   const clotOf = (layer: string) => (layer === SHARED_LAYER ? undefined : layer);
-  /** The layers whose running sessions may still hold the old rules. */
-  const behind = new Set<string>();
 
   const found = (layer: string, rule: string): { action: PermissionAction; note?: string } | undefined => {
     const same = (d.list() as PermissionEntry[]).filter((e) => typeof e?.rule === "string" && normaliseRule(e.rule) === rule && e.clot === clotOf(layer));
     const one = same.find((e) => e.action === "deny") ?? same[0];
     return one && { action: one.action, ...(one.note ? { note: one.note } : {}) };
   };
-  const push = async (layer: string) => {
-    if ((await d.push(layer === SHARED_LAYER ? "all" : [layer])) > 0) behind.add(layer);
-    else behind.delete(layer);
-  };
-
   /** `x:<rule>` is a Clot's exemption from a shared rule; anything else is an entry of the configuration. */
   const exemption = (k: ResourceKey) => (k.id.startsWith("x:") ? k.id.slice(2) : undefined);
   const current = (k: ResourceKey) => (exemption(k) === undefined ? found(k.layer, k.id) : d.setup.overlay(k.layer, "permission", exemption(k)!));
@@ -281,20 +272,17 @@ export function permissionDestination(d: PermissionDestinationDeps): Destination
       const rule = exemption(s.key);
       if (rule !== undefined) {
         d.setup.setOverlay(s.key.layer, "permission", rule, s.after.presence === "present" ? (s.after.value as Overlay) : null);
-        return push(s.key.layer);
+        return;
       }
       const before = s.before.value as { action: PermissionAction } | null;
       const after = s.after.value as { action: PermissionAction; note?: string } | null;
       const done = await d.edits.swap(clotOf(s.key.layer), s.key.id, before?.action, after ? { action: after.action, note: after.note ?? "" } : undefined);
       if (!done.ok) throw new Error(done.error);
-      await push(s.key.layer);
     },
-    // A rule is in force once the running sessions hold it: until then nothing that relies on it is taken away.
+    // Every session is held to the rules as they are at each call, so one that is written is in force.
     async observe(s) {
       const now = snapshot(s.key, current(s.key));
-      if (now.revision !== s.after.revision) return now.revision === s.before.revision ? "before" : "conflict";
-      if (behind.has(s.key.layer)) await push(s.key.layer);
-      return behind.has(s.key.layer) ? "waiting" : "after";
+      return now.revision === s.after.revision ? "after" : now.revision === s.before.revision ? "before" : "conflict";
     },
   };
 

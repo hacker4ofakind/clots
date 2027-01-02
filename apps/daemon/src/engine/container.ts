@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { stopContainer } from "../agent/container.js";
 import { engineApi, engineHeaders } from "./api.js";
 import { Bridge, PROBE_REFUSAL } from "./bridge.js";
 import { CLAUDE_VERSIONS } from "./models.js";
@@ -208,19 +207,6 @@ export class EngineContainer {
     this.starting = undefined;
   }
 
-  /** Ends the engine. What was known of it is forgotten, as after an outage: it may be made anew before it runs again. */
-  async stop(): Promise<void> {
-    const ran = this.engine !== undefined;
-    const starting = this.starting;
-    this.detach();
-    // A start that is under way ends first: it would go on beside the next one, and could start the container after it was stopped here.
-    await starting?.catch(() => undefined);
-    this.folders.clear();
-    if (ran) for (const cb of this.down) cb();
-    // One that may still run holds the sign-in, so whoever hands that over has to hear of it.
-    await stopContainer(this.name, 5);
-  }
-
   /** Checks a folder's plugin, once for each start of the engine, and gives it the daemon's tools. No session is prompted in a folder before. */
   ready(folder: string, specs: ToolSpec[] = []): Promise<Hello> {
     const known = this.folders.get(folder);
@@ -245,12 +231,6 @@ export class EngineContainer {
   /** Starts the engine again on purpose. Its turns are ended and taken up again, as after any outage. */
   restart(why: string): void {
     this.wentDown(why);
-  }
-
-  /** Whether what is there is as it would be made now. */
-  async asWanted(): Promise<boolean> {
-    const found = await this.inspect();
-    return found !== undefined && (await this.fits(found));
   }
 
   /** The event stream broke: look now instead of at the next probe. */

@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { COMMAND_LIST, COMMAND_USAGE, parseCommand } from "../src/commands.js";
-import { InputQueue } from "../src/agent/input-queue.js";
-import { isSuccessfulResult } from "../src/agent/turn-tracker.js";
 
 describe("parseCommand", () => {
   it("treats ordinary messages as no command", () => {
@@ -28,37 +26,6 @@ describe("parseCommand", () => {
 
   it("reports an unknown command instead of passing it on", () => {
     expect(parseCommand("/clsoe")).toEqual({ kind: "invalid", name: "clsoe" });
-  });
-});
-
-describe("InputQueue", () => {
-  async function drain<T>(q: InputQueue<T>): Promise<T[]> {
-    const seen: T[] = [];
-    for await (const item of q) seen.push(item);
-    return seen;
-  }
-
-  it("yields what was pushed, in order, and ends when closed", async () => {
-    const q = new InputQueue<string>(["a"]);
-    const all = drain(q);
-    expect(q.push("b")).toBe(true);
-    q.close();
-    expect(await all).toEqual(["a", "b"]);
-  });
-
-  it("refuses a push after it has been closed", async () => {
-    const q = new InputQueue<string>(["a"]);
-    q.close();
-    expect(q.push("late")).toBe(false);
-    expect(await drain(q)).toEqual(["a"]);
-  });
-});
-
-describe("isSuccessfulResult", () => {
-  it("requires the success subtype without an error flag", () => {
-    expect(isSuccessfulResult({ subtype: "success", is_error: false })).toBe(true);
-    expect(isSuccessfulResult({ subtype: "success", is_error: true })).toBe(false);
-    expect(isSuccessfulResult({ subtype: "error_during_execution", is_error: true })).toBe(false);
   });
 });
 

@@ -14,7 +14,6 @@ const env = { CLAUDE_CODE_OAUTH_TOKEN: "c", CLOT_GITHUB_TOKEN: "gh", GITHUB_WEBH
 it("merges the config file and the environment", () => {
   expect(loadConfig(json, env)).toEqual({
     timeZone: "UTC",
-    engine: "opencode",
     models: DEFAULT_MODELS,
     image: "clots-clot:dev",
     ui: { owner: "me@example.com" },
@@ -79,6 +78,12 @@ it("loads a file that still names a Clot for the engine test, says so once, and 
   expect(engineTestIn(old)).toBe("graphite");
   expect(engineTestIn({ ...json, engineTest: null })).toBeUndefined();
   expect(migrateLegacy(old)).not.toHaveProperty("engineTest");
+});
+
+it("loads a file that still chooses an engine, and says that it found the key", () => {
+  const old = { ...json, engine: "claude-code" };
+  expect(loadConfig(old, env)).toEqual(loadConfig(json, env));
+  expect(legacyKeysIn(old)).toEqual(["engine"]);
 });
 
 it("keeps the names global, daemon and sweep for the daemon's own use, and lets a Clot be named home", () => {

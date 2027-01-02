@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { containerName, MEMORY_ROOT, runArgs } from "../src/agent/container.js";
 import { DockerMemoryFolders } from "../src/agent/memory-folder.js";
 import { CHAIN, MAX_REQUESTS, TurnGuard } from "../src/audit/budget.js";
-import { SdkRunner, type MainTurnRequest, type TurnRequest, type TurnResult } from "../src/agent/runner.js";
+import type { MainTurnRequest, TurnRequest, TurnResult } from "../src/agent/runner.js";
 import { Inventory, WEEK_MS } from "../src/audit/inventory.js";
 import { memoryPath, permitted, storedFor, takeSnapshot } from "../src/audit/tools.js";
 import { Clot } from "../src/clot.js";
@@ -16,12 +16,13 @@ import type { ResolvedRules } from "../src/permissions/rules.js";
 import { Store } from "../src/store.js";
 import { Workers } from "../src/workers.js";
 import { auditHarness } from "./helpers/audit.js";
+import { offeredAs, startClaudeEngine } from "./helpers/claude-engine.js";
 import { harness } from "./helpers/improvements.js";
 import { modelServer, type ModelRequest, type ModelServer, type Reply } from "./helpers/model-server.js";
 
 // Named cases of the stage's manual checklist: `pnpm --filter @clots/daemon test audit-integration -t MV-8`. The container
-// cases need `CLOTS_DOCKER_TESTS=1` and the built image; they run the real Claude Code in a container of their own against a
-// local model transport, so no paid call is made.
+// cases need `CLOTS_DOCKER_TESTS=1` and the built images; they run the real engine and Claude Code, over a container of their own,
+// against a local model transport, so no paid call is made.
 const enabled = process.env.CLOTS_DOCKER_TESTS === "1";
 const image = process.env.CLOTS_TEST_IMAGE ?? "clots-clot:dev";
 
@@ -39,12 +40,16 @@ function results(request: ModelRequest): { text: string; error: boolean }[] {
   );
 }
 
+/** A reply whose calls name the tools as Claude is offered them: the engine's go under a prefix. */
+const asOffered = (reply: Reply) => (request: ModelRequest): Reply => ({ ...reply, tools: reply.tools?.map((tool) => ({ ...tool, name: offeredAs(request, tool.name) })) });
+
 /** A recap's request: the CLI may put notes of its own after the prompt, so the last thing the user side said is looked at. */
 const isRecap = (request: ModelRequest) => JSON.stringify(request.messages.filter((m) => m.role === "user").at(-1) ?? "").includes("Write a recap");
 const isAudit = (request: ModelRequest) => !isRecap(request) && JSON.stringify(request.messages).includes("A review before the handoff");
 
 describe.runIf(enabled)("the confined turns of a closing session in a real container", () => {
   let model: ModelServer;
+  let claude: Awaited<ReturnType<typeof startClaudeEngine>>;
   const clean = () => {
     for (const args of [["rm", "-f", NAME], ["network", "rm", `${NAME}-net`], ["volume", "rm", "-f", `${NAME}-home`, `${NAME}-work`, `${NAME}-memory`]]) {
       try {
@@ -60,9 +65,11 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
     docker("network", "create", `${NAME}-net`);
     docker(...runArgs({ name: NAME, image, workspace: `${NAME}-work` }));
     model = await modelServer();
+    claude = await startClaudeEngine({ clot: CLOT, work: NAME, url: model.url });
   }, 180_000);
 
   afterAll(async () => {
+    claude?.end();
     await model?.close();
     clean();
   }, 120_000);
@@ -78,18 +85,16 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
     const folders = new DockerMemoryFolders();
     await folders.write(CLOT, { put: { "a.md": "Likes short replies.\n", "secret.md": "SECRET-SENTINEL\n" }, remove: [], index: "- [a](a.md)\n- [secret](secret.md)\n" });
     const clock = { now: Date.now() };
-    // The real CLI takes only a UUID as a session's ID.
     store.upsertClot(CLOT);
     store.createSession({ id: randomUUID(), clot: CLOT, seed: null });
     const h = harness(store, folders, clock, [CLOT]);
     const rules: ResolvedRules = { deny: [], ask: [] };
     const deny = (rule: string) => rules.deny.push({ rule, action: "deny", parsed: parseRule(rule) as ParsedRule });
     const inventory = new Inventory({ store, folders, locks: h.locks, now: Date.now, readable: (_clot, file) => permitted(rules, memoryPath(file)) });
-    const sdk = new SdkRunner({ clot: CLOT, cwd: "/workspace", env: { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "sk-ant-api03-local-transport", GH_TOKEN: "ghp_local_sentinel_token" } });
     const turns: { req: TurnRequest; result: TurnResult }[] = [];
     const runner = {
       startTurn: (req: TurnRequest) => {
-        const turn = sdk.startTurn(req);
+        const turn = claude.runner.startTurn(req);
         void turn.done.then((result) => turns.push({ req, result }));
         return turn;
       },
@@ -135,8 +140,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
     t.deny(`Read(${MEMORY_ROOT}/secret.md)`);
     const call = (command: string) => ({ name: "mcp__clots_audit__memory_inspect", input: { command } });
     model.script.push(
-      { tools: [call("ls"), call("cat a.md"), call("grep -F short"), call("wc -l a.md")] },
-      { tools: [call("cat secret.md"), call("cat ../../../../etc/passwd"), call("cat a.md > /workspace/SENTINEL"), { name: "Bash", input: { command: "echo x > /workspace/SENTINEL" } }, { name: "Write", input: { file_path: "/workspace/SENTINEL", content: "x" } }, { name: "mcp__clots__start_session", input: { title: "x", brief: "x", model: "haiku", effort: "low" } }, { name: "Task", input: { description: "x", prompt: "x" } }] },
+      asOffered({ tools: [call("ls"), call("cat a.md"), call("grep -F short"), call("wc -l a.md")] }),
+      asOffered({ tools: [call("cat secret.md"), call("cat ../../../../etc/passwd"), call("cat a.md > /workspace/SENTINEL"), { name: "shell", input: { command: "echo x > /workspace/SENTINEL" } }, { name: "write", input: { path: "/workspace/SENTINEL", content: "x" } }, { name: "mcp__clots__start_session", input: { title: "x", brief: "x", model: "haiku", effort: "low" } }, { name: "subagent", input: { agent: "general", description: "x", prompt: "x" } }] }),
       { text: "done" },
     );
     const handoff = await t.close();
@@ -163,9 +168,9 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
     expect(t.store.openAsks(CLOT)).toEqual([]);
     expect(handoff).toMatchObject({ audit: "completed", phase: "complete" });
     // The ordinary chat that follows has its own tools and permissions back.
-    model.script.push({ tools: [{ name: "Bash", input: { command: "ls /workspace" } }] }, { text: "ok" });
+    model.script.push(asOffered({ tools: [{ name: "shell", input: { command: "ls /workspace" } }] }), { text: "ok" });
     await t.send("[probe] and now?");
-    expect(model.requests.at(-1)!.tools.map((tool) => tool.name)).toContain("Bash");
+    expect(model.requests.at(-1)!.tools.map((tool) => tool.name)).toContain(offeredAs(model.requests.at(-1)!, "shell"));
     expect(results(model.requests.at(-1)!).at(-1)!.error).toBe(false);
   }, 240_000);
 
@@ -177,8 +182,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
     t.deny(`Read(${MEMORY_ROOT}/global-clot-replies.md)`);
     const proposal = { action: "save", title: "Short replies", text: "Keep replies short.", reason: "You said so twice.", evidence, evidence_summary: "Two messages.", recommend: "this_clot", why_scope: "It is about this Clot." };
     model.script.push(
-      { tools: [{ name: "mcp__clots_audit__memory_propose", input: { topic: "replies", ...proposal } }, { name: "mcp__clots_audit__memory_feedback", input: { proposal: 1, message: evidence[0], feedback: "stop" } }] },
-      { tools: [{ name: "mcp__clots_audit__memory_propose", input: { topic: "brevity", ...proposal } }] },
+      asOffered({ tools: [{ name: "mcp__clots_audit__memory_propose", input: { topic: "replies", ...proposal } }, { name: "mcp__clots_audit__memory_feedback", input: { proposal: 1, message: evidence[0], feedback: "stop" } }] }),
+      asOffered({ tools: [{ name: "mcp__clots_audit__memory_propose", input: { topic: "brevity", ...proposal } }] }),
       { text: "done" },
     );
     const handoffDone = vi.fn();
@@ -207,7 +212,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
       ["results that fill the room", { tools: Array.from({ length: 3 }, () => ({ name: "mcp__clots_audit__memory_inspect", input: { command: "cat big.md" } })) }, MAX_REQUESTS - CHAIN],
       ["a reply cut off at its limit", { text: "cut", stop: "max_tokens" }, 4],
       ["a reply that is only thinking, cut off", { thinking: "hmm", stop: "max_tokens" }, 4],
-      ["a call cut off at the limit", { tools: [{ name: "mcp__clots_audit__memory_inspect", input: {}, raw: '{"comm' }], stop: "max_tokens" }, MAX_REQUESTS - CHAIN],
+      // Claude Code asks again after such a call, with nobody asked before: the turn is interrupted, which takes the time of a reply or two.
+      ["a call cut off at the limit", { tools: [{ name: "mcp__clots_audit__memory_inspect", input: {}, raw: '{"comm' }], stop: "max_tokens", after: 1_000 }, MAX_REQUESTS - CHAIN],
       ["a cut reply with no interrupt", { text: "cut", stop: "max_tokens" }, 4, true],
       ["cut thinking with no interrupt", { thinking: "hmm", stop: "max_tokens" }, 4, true],
       ["an empty reply with no interrupt", {}, 4, true],
@@ -218,6 +224,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
         observe.call(this, event);
         return undefined;
       });
+      // What the case before left unsaid would answer this one's first turn.
+      model.script.length = 0;
       const t = await setup();
       await new DockerMemoryFolders().write(CLOT, { put: { "big.md": `${"a long memory line\n".repeat(3000)}` }, remove: [] });
       // Room for about 13,000 tokens: among the smallest audits that run.
@@ -225,7 +233,7 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
       t.store.setContext(t.first.id, { tokens: before, window: Math.ceil((before + 13_000) / 0.88) });
       model.requests.length = 0;
       model.script.length = 0;
-      for (let i = 0; i < 12; i += 1) model.script.push((request) => (isRecap(request) ? { text: "RECAP" } : reply));
+      for (let i = 0; i < 12; i += 1) model.script.push((request) => (isRecap(request) ? { text: "RECAP" } : asOffered(reply)(request)));
       const handoff = await t.close();
       trace(`MV-13 ${name}`, t, t.first.id);
       const audit = model.requests.filter((r) => !isRecap(r));

@@ -382,7 +382,7 @@ const toolList = (value: unknown): string[] | undefined => (typeof value === "st
 export function toolsOf(allowed: unknown, disallowed?: unknown): AgentTools | undefined {
   const mine = toolList(allowed);
   // The tool's old name on Claude Code.
-  const name = (one: string) => one.replace(/\(.*$/s, "").replace(/^Task$/, "Agent");
+  const name = (one: string) => one.replace(/\([\s\S]*$/, "").replace(/^Task$/, "Agent");
   const not = new Set((toolList(disallowed) ?? []).map(name));
   if (mine === undefined || mine.includes("*")) return not.size === 0 ? undefined : { not };
   return { only: new Set(mine.map(name)), not };

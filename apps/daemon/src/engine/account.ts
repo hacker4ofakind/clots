@@ -1,5 +1,11 @@
-import { DEAD_LOGIN_MESSAGE, type ClaudeAccountState } from "../agent/claude-account.js";
-import type { loginStatus } from "../agent/login-container.js";
+import type { loginStatus } from "./claude-home.js";
+
+/** What Settings shows for the Claude sign-in. `email` is empty when the CLI left a login but not whose it is. */
+export type ClaudeAccountState = { state: "signed-in"; email: string } | { state: "expired" } | { state: "signed-out" };
+
+export const DEAD_LOGIN_MESSAGE = "The Claude sign-in stopped working. Sign in again in Settings › Models.";
+/** Stands in for the CLI's own error when a session on the `.env` token cannot authenticate: its text says to run `/login`, which a Clots user cannot. */
+export const DEAD_TOKEN_MESSAGE = "The server's Claude token isn't working. Sign in under Settings › Models, or replace the token in the server's `.env` file.";
 
 /** What failed is not tried again sooner than this. */
 const RETRY_MS = 5 * 60_000;
@@ -9,6 +15,8 @@ export interface EngineAccountOptions {
   home: {
     status(): ReturnType<typeof loginStatus>;
     markExpired(): Promise<void>;
+    /** Takes the mark of an earlier login away. */
+    unmarkExpired(): Promise<void>;
     remove(): Promise<{ ended: boolean; clean: boolean }>;
   };
   /** Whether the engine runs: a sign-in is made and removed in it. */
@@ -26,13 +34,15 @@ export interface EngineAccountOptions {
 }
 
 /**
- * The Claude sign-in while Clots on Claude run on the engine. It is Claude Code's own, which renews it by itself: nothing here reads a
+ * The Claude sign-in, which only the engine holds. It is Claude Code's own, which renews it by itself: nothing here reads a
  * token or hands one out. What is known of it comes from `claude auth status`, and that it is dead from a turn that it failed.
  */
 export class EngineClaudeAccount {
   private now: ClaudeAccountState = { state: "signed-out" };
   /** A failure is being put right: until the engine has started again, others come from the same cause. */
   private mending = false;
+  /** Counts the sign-ins: an expiry that waits while another is made is of the one before. */
+  private logins = 0;
   /** A sign-out is under way. */
   private leaving = false;
   /** Nobody is signed in, but something of a login may still be there. */
@@ -65,8 +75,19 @@ export class EngineClaudeAccount {
   }
 
   onSignedIn(): Promise<string | undefined> {
+    // A turn that still runs on what was there before says nothing of the new login when it is refused, nor does one refused just now.
+    this.logins += 1;
+    this.mending = true;
     return this.serial(async () => {
-      await this.read();
+      try {
+        // The mark of the login before can have been on its way while this one was made.
+        await this.o.home.unmarkExpired();
+        await this.read();
+      } catch (error) {
+        this.mending = false;
+        throw error;
+      }
+      this.mending = this.now.state === "signed-in";
       this.o.restart();
       return this.now.state === "signed-in" && this.now.email !== "" ? this.now.email : undefined;
     });
@@ -111,8 +132,12 @@ export class EngineClaudeAccount {
     this.mending = true;
     this.set({ state: "expired" });
     this.o.log?.("[claude] the sign-in stopped working: signing in with the token from .env");
+    const login = this.logins;
     void this.serial(async () => {
+      if (login !== this.logins) return;
       await this.o.home.markExpired();
+      // A sign-in was made meanwhile, and is taken up next.
+      if (login !== this.logins) return;
       this.o.restart();
       this.o.post(clot, DEAD_LOGIN_MESSAGE);
     }).catch((error) => {

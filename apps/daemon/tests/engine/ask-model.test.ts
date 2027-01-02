@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildReviewPrompt as buildBrowser, REVIEWER_SCHEMA as BROWSER_SCHEMA, REVIEWER_SYSTEM_PROMPT as BROWSER_RULES, sdkBrowserReviewer } from "../../src/browser/reviewer.js";
 import { NO_ANSWER, REVIEWER_SYSTEM_PROMPT as WRITE_RULES, sdkWriteReviewer, type ReviewInput } from "../../src/composio/reviewer.js";
-import { AskModel } from "../../src/engine/ask-model.js";
+import { AskModel, MAX_CONCURRENT_CALLS } from "../../src/engine/ask-model.js";
 import type { EngineHub } from "../../src/engine/events.js";
 
 const tokens = { input: 1_000_000, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
@@ -72,5 +72,63 @@ describe("the reviewers' questions on the engine", () => {
     const away = engine([HIGH], false);
     expect(await away.ask(call)).toEqual({});
     expect(away.made).toEqual([]);
+  });
+});
+
+describe("how many questions run at once", () => {
+  /** An engine whose answers wait to be let go, each failing or not. */
+  function held(fail: boolean) {
+    const count = { active: 0, peak: 0, started: 0 };
+    const release: (() => void)[] = [];
+    const hub = {
+      engine: { onDown: () => undefined, ready: async () => undefined },
+      api: async (method: string, at: string) => {
+        if (method === "DELETE") return;
+        if (at === "/api/session") return { data: { id: "ses" } };
+        count.started++;
+        count.peak = Math.max(count.peak, ++count.active);
+        try {
+          await new Promise<void>((resolve) => release.push(resolve));
+          if (fail) throw new Error("boom");
+          return { data: { text: "true", tokens } };
+        } finally {
+          count.active--;
+        }
+      },
+    } as unknown as EngineHub;
+    const { ask } = new AskModel({ hub, rules: ["R"], ready: () => true, write: async () => undefined, log: () => undefined });
+    const call = () => ask({ prompt: "p", model: "claude-haiku-5-5", effort: "low", systemPrompt: "R", schema: { type: "boolean" } });
+    return { call, count, release };
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  async function drain({ count, release }: ReturnType<typeof held>, total: number) {
+    while (release.length > 0 || count.started < total) {
+      release.shift()?.();
+      await tick();
+    }
+  }
+
+  it("is the limit, and the rest queue", async () => {
+    const e = held(false);
+    const total = MAX_CONCURRENT_CALLS + 3;
+    const answers = Array.from({ length: total }, e.call);
+    await tick();
+    expect(e.count.started).toBe(MAX_CONCURRENT_CALLS);
+    e.release.shift()!();
+    await tick();
+    expect(e.count.started).toBe(MAX_CONCURRENT_CALLS + 1);
+    await drain(e, total);
+    expect((await Promise.all(answers)).every((answer) => answer.output === true)).toBe(true);
+    expect(e.count.peak).toBe(MAX_CONCURRENT_CALLS);
+  });
+
+  it("frees the place of one that fails", async () => {
+    const e = held(true);
+    const total = MAX_CONCURRENT_CALLS + 1;
+    const answers = Array.from({ length: total }, e.call);
+    await tick();
+    await drain(e, total);
+    expect((await Promise.all(answers)).map((answer) => answer.output)).toEqual(Array(total).fill(undefined));
+    expect(e.count.started).toBe(total);
   });
 });

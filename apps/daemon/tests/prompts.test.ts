@@ -178,15 +178,15 @@ describe("composioNote", () => {
 describe("files for the user", () => {
   it("the main session stays locked out of ~/exports/, a worker is not, and each prompt says where the files live and who writes them", async () => {
     const { lockDecision } = await import("../src/agent/command-check.js");
-    const { workerHookAnswer } = await import("../src/agent/runner.js");
+    const { workerFloor } = await import("../src/agent/runner.js");
     const { clariteePromptSection } = await import("../src/claritee/prompt-section.js");
     for (const file_path of ["/home/clot/exports/open-issues.csv", "~/exports/open-issues.csv"]) {
       for (const tool of ["Write", "Edit"]) expect(lockDecision(tool, { file_path }), `${tool} ${file_path}`).toMatchObject({ ok: false });
-      expect(workerHookAnswer("Write", { file_path }, { branch: "clot/x-1", base: "main" })).toEqual({});
-      expect(workerHookAnswer("Edit", { file_path }, { branch: "clot/x-1", base: "main" })).toEqual({});
+      expect(workerFloor("Write", { file_path }, { branch: "clot/x-1", base: "main" })).toEqual({ ok: true });
+      expect(workerFloor("Edit", { file_path }, { branch: "clot/x-1", base: "main" })).toEqual({ ok: true });
     }
     // The shell too: a worker's redirection into the folder is everyday work.
-    expect(workerHookAnswer("Bash", { command: "printf 'a,b\\n' > ~/exports/open-issues.csv" }, { branch: "clot/x-1", base: "main" })).toEqual({});
+    expect(workerFloor("Bash", { command: "printf 'a,b\\n' > ~/exports/open-issues.csv" }, { branch: "clot/x-1", base: "main" })).toEqual({ ok: true });
     expect(CLOT_SYSTEM_PROMPT).toContain("never tell the user a worker cannot reach `~/exports/`");
     expect(clariteePromptSection()).toContain("~/exports/");
     expect(clariteePromptSection()).toContain("a worker may write anywhere in the container");

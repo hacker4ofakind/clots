@@ -106,7 +106,6 @@ describe("enforcement", () => {
     expect(prompt(h, "home")).toContain("Ask before publishing");
     expect(hit(h, "home", "npm publish")).toBe("ask");
     expect(hit(h, "graphite", "npm publish")).toBeUndefined();
-    expect(h.pushes).toContainEqual(["home"]);
   });
 
   it("retires the words only when the rule covers the only way", async () => {
@@ -152,7 +151,7 @@ describe("enforcement", () => {
     expect(hit(h, "home", "npm publish")).toBeUndefined();
     expect(hit(h, "home", "npm publish --force")).toBe("deny");
     expect(hit(h, "graphite", "npm publish")).toBe("ask");
-    expect(h.rules.native("home").ask).toEqual([]);
+    expect(h.rules.forClot("home").ask).toEqual([]);
     // The configuration is as it was: nothing was granted, and Settings still lists the rule for every Clot.
     expect(h.config.current.permissions).toHaveLength(2);
     // A rule made stricter binds the Clot again: the exemption was from what it was.
@@ -160,16 +159,15 @@ describe("enforcement", () => {
     expect(hit(h, "home", "npm publish")).toBe("deny");
   });
 
-  it("waits, keeping the words, until running sessions hold the rule", async () => {
+  it("holds every call to a rule as soon as it is written, and only then takes the words away", async () => {
     const h = setupHarness({ imported: [PUBLISH] });
-    h.state.pushFails = 1;
+    const held = () => applyRules(h.rules.forClot("home"), [{ kind: "clots", tool: "merge_pull_request" }])?.action;
     await h.propose("home", { ...toRule, to: { family: "permission", id: "Clots(merge_pull_request)" } });
-    await choose(h, "clot");
-    expect(h.proposal(1)).toMatchObject({ decision: "approved", effect: "applying" });
+    expect(held()).toBeUndefined();
     expect(prompt(h, "home")).toContain("Ask before publishing");
-    h.state.pushFails = 0;
-    await h.service.resume();
-    expect(h.proposal(1)).toMatchObject({ effect: "applied" });
+    await choose(h, "clot");
+    expect(h.proposal(1)).toMatchObject({ decision: "approved", effect: "applied" });
+    expect(held()).toBe("ask");
     expect(prompt(h, "home")).not.toContain("publishing");
   });
 

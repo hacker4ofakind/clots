@@ -1,11 +1,10 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DEAD_LOGIN_MESSAGE, DEAD_TOKEN_MESSAGE } from "../../src/agent/claude-account.js";
-import { loginStatus, markExpired, moveAttemptCredentials, removeLogin } from "../../src/agent/login-container.js";
 import type { MainTurnRequest } from "../../src/agent/runner.js";
-import { EngineClaudeAccount } from "../../src/engine/account.js";
+import { DEAD_LOGIN_MESSAGE, DEAD_TOKEN_MESSAGE, EngineClaudeAccount } from "../../src/engine/account.js";
 import { AskModel } from "../../src/engine/ask-model.js";
+import { loginStatus, markExpired, unmarkExpired, moveAttemptCredentials, removeLogin } from "../../src/engine/claude-home.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
 import { EnginePilot } from "../../src/engine/pilot.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
@@ -21,9 +20,13 @@ describe("the Claude sign-in on the engine", () => {
   let kept: string | undefined;
   let clock: number;
   let up: boolean;
+  /** Whether the mark is read again, and what holds its writing up. */
+  let marks = false;
+  let marked = false;
+  let marking: Promise<void> | undefined;
   const make = () =>
     new EngineClaudeAccount({
-      home: { status: async () => status, markExpired: async () => void did.push("mark"), remove: async () => (did.push("remove"), removed) },
+      home: { status: async () => (marked ? { state: "expired" } : status), markExpired: async () => { await marking; marked = marks; did.push("mark"); }, unmarkExpired: async () => void (marked = false), remove: async () => (did.push("remove"), removed) },
       up: () => up,
       restart: () => void did.push("restart"),
       kept: { get: () => kept, set: (value) => void (kept = value) },
@@ -32,6 +35,8 @@ describe("the Claude sign-in on the engine", () => {
     });
   beforeEach(() => {
     status = { state: "signed-in", email: "me@x.y" };
+    marks = marked = false;
+    marking = undefined;
     removed = { ended: true, clean: true };
     did = [];
     posts = [];
@@ -57,6 +62,44 @@ describe("the Claude sign-in on the engine", () => {
     expect(did).toEqual(["restart"]);
     up = false;
     await expect(account.prepare()).rejects.toThrow();
+  });
+
+  it("is not taken for dead by a turn that began before it", async () => {
+    const account = make();
+    await account.onSignedIn();
+    expect(account.onAuthError("home")).toBe("again");
+    expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(posts).toEqual([]);
+    await account.started();
+    account.onAuthError("home");
+    await until(() => posts.length > 0);
+    expect(account.state()).toEqual({ state: "expired" });
+  });
+
+  it("is not marked for a failure of the one before, which was still to be told", async () => {
+    const account = make();
+    await account.started();
+    account.onAuthError("home");
+    await account.onSignedIn();
+    expect(did).toEqual(["restart"]);
+    expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(posts).toEqual([]);
+  });
+
+  it("is not found expired by a mark of the one before that was being written as it was made", async () => {
+    const account = make();
+    await account.started();
+    marks = true;
+    let write = (): void => undefined;
+    marking = new Promise((resolve) => (write = resolve));
+    account.onAuthError("home");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const signedIn = account.onSignedIn();
+    write();
+    expect(await signedIn).toBe("me@x.y");
+    expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(did).toEqual(["mark", "restart"]);
+    expect(posts).toEqual([]);
   });
 
   it("that dies is marked, said once, and the turns it failed run again on the token", async () => {
@@ -98,6 +141,49 @@ describe("the Claude sign-in on the engine", () => {
     clock += 5 * 60_000;
     await account.keepFresh();
     expect(did).toHaveLength(4);
+  });
+
+  it("says nothing of a login already found dead", async () => {
+    status = { state: "expired" };
+    const account = make();
+    await account.started();
+    await account.started();
+    expect(account.state()).toEqual({ state: "expired" });
+    expect(posts).toEqual([]);
+    expect(did).toEqual([]);
+  });
+
+  it("stays signed in when the login could not be removed, and says so", async () => {
+    const account = make();
+    await account.started();
+    removed = { ended: false, clean: false };
+    await expect(account.signOut()).rejects.toThrow("the login is still there");
+    expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(did).toEqual(["remove"]);
+    expect(posts).toEqual([]);
+  });
+
+  it("removes a leftover it finds at its start, but never beside a sign-in", async () => {
+    status = { state: "signed-out", leftover: true };
+    let signingIn = true;
+    const account = new EngineClaudeAccount({
+      home: { status: async () => status, markExpired: async () => undefined, unmarkExpired: async () => undefined, remove: async () => (did.push("remove"), removed) },
+      up: () => up,
+      restart: () => undefined,
+      post: () => undefined,
+      ifNoneSigningIn: async (job) => (signingIn ? undefined : job()),
+      now: () => clock,
+    });
+    await account.started();
+    await account.keepFresh();
+    expect(did).toEqual([]);
+    signingIn = false;
+    clock += 5 * 60_000;
+    await account.keepFresh();
+    expect(did).toEqual(["remove"]);
+    clock += 5 * 60_000;
+    await account.keepFresh();
+    expect(did).toEqual(["remove"]);
   });
 });
 
@@ -168,7 +254,7 @@ describe.skipIf(!ENGINE_TESTS)("the Claude sign-in in the real engine", { timeou
     await pilot.shutdown();
     claude = true;
     pilot = make();
-    account = new EngineClaudeAccount({ home: { status: () => loginStatus(name), markExpired: () => markExpired(name), remove: () => removeLogin(name) }, up: () => pilot.up(), restart: () => pilot.renew(), post: (_clot, text) => void posts.push(text) });
+    account = new EngineClaudeAccount({ home: { status: () => loginStatus(name), markExpired: () => markExpired(name), unmarkExpired: () => unmarkExpired(name), remove: () => removeLogin(name) }, up: () => pilot.up(), restart: () => pilot.renew(), post: (_clot, text) => void posts.push(text) });
     pilot.start();
     await until(() => pilot.ready("claude"), 60_000);
     expect(docker("inspect", "-f", "{{.Id}}", name)).not.toBe(first);
@@ -233,29 +319,4 @@ describe.skipIf(!ENGINE_TESTS)("the Claude sign-in in the real engine", { timeou
     for (const box of [name, work]) expect(docker("exec", box, "sh", "-c", "ls /tmp")).not.toContain("reviewed");
     model.answer = undefined;
   });
-
-  it("goes and comes with the switch, while the engine runs on, and nothing is left running at the end", async () => {
-    claude = false;
-    await pilot.remake();
-    expect(docker("inspect", "-f", "{{json .Mounts}}", name)).not.toContain(volume);
-    claude = true;
-    await pilot.bring("claude");
-    expect(docker("inspect", "-f", "{{json .Mounts}}", name)).toContain(volume);
-    expect((await turn("AFTER-THE-SWITCH")).ok).toBe(true);
-    // One that is as it should be is left as it is.
-    const before = docker("inspect", "-f", "{{.Id}} {{.State.StartedAt}}", name);
-    await pilot.bring("claude");
-    expect(docker("inspect", "-f", "{{.Id}} {{.State.StartedAt}}", name)).toBe(before);
-    await pilot.stop();
-    expect(pilot.ready("claude")).toBe(false);
-    expect(docker("inspect", "-f", "{{.State.Running}}", name)).toBe("false");
-    await pilot.bring("claude");
-    expect(await turn("AFTER-A-STOP")).toMatchObject({ ok: true });
-  }, 150_000);
-
-  it("gives the reason when the engine cannot be started for the switch", async () => {
-    const broken = new EnginePilot({ planOf: () => "claude", plans: () => ["claude"], models: (plan) => DEFAULT_MODELS[plan], sessions, container: { state: { get: () => undefined, set: () => undefined }, name: testName("none"), image: "clots-no-such-image:x" }, folders: { pluginDirs: () => [], userRules: () => "", mayRead: async () => ({ ok: true }) }, onState: () => undefined, onReady: () => undefined, log: () => undefined });
-    await expect(broken.bring("claude")).rejects.toThrow("the image clots-no-such-image:x is missing");
-    await broken.stop();
-  }, 30_000);
 });

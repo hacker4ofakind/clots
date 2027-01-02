@@ -172,10 +172,6 @@ describe("a Clot's rules", () => {
     expect(skipped.every((s) => s.error !== "")).toBe(true);
   });
 
-  it("give Claude Code only the built-in tools' rules", () => {
-    expect(rules(list).native("graphite")).toEqual({ ask: ["Bash(npm publish:*)"], deny: ["Read(~/x)"] });
-  });
-
   it("are read again when the list changes", () => {
     let current: unknown[] = [];
     const live = new PermissionRules(() => current);

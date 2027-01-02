@@ -1,6 +1,6 @@
 import { dataBlock } from "../events/format.js";
 import { HAIKU } from "../models.js";
-import { structuredQuery } from "../structured-query.js";
+import type { Ask } from "../engine/ask-model.js";
 import type { CheckInput } from "./tools.js";
 
 /** One cheap model call that rates a browser action. It cannot do anything else. */
@@ -65,7 +65,7 @@ export function buildReviewPrompt(i: CheckInput): string {
 }
 
 /** The reviewer behind the model interface. `onCost` books each call to the Clot. */
-export function sdkBrowserReviewer(onCost: (usd: number, clot: string | null) => void, query: typeof structuredQuery = structuredQuery): BrowserReviewer {
+export function sdkBrowserReviewer(onCost: (usd: number, clot: string | null) => void, query: Ask): BrowserReviewer {
   return {
     async review(clot, input) {
       const { output, costUsd } = await query({ prompt: buildReviewPrompt(input), model: REVIEWER_MODEL, effort: REVIEWER_EFFORT, systemPrompt: REVIEWER_SYSTEM_PROMPT, schema: REVIEWER_SCHEMA, timeoutMs: REVIEWER_TIMEOUT_MS });

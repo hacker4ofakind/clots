@@ -9,7 +9,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { containerName, runArgs } from "../src/agent/container.js";
 import { AUDIT_TOOL_SERVER, DAEMON_TOOL_SERVER } from "../src/agent/command-check.js";
 import { DockerMemoryFolders, type FolderChange, type MemoryFolders } from "../src/agent/memory-folder.js";
-import { McpStatusCache, SdkRunner, turnOptions } from "../src/agent/runner.js";
 import { AUDIT_CAP, estimateTokens, planBudget, TurnGuard } from "../src/audit/budget.js";
 import { OPUS } from "../src/models.js";
 import { confinedToolSpecs, confinedToolTokens } from "../src/audit/tool-specs.js";
@@ -23,12 +22,15 @@ import { rulesPrompt } from "../src/import/rules.js";
 import { setupTools } from "../src/improvements/setup-tools.js";
 import { memoryTools } from "../src/improvements/tools.js";
 import { effectiveSkills, dockerProjection, Projector, resolveBundle, toBuffers, type ProjectionTarget } from "../src/improvements/skills.js";
-import { LiveQueries } from "../src/permissions/live.js";
+import { judgeCall, type LiveTurn } from "../src/engine/judge.js";
+import { EngineFolders } from "../src/engine/folder.js";
+import { engineModelOf } from "../src/engine/models.js";
 import { ComposioRecipeSchema } from "../src/rulebook.js";
 import { genericMapper } from "../src/sources/generic.js";
 import { Store } from "../src/store.js";
 import { auditHarness } from "./helpers/audit.js";
-import { modelServer } from "./helpers/model-server.js";
+import { offeredAs, startClaudeEngine } from "./helpers/claude-engine.js";
+import { modelServer, type ModelRequest, type Reply } from "./helpers/model-server.js";
 import { inSession } from "./helpers/session.js";
 import { FakeFolders } from "./helpers/folders.js";
 import { acme, makeDirs, refusalOf, scriptedProvider, setupEnv, setupHarness, skill, type SetupHarness } from "./helpers/setup.js";
@@ -523,12 +525,9 @@ describe("the checklist", () => {
     expect(`${listing}${JSON.stringify(reads)}`).not.toContain("SENTINEL");
 
     // What the confined turn itself may call: its own tools and nothing else, whatever it is asked to do.
-    const options = turnOptions(
-      { role: "main", resume: "s", prompt: "p", effort: "medium", model: "m", onText: () => undefined, confined: { tools } },
-      { clot: "mvhome", env: {}, permissions: { rules: () => h.rules.forClot("mvhome"), native: () => h.rules.native("mvhome"), live: new LiveQueries() } },
-      { status: new McpStatusCache(async () => [{ name: AUDIT_TOOL_SERVER, status: "connected", source: "sdk" }] as never), granted: new Set() },
-    );
-    const may = async (tool: string, input: Record<string, unknown>) => (await options.canUseTool!(tool, input, { toolUseID: "c" } as never))!.behavior;
+    const turn: LiveTurn = { clot: "mvhome", kind: "confined", cwd: "/workspace", request: { role: "main", resume: "s", prompt: "p", effort: "medium", model: "m", onText: () => undefined, confined: { tools } }, options: { clot: "mvhome", env: {}, permissions: { rules: () => h.rules.forClot("mvhome") } }, granted: new Set() };
+    let asked = 0;
+    const may = async (tool: string, input: Record<string, unknown>) => ((await judgeCall(turn, `c${++asked}`, [{ name: tool, input }])).ok ? "allow" : "deny");
     const calls = {
       "its own setup_inspect": await may(`mcp__${AUDIT_TOOL_SERVER}__setup_inspect`, { what: "list" }),
       "worker delegation (Task)": await may("Task", { prompt: "edit the setup" }),
@@ -736,20 +735,17 @@ describe("the checklist", () => {
     await pick(h, "mvhome", "clot");
     const seen: unknown[] = [];
     const traced = (stage: string, value: unknown) => (seen.push(value), trace("MV-18", stage, value));
-    /** The rules a new worker of the Clot is started with: the end of its system prompt. */
-    const worker = (clot: string) => {
-      const options = turnOptions(
-        { role: "worker", prompt: "p", effort: "low", model: "m", onText: () => undefined, cwd: "/workspace/worktrees/w", systemPrompt: "W", guard: { branch: "b", base: "main", repo: "o/r" }, workerTools: {} as never, onStep: () => undefined },
-        { clot, env: {}, userRules: () => prompt(h, clot) },
-      );
-      const append = (options.systemPrompt as { append: string }).append;
-      const at = append.indexOf("## The user's rules");
-      return at < 0 ? "" : append.slice(at);
+    /** The rules a new worker of the Clot is started with: those of the instructions its session folder gives it. */
+    const worker = async (clot: string) => {
+      const folders = new EngineFolders({ plan: () => "claude", source: { collect: async () => [], text: async (_clot, file) => ({ path: file }) }, write: async () => undefined, pluginDirs: () => [], userRules: () => prompt(h, clot), mayRead: async () => ({ ok: true }), models: () => ({ everyday: engineModelOf("sonnet", "low"), light: engineModelOf("haiku", "low"), hard: engineModelOf("opus", "low") }) });
+      const { instructions } = await folders.sync(clot, "workers", "/workspace/worktrees/w", "W");
+      const at = instructions.indexOf("## The user's rules");
+      return at < 0 ? "" : instructions.slice(at, instructions.indexOf("## Your memory"));
     };
     /** Each Clot's next input: the rules a new session is given, and the notes its running one is told. */
-    const inputs = () => ({ newSession: { mvhome: prompt(h, "mvhome"), mvwork: prompt(h, "mvwork") }, newWorker: { mvhome: worker("mvhome"), mvwork: worker("mvwork") }, notes: Object.fromEntries(CLOTS.map((c) => [c, h.service.pendingDeliveries(c).map((d) => d.text)])) });
+    const inputs = async () => ({ newSession: { mvhome: prompt(h, "mvhome"), mvwork: prompt(h, "mvwork") }, newWorker: { mvhome: await worker("mvhome"), mvwork: await worker("mvwork") }, notes: Object.fromEntries(CLOTS.map((c) => [c, h.service.pendingDeliveries(c).map((d) => d.text)])) });
     const consume = () => CLOTS.forEach((clot, i) => (h.store.improvements.bind(clot, `seen-${seen.length}-${i}`), h.store.improvements.ack(`seen-${seen.length}-${i}`)));
-    traced("before", inputs());
+    traced("before", await inputs());
     consume();
 
     await h.propose("mvhome", { op: "save", to: { family: "guidance", id: "imported:style.md" }, content: { text: "Use two spaces." } }, { topic: "spaces" });
@@ -758,7 +754,7 @@ describe("the checklist", () => {
     traced("card, All Clots", { consequence: all.consequence, changes: all.changes });
     expect(all.consequence).toContain("mvhome, which stopped reading it, reads it again.");
     await pick(h, "mvhome", "all");
-    let now = inputs();
+    let now = await inputs();
     traced("replacement approved", now);
     for (const clot of CLOTS) {
       expect(now.newSession[clot as "mvhome"]).toContain("Use two spaces.");
@@ -771,7 +767,7 @@ describe("the checklist", () => {
     await h.service.undo("mvhome", { proposal: 2, evidence: h.owner("mvhome", "Undo that.") });
     await tick();
     await pick(h, "mvhome", "all");
-    now = inputs();
+    now = await inputs();
     traced("undo approved", now);
     expect(now.newSession.mvhome).not.toContain("Use tabs.");
     expect(now.newWorker.mvhome).not.toContain("Use tabs.");
@@ -797,20 +793,36 @@ describe("the checklist", () => {
   }, 60_000);
 });
 
-// The same tools as a real Claude Code is given them: a confined turn in a container, against a local model transport.
-describe.runIf(enabled)("the checklist through the SDK", () => {
-  it("MV-17 offers the setup tools to a confined turn through the local SDK transport, within the audit's budget", async () => {
+// The same tools as a real Claude Code is given them: a confined turn on the real engine, over a container, against a local model transport.
+describe.runIf(enabled)("the checklist through the engine", () => {
+  it("MV-17 offers the setup tools to a confined turn through the local model transport, within the audit's budget", async () => {
+    const work = containerName("mvsdk");
+    const remove = () => {
+      try {
+        docker("rm", "-f", work);
+        docker("volume", "rm", "-f", `${work}-home`, `${work}-work`, `${work}-memory`);
+      } catch {
+        // It was not there.
+      }
+    };
+    remove();
+    docker("network", "create", `${work}-net`);
+    docker(...runArgs({ name: work, image, workspace: `${work}-work` }));
     const model = await modelServer();
+    let claude: Awaited<ReturnType<typeof startClaudeEngine>> | undefined;
+    /** A reply whose call names its tool as Claude is offered it. */
+    const asOffered = (reply: Reply) => (request: ModelRequest): Reply => ({ ...reply, tools: reply.tools?.map((tool) => ({ ...tool, name: offeredAs(request, tool.name) })) });
     try {
+      claude = await startClaudeEngine({ clot: "mvsdk", work, url: model.url });
       const w = world();
       const h = w.start();
       h.skills.save("mvhome", "clients", toBuffers({ "SKILL.md": skill("clients", "[notes](references/all.md)"), "references/all.md": `${"Freight and client notes.\n".repeat(1600)}Keep freight separate` }));
       const said = [h.owner("mvhome", "Keep the client notes shorter."), h.owner("mvhome", "Again, shorter client notes.")];
       const inventory = new Inventory({ store: h.store, folders: h.folders, locks: h.locks, now: Date.now, readable: () => true, setup: h.setup.reviewEntries });
-      const sdk = new SdkRunner({ clot: "mvhome", cwd: "/workspace", env: { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: "sk-ant-api03-local-transport", GH_TOKEN: "ghp_local_sentinel_token" } });
+      const { runner } = claude;
       const session = randomUUID();
       model.script.push({ text: "ok" });
-      const first = sdk.startTurn({ newSessionId: session, prompt: "[probe] hello", effort: "low", role: "main", model: OPUS, onText: () => undefined });
+      const first = runner.startTurn({ newSessionId: session, prompt: "[probe] hello", effort: "low", role: "main", model: OPUS, onText: () => undefined });
       expect((await first.done).ok).toBe(true);
       const claims = await inventory.claim({ clot: "mvhome", sessionId: session } as never, 6);
       const tools = confinedTools({ store: h.store, improvements: h.service, inventory, inspector: h.setup.inspector, rules: (c) => h.rules.forClot(c), setupReadable: h.setup.support.readable }, { clot: "mvhome", mode: "audit", outsider: false, snapshot: new Map(), claims, active: () => true });
@@ -818,26 +830,34 @@ describe.runIf(enabled)("the checklist through the SDK", () => {
       const call = (name: string, input: unknown) => ({ name: `mcp__clots_audit__${name}`, input });
       model.requests.length = 0;
       model.script.push(
-        { tools: [call("setup_inspect", { what: "read", family: "skill", id: "own:clients" })] },
-        { tools: [call("setup_propose", { topic: "client-notes", title: "Shorter client notes", reason: "You asked twice.", evidence: said, evidence_summary: "Asked twice.", recommend: "this_clot", why_scope: "Its own work.", intent: { op: "save", to: { family: "skill", id: "own:clients" }, content: { files: { "SKILL.md": skill("clients", "Short notes. [notes](references/all.md)") } } } })] },
+        asOffered({ tools: [call("setup_inspect", { what: "read", family: "skill", id: "own:clients" })] }),
+        asOffered({ tools: [call("setup_propose", { topic: "client-notes", title: "Shorter client notes", reason: "You asked twice.", evidence: said, evidence_summary: "Asked twice.", recommend: "this_clot", why_scope: "Its own work.", intent: { op: "save", to: { family: "skill", id: "own:clients" }, content: { files: { "SKILL.md": skill("clients", "Short notes. [notes](references/all.md)") } } } })] }),
         { text: "done" },
       );
-      const audit = sdk.startTurn({ resume: session, prompt: "[probe] review", effort: "low", role: "main", model: OPUS, onText: () => undefined, confined: { tools, guard: new TurnGuard(budget) } });
+      const audit = runner.startTurn({ resume: session, prompt: "[probe] review", effort: "low", role: "main", model: OPUS, onText: () => undefined, confined: { tools, guard: new TurnGuard(budget) } });
       const result = await audit.done;
       // The CLI's own helper calls carry no tools: only the turn's requests are counted.
       const turns = model.requests.filter((r) => (r.tools?.length ?? 0) > 0);
       const offered = turns[0]!.tools.map((t) => t.name).filter((name) => name !== "DeferredToolPlaceholder");
       const answers = turns.at(-1)!.messages.flatMap((m) => (Array.isArray(m.content) ? (m.content as { type: string; content?: unknown; is_error?: boolean }[]) : []).filter((b) => b.type === "tool_result"));
       trace("MV-17", "transport", { ok: result.ok, offered, requests: turns.length, maxTokens: turns.map((r) => r.max_tokens), usable: budget.usable, cards: h.cards("mvhome").length });
-      expect(offered).toContain("mcp__clots_audit__setup_inspect");
-      expect(offered.every((name) => name.startsWith("mcp__clots_audit__"))).toBe(true);
+      // Every session is offered the same tools, so that what is cached still matches: the lock refuses all but the review's.
+      expect(offered).toContain(offeredAs(turns[0]!, "mcp__clots_audit__setup_inspect"));
+      expect(offered.some((name) => name.endsWith("mcp__clots_audit__setup_inspect"))).toBe(true);
       expect(answers.length).toBeGreaterThanOrEqual(2);
       expect(answers.every((a) => a.is_error !== true)).toBe(true);
       expect(JSON.stringify(answers[0]!.content)).toContain("characters 0-");
       for (const request of turns) expect(request.max_tokens).toBeLessThanOrEqual(budget.maxOutput);
       expect(h.cards("mvhome")).toHaveLength(1);
     } finally {
+      claude?.end();
       await model.close();
+      remove();
+      try {
+        docker("network", "rm", `${work}-net`);
+      } catch {
+        // It was not there.
+      }
     }
   }, 240_000);
 });

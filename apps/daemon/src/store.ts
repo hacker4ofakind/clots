@@ -1113,13 +1113,14 @@ export class Store {
     return this.db.prepare("SELECT id FROM inbox WHERE clot = ? AND status = 'discussing' ORDER BY rowid").pluck().all(clot) as string[];
   }
 
-  /** Whether any session that runs on is Claude Code's own: a Clot's or a listed worker's that started, and that the engine does not have. */
-  hasClaudeCodeSessions(): boolean {
-    return (
-      this.db
-        .prepare("SELECT 1 FROM (SELECT id FROM sessions WHERE active = 1 AND started = 1 UNION SELECT id FROM workers WHERE started = 1 AND status IN ('queued', 'running', 'idle')) WHERE id NOT IN (SELECT session_id FROM engine_sessions) LIMIT 1")
-        .get() !== undefined
-    );
+  /** The Clots' current sessions that have run. */
+  startedSessions(): { id: string; clot: string }[] {
+    return this.db.prepare("SELECT id, clot FROM sessions WHERE active = 1 AND started = 1").all() as { id: string; clot: string }[];
+  }
+
+  /** The workers that have run, if only a part of their first turn, and may again. */
+  startedWorkers(): { id: string; clot: string }[] {
+    return this.db.prepare("SELECT id, clot FROM workers WHERE (started = 1 OR turn_seq > 0) AND status IN ('queued', 'running', 'idle')").all() as { id: string; clot: string }[];
   }
 
   /** Whether a session is a Clot's current one or that of a worker still listed. */
@@ -1151,6 +1152,17 @@ export class Store {
 
   requeueRunning(clot: string): number {
     return this.db.prepare("UPDATE inbox SET status = 'pending' WHERE clot = ? AND status = 'running'").run(clot).changes;
+  }
+
+  /** Puts the input back in the queue that a usage limit cut off in this session, for a session that knows nothing of it. Whether there was one. */
+  requeueCut(session: SessionRow): boolean {
+    return (
+      this.db
+        .prepare(
+          "UPDATE inbox SET status = 'pending' WHERE id = (SELECT id FROM inbox WHERE clot = ? AND status = 'done' AND kind = ? AND event_id IS ? AND handoff_id IS ? AND id NOT LIKE 'resume-%' ORDER BY received_at DESC, rowid DESC LIMIT 1)",
+        )
+        .run(session.clot, session.interruptedKind, session.interruptedEvent, session.interruptedHandoff).changes > 0
+    );
   }
 
   /** The events that were gathered into a batch, oldest first. */

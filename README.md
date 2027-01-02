@@ -369,7 +369,7 @@ The Clot picks the kind of worker, and you can ask for a particular model or eff
 
 Each plan's section also shows who you are signed in as and how much of the plan is used, with buttons to sign in, sign in again and sign out. Signed out of Claude, your Clots use the server's token. The Claude sign-in serves every Clot and belongs to none, so deleting a Clot keeps it. It stays on the server, out of reach of everything a Clot runs. Signing out ends it, and the app says so if something could not be finished, such as a server that is offline at that moment. When it stops working, every Clot falls back to the `.env` token and one of them says so in its chat.
 
-The sessions run in OpenCode. To go back to running them in Claude Code directly, as before, set `"engine": "claude-code"` in `clots.config.json` and restart Clots; `"opencode"` is the default. Either way your chats, files and memory stay, and each Clot starts a new session from a recap of the last one. The move waits while you are at your usage limit. If the new engine can't start, your Clots stay on the old one and a line above the chat says why.
+The sessions run in OpenCode. Coming from a version of Clots that ran them in Claude Code directly, each Clot starts a new session from your last messages with it; your chats, files and memory stay.
 
 Clots can't use the connectors of your claude.ai account. Connect those services in Settings, Integrations instead, through Composio or as an MCP server.
 

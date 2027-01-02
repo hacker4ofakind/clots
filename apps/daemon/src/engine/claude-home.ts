@@ -1,47 +1,37 @@
 import { execFile, spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
-import type { LoginCopy, LoginHome } from "./claude-account.js";
-import type { LoginProcess } from "./claude-login.js";
-import { containerStep, ensureNetwork, networkName } from "./container.js";
+import type { LoginProcess } from "../agent/claude-login.js";
 
 /**
- * The Claude login's own container and the scripts that run in it and in the Clots'. The container is no Clot's (Clot containers are
- * `clot-…`), runs nothing but what the daemon execs, and keeps the whole login on a volume of its own. A Clot's container only ever gets
- * the copy `WRITE_COPY_SCRIPT` writes. Tokens travel over stdin and stdout, never on a command line or into a log.
+ * The steps of the Claude sign-in, in the container that holds it (the engine's). It is Claude Code's own login: nothing here hands a
+ * token out. Tokens travel over stdin and stdout, never on a command line or into a log.
  */
 
 const run = promisify(execFile);
 
-export const LOGIN_CONTAINER = "clots-claude";
-/** Keeps the login. Mounted by this container, or by the engine's while that serves: never by both at work. */
-export const LOGIN_VOLUME = `${LOGIN_CONTAINER}-home`;
+/** Keeps the login. Mounted by the engine's container and by no other. */
+export const LOGIN_VOLUME = "clots-claude-home";
+/** Had the login before the engine did. It would renew it beside the engine, and only one place may. */
+const OLD_LOGIN_CONTAINER = "clots-claude";
 const HOME = "/home/clot";
 
-/** Every `docker exec` here gives up after this long, but a renewal, which waits on the network. */
+/** Every `docker exec` here gives up after this long. */
 const EXEC_TIMEOUT_MS = 20_000;
-const RENEW_TIMEOUT_MS = 90_000;
 
-export async function ensureLoginContainer(image: string): Promise<void> {
-  const [info, currentImage] = await Promise.all([
-    run("docker", ["inspect", "-f", "{{.State.Running}} {{.Image}}", LOGIN_CONTAINER]).then((r) => r.stdout.trim(), () => undefined),
-    run("docker", ["image", "inspect", "-f", "{{.Id}}", image]).then((r) => r.stdout.trim(), () => undefined),
-  ]);
-  const step = containerStep(info, currentImage);
-  // The volume keeps the login across a rebuilt image.
-  if (step === "recreate") await run("docker", ["rm", "-f", LOGIN_CONTAINER]);
-  if (step === "create" || step === "recreate") {
-    await ensureNetwork(LOGIN_CONTAINER);
-    await run("docker", ["run", "-d", "--init", "--name", LOGIN_CONTAINER, "--restart", "unless-stopped", "--network", networkName(LOGIN_CONTAINER), "-v", `${LOGIN_VOLUME}:${HOME}`, image]);
-  } else if (step === "start") await run("docker", ["start", LOGIN_CONTAINER]);
+/** Removes the container that had the login before the engine did; the volume stays. Throws when it may still run. */
+export async function removeOldLoginContainer(): Promise<void> {
+  await run("docker", ["rm", "-f", OLD_LOGIN_CONTAINER]).catch((error) => {
+    if (!/no such container/i.test(`${(error as { stderr?: string }).stderr ?? ""} ${(error as Error).message}`)) throw error;
+  });
 }
 
 /** Runs a node script as the container's user, with `input` on its stdin, and returns what it printed. */
-function node(container: string, script: string, args: string[], input = "", timeout = EXEC_TIMEOUT_MS): Promise<string> {
+function node(container: string, script: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile("docker", ["exec", "-i", "-u", "clot", "-e", `HOME=${HOME}`, container, "node", "-e", script, ...args], { timeout }, (error, stdout) => (error ? reject(new Error(`docker exec failed (${error.code ?? error.signal})`)) : resolve(stdout)));
+    const child = execFile("docker", ["exec", "-i", "-u", "clot", "-e", `HOME=${HOME}`, container, "node", "-e", script, ...args], { timeout: EXEC_TIMEOUT_MS }, (error, stdout) => (error ? reject(new Error(`docker exec failed (${error.code ?? error.signal})`)) : resolve(stdout)));
     child.stdin?.on("error", () => undefined);
-    child.stdin?.end(input);
+    child.stdin?.end();
   });
 }
 
@@ -98,7 +88,6 @@ export function spawnLogin(container: string, attemptDir: string): LoginProcess 
 
 /**
  * Stops any sign-in in the container: killing the `docker exec` client leaves the process inside running. pkill exits 1 when there is none.
- * The flag keeps it off a renewal, which runs `claude auth login` without it.
  */
 export async function killLoginProcesses(container: string): Promise<void> {
   await run("docker", ["exec", container, "pkill", "-f", "claude auth login --claudeai"], { timeout: EXEC_TIMEOUT_MS }).catch(() => undefined);
@@ -107,7 +96,7 @@ export async function killLoginProcesses(container: string): Promise<void> {
 const ATTEMPT_DIR = /^\/home\/clot\/\.claude-login-[a-z0-9]+$/;
 
 /**
- * `moveLogin(dir, home)`, shared by the sign-in and the renewal. Credentials count only if they parse and hold both OAuth tokens (false
+ * `moveLogin(dir, home)`, Credentials count only if they parse and hold both OAuth tokens (false
  * otherwise). The account (`oauthAccount`, where the email is) is merged into a copy of the home's own `.claude.json`, which keeps the rest
  * of that file; then the credentials file and that copy are renamed over the live ones, so a reader never sees half a file. A copy that
  * cannot be written fails the move before anything changes. Both folders are on one volume.
@@ -115,7 +104,7 @@ const ATTEMPT_DIR = /^\/home\/clot\/\.claude-login-[a-z0-9]+$/;
 const MOVE_LOGIN = `
 const fs = require("fs"), path = require("path");
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; } };
-// Folders a sign-in or a renewal worked in: each may hold a whole login.
+// Folders a sign-in worked in: each may hold a whole login.
 const workFolders = (home) => { try { return fs.readdirSync(home).filter((name) => /^\\.claude-login-[a-z0-9]+$/.test(name)).map((name) => path.join(home, name)); } catch (e) { return e.code === "ENOENT" ? [] : [home]; } };
 const oauthOf = (dir) => {
   const o = (readJson(path.join(dir, ".credentials.json")) || {}).claudeAiOauth;
@@ -148,25 +137,8 @@ export const MOVE_CREDENTIALS_SCRIPT = `${MOVE_LOGIN}
 if (!moveLogin(process.argv[1], process.argv[2])) process.exit(3);
 `;
 
-/** Argument: the home folder. Prints what the login home holds, the refresh token left out. */
-export const READ_LOGIN_SCRIPT = `${MOVE_LOGIN}
-const home = process.argv[1];
-const dir = path.join(home, ".claude");
-const o = oauthOf(dir);
-let out = {};
-if (fs.existsSync(path.join(dir, ".clots-expired"))) out = { expired: true };
-else if (o) {
-  // Only these leave this container: anything else the CLI adds may be as long-lived as the refresh token.
-  const credentials = {};
-  for (const key of ["accessToken", "expiresAt", "scopes", "subscriptionType", "rateLimitTier"]) if (o[key] !== undefined) credentials[key] = o[key];
-  const account = (readJson(path.join(home, ".claude.json")) || {}).oauthAccount;
-  out = { login: account ? { credentials, account } : { credentials } };
-} else if (fs.existsSync(path.join(dir, ".credentials.json")) || workFolders(home).length > 0) out = { leftover: true };
-process.stdout.write(JSON.stringify(out));
-`;
-
 /**
- * Argument: the home folder. Removes the login, what sign-ins and renewals left and whose it was; the rest of the CLI's own file stays. Each step is
+ * Argument: the home folder. Removes the login, what sign-ins left and whose it was; the rest of the CLI's own file stays. Each step is
  * tried whatever became of the one before. Prints "clean" only when no token is left.
  */
 export const REMOVE_LOGIN_SCRIPT = `${MOVE_LOGIN}
@@ -194,83 +166,36 @@ process.stdout.write(fs.existsSync(path.join(home, ".claude", ".credentials.json
 `;
 
 /**
- * Arguments: the home folder and the CLI as a JSON array. Exchanges the refresh token (`claude auth login` takes it from the environment)
- * into a folder of its own and moves the result into place, printing "renewed", "rejected" or "failed". The exchange replaces the token,
- * so a result a stop left behind is moved on the next run rather than asked for again. It is moved only while the live token is still the
- * one it came from, so it never undoes a sign-in made meanwhile. Nothing the CLI prints goes further.
+ * Argument: the home folder. Runs in a Clot's container, which had a copy of the login before the engine did. Only the Claude login in the
+ * credentials file goes, and a file left with nothing in it is removed.
  */
-export const RENEW_SCRIPT = `${MOVE_LOGIN}
-const { createHash } = require("crypto");
-const home = process.argv[1], cli = JSON.parse(process.argv[2]);
-const live = path.join(home, ".claude");
-const dir = path.join(home, ".claude-login-renew");
-const hashOf = (token) => createHash("sha256").update(token).digest("hex");
-const done = (word) => { process.stdout.write(word); process.exit(0); };
-const apply = () => {
-  const now = oauthOf(live);
-  let from = "";
-  try { from = fs.readFileSync(path.join(dir, "from"), "utf8"); } catch {}
-  if (!now || from !== hashOf(now.refreshToken) || !moveLogin(dir, home)) return false;
-  fs.rmSync(dir, { recursive: true, force: true });
-  return true;
-};
-if (apply()) done("renewed");
-const o = oauthOf(live);
-if (!o) done("failed");
-fs.rmSync(dir, { recursive: true, force: true });
-fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(path.join(dir, "from"), hashOf(o.refreshToken));
-const ran = require("child_process").spawnSync(cli[0], [...cli.slice(1), "auth", "login"], {
-  env: { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_OAUTH_REFRESH_TOKEN: o.refreshToken, CLAUDE_CODE_OAUTH_SCOPES: (o.scopes || []).join(" ") },
-  stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: 60000,
-});
-// What it left counts whatever it exited with: the old token is spent once the exchange has worked.
-if (apply()) done("renewed");
-// Nothing here is worth keeping now.
-fs.rmSync(dir, { recursive: true, force: true });
-// The token was replaced while this ran: a sign-in, which stands.
-const after = oauthOf(live);
-if (after && after.refreshToken !== o.refreshToken) done("renewed");
-done(/status code 40[01]\\b|invalid_grant/.test(String(ran.stdout) + String(ran.stderr)) ? "rejected" : "failed");
+export const TAKE_OUT_COPY_SCRIPT = `
+const fs = require("fs"), path = require("path");
+const home = process.argv[1];
+for (const name of fs.readdirSync(home)) if (/^\\.claude-login-[a-z0-9]+$/.test(name)) fs.rmSync(path.join(home, name), { recursive: true, force: true });
+const file = path.join(home, ".claude", ".credentials.json");
+// A copy on its way in, left by a stop.
+fs.rmSync(file + ".tmp", { force: true });
+if (!fs.existsSync(file)) process.exit(0);
+let current;
+try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+if (current && typeof current === "object") delete current.claudeAiOauth;
+if (!current || typeof current !== "object" || Object.keys(current).length === 0) fs.rmSync(file, { force: true });
+else {
+  fs.writeFileSync(file + ".tmp", JSON.stringify(current), { mode: 0o600 });
+  fs.renameSync(file + ".tmp", file);
+}
 `;
 
 /**
- * Argument: the home folder; stdin: \`{ login }\`, null to take the login out. Runs in a Clot's container. Only the Claude login in the
- * credentials file is replaced, and a file left with nothing in it is removed. A running session reads the new file by itself.
+ * Takes what a Clot's container may still hold of the login out of it, and first ends a session that Claude Code still runs there: one can
+ * outlive the daemon that started it. Throws when that could not be done.
  */
-export const WRITE_COPY_SCRIPT = `
-const fs = require("fs"), path = require("path");
-const home = process.argv[1];
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (d) => (input += d));
-process.stdin.on("end", () => {
-  const { login } = JSON.parse(input);
-  const dir = path.join(home, ".claude"), file = path.join(dir, ".credentials.json");
-  const replace = (target, value) => {
-    fs.rmSync(target + ".tmp", { force: true });
-    fs.writeFileSync(target + ".tmp", JSON.stringify(value), { mode: 0o600 });
-    fs.renameSync(target + ".tmp", target);
-  };
-  let current = {};
-  try { current = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch {}
-  if (login) current.claudeAiOauth = login.credentials;
-  else delete current.claudeAiOauth;
-  if (Object.keys(current).length === 0) fs.rmSync(file, { force: true });
-  else {
-    fs.mkdirSync(dir, { recursive: true });
-    replace(file, current);
-  }
-  if (!login || !login.account) return;
-  const accountFile = path.join(home, ".claude.json");
-  let state = {};
-  try { state = JSON.parse(fs.readFileSync(accountFile, "utf8")); } catch (e) { if (e.code !== "ENOENT") return; }
-  // Sessions write this file too: it is left alone unless the account changed.
-  if (JSON.stringify(state.oauthAccount) === JSON.stringify(login.account)) return;
-  state.oauthAccount = login.account;
-  replace(accountFile, state);
-});
-`;
+export async function takeOutCopy(container: string): Promise<void> {
+  // pkill exits 1 when there was nothing to stop.
+  await run("docker", ["exec", "-u", "root", container, "pkill", "-KILL", "-x", "claude"], { timeout: EXEC_TIMEOUT_MS }).catch((error: { code?: unknown }) => (error.code === 1 ? undefined : Promise.reject(error)));
+  await node(container, TAKE_OUT_COPY_SCRIPT, [HOME]);
+}
 
 /** Moves a finished attempt's login into place. False when the attempt left no valid credentials (or the move failed). */
 export async function moveAttemptCredentials(container: string, attemptDir: string): Promise<boolean> {
@@ -288,13 +213,14 @@ export async function removeAttemptFolder(container: string, attemptDir: string)
   await run("docker", ["exec", container, "rm", "-rf", attemptDir], { timeout: EXEC_TIMEOUT_MS });
 }
 
-export async function writeLoginCopy(container: string, login: LoginCopy | null): Promise<void> {
-  await node(container, WRITE_COPY_SCRIPT, [HOME], JSON.stringify({ login }));
-}
-
 /** Records that the login in a container's home does not work any more, for a restart to know. A new sign-in takes the mark away. */
 export async function markExpired(container: string): Promise<void> {
   await run("docker", ["exec", "-u", "clot", container, "touch", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS });
+}
+
+/** Takes that mark away: the login that is there now is another. */
+export async function unmarkExpired(container: string): Promise<void> {
+  await run("docker", ["exec", "-u", "clot", container, "rm", "-f", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS });
 }
 
 /** Ends the login in a container's home with Anthropic and removes it there. */
@@ -317,17 +243,4 @@ export async function loginStatus(container: string): Promise<{ state: "signed-i
   const said = JSON.parse(stdout) as { loggedIn?: boolean; email?: string | null };
   if (said.loggedIn) return { state: "signed-in", ...(said.email ? { email: said.email } : {}) };
   return { state: "signed-out", leftover: (await node(container, LEFTOVER_SCRIPT, [HOME])) === "left" };
-}
-
-export function loginHome(image: () => string): LoginHome {
-  return {
-    ensure: () => ensureLoginContainer(image()),
-    read: async () => JSON.parse(await node(LOGIN_CONTAINER, READ_LOGIN_SCRIPT, [HOME])) as Awaited<ReturnType<LoginHome["read"]>>,
-    renew: async () => {
-      const word = await node(LOGIN_CONTAINER, RENEW_SCRIPT, [HOME, JSON.stringify(["claude"])], "", RENEW_TIMEOUT_MS);
-      return word === "renewed" || word === "rejected" ? word : "failed";
-    },
-    markExpired: () => markExpired(LOGIN_CONTAINER),
-    remove: () => removeLogin(LOGIN_CONTAINER),
-  };
 }

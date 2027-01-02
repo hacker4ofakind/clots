@@ -17,7 +17,7 @@ export interface BookArgs {
    * so the call is its total less this (the total whole when it is smaller). The parent's record is left as it is.
    */
   forkBase?: number;
-  /** The SDK's `total_cost_usd`. Undefined (a turn that failed before its result) books nothing. */
+  /** The session's running cost, as its last result gave it. Undefined (a turn that failed before its result) books nothing. */
   total: number | undefined;
 }
 

@@ -100,7 +100,6 @@ export function createFakeSetup(d: { store: Store; conv: ConversationService; na
       rules,
       permissionList: () => config.current.permissions,
       edits: new PermissionEdits({ config, store: d.store }),
-      push: async () => 0,
       skills,
       plugin: PLUGIN,
       imported: () => [],

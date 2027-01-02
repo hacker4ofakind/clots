@@ -1,10 +1,43 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { inSlot, type StructuredCall } from "../structured-query.js";
+import type { Effort } from "../types.js";
 import type { EngineHub } from "./events.js";
 import { markdown } from "./folder.js";
 import { engineModelOf } from "./models.js";
 import { costOf, type Tokens } from "./prices.js";
+
+export interface StructuredCall {
+  prompt: string;
+  /** The full model ID. */
+  model: string;
+  effort: Effort;
+  systemPrompt: string;
+  schema: Record<string, unknown>;
+  /** The call is abandoned after this long, and answers nothing. Without it a call waits as long as it takes. */
+  timeoutMs?: number;
+}
+
+/** A one-shot question without tools, answered with JSON that fits a schema. Never throws: a failed call answers nothing. */
+export type Ask = (call: StructuredCall) => Promise<{ output?: unknown; costUsd?: number }>;
+
+/** Only this many run at once; the rest wait their turn. */
+export const MAX_CONCURRENT_CALLS = 4;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+/** Runs a call once it has a place among those that run at once. */
+async function inSlot<T>(job: () => Promise<T>): Promise<T> {
+  // A call that ends hands its place straight to the next waiter, so `running` stays put.
+  if (running < MAX_CONCURRENT_CALLS) running++;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    return await job();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
+}
 
 /** The folder of the reviewers' sessions, which are no Clot's. */
 export const REVIEW_FOLDER = "/engine/reviews";
@@ -20,7 +53,7 @@ function read(text: string, schema: z.ZodType): unknown {
 }
 
 /**
- * One question to a model on the engine, answered with JSON that fits a schema, as `structuredQuery` asks it of Claude Code. Each has a
+ * One question to a model on the engine, answered with JSON that fits a schema. Each has a
  * session of its own that is deleted afterwards. The rules are its agent's prompt, apart from the text they judge, and it has no turn, so
  * the daemon refuses every tool it tries. One that does not answer, or twice not as asked, answers nothing.
  */
@@ -34,7 +67,7 @@ export class AskModel {
     d.hub.engine.onDown(() => (this.writing = undefined));
   }
 
-  readonly ask = (call: StructuredCall): Promise<{ output?: unknown; costUsd?: number }> => inSlot(() => this.run(call));
+  readonly ask: Ask = (call) => inSlot(() => this.run(call));
 
   /** The rules as agents of the folder, written once for each start of the engine. */
   private prepare(): Promise<void> {

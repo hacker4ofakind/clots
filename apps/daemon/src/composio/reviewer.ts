@@ -1,6 +1,6 @@
 import { dataBlock } from "../events/format.js";
 import { HAIKU } from "../models.js";
-import { structuredQuery } from "../structured-query.js";
+import type { Ask } from "../engine/ask-model.js";
 import type { Audience } from "./rating.js";
 
 /** What the reviewer is given: facts about one write, and nothing the write's own text could change. */
@@ -77,7 +77,7 @@ export function buildReviewPrompt(i: ReviewInput): string {
 }
 
 /** The reviewer behind the model interface. `onCost` books each call to the Clot; an error or a timeout is an ask. */
-export function sdkWriteReviewer(onCost: (usd: number, clot: string | null) => void, query: typeof structuredQuery = structuredQuery): WriteReviewer {
+export function sdkWriteReviewer(onCost: (usd: number, clot: string | null) => void, query: Ask): WriteReviewer {
   return {
     async review(input) {
       const { output, costUsd } = await query({ prompt: buildReviewPrompt(input), model: REVIEWER_MODEL, effort: REVIEWER_EFFORT, systemPrompt: REVIEWER_SYSTEM_PROMPT, schema: REVIEWER_SCHEMA, timeoutMs: REVIEWER_TIMEOUT_MS });
