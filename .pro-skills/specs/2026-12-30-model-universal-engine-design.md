@@ -284,8 +284,17 @@ role, and each provider has a model and effort for each role.
   is not moved.
 - The main chat never changes model by itself. When its plan runs out, the Clot waits, as
   today, and the chat names the plan and when it resets.
-- Quiet hours and usage gates read the main plan's usage. For a plan that reports none,
-  only its limit errors are known, and Settings says that usage-based gates do not apply.
+- A limit holds what runs on its plan and nothing else. Choosing a model of another plan
+  lets a waiting chat answer at once. A chat that is too long for the chosen model, on a plan
+  that is used up, starts a new session from its last messages and says so, instead of
+  waiting for days.
+- After a change of plan the old one's cache is kept warm once more, then no longer.
+- The scarce hours hold on every plan. The lead-in gate reads a plan's five-hour window, at a
+  share set for each plan (Claude 50%, ChatGPT 60%). ChatGPT has that window on its free and
+  Plus plans; a plan with a weekly limit alone, as Pro, is not held by it. For a plan that
+  reports no usage only its limit errors are known. Settings says which applies.
+- What a chat and a worker ran on is kept as a plan and a model: later the same model can come
+  from a plan or an API key.
 
 ## 7. Interface
 
