@@ -806,7 +806,10 @@ class EngineTurn implements HubTurn {
         return;
       case "session.tool.called":
         // A call cut off in the middle: Claude Code refuses it itself and asks again on its own, which no budget is asked about.
-        if ((data.input as Record<string, unknown> | undefined)?.__unparsedToolInput !== undefined) guard?.halt();
+        if (guard && !guard.exhausted && (data.input as Record<string, unknown> | undefined)?.__unparsedToolInput !== undefined) {
+          guard.halt();
+          void this.hub.api("POST", `/api/session/${this.engineId}/interrupt`).catch(() => undefined);
+        }
         return this.called(data.id, data.input as Record<string, unknown>);
       case "session.tool.success": {
         const name = this.names.get(data.id);

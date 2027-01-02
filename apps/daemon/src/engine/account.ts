@@ -15,6 +15,8 @@ export interface EngineAccountOptions {
   home: {
     status(): ReturnType<typeof loginStatus>;
     markExpired(): Promise<void>;
+    /** Takes the mark of an earlier login away. */
+    unmarkExpired(): Promise<void>;
     remove(): Promise<{ ended: boolean; clean: boolean }>;
   };
   /** Whether the engine runs: a sign-in is made and removed in it. */
@@ -77,10 +79,14 @@ export class EngineClaudeAccount {
     this.logins += 1;
     this.mending = true;
     return this.serial(async () => {
-      await this.read().catch((error) => {
+      try {
+        // The mark of the login before can have been on its way while this one was made.
+        await this.o.home.unmarkExpired();
+        await this.read();
+      } catch (error) {
         this.mending = false;
         throw error;
-      });
+      }
       this.mending = this.now.state === "signed-in";
       this.o.restart();
       return this.now.state === "signed-in" && this.now.email !== "" ? this.now.email : undefined;
@@ -130,6 +136,8 @@ export class EngineClaudeAccount {
     void this.serial(async () => {
       if (login !== this.logins) return;
       await this.o.home.markExpired();
+      // A sign-in was made meanwhile, and is taken up next.
+      if (login !== this.logins) return;
       this.o.restart();
       this.o.post(clot, DEAD_LOGIN_MESSAGE);
     }).catch((error) => {

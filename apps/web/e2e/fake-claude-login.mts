@@ -68,6 +68,7 @@ export function registerFakeClaudeLogin(api: UiApi) {
       home: {
         status: async () => (held ? { state: "signed-in", email: "owner@example.com" } : { state: "signed-out" }),
         markExpired: async () => undefined,
+        unmarkExpired: async () => undefined,
         remove: async () => {
           held = false;
           return { ended: true, clean: true };

@@ -124,7 +124,7 @@ import { ENGINE_CONTAINER } from "./engine/container.js";
 import { EnginePilot } from "./engine/pilot.js";
 import type { EngineStateView } from "@clots/ui-api-schemas";
 import { chatgptClot, forgetChatgptClot } from "./engine/chatgpt-clot.js";
-import { killLoginProcesses, LOGIN_VOLUME, loginStatus, markExpired, moveAttemptCredentials, removeAttemptFolder, removeLogin, removeOldLoginContainer, spawnLogin, takeOutCopy } from "./engine/claude-home.js";
+import { killLoginProcesses, LOGIN_VOLUME, loginStatus, markExpired, moveAttemptCredentials, removeAttemptFolder, removeLogin, removeOldLoginContainer, spawnLogin, takeOutCopy, unmarkExpired } from "./engine/claude-home.js";
 import { leaveClaudeCode } from "./engine/leave-claude-code.js";
 import { mayRead, type EngineRunner } from "./engine/runner.js";
 import { askRule, ruleKind } from "./asks/rule.js";
@@ -389,7 +389,7 @@ const postLive = async (clot: string, text: string): Promise<void> => {
 
 /** The Claude sign-in: what the web app shows and changes, and the gates ask. */
 const account = new EngineClaudeAccount({
-  home: { status: () => loginStatus(ENGINE_CONTAINER), markExpired: () => markExpired(ENGINE_CONTAINER), remove: () => removeLogin(ENGINE_CONTAINER) },
+  home: { status: () => loginStatus(ENGINE_CONTAINER), markExpired: () => markExpired(ENGINE_CONTAINER), unmarkExpired: () => unmarkExpired(ENGINE_CONTAINER), remove: () => removeLogin(ENGINE_CONTAINER) },
   up: () => pilot.up(),
   restart: () => pilot.renew(),
   kept: { get: () => store.getState("claude-account"), set: (value) => store.setState("claude-account", value) },
@@ -1461,11 +1461,13 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => 
 /** Before the engine had the Claude sign-in each Clot's container held a copy: it goes once, and is tried every five minutes until it has. */
 async function clearCopy(name: string): Promise<void> {
   const done = `claude-copy-out:${name}`;
-  if (store.getState(done) !== undefined) return;
-  await takeOutCopy(containerName(name)).then(
-    () => store.setState(done, "done"),
-    (error) => console.warn(`[${name}] an old copy of the Claude sign-in could not be taken out; it is tried again:`, error instanceof Error ? error.message : error),
-  );
+  try {
+    if (store.getState(done) !== undefined) return;
+    await takeOutCopy(containerName(name));
+    store.setState(done, "done");
+  } catch (error) {
+    console.warn(`[${name}] an old copy of the Claude sign-in could not be taken out; it is tried again:`, error instanceof Error ? error.message : error);
+  }
 }
 setInterval(() => void Promise.all([...clots.keys()].map(clearCopy)), 5 * 60_000).unref();
 

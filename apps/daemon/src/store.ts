@@ -1154,6 +1154,17 @@ export class Store {
     return this.db.prepare("UPDATE inbox SET status = 'pending' WHERE clot = ? AND status = 'running'").run(clot).changes;
   }
 
+  /** Puts the input back in the queue that a usage limit cut off in this session, for a session that knows nothing of it. Whether there was one. */
+  requeueCut(session: SessionRow): boolean {
+    return (
+      this.db
+        .prepare(
+          "UPDATE inbox SET status = 'pending' WHERE id = (SELECT id FROM inbox WHERE clot = ? AND status = 'done' AND kind = ? AND event_id IS ? AND handoff_id IS ? AND id NOT LIKE 'resume-%' ORDER BY received_at DESC, rowid DESC LIMIT 1)",
+        )
+        .run(session.clot, session.interruptedKind, session.interruptedEvent, session.interruptedHandoff).changes > 0
+    );
+  }
+
   /** The events that were gathered into a batch, oldest first. */
   eventsMergedInto(id: string): EventRow[] {
     return this.db.prepare("SELECT * FROM events WHERE status = 'merged' AND note = ? ORDER BY rowid").all(`into ${id}`).map(toEvent);

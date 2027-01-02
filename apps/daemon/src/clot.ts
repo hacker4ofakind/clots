@@ -221,14 +221,18 @@ export class Clot {
     // One of Claude Code's own, from before the engine: it cannot be gone on with there.
     const left = store.getState(leftSession(name));
     if (left !== undefined) {
-      if (store.activeSession(name)!.id === left) {
+      const old = store.activeSession(name)!;
+      // All at once, so that a stop loses none of it.
+      store.inTransaction(() => {
+        store.deleteState(leftSession(name));
+        if (old.id !== left) return;
         store.audit.drop(left);
-        const old = store.activeSession(name)!;
-        await this.startAfresh(NOT_SUMMED_UP);
-        // What a usage limit cut off goes on in the new one.
-        if (old.interrupted) store.setInterrupted(store.activeSession(name)!.id, true, old.interruptedKind, old.interruptedEvent, old.interruptedOutsider, old.interruptedHandoff);
-      }
-      store.deleteState(leftSession(name));
+        // What a usage limit cut off goes on in the new one: a digest from its events, anything else from what it was told.
+        const again = old.interrupted && old.interruptedKind !== "digest" && store.requeueCut(old);
+        const id = this.replaceSession();
+        if (old.interrupted && !again) store.setInterrupted(id, true, old.interruptedKind, old.interruptedEvent, old.interruptedOutsider, old.interruptedHandoff);
+      });
+      if (old.id === left) await this.d.conv.post(name, NOT_SUMMED_UP, { kind: "note" }).catch(() => undefined);
     }
 
     // A command answered without a turn that a stop caught runs again first, and replays what it had done.
@@ -1198,9 +1202,14 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
 
   /** A new session in the stead of one that cannot be gone on with, which starts from the chat's last messages. */
   private async startAfresh(note: string): Promise<void> {
-    const { store, conv, name } = this.d;
-    store.createSession({ id: this.d.newId(), clot: name, seed: this.lastMessages(), seedReason: "lost" });
-    await conv.post(name, note, { kind: "note" }).catch(() => undefined);
+    this.replaceSession();
+    await this.d.conv.post(this.d.name, note, { kind: "note" }).catch(() => undefined);
+  }
+
+  private replaceSession(): string {
+    const id = this.d.newId();
+    this.d.store.createSession({ id, clot: this.d.name, seed: this.lastMessages(), seedReason: "lost" });
+    return id;
   }
 
   /** The chat's last 30 messages, cut to what a session is given in the stead of a recap. */

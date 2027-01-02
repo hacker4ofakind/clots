@@ -93,6 +93,27 @@ describe("a review turn with a budget", () => {
   });
 });
 
+describe("a review turn whose call is cut off in the middle", () => {
+  it("is interrupted there, as one that is over its budget", async () => {
+    const f = fakeHub();
+    const guard = new TurnGuard(planBudget({ tokens: 1_000, window: 200_000, summary: true })!);
+    const turn = f.runner.startTurn(main({ confined: { guard } }));
+    const at = await f.turnOf("sess-1");
+    at.step();
+    const engineId = f.sessions.get("sess-1")!.engineId;
+    const interrupts = () => f.requests.filter((request) => request.at === `/api/session/${engineId}/interrupt`);
+    at.emit("session.tool.input.started", { id: "c1", name: "mcp__clots_audit__memory_inspect" });
+    expect(interrupts()).toEqual([]);
+    for (const id of ["c1", "c2"]) at.emit("session.tool.called", { id, input: { __unparsedToolInput: { raw: '{"comm', len: 6 } } });
+    expect(interrupts()).toHaveLength(1);
+    expect(guard.exhausted).toBe(true);
+    at.emit("session.execution.interrupted");
+    const result = await turn.done;
+    expect(result.ok).toBe(false);
+    expect(result.interrupted).toBeUndefined();
+  });
+});
+
 describe("a side call", () => {
   /** A session of one turn. */
   async function grounded(f: ReturnType<typeof fakeHub>, over: Partial<MainTurnRequest> = {}) {

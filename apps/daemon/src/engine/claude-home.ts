@@ -218,6 +218,11 @@ export async function markExpired(container: string): Promise<void> {
   await run("docker", ["exec", "-u", "clot", container, "touch", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS });
 }
 
+/** Takes that mark away: the login that is there now is another. */
+export async function unmarkExpired(container: string): Promise<void> {
+  await run("docker", ["exec", "-u", "clot", container, "rm", "-f", `${HOME}/.claude/.clots-expired`], { timeout: EXEC_TIMEOUT_MS });
+}
+
 /** Ends the login in a container's home with Anthropic and removes it there. */
 export async function removeLogin(container: string): Promise<{ ended: boolean; clean: boolean }> {
   // The CLI ends the login with Anthropic. Without a network it cannot, and the login is removed here all the same.

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { MainTurnRequest } from "../../src/agent/runner.js";
 import { DEAD_LOGIN_MESSAGE, DEAD_TOKEN_MESSAGE, EngineClaudeAccount } from "../../src/engine/account.js";
 import { AskModel } from "../../src/engine/ask-model.js";
-import { loginStatus, markExpired, moveAttemptCredentials, removeLogin } from "../../src/engine/claude-home.js";
+import { loginStatus, markExpired, unmarkExpired, moveAttemptCredentials, removeLogin } from "../../src/engine/claude-home.js";
 import { ClotTools } from "../../src/engine/clot-tools.js";
 import { EnginePilot } from "../../src/engine/pilot.js";
 import { EngineSessions } from "../../src/engine/sessions.js";
@@ -20,9 +20,13 @@ describe("the Claude sign-in on the engine", () => {
   let kept: string | undefined;
   let clock: number;
   let up: boolean;
+  /** Whether the mark is read again, and what holds its writing up. */
+  let marks = false;
+  let marked = false;
+  let marking: Promise<void> | undefined;
   const make = () =>
     new EngineClaudeAccount({
-      home: { status: async () => status, markExpired: async () => void did.push("mark"), remove: async () => (did.push("remove"), removed) },
+      home: { status: async () => (marked ? { state: "expired" } : status), markExpired: async () => { await marking; marked = marks; did.push("mark"); }, unmarkExpired: async () => void (marked = false), remove: async () => (did.push("remove"), removed) },
       up: () => up,
       restart: () => void did.push("restart"),
       kept: { get: () => kept, set: (value) => void (kept = value) },
@@ -31,6 +35,8 @@ describe("the Claude sign-in on the engine", () => {
     });
   beforeEach(() => {
     status = { state: "signed-in", email: "me@x.y" };
+    marks = marked = false;
+    marking = undefined;
     removed = { ended: true, clean: true };
     did = [];
     posts = [];
@@ -77,6 +83,22 @@ describe("the Claude sign-in on the engine", () => {
     await account.onSignedIn();
     expect(did).toEqual(["restart"]);
     expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(posts).toEqual([]);
+  });
+
+  it("is not found expired by a mark of the one before that was being written as it was made", async () => {
+    const account = make();
+    await account.started();
+    marks = true;
+    let write = (): void => undefined;
+    marking = new Promise((resolve) => (write = resolve));
+    account.onAuthError("home");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const signedIn = account.onSignedIn();
+    write();
+    expect(await signedIn).toBe("me@x.y");
+    expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(did).toEqual(["mark", "restart"]);
     expect(posts).toEqual([]);
   });
 
@@ -145,7 +167,7 @@ describe("the Claude sign-in on the engine", () => {
     status = { state: "signed-out", leftover: true };
     let signingIn = true;
     const account = new EngineClaudeAccount({
-      home: { status: async () => status, markExpired: async () => undefined, remove: async () => (did.push("remove"), removed) },
+      home: { status: async () => status, markExpired: async () => undefined, unmarkExpired: async () => undefined, remove: async () => (did.push("remove"), removed) },
       up: () => up,
       restart: () => undefined,
       post: () => undefined,
@@ -232,7 +254,7 @@ describe.skipIf(!ENGINE_TESTS)("the Claude sign-in in the real engine", { timeou
     await pilot.shutdown();
     claude = true;
     pilot = make();
-    account = new EngineClaudeAccount({ home: { status: () => loginStatus(name), markExpired: () => markExpired(name), remove: () => removeLogin(name) }, up: () => pilot.up(), restart: () => pilot.renew(), post: (_clot, text) => void posts.push(text) });
+    account = new EngineClaudeAccount({ home: { status: () => loginStatus(name), markExpired: () => markExpired(name), unmarkExpired: () => unmarkExpired(name), remove: () => removeLogin(name) }, up: () => pilot.up(), restart: () => pilot.renew(), post: (_clot, text) => void posts.push(text) });
     pilot.start();
     await until(() => pilot.ready("claude"), 60_000);
     expect(docker("inspect", "-f", "{{.Id}}", name)).not.toBe(first);

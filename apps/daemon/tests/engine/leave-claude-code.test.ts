@@ -149,6 +149,27 @@ describe("a database last used by Claude Code", () => {
     expect(store.activeSession("a")!.id).not.toBe(old);
   });
 
+  it("gives a handover that a usage limit cut off its task again, as the handover it was", async () => {
+    store.setState("engine:current", "claude-code");
+    const old = talked("a");
+    store.enqueue({ id: "task", clot: "a", text: "Look into the PLOVER export.", receivedAt: clock, kind: "message", handoffId: "h-1", outsider: true });
+    store.setInboxStatus("task", "done");
+    store.enqueue({ id: "later", clot: "a", text: "Another thing, long done.", receivedAt: clock + 1, kind: "message" });
+    store.setInboxStatus("later", "done");
+    store.setInterrupted(old, true, "message", null, true, "h-1");
+    store.setPausedUntil("a", clock / 1000 + 3600);
+    await daemon();
+    expect(turns).toEqual([]);
+    store.setPausedUntil("a", null);
+    const w = await daemon();
+    w.clots.get("a")!.kick();
+    await until(() => turns.length > 0);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.prompt).toContain("Look into the PLOVER export.");
+    expect(text(turns[0]!)).not.toContain("Another thing");
+    expect(store.inboxStatus("task")).toBe("done");
+  });
+
   it("gives its brief to a worker whose first turn was cut off before a word came", async () => {
     store.setState("engine:current", "claude-code");
     talked("a");
