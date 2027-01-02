@@ -85,7 +85,7 @@ CI (`.github/workflows/ci.yml`) runs typecheck, lint, unit tests and the web bui
 
 **Browser.** Every Clot container runs a headed Chromium (`docker/browser/`); `src/browser/` has the CDP control, tab/snapshot tools, keyword/reviewer checks on risky clicks, the live-view relay, and "Teach" recording → skill generation.
 
-**Plugin.** `plugin/` (skills for browser, clapboards, composio-integration, daemon config) is copied root-owned into every container at `/opt/clots/plugin` at each start.
+**Plugin.** `plugin/` (skills for browser, clapboards, composio-integration, daemon config, dataviz, security-review, simplify) is copied root-owned into every container at `/opt/clots/plugin` at each start.
 
 **Tests.** Daemon tests are in `tests/` (with `tests/helpers`, `fake-composio.ts`, fixtures); web unit tests in `apps/web/tests`; e2e in `apps/web/e2e` against `fake-daemon.mts`, which imports the daemon's source as `@clots/daemon/...`. `scripts/spike-*.ts` and `capture-*.ts` are live assumption checks against real services, not part of the test suite.
 
