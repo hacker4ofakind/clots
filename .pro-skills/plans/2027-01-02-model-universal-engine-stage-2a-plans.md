@@ -50,7 +50,7 @@ Paths are inside `apps/daemon/` unless they start at the root.
 **A change in mid-session**
 - The session stays. OpenCode takes another provider's model for the next prompt of the same session, both ways (spec, section 10). Nothing is recapped.
 - `Clot.warm()` returns the newly chosen model when the last turn ran on another plan. That is wrong once both plans are connected: the cache is with the old one until the next turn of the chat. It returns `ranOn` as long as that plan is ready, else what is chosen.
-- `nextOn()` keeps a session on its own model when it is too long for the chosen one, by `MODELS[…].window`. Claude's models have none there: give `opus` and `sonnet` 432,000, which is what the engine lists. The picker must say when this happens, or the choice looks broken: the daemon answers the change with `waits: true`, and the picker shows "This chat is too long for Astra. It switches with the next session."
+- `nextOn()` keeps a session on its own model when it is too long for the chosen one, by `MODELS[…].window`. Claude's models have none there: give `opus` and `sonnet` 432,000, which is what the engine lists. The picker must say when this happens, or the choice looks broken: the daemon says for each listed model whether the chat would wait (`waits`), and the line "This chat is too long for Astra. It switches with the next session." stands above the composer, where the closing session's note is. No dialog comes before it, since nothing is read again now.
 - The Clot's `main` folder holds `opencode.json` with the plan's search setting and agents' models. It is laid out again before the first turn on the other plan. ChatGPT brings no web search, so the tool is off there: the system prompt's words on searching must not promise one. Resumed sessions keep their prompt, so this goes in a note with the next input, as `ROLES_NOTE` does.
 - Workers of both plans can now run for one Clot, but `…/workers` is one folder with one plan's settings. The folder's name therefore always carries the plan, also for the Clot's own, which can change under a running session: `…/workers-claude`, `…/workers-chatgpt`. Sessions that began in `…/workers` keep it, laid out for the plan in their row. The folder swap in the engine's container accepts fixed names only: extend that list.
 - From 50,000 tokens the web app asks before a change of model. The number the dialog shows and the decision both come from `contextTokens` of the session, which the daemon sends with the Clot's state.
@@ -141,10 +141,10 @@ export const QUICK: Record<Plan, { id: string; effort: Effort }>;  // models.ts
 **Interfaces:**
 - Produces: `PUT /clots/:clot/model` with `{ model, effort } | { follow: true }`, answering `ClotModelView`:
 ```ts
-{ model: ModelName; effort: Effort; follows: boolean; contextTokens: number | null; waits: boolean;
-  plans: { plan: Plan; ready: boolean; models: { id: ModelName; name: string; effort: Effort }[] }[] }
+{ model: ModelName; effort: Effort; follows: boolean; settings: ModelChoice; contextTokens: number | null; waits: boolean;
+  plans: { plan: Plan; ready: boolean; models: { id: ModelName; name: string; effort: Effort; waits: boolean }[] }[] }
 ```
-  `GET /clots/:clot/model` gives the same. Event `clot.model` with the view. `effort` of a listed model is the `main` role's when it is that role's model, else `medium`.
+  `settings` is what "As in Settings" would give. `GET /clots/:clot/model` gives the same. Event `clot.model` with the view. `effort` of a listed model is the `main` role's when it is that role's model, else `medium`.
 
 **Build:**
 - The `warm`, `nextOn` and folder decisions above. A turn that runs ends on the model it began with.
@@ -202,6 +202,9 @@ export const QUICK: Record<Plan, { id: string; effort: Effort }>;  // models.ts
 **Build:**
 - A quiet button in the composer, before Stop and Send, reading "Opus 5.6 · Low". It opens a popover (a sheet on the phone): "As in Settings", the models under their plans' names, then the effort. shadcn's `Popover` with `Command`, and `ToggleGroup` for the effort.
 - From 50,000 tokens another model asks first: title "Switch to GPT-6.3 Astra?", text "This chat holds about 120,000 tokens. Astra reads all of it again with your next message, without a cache, which uses more of your ChatGPT plan.", buttons "Switch" and "Keep Opus 5.6". Only the effort never asks.
+- "As in Settings" names what it gives: "As in Settings, Opus 5.6 · Low". Only models with `main` are listed. A connected plan that is not ready stays choosable, with "Starting" beside its name: the message waits for it.
+- A failed change is told above the composer, not in a toast, which would cover the button. On a phone the words for a plan that is not connected are the engine banner's: "Sign in on a computer, in Settings › Models."
+- `ConfirmDialog` gets a variant whose action is the primary button: switching destroys nothing.
 - Hidden while the setup chat runs. Disabled, with its text still shown, while the daemon cannot be reached.
 - On a narrow composer the effort is left out of the button before the model's name is cut.
 
@@ -221,9 +224,10 @@ export const QUICK: Record<Plan, { id: string; effort: Effort }>;  // models.ts
 - Produces: script step `plan` before `sign-in`, answer `{ step: "plan"; plan: Plan }`; `ModelsPage.newClots` and `connected`
 
 **Build:**
-- **New Clots use** at the top of Settings, Models, shown once both plans are connected. It saves with the page's Save button. The sign-out dialogs say when it changes.
+- **New Clots use** at the top of Settings, Models, shown once both plans are connected. It saves with the page's Save button. The sign-out dialogs say when it changes. Signing out of Claude where there is a token leaves Claude connected, so there it does not change.
 - The ChatGPT section no longer has its `unused` state and names no single Clot.
 - Setup's first card: "Hi, I'm your first Clot. Let's get you set up. First, which plan should your Clots run on?", with Claude and ChatGPT as two equal choices, and "You can change this later in Settings, Models." Its answer shows that plan's sign-in card. ChatGPT's uses the code sign-in of Settings. The choice sets `newClots` and the first Clot's `plan`. "Something else" is 2b's and is not shown.
+- Until somebody is signed in, the sign-in card has "Use Claude instead" (or ChatGPT): it goes back to the plan step with the other answer.
 - A setup under way from before this version goes on at its step: a snapshot with no plan answer has Claude.
 - The import's step comes for both plans, since a ChatGPT user can have a Claude Code setup too.
 - The checklist's first item is the sign-in of the Clot's plan.
@@ -269,7 +273,7 @@ export const QUICK: Record<Plan, { id: string; effort: Effort }>;  // models.ts
 #### MV-5: A worker goes to the other plan
 - **Setup:** Stop the daemon. With `better-sqlite3`, set Claude's five-hour reading in `state` to 95% with a reset two hours from now; note the old value.
 - **Steps:** 1. Start the daemon and ask `<clot>` to have a worker list the repository's top folders, with no commit. 2. Put the reading back.
-- **Expected:** The card says "Sol high" and "On ChatGPT: the Claude plan is nearly used up". The chat itself stays on Claude.
+- **Expected:** The card says "Sol · high" and "On ChatGPT: the Claude plan is nearly used up". The chat itself stays on Claude.
 - **Method:** CLI, Browser
 
 #### MV-6: A worker keeps its plan
