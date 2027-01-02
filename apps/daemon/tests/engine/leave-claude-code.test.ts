@@ -160,6 +160,7 @@ describe("a database last used by Claude Code", () => {
     store.setPausedUntil("a", clock / 1000 + 3600);
     await daemon();
     expect(turns).toEqual([]);
+    expect(store.inboxStatus("task")).toBe("pending");
     store.setPausedUntil("a", null);
     const w = await daemon();
     w.clots.get("a")!.kick();
@@ -168,6 +169,20 @@ describe("a database last used by Claude Code", () => {
     expect(turns[0]!.prompt).toContain("Look into the PLOVER export.");
     expect(text(turns[0]!)).not.toContain("Another thing");
     expect(store.inboxStatus("task")).toBe("done");
+  });
+
+  it("does not run again what the user stopped", async () => {
+    store.setState("engine:current", "claude-code");
+    const old = talked("a");
+    store.enqueue({ id: "stopped", clot: "a", text: "Delete the PLOVER branch.", receivedAt: clock, kind: "message" });
+    store.setInboxStatus("stopped", "done");
+    store.setInterrupted(old, true, "message");
+    const w = await daemon();
+    w.clots.get("a")!.kick();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(turns).toEqual([]);
+    expect(store.inboxStatus("stopped")).toBe("done");
+    expect(store.activeSession("a")).toMatchObject({ interrupted: true });
   });
 
   it("gives its brief to a worker whose first turn was cut off before a word came", async () => {

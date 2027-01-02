@@ -227,8 +227,9 @@ export class Clot {
         store.deleteState(leftSession(name));
         if (old.id !== left) return;
         store.audit.drop(left);
-        // What a usage limit cut off goes on in the new one: a digest from its events, anything else from what it was told.
-        const again = old.interrupted && old.interruptedKind !== "digest" && store.requeueCut(old);
+        // What a usage limit cut off goes on in the new one: a digest from its events, anything else from what it was told. What the user
+        // stopped is marked as cut off too, and is never run again: only a Clot that waits for a limit has such work.
+        const again = store.getClot(name)!.pausedUntil !== null && old.interrupted && old.interruptedKind !== "digest" && store.requeueCut(old);
         const id = this.replaceSession();
         if (old.interrupted && !again) store.setInterrupted(id, true, old.interruptedKind, old.interruptedEvent, old.interruptedOutsider, old.interruptedHandoff);
       });
