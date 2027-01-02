@@ -53,6 +53,9 @@ export function engineConfig(providers?: Record<string, unknown>): Record<string
     lsp: false,
     snapshots: false,
     automations: false,
+    // By default OpenCode unloads a folder an hour after its last use, the plugin with it: the watch would take the engine for dead, and a
+    // Clot's session would go on without the daemon's tools. Running engines hold a few folders for each Clot.
+    experimental: { location_idle_timeout: false },
     // OpenCode's free models: they are not the person's plan, and their prompts are others' to read.
     policies: [{ action: "provider.use", resource: "opencode", effect: "deny" }],
     permissions: [{ action: "*", resource: "*", effect: "ask" }, ...DENIED.map((action) => ({ action, resource: "*", effect: "deny" }))],
