@@ -66,8 +66,8 @@ Paths are inside `apps/daemon/` unless they start at the root.
 - An engine banner is per plan already (`EngineState` by plan). A Clot whose chat is on a plan that is not signed in waits; its workers on the other plan go on.
 
 **Quick checks**
-- `REVIEWER_MODEL` is Haiku in two files and `AskModel.ready` asks for Claude only. The model becomes the quick check of the plan the calling Clot's turn runs on (Haiku 5.5 low, GPT-6.1 Terra low), and when that plan is not ready, of the other. With neither, the reviewers answer nothing and the caller takes its careful default, as today. The user-facing text "Reviewer (Haiku)" names what ran.
-- Before Terra is used, `tests/composio-reviewer.test.ts` and the browser reviewer's cases run live against it, three times each. It passes when no case that must ask or refuse comes back as allowed in any run, and at most one in twenty of the harmless ones asks. If it fails, try `sol` low; write the result into spec section 6.
+- `REVIEWER_MODEL` is Haiku in two files and `AskModel.ready` asks for Claude only. The model becomes the quick check of the plan the calling Clot's turn runs on (Haiku 5.5 low, where both reviewers have `medium` today; GPT-6 Luna low), and when that plan is not ready, of the other. With neither, the reviewers answer nothing and the caller takes its careful default, as today. The user-facing text "Reviewer (Haiku)" names what ran.
+- Luna is chosen for its answering time, since a session waits on the check. It is no entry of `MODELS`: it is not offered for chats or workers, and `engineModelOf` takes its ID as it is. It passed `scripts/try-reviewers.ts` (spec, section 6), which asks the labelled cases of both reviewers; run that again for a change of model, effort or rules, with the daemon stopped.
 - It is not shown in Settings: what guards permissions is not a preference.
 
 **An install without Claude**
@@ -93,7 +93,7 @@ class Plans {
   ready(plan: Plan): boolean;
   newClots(): Plan;
 }
-export const QUICK: Record<Plan, ModelChoice>;  // models.ts
+export const QUICK: Record<Plan, { id: string; effort: Effort }>;  // models.ts
 ```
 - Configuration: `clots[].plan?`, `clots[].main?: { model, effort }`, `newClots: Plan` (default `"claude"`)
 
@@ -189,7 +189,7 @@ export const QUICK: Record<Plan, ModelChoice>;  // models.ts
 - Run both live suites, put results and cost in the spec's section 6, and change `QUICK` or `DEFAULT_MODELS` where they say so. Saved choices of the person are never changed.
 
 **Tests (behaviours):**
-- A ChatGPT Clot's check runs on Terra, and on Haiku while ChatGPT is not ready
+- A ChatGPT Clot's check runs on Luna, and on Haiku while ChatGPT is not ready
 - With no plan ready the check gives no answer and the call is asked about
 
 **Done when:** both suites' results are in the spec and the unit tests pass.

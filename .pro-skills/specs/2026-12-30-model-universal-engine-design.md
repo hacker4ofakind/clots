@@ -234,7 +234,7 @@ role, and each provider has a model and effort for each role.
 | Everyday worker | Sonnet 5.6 medium | GPT-6.2 Sol high | Gemini 4 Neon medium |
 | Light worker | Sonnet 5.6 low | GPT-6.2 Sol medium | Gemini Helium high |
 | Hard worker | Opus 5.6 medium | GPT-6.3 Astra high | Gemini 4 Neon xhigh |
-| Quick checks | Haiku 5.5 low | GPT-6.1 Terra low | Gemini Helium low |
+| Quick checks | Haiku 5.5 low | GPT-6 Luna low | Gemini Helium low |
 
 - The table is data in one file, with the models' display names and allowed efforts.
   Adding a model changes that file only.
@@ -244,8 +244,16 @@ role, and each provider has a model and effort for each role.
   up the fewest answers, so it is offered for fact-checking by name and holds no role.
 - Efforts are limited per model, not across all of them.
 - Quick checks guard permissions. Before stage 2 ships, each provider's quick-check model
-  must pass the reviewers' existing cases. One that does not is replaced by the next model
-  up.
+  must pass the reviewers' labelled cases (`scripts/try-reviewers.ts`): none that must be
+  asked about is ever let through, and at most one in twenty of the harmless ones asks. One
+  that does not is replaced by the next model up.
+- A session waits on a quick check, so its model is chosen for its answering time. Luna is that
+  for ChatGPT. Terra's strength is how few tokens it takes for agentic work, so it stays a
+  choice for workers. Luna is not offered for chats or workers.
+- Luna low passed on 2027-01-02, in three runs of the 27 cases: none of 48 let through, none of
+  33 asked needlessly, about 1.5 s typical, $0.013 by the price list. Haiku low passed with the
+  same counts at 3.2 s. Haiku medium let none through but gave no usable answer to two harmless
+  cases, which is over the limit. Terra low passed with one asked needlessly, at 1.8 s.
 - Whether a model finishes work without stopping to ask is tested with a small set of
   unattended jobs before the OpenAI column is final.
 - A self-hosted model has no defaults. The person enters its context size and picks its

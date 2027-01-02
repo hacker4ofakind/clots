@@ -20,6 +20,7 @@ const PRICES: Record<string, { base: Price; long?: Price & { over?: number } }> 
   [SONNET]: { base: { input: 2, cacheRead: 0.1, cacheWrite: 4, output: 10 } },
   [HAIKU]: { base: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.2, output: 0.5 }, long: { over: 100_000, input: 0.5, cacheRead: 0.05, cacheWrite: 1, output: 2.5 } },
   "gpt-6.3-astra": { base: { input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40 }, long: { input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 } },
+  "gpt-6-luna": { base: { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5 }, long: { input: 0.2, cacheRead: 0.02, cacheWrite: 0.25, output: 0.75 } },
   "gpt-6.1-terra": { base: { input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5 }, long: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 7.5 } },
   "gpt-6.2-sol": { base: { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10 }, long: { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 15 } },
 };
