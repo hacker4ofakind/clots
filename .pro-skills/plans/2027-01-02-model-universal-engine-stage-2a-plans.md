@@ -2,6 +2,7 @@
 
 > **Execution workflow** — Use `pro-skills:executing-plans` for session roles, manual verification, and recording deviations. The executor implements the tasks with TDD and tracks them with the checkboxes.
 
+**Mode:** premium
 **Goal:** Any Clot runs on the Claude or the ChatGPT plan, chosen in its composer, and an install with only one of the two works whole.
 **Specs:** `.pro-skills/specs/2026-12-30-model-universal-engine-design.md`, stage "Providers", part 2a: sections 6 and 7. Read also the plans of stages 1a and 1b beside this one, whose Key Decisions still hold.
 **Architecture:** Which plan a Clot is on moves from one state key that names one Clot to the Clot's own entry in the configuration. Everything that reads "is this the ChatGPT Clot" asks for a plan instead: of a Clot for its main chat, of a worker and a session by the plan kept in its row. Usage, limits and gates are kept for each plan. The web app gets the composer picker, **New Clots use**, and a first setup step that asks for the plan.
