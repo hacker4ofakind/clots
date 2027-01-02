@@ -212,7 +212,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
       ["results that fill the room", { tools: Array.from({ length: 3 }, () => ({ name: "mcp__clots_audit__memory_inspect", input: { command: "cat big.md" } })) }, MAX_REQUESTS - CHAIN],
       ["a reply cut off at its limit", { text: "cut", stop: "max_tokens" }, 4],
       ["a reply that is only thinking, cut off", { thinking: "hmm", stop: "max_tokens" }, 4],
-      ["a call cut off at the limit", { tools: [{ name: "mcp__clots_audit__memory_inspect", input: {}, raw: '{"comm' }], stop: "max_tokens" }, MAX_REQUESTS - CHAIN],
+      // Claude Code asks again after such a call, with nobody asked before: the turn is interrupted, which takes the time of a reply or two.
+      ["a call cut off at the limit", { tools: [{ name: "mcp__clots_audit__memory_inspect", input: {}, raw: '{"comm' }], stop: "max_tokens", after: 1_000 }, MAX_REQUESTS - CHAIN],
       ["a cut reply with no interrupt", { text: "cut", stop: "max_tokens" }, 4, true],
       ["cut thinking with no interrupt", { thinking: "hmm", stop: "max_tokens" }, 4, true],
       ["an empty reply with no interrupt", {}, 4, true],
@@ -223,6 +224,8 @@ describe.runIf(enabled)("the confined turns of a closing session in a real conta
         observe.call(this, event);
         return undefined;
       });
+      // What the case before left unsaid would answer this one's first turn.
+      model.script.length = 0;
       const t = await setup();
       await new DockerMemoryFolders().write(CLOT, { put: { "big.md": `${"a long memory line\n".repeat(3000)}` }, remove: [] });
       // Room for about 13,000 tokens: among the smallest audits that run.

@@ -805,6 +805,8 @@ class EngineTurn implements HubTurn {
         guard?.observe({ type: "content_block_start", content_block: { type: "tool_use" } });
         return;
       case "session.tool.called":
+        // A call cut off in the middle: Claude Code refuses it itself and asks again on its own, which no budget is asked about.
+        if ((data.input as Record<string, unknown> | undefined)?.__unparsedToolInput !== undefined) guard?.halt();
         return this.called(data.id, data.input as Record<string, unknown>);
       case "session.tool.success": {
         const name = this.names.get(data.id);

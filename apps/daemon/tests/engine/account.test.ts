@@ -70,6 +70,16 @@ describe("the Claude sign-in on the engine", () => {
     expect(account.state()).toEqual({ state: "expired" });
   });
 
+  it("is not marked for a failure of the one before, which was still to be told", async () => {
+    const account = make();
+    await account.started();
+    account.onAuthError("home");
+    await account.onSignedIn();
+    expect(did).toEqual(["restart"]);
+    expect(account.state()).toEqual({ state: "signed-in", email: "me@x.y" });
+    expect(posts).toEqual([]);
+  });
+
   it("that dies is marked, said once, and the turns it failed run again on the token", async () => {
     const account = make();
     await account.started();

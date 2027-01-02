@@ -21,6 +21,8 @@ export interface Reply {
   /** The reason the reply ended, when not the usual one. */
   stop?: string;
   tools?: { name: string; input: unknown; raw?: string }[];
+  /** How long the model takes to answer, in milliseconds: at once, when not said. */
+  after?: number;
 }
 
 export interface ModelServer {
@@ -61,6 +63,7 @@ export async function modelServer(): Promise<ModelServer> {
     const stop = reply.stop ?? (reply.tools?.length ? "tool_use" : "end_turn");
     const usage = { input_tokens: Math.ceil(body.length / 4), output_tokens: 20, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
     const message = { id: `msg_${(ids += 1)}`, type: "message", role: "assistant", model: request.model };
+    if (reply.after) await new Promise((resolve) => setTimeout(resolve, reply.after));
     if (!request.stream) return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ...message, content, stop_reason: stop, stop_sequence: null, usage }));
 
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });

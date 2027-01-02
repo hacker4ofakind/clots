@@ -1118,9 +1118,9 @@ export class Store {
     return this.db.prepare("SELECT id, clot FROM sessions WHERE active = 1 AND started = 1").all() as { id: string; clot: string }[];
   }
 
-  /** The workers that have run and may again. */
+  /** The workers that have run, if only a part of their first turn, and may again. */
   startedWorkers(): { id: string; clot: string }[] {
-    return this.db.prepare("SELECT id, clot FROM workers WHERE started = 1 AND status IN ('queued', 'running', 'idle')").all() as { id: string; clot: string }[];
+    return this.db.prepare("SELECT id, clot FROM workers WHERE (started = 1 OR turn_seq > 0) AND status IN ('queued', 'running', 'idle')").all() as { id: string; clot: string }[];
   }
 
   /** Whether a session is a Clot's current one or that of a worker still listed. */

@@ -174,6 +174,8 @@ const fs = require("fs"), path = require("path");
 const home = process.argv[1];
 for (const name of fs.readdirSync(home)) if (/^\\.claude-login-[a-z0-9]+$/.test(name)) fs.rmSync(path.join(home, name), { recursive: true, force: true });
 const file = path.join(home, ".claude", ".credentials.json");
+// A copy on its way in, left by a stop.
+fs.rmSync(file + ".tmp", { force: true });
 if (!fs.existsSync(file)) process.exit(0);
 let current;
 try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
@@ -185,8 +187,13 @@ else {
 }
 `;
 
-/** Takes what a Clot's container may still hold of the login out of it. Throws when that could not be done. */
+/**
+ * Takes what a Clot's container may still hold of the login out of it, and first ends a session that Claude Code still runs there: one can
+ * outlive the daemon that started it. Throws when that could not be done.
+ */
 export async function takeOutCopy(container: string): Promise<void> {
+  // pkill exits 1 when there was nothing to stop.
+  await run("docker", ["exec", "-u", "root", container, "pkill", "-KILL", "-x", "claude"], { timeout: EXEC_TIMEOUT_MS }).catch((error: { code?: unknown }) => (error.code === 1 ? undefined : Promise.reject(error)));
   await node(container, TAKE_OUT_COPY_SCRIPT, [HOME]);
 }
 

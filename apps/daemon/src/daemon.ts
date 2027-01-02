@@ -1458,6 +1458,17 @@ setTimeout(tidyEngine, 10 * 60_000).unref();
 setInterval(tidyEngine, 24 * 60 * 60_000).unref();
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => void pilot.shutdown().finally(() => process.exit(0)));
 
+/** Before the engine had the Claude sign-in each Clot's container held a copy: it goes once, and is tried every five minutes until it has. */
+async function clearCopy(name: string): Promise<void> {
+  const done = `claude-copy-out:${name}`;
+  if (store.getState(done) !== undefined) return;
+  await takeOutCopy(containerName(name)).then(
+    () => store.setState(done, "done"),
+    (error) => console.warn(`[${name}] an old copy of the Claude sign-in could not be taken out; it is tried again:`, error instanceof Error ? error.message : error),
+  );
+}
+setInterval(() => void Promise.all([...clots.keys()].map(clearCopy)), 5 * 60_000).unref();
+
 async function startClot(c: (typeof definitions)[number]): Promise<void> {
   console.log(`[${c.name}] preparing container`);
   const login = await ensureContainer({ clot: c.name, image: config.image, repoUrl: c.repoUrl, githubToken: githubToken() });
@@ -1475,14 +1486,7 @@ async function startClot(c: (typeof definitions)[number]): Promise<void> {
   // The imported plugins go in at every start too: the folder is in the container's own layer.
   await importer.atStart(c.name);
   if (c.repoUrl !== undefined) repoToClot.set(repoSlug(c.repoUrl)!, c.name);
-  // Before the engine had the login each Clot's container held a copy: it goes once, and is tried at each start until it has.
-  const copyOut = `claude-copy-out:${c.name}`;
-  if (store.getState(copyOut) === undefined) {
-    await takeOutCopy(containerName(c.name)).then(
-      () => store.setState(copyOut, "done"),
-      (error) => console.warn(`[${c.name}] an old copy of the Claude sign-in could not be looked for; it is tried again at the next start:`, error instanceof Error ? error.message : error),
-    );
-  }
+  await clearCopy(c.name);
   // Only Claude's plan is what the meter reads and the gates go by.
   const ownPlan = planOf(c.name) !== "claude";
   const options: RunnerOptions = {

@@ -200,6 +200,12 @@ describe("the login home's other scripts", () => {
     expect([".claude-login-renew", ".claude-login-abc123", ".claude-login-", "project", ".claude/settings.json"].map((file) => existsSync(join(home, file)))).toEqual([false, false, true, true, true]);
   });
 
+  it("removes a copy that was on its way in, whether or not the file is there", () => {
+    writeFileSync(`${creds()}.tmp`, "access-1");
+    node(TAKE_OUT_COPY_SCRIPT);
+    expect(existsSync(`${creds()}.tmp`)).toBe(false);
+  });
+
   it("succeeds in a home with no .claude folder", () => {
     rmSync(join(home, ".claude"), { recursive: true });
     expect(() => node(TAKE_OUT_COPY_SCRIPT)).not.toThrow();

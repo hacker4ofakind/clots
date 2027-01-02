@@ -223,7 +223,10 @@ export class Clot {
     if (left !== undefined) {
       if (store.activeSession(name)!.id === left) {
         store.audit.drop(left);
+        const old = store.activeSession(name)!;
         await this.startAfresh(NOT_SUMMED_UP);
+        // What a usage limit cut off goes on in the new one.
+        if (old.interrupted) store.setInterrupted(store.activeSession(name)!.id, true, old.interruptedKind, old.interruptedEvent, old.interruptedOutsider, old.interruptedHandoff);
       }
       store.deleteState(leftSession(name));
     }
@@ -1203,7 +1206,7 @@ ${handoverText(handoff.from, notice, handoff.byRequest)}`, receivedAt: event.rec
   /** The chat's last 30 messages, cut to what a session is given in the stead of a recap. */
   private lastMessages(): string | null {
     // Of all of them: a long row of messages that wait would leave none of a shorter look.
-    const said = this.d.store.conversation.fromSeq(this.d.name, 0).filter((m) => (m.kind === "user" && this.d.store.inboxStatus(m.id) !== "pending") || m.kind === "clot").slice(-30);
+    const said = this.d.store.conversation.fromSeq(this.d.name, 0).filter((m) => (m.kind === "user" && !["pending", "running"].includes(this.d.store.inboxStatus(m.id) ?? "")) || m.kind === "clot").slice(-30);
     const lines = said.map((m) => `${m.kind === "user" ? "User" : "You"}: ${m.text.trim()}`).join("\n\n");
     return lines === "" ? null : lines.slice(-LOST_SEED);
   }

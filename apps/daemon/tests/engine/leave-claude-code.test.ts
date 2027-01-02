@@ -127,6 +127,40 @@ describe("a database last used by Claude Code", () => {
     expect([said("a").length, said("b").length]).toEqual([1, 1]);
   });
 
+  it("tells a turn that a stop cut off once, as the prompt and not in the history too", async () => {
+    store.setState("engine:current", "claude-code");
+    talked("a");
+    store.conversation.add({ id: "ran", clot: "a", sessionId: "old-a", kind: "user", text: "PLOVER for a", createdAt: clock });
+    store.enqueue({ id: "ran", clot: "a", text: "PLOVER for a", receivedAt: clock });
+    store.setInboxStatus("ran", "running");
+    await daemon();
+    await until(() => turns.length > 0);
+    expect(text(turns[0]!).split("PLOVER")).toHaveLength(2);
+    expect(text(turns[0]!)).toContain("HERON-a");
+  });
+
+  it("goes on after the reset with what a usage limit cut off", async () => {
+    store.setState("engine:current", "claude-code");
+    const old = talked("a");
+    store.setInterrupted(old, true, "digest", "event-1", true);
+    store.setPausedUntil("a", clock / 1000 + 3600);
+    await daemon();
+    expect(store.activeSession("a")).toMatchObject({ interrupted: true, interruptedKind: "digest", interruptedEvent: "event-1", interruptedOutsider: true });
+    expect(store.activeSession("a")!.id).not.toBe(old);
+  });
+
+  it("gives its brief to a worker whose first turn was cut off before a word came", async () => {
+    store.setState("engine:current", "claude-code");
+    talked("a");
+    worked("w-cut", "a");
+    store.setWorker("w-cut", { started: false, interrupted: true });
+    store.queueWorker("w-cut");
+    await daemon();
+    await until(() => ofWorker("w-cut").length > 0);
+    expect(ofWorker("w-cut")[0]!.resume).toBeUndefined();
+    expect(ofWorker("w-cut")[0]!.prompt).toContain("HEADER");
+  });
+
   it("loses no message that waited", async () => {
     store.setState("engine:current", "claude-code");
     talked("a");

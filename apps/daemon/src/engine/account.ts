@@ -39,6 +39,8 @@ export class EngineClaudeAccount {
   private now: ClaudeAccountState = { state: "signed-out" };
   /** A failure is being put right: until the engine has started again, others come from the same cause. */
   private mending = false;
+  /** Counts the sign-ins: an expiry that waits while another is made is of the one before. */
+  private logins = 0;
   /** A sign-out is under way. */
   private leaving = false;
   /** Nobody is signed in, but something of a login may still be there. */
@@ -71,9 +73,14 @@ export class EngineClaudeAccount {
   }
 
   onSignedIn(): Promise<string | undefined> {
+    // A turn that still runs on what was there before says nothing of the new login when it is refused, nor does one refused just now.
+    this.logins += 1;
+    this.mending = true;
     return this.serial(async () => {
-      await this.read();
-      // A turn that still runs on what was there before says nothing of the new login when it is refused.
+      await this.read().catch((error) => {
+        this.mending = false;
+        throw error;
+      });
       this.mending = this.now.state === "signed-in";
       this.o.restart();
       return this.now.state === "signed-in" && this.now.email !== "" ? this.now.email : undefined;
@@ -119,7 +126,9 @@ export class EngineClaudeAccount {
     this.mending = true;
     this.set({ state: "expired" });
     this.o.log?.("[claude] the sign-in stopped working: signing in with the token from .env");
+    const login = this.logins;
     void this.serial(async () => {
+      if (login !== this.logins) return;
       await this.o.home.markExpired();
       this.o.restart();
       this.o.post(clot, DEAD_LOGIN_MESSAGE);

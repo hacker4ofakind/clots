@@ -5,7 +5,8 @@
  * on making its own inside one reply of OpenCode's (`tests/engine/contract.test.ts`): up to three after a reply cut off at its limit,
  * one after an empty one. Nothing is asked before those, so nothing can be relied on to stop them. So every request a turn is let to
  * make has room for its reply and for each of those (`CHAIN`) wherever Claude runs, and for none with another model (`chainOf`): the
- * bound covers every continuation there can be. What a request holds is told only at its end: until then it is `expect`ed.
+ * bound covers every continuation there can be but one: after a call cut off in the middle it can ask again without end, so such a call
+ * ends the turn. What a request holds is told only at its end: until then it is `expect`ed.
  *
  * Claude's thinking counts as its reply, also at low effort, and 512 tokens of it held no proposal: a reply has 2,048.
  */
