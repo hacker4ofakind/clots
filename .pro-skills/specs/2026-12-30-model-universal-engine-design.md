@@ -37,8 +37,14 @@ move the daemon to Rust.
    - **1b.** The Clots on Claude move to the engine. The only visible changes are that
      the connectors are gone, and the skills of Claude Code's own (section 3). The old engine
      is removed after two weeks of daily use.
-2. **Providers.** ChatGPT for everyone, API keys, self-hosted models, Gemini, the composer
-   picker, the plan new Clots start on, and setup for any provider. The roles and the Models page exist before 1b, for the
+2. **Providers**, in two parts with a plan each.
+   - **2a.** Any Clot runs on the Claude or the ChatGPT plan, and an install with one of them
+     alone works whole: the composer picker, the plan new Clots start on, workers that go to
+     the other plan, and setup that asks for the plan.
+   - **2b.** API keys, self-hosted models, Gemini and the other subscriptions, in Settings and
+     in setup, and roles overridden for one Clot.
+
+   The roles and the Models page exist before 1b, for the
    Claude plan and the test Clot's ChatGPT plan, and this stage extends them.
 
 Each stage gets its own plan.
@@ -104,7 +110,8 @@ that Clot's own container, where its workspace, home and memory already are.
 - A session's skills are the shipped ones, those of imported plugins and of the person, the
   taught ones and the repository's. Those built into Claude Code (`code-review`, `simplify`
   and so on) and those it downloads from the claude.ai account (`anthropic-skills:*`) are not
-  there, and the daemon neither copies nor recreates them. Who wants others imports a plugin
+  there, and the daemon does not copy them. Clots ships its own `simplify`, `dataviz` and
+  `security-review`, written for Clots, as those were the ones in use. Who wants others imports a plugin
   that has them.
 
 ### What is switched off
@@ -275,7 +282,8 @@ use `useLoad` with a skeleton and `LoadFailed`.
 
 **Composer.** A picker shows the main chat's model and effort: "Opus 5.6 · Low". It lists
 the connected providers' models. Choosing a model sets its main chat effort, and the
-effort can then be changed. The choice is that Clot's, applies from the next message and
+effort can then be changed. A Clot with no choice of its own follows Settings, and the picker's
+first row, "As in Settings", goes back to that. The choice is that Clot's, applies from the next message and
 stays. There is no slash command for it.
 
 **Confirmation.** Changing the model of a long chat makes the new model read all of it
