@@ -55,6 +55,8 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
   const active = useRef<string | undefined>(undefined);
   /** What the stream said about asks while a fetch of the lists was on its way: the fetch's answer may be older than that. */
   const meanwhile = useRef({ running: 0, opened: new Set<number>(), closed: new Set<number>() });
+  /** What the stream last said of each Clot, numbered as it came: a list asked for before that is older, whenever its answer arrives. */
+  const told = useRef({ events: 0, clots: new Map<string, Partial<Record<"state" | "closing" | "engine", { at: number; patch: Partial<ClotSummary> }>>>() });
   const { setTheme } = useTheme();
 
   // The theme and the content width are preferences kept by the daemon, so they follow the user across devices.
@@ -64,6 +66,23 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
     document.documentElement.dataset.width = prefs.contentWidth;
   }, [prefsKnown, prefs.theme, prefs.contentWidth, setTheme]);
 
+  /** The Clots as the daemon has them now, but for what the stream has said of them since they were asked for. */
+  const fetchClots = useCallback(async () => {
+    const asked = told.current.events;
+    const next = await api<ClotSummary[]>("/clots");
+    return next.map((c): ClotSummary => {
+      const since = Object.values(told.current.clots.get(c.name) ?? {}).filter((t) => t.at > asked);
+      return Object.assign({ ...c }, ...since.map((t) => t.patch), c.name === active.current ? { unread: 0 } : {});
+    });
+  }, []);
+
+  /** Takes in what the stream says of a Clot. */
+  const tell = useCallback((clot: string, what: "state" | "closing" | "engine", patch: Partial<ClotSummary>) => {
+    const at = (told.current.events += 1);
+    told.current.clots.set(clot, { ...told.current.clots.get(clot), [what]: { at, patch } });
+    setClots((list) => list.map((c) => (c.name === clot ? { ...c, ...patch } : c)));
+  }, []);
+
   const refresh = useCallback(async () => {
     const seen = meanwhile.current;
     seen.running += 1;
@@ -72,8 +91,8 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
       (next) => onboardingEvents.current === eventsBefore && setOnboarding(next),
       () => undefined,
     );
-    const [nextClots, nextAsks, nextPrefs] = await Promise.all([api<ClotSummary[]>("/clots"), api<AskSnapshot[]>("/asks"), api<UiPrefs>("/settings/ui")]).catch(() => [undefined, undefined, undefined] as const);
-    if (nextClots) setClots(nextClots.map((c) => (c.name === active.current ? { ...c, unread: 0 } : c)));
+    const [nextClots, nextAsks, nextPrefs] = await Promise.all([fetchClots(), api<AskSnapshot[]>("/asks"), api<UiPrefs>("/settings/ui")]).catch(() => [undefined, undefined, undefined] as const);
+    if (nextClots) setClots(nextClots);
     // An ask the stream opened while the fetch was out stays, and one it closed stays closed, whatever the (older) answer says.
     // (Copied now: the updater below runs later, after the sets have been cleared.)
     const opened = new Set(seen.opened);
@@ -85,10 +104,10 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
       seen.opened.clear();
       seen.closed.clear();
     }
-  }, [setPrefs]);
+  }, [setPrefs, fetchClots]);
 
-  /** The Clots as the daemon has them now, for a change it tells of without the list. */
-  const reloadClots = useCallback(() => void api<ClotSummary[]>("/clots").then((next) => setClots(next.map((c) => (c.name === active.current ? { ...c, unread: 0 } : c))), () => undefined), []);
+  /** Fetches the Clots again, for a change the daemon tells of without the list. */
+  const reloadClots = useCallback(() => void fetchClots().then(setClots, () => undefined), [fetchClots]);
 
   const onEvent = useCallback((event: StreamEvent) => {
     switch (event.type) {
@@ -103,13 +122,13 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
         reloadClots();
         break;
       case "clot.state":
-        setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, state: event.data.state, reason: event.data.reason } : c)));
+        tell(event.data.clot, "state", { state: event.data.state, reason: event.data.reason });
         break;
       case "clot.closing":
-        setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, closing: event.data.closing ?? undefined } : c)));
+        tell(event.data.clot, "closing", { closing: event.data.closing ?? undefined });
         break;
       case "clot.engine":
-        setClots((list) => list.map((c) => (c.name === event.data.clot ? { ...c, engine: event.data.engine } : c)));
+        tell(event.data.clot, "engine", { engine: event.data.engine });
         break;
       case "message.created":
       case "message.done": {
@@ -147,7 +166,7 @@ export function AppStateProvider({ initial, children }: { initial: { clots: Clot
         break;
     }
     for (const fn of listeners.current) fn(event);
-  }, [setPrefs, reloadClots]);
+  }, [setPrefs, reloadClots, tell]);
 
   const connection = useStream({
     onEvent,

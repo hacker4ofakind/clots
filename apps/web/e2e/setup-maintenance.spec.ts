@@ -47,8 +47,8 @@ for (const size of WIDTHS) {
     // A code span in an added line takes the line's green, not the plain code ground.
     await expect(c.locator('[data-diff-line="added"] code').first()).toHaveClass(/bg-icon-green\/30/);
     const before = await heights(c);
-    await radio(c, "All Clots").check({ force: true });
-    await radio(c, "Only this Clot").check({ force: true });
+    await radio(c, "All Clots").check();
+    await radio(c, "Only this Clot").check();
     expect(await heights(c)).toEqual(before);
     await expectNoSeriousViolations(page);
     // The whole decision can be made with the keyboard.
@@ -65,7 +65,7 @@ for (const size of WIDTHS) {
     await page.setViewportSize(size);
     await open(page, request, "MV-02");
     const c = card(page);
-    await radio(c, "All Clots").check({ force: true });
+    await radio(c, "All Clots").check();
     const discuss = c.getByRole("button", { name: /^Discuss/ });
     await discuss.click();
     await page.keyboard.press("Escape");
@@ -106,7 +106,7 @@ for (const size of WIDTHS) {
     await expect(c.locator("img[src=x]")).toHaveCount(0);
     expect(await c.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expectNoSeriousViolations(page);
-    await radio(c, "Only this Clot").check({ force: true });
+    await radio(c, "Only this Clot").check();
     await confirm(c).click();
     await expect(outcome(page, "Changed “Prepare the quote” for home only.")).toBeVisible();
     const after = await state(request);
@@ -122,7 +122,7 @@ for (const size of WIDTHS) {
     await expect(c.getByRole("radio")).toHaveCount(2);
     await expect(radio(c, "All Clots")).toHaveCount(0);
     await expect(c).toContainText("Starts once the service has taken it.");
-    await radio(c, "Only this Clot").check({ force: true });
+    await radio(c, "Only this Clot").check();
     await confirm(c).click();
     await expect(outcome(page, "Approved “Hear of quote requests”.")).toBeVisible();
     await control(request, "/setup/fail-activation");
@@ -137,7 +137,7 @@ for (const size of WIDTHS) {
     await page.setViewportSize(size);
     await open(page, request, "MV-05");
     const c = card(page);
-    await radio(c, "Deny").check({ force: true });
+    await radio(c, "Deny").check();
     await confirm(c).click();
     await expect(outcome(page, "Declined “Check freight while browsing suppliers”. Nothing changed.")).toBeVisible();
     await page.reload();

@@ -543,6 +543,14 @@ const control = http.createServer(async (req, res) => {
     else engines.delete(data.clot);
     await bus.emit("clot.engine", { clot: data.clot, engine: data.engine });
   } else if (url === "/say") await conv.post(data.clot ?? "home", data.text ?? "Hello.");
+  // Ends whatever a Clot is doing and all that waits for it, so one test's turn cannot hold up the next: { clot }.
+  else if (url === "/quiet") {
+    const name = data.clot ?? "home";
+    for (let i = 0; i < 100 && (clots.get(name)!.isBusy() || store.pendingRows(name).length > 0); i += 1) {
+      await clots.get(name)!.stopTurn();
+      await wait(50);
+    }
+  }
   // A worker the Clot started, with its card in the chat: { clot, id, title, status?, pr? }. The card is the worker's own turn, so a rewind from before it stops the worker.
   else if (url === "/worker") {
     const clot = data.clot ?? "home";

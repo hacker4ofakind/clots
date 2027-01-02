@@ -27,6 +27,9 @@ export async function clearFailures(request: APIRequest): Promise<void> {
 /**
  * Opens a page and waits until its event stream is connected. Whatever the daemon does after this reaches the page as an event; before
  * it, the page only learns of it when it fetches again, which is slower and not what the test means to look at.
+ *
+ * A chat is waited for too: it hydrates apart from the shell that opens the stream, often later, and then jumps to its end. A click
+ * before that lands where its target was, or is undone by React.
  */
 export async function gotoLive(page: Page, path: string): Promise<void> {
   await page.addInitScript(() => {
@@ -44,6 +47,10 @@ export async function gotoLive(page: Page, path: string): Promise<void> {
   });
   await page.goto(path);
   await page.waitForFunction(() => (window as unknown as { __streamOpen?: boolean }).__streamOpen === true);
+  await page.waitForFunction(() => {
+    const chat = document.querySelector("[data-chat-scroller]");
+    return !chat || Object.keys(chat).some((key) => key.startsWith("__reactProps"));
+  });
 }
 
 /** Blocks every ask that is open, so a test starts with nothing waiting. */
@@ -61,7 +68,15 @@ export async function clearAsks(page: Page): Promise<void> {
 /** Fails on any serious or critical accessibility violation on the page as it is. */
 export async function expectNoSeriousViolations(page: Page): Promise<void> {
   // A toast or dialog still fading in has the contrast of neither its start nor its end. What never ends (a pulse) is not waited for.
-  await page.evaluate(() => Promise.race([new Promise((resolve) => setTimeout(resolve, 2_000)), Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => undefined)))]));
+  // Three still frames in a row, since a toast is drawn a moment before its fade begins.
+  await page.evaluate(async () => {
+    const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
+    const until = performance.now() + 2_000;
+    for (let still = 0; still < 3 && performance.now() < until; ) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      still = moving() ? 0 : still + 1;
+    }
+  });
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 120)} ${n.any[0]?.message ?? ""}`).join(", ")}`)).toEqual([]);

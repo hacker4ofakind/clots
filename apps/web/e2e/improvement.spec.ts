@@ -41,13 +41,13 @@ async function correctTwice(page: Page, clot = "Home"): Promise<void> {
 }
 
 async function choose(page: Page, label: "Only this Clot" | "All Clots"): Promise<void> {
-  await card(page).getByRole("radio", { name: label }).check({ force: true });
+  await card(page).getByRole("radio", { name: label }).check();
   await card(page).getByRole("button", { name: "Confirm" }).click();
 }
 
 /** Refuses a card: Deny is a row picked like a scope's, and carried out by Confirm. */
 async function deny(card: Locator): Promise<void> {
-  await card.getByRole("radio", { name: "Deny" }).check({ force: true });
+  await card.getByRole("radio", { name: "Deny" }).check();
   await card.getByRole("button", { name: "Confirm" }).click();
 }
 
@@ -83,7 +83,7 @@ for (const size of WIDTHS) {
     const before = await rowsAt();
     const tall = await height();
     for (const label of ["Deny", "Only this Clot", "All Clots"]) {
-      await card(page).getByRole("radio", { name: label }).check({ force: true });
+      await card(page).getByRole("radio", { name: label }).check();
       await expect(card(page).getByRole("radio", { name: label })).toBeChecked();
       expect(await rowsAt()).toEqual(before);
       expect(await height()).toBe(tall);
@@ -185,7 +185,7 @@ for (const size of WIDTHS) {
     await expect(card(page)).toHaveAttribute("data-ask-id", id!);
 
     // Deny is not carried out by the click that picks it.
-    await card(page).getByRole("radio", { name: "Deny" }).check({ force: true });
+    await card(page).getByRole("radio", { name: "Deny" }).check();
     await expect(card(page)).toHaveCount(1);
     await expect(outcome(page, "Declined “Use gh for GitHub”. Nothing changed.")).toHaveCount(0);
     await card(page).getByRole("button", { name: "Confirm" }).click();
@@ -224,7 +224,7 @@ test("Stale change and recovery: a changed target is shown again, and a failed w
   await expect(outcome(page, /changed since you saw this/)).toBeVisible();
   expect((await memoryState(request)).shared[GH]).toContain("never hub");
   await expect(card(page)).toHaveCount(1);
-  await card(page).getByRole("radio", { name: "All Clots" }).check({ force: true });
+  await card(page).getByRole("radio", { name: "All Clots" }).check();
   await expect(card(page).locator('[data-diff-line="removed"]').filter({ hasText: "never hub" })).toBeVisible();
   await expectNoSeriousViolations(page);
   await card(page).getByRole("button", { name: "Confirm" }).click();
@@ -298,7 +298,7 @@ test("Recovery and admission: a full queue, an index too long to read, a rewind,
   await improve(request, "index", { clot: "home" });
   await page.reload();
   await say(page, "Home", "remember tea: Green tea, no sugar.");
-  await card(page).getByRole("radio", { name: "Only this Clot" }).check({ force: true });
+  await card(page).getByRole("radio", { name: "Only this Clot" }).check();
   await expect(card(page).locator('[data-proposal-consequence="clot"]')).toContainText("falls past");
 
   // A rewind takes the waiting card back, and a restart brings no ghost of it.

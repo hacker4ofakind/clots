@@ -44,7 +44,7 @@ async function open(page: Page, request: Request, name: string): Promise<void> {
 }
 
 async function approve(c: Locator, name: "Apply to this project" | "Cancel the change" = "Apply to this project"): Promise<void> {
-  await radio(c, name).check({ force: true });
+  await radio(c, name).check();
   await confirm(c).click();
 }
 
@@ -90,7 +90,7 @@ for (const size of WIDTHS) {
     const page = await context.newPage();
     await open(page, request, "MV-02");
     const c = card(page);
-    await radio(c, "Apply to this project").check({ force: true });
+    await radio(c, "Apply to this project").check();
     const discuss = c.getByRole("button", { name: /^Discuss/ });
     await discuss.click();
     await page.keyboard.press("Escape");
@@ -125,7 +125,7 @@ for (const size of WIDTHS) {
     const c = card(page);
     await expect(c.locator("[data-project-file]")).toHaveCount(2);
     await expect(file(c, ".claude/skills/triage/references/labels.md")).toContainText("New file");
-    await radio(c, "Deny").check({ force: true });
+    await radio(c, "Deny").check();
     await confirm(c).click();
     await expect(outcome(page, "Declined “How issues are triaged”. Nothing changed.")).toBeVisible();
     expect((await control(request, "/project/repeat")).refused).toContain("turned this down for the project");
@@ -273,7 +273,7 @@ for (const size of WIDTHS) {
     await control(request, "/project/clear");
     await expect(receipt(page)).toHaveAttribute("data-publication", "pr_open", { timeout: 20_000 });
     await confirm(card(page)).waitFor();
-    await radio(card(page), "Cancel the change").check({ force: true });
+    await radio(card(page), "Cancel the change").check();
     await confirm(card(page)).click();
     const next = card(page);
     await expect(next.getByRole("heading", { name: /^Add a commit that undoes/ })).toBeVisible({ timeout: 20_000 });
@@ -315,7 +315,7 @@ for (const size of WIDTHS) {
     const c = card(page);
     await expect(c.getByRole("heading", { name: "Cancel “Say that setup runs twice”?" })).toBeVisible();
     await expect(c.locator('[data-proposal-consequence="project"]')).toContainText("Nothing of it was published");
-    await radio(c, "Cancel the change").check({ force: true });
+    await radio(c, "Cancel the change").check();
     await control(request, "/project/clear");
     await expect(receipt(page)).toHaveAttribute("data-publication", "pr_open", { timeout: 20_000 });
     await confirm(c).click();
@@ -324,7 +324,7 @@ for (const size of WIDTHS) {
     await expect(next.getByRole("heading", { name: "Add a commit that undoes “Say that setup runs twice”?" })).toBeVisible({ timeout: 20_000 });
     await expect(radio(next, "Apply to this project")).not.toBeChecked();
     await expect(next.locator('[data-proposal-consequence="project"]')).toContainText("Adds a commit to pull request #2");
-    await radio(next, "Deny").check({ force: true });
+    await radio(next, "Deny").check();
     await confirm(next).click();
     await expect(outcome(page, "The change stays as it was.")).toBeVisible();
     const after = await state(request);

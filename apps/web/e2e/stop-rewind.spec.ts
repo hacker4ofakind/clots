@@ -5,6 +5,11 @@ test.beforeEach(async ({ page }) => {
   await clearAsks(page);
 });
 
+// A "slowly" turn runs until it is stopped: one that a failed test left behind would fail every test after it.
+test.afterEach(async ({ request }) => {
+  await control(request, "/quiet", { clot: "home" });
+});
+
 const box = (page: Page) => page.getByLabel("Message home");
 const bubble = (page: Page, text: string) => page.locator('[data-message-kind="user"]').filter({ hasText: text });
 const reply = (page: Page, text: string) => page.locator('[data-message-kind="clot"]').filter({ hasText: `You said: ${text}` });
