@@ -83,6 +83,10 @@ describe("both engines give the same answers", () => {
     ["worker", "Bash", { command: "git push origin main" }, "shell", { command: "git push origin main" }, false],
     ["worker", "Bash", { command: "gh pr merge 3" }, "shell", { command: "gh pr merge 3" }, false],
     ["worker", "Write", { file_path: `${WORKTREE}/a`, content: "x" }, "write", { path: "a", content: "x" }, true],
+    ["worker", "Write", { file_path: `${REPO}/x.txt`, content: "x" }, "write", { path: "../../repo/x.txt", content: "x" }, false],
+    ["worker", "Edit", { file_path: `${REPO}/.git/config`, old_string: "a", new_string: "b" }, "edit", { path: `${REPO}/.git/config`, oldString: "a", newString: "b" }, false],
+    ["worker", "Write", { file_path: "/workspace/repository/a", content: "x" }, "write", { path: "/workspace/repository/a", content: "x" }, true],
+    ["worker", "Read", { file_path: `${REPO}/a` }, "read", { path: `${REPO}/a` }, true],
     ["worker", "Write", { file_path: MEMORY, content: "x" }, "write", { path: MEMORY, content: "x" }, false],
     ["worker", "mcp__clots_worker__report", {}, "mcp__clots_worker__report", {}, true],
     ["worker", "mcp__clots__email_send", {}, "mcp__clots__email_send", {}, false],
@@ -94,6 +98,13 @@ describe("both engines give the same answers", () => {
     const said = await claude(kind, name, input);
     expect(said === undefined).toBe(runs);
     expect(await engine(kind).refusal(tool, theirs)).toBe(said);
+  });
+
+  it("keeps a worker off the main checkout through a link, and with a patch", async () => {
+    const linked = engine("worker", { resolve: async (file) => file.replace(`${WORKTREE}/link`, REPO) });
+    expect(await linked.refusal("write", { path: "link/new.txt", content: "x" })).toContain("main session's checkout");
+    expect(await linked.refusal("patch", patch(`*** Delete File: ${REPO}/a`))).toContain("main session's checkout");
+    expect(await linked.refusal("write", { path: "new.txt", content: "x" })).toBeUndefined();
   });
 
   const commandOf = (one: unknown) => (Array.isArray(one) ? one[0] : one) as string;

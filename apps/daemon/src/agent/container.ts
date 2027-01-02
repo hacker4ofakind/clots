@@ -56,14 +56,18 @@ export function dockerExecArgs(o: { container: string; cwd: string; envKeys: str
   return ["exec", "-i", "-w", o.cwd, ...o.envKeys.flatMap((k) => ["-e", k]), o.container, ...o.command];
 }
 
-export function makeSpawn(o: { container: string; cwd: string; env: Record<string, string> }): (s: SpawnOptions) => SpawnedProcess {
+/** Runs what follows it so that it can change nothing in the main checkout (docker/clot-confine.sh). */
+export const CONFINE = ["sh", "/usr/local/lib/clot-confine.sh"];
+
+/** `confined`: for a worker, whose session may change nothing in the main checkout. */
+export function makeSpawn(o: { container: string; cwd: string; env: Record<string, string>; confined?: boolean }): (s: SpawnOptions) => SpawnedProcess {
   return (s) => {
     const env = { ...pickSdkEnv(s.env), ...o.env };
     const args = dockerExecArgs({
       container: o.container,
       cwd: o.cwd,
       envKeys: Object.keys(env),
-      command: toContainerCommand(s.command, s.args),
+      command: [...(o.confined ? CONFINE : []), ...toContainerCommand(s.command, s.args)],
     });
     return spawn("docker", args, { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"], signal: s.signal });
   };
@@ -197,6 +201,7 @@ export async function ensureContainer(o: { clot: string; image: string; repoUrl?
   await run("docker", ["exec", "-e", "GH_TOKEN", "-e", "REPO_URL", "-e", "CLOT_GIT_NAME", "-e", "CLOT_GIT_EMAIL", name, "sh", "-c", script], {
     env: { ...process.env, GH_TOKEN: o.githubToken, REPO_URL: o.repoUrl ?? "", CLOT_GIT_NAME: identity.name, CLOT_GIT_EMAIL: identity.email },
   });
+  await run("docker", ["exec", name, ...CONFINE, "--check"]).catch(() => console.warn(`[${o.clot}] this machine's kernel has no Landlock (Linux 6.2 or later): a worker's commands can change files in the main checkout`));
   return typeof account?.login === "string" ? account.login : undefined;
 }
 
@@ -415,6 +420,10 @@ export async function removeImportedPlugin(container: string, name: string): Pro
 // chain, one at a time: git commands in one shared .git collide on its lock files.
 
 const REPO = "/workspace/repo";
+
+/** Whether a path is the main checkout or in it. */
+export const inMainCheckout = (file: string): boolean => file === REPO || file.startsWith(`${REPO}/`);
+
 const EXEC_TIMEOUT_MS = 120_000;
 const chains = new Map<string, Promise<unknown>>();
 

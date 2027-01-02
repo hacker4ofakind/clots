@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { containerName } from "../agent/container.js";
+import { containerName, inMainCheckout } from "../agent/container.js";
 import type { Ticket } from "./judge.js";
 import type { ExecChunk } from "./protocol.js";
 
@@ -48,6 +48,7 @@ export class Shell {
     const call = ticket.calls[0]!;
     const session = ticket.turn.request?.newSessionId ?? ticket.turn.request?.resume ?? ticket.sessionId;
     const env: Record<string, string> = { ...this.o.env(ticket), CLOTS_COMMAND: String(call.input.command), CLOTS_LOG: `${OUTPUT_DIR}/${id}.log`, CLOTS_TICKET: id, CLOTS_SESSION: session, CLOTS_RUN: this.runId };
+    if (ticket.turn.kind === "worker" && !inMainCheckout(ticket.turn.cwd)) env.CLOTS_CONFINED = "1";
     // By name alone, so that no value is on a command line.
     const names = Object.keys(env).flatMap((key) => ["-e", key]);
     const child = spawn("docker", ["exec", "-u", "clot", "-w", call.cwd ?? ticket.turn.cwd, ...names, this.container(ticket.clot), "node", this.o.runner ?? CLOT_RUN, "run"], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });

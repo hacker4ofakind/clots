@@ -1,10 +1,11 @@
 // Runs one command of a session on the engine in the Clot's container (src/engine/shell.ts), or ends what such commands left.
-//   node clot-run.mjs run            the command is in CLOTS_COMMAND, its log in CLOTS_LOG
+//   node clot-run.mjs run            the command is in CLOTS_COMMAND, its log in CLOTS_LOG; with CLOTS_CONFINED, as clot-confine.sh has it
 //   node clot-run.mjs kill NAME VALUE  ends every process whose environment has NAME=VALUE
 //   node clot-run.mjs sweep RUN      ends the commands of other runs of the daemon, and removes logs of more than a week ago
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const LOGS = "/tmp/clots-output";
 const MOST = Number(process.env.CLOTS_OUTPUT_MOST) || 50 * 1024 * 1024;
@@ -38,10 +39,11 @@ function end(matches) {
 }
 
 function run() {
-  const { CLOTS_COMMAND: command, CLOTS_LOG: log, CLOTS_OUTPUT_MOST: _most, ...env } = process.env;
+  const { CLOTS_COMMAND: command, CLOTS_LOG: log, CLOTS_OUTPUT_MOST: _most, CLOTS_CONFINED: confined, ...env } = process.env;
   fs.mkdirSync(LOGS, { recursive: true, mode: 0o700 });
   const file = fs.openSync(log, "a", 0o600);
-  const child = spawn("bash", ["-c", command], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const [program, ...args] = [...(confined ? ["sh", fileURLToPath(new URL("clot-confine.sh", import.meta.url))] : []), "bash", "-c", command];
+  const child = spawn(program, args, { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let bytes = 0;
   const pass = (from, to) =>
     from.on("data", (chunk) => {

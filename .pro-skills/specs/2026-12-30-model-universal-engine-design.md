@@ -158,7 +158,9 @@ plugin means nothing is allowed, instead of everything. Besides that:
 
 - A main session is read-only, as today: it reads, looks things up and acts through the
   daemon's tools.
-- A worker is held to its worktree and branch by the same guard as today.
+- A worker is held to its worktree and branch by the same guard as today. Its commands run
+  under Landlock, which keeps them from changing the main checkout; the file tools, which run
+  in a process all the Clot's sessions share, are checked by path with links followed.
 - A subagent's calls carry its own session ID. The daemon resolves it to the parent and
   applies the parent's limits. A session with no known parent is refused.
 - OpenAI models edit with `patch` instead of `edit` and `write`. Every file a patch

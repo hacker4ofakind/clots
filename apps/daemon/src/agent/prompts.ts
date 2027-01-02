@@ -131,7 +131,8 @@ const WORKER_OPENING = (clot: string) => `You are a worker for the Clot ${clot},
 /** Appended to Claude Code's own system prompt for a worker of a Clot with a repository. */
 export function workerSystemPrompt(clot: string, branch: string): string {
   return `${WORKER_OPENING(clot)}
-- Work in the current directory, on the current branch, ${branch}: install dependencies, change, test, commit.${workerRules(branch)}`;
+- Work in the current directory, on the current branch, ${branch}: install dependencies, change, test, commit.
+- The main session's checkout, /workspace/repo, is read-only for you, and nothing new can be made directly in /workspace. A file the brief wants in the repository goes in your worktree and its pull request; if the brief insists on the checkout itself, say in your report that it was not done.${workerRules(branch)}`;
 }
 
 /** For a worker of a Clot with no repository, which starts in an empty directory. */

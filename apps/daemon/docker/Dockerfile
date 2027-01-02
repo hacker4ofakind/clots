@@ -38,7 +38,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash \
 ENV DISABLE_AUTOUPDATER=1
 
 # What works on files and runs commands here for the Clot's sessions on the engine (src/engine/clot-tools.ts, shell.ts).
-COPY --chmod=644 clot-tools.mjs clot-run.mjs /usr/local/lib/
+COPY --chmod=644 clot-tools.mjs clot-run.mjs clot-confine.sh /usr/local/lib/
 
 RUN useradd -m -u 1001 clot \
  && mkdir -p /workspace \

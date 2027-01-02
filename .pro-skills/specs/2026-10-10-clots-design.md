@@ -746,7 +746,10 @@ naming its own pick.
 - **Isolation**: every Claude Code process and all its built-in tools run inside the
   container. The main session runs under the lock, which decides every call. A
   worker's calls inside its worktree are approved; the worker guard decides every
-  shell command that could reach outside it.
+  shell command that could reach outside it. The main checkout is read-only for a
+  worker: the kernel (Landlock) refuses a change by any program it starts, but in the
+  checkout's `.git`, where a worktree's commits are written. It needs Linux 6.2; on an
+  older kernel the daemon's log says that this does not hold.
 - **Privileged actions** (sending from a template, editing the rulebook, posting to
   chat, saving an email draft, asking to send an email, changing the calendar,
   handing an event to another Clot, starting and messaging workers, asking a

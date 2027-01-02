@@ -12,9 +12,9 @@ describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("commands in a container", { ti
   const made = (runId?: string) => new Shell({ take: (id) => ((t) => (tickets.delete(id), t))(tickets.get(id)), env: () => ({ GH_TOKEN: "tok en'\"$x" }), container: () => NAME, runner: "/tmp/clot-run.mjs", runId });
   const shell = made();
   let last = 0;
-  const ticket = (command: string, cwd?: string): string => {
+  const ticket = (command: string, cwd?: string, kind: "worker" | "main" = "worker"): string => {
     const id = `t${process.pid}x${(last += 1)}`;
-    tickets.set(id, { id, clot: "x", sessionId: "s", callId: id, tool: "shell", input: { command }, calls: [{ name: "Bash", input: { command }, ...(cwd ? { cwd } : {}) }], turn: { clot: "x", kind: "worker", cwd: "/workspace", granted: new Set() }, hidden: [], real: [] });
+    tickets.set(id, { id, clot: "x", sessionId: "s", callId: id, tool: "shell", input: { command }, calls: [{ name: "Bash", input: { command }, ...(cwd ? { cwd } : {}) }], turn: { clot: "x", kind, cwd: "/workspace", granted: new Set() }, hidden: [], real: [] });
     return id;
   };
   const run = async (id: string, by = shell, signal?: AbortSignal) => {
@@ -36,7 +36,7 @@ describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("commands in a container", { ti
 
   beforeAll(() => {
     docker("run", "-d", "--rm", "--init", "--name", NAME, "clots-clot:dev", "sleep", "600");
-    docker("cp", fileURLToPath(new URL("../../docker/clot-run.mjs", import.meta.url)), `${NAME}:/tmp/clot-run.mjs`);
+    for (const file of ["clot-run.mjs", "clot-confine.sh"]) docker("cp", fileURLToPath(new URL(`../../docker/${file}`, import.meta.url)), `${NAME}:/tmp/${file}`);
   }, 60_000);
   afterAll(() => void docker("rm", "-f", NAME));
 
@@ -65,6 +65,21 @@ describe.skipIf(!process.env.CLOTS_ENGINE_TESTS)("commands in a container", { ti
     }
     expect(process.memoryUsage().rss - before).toBeLessThan(80 * 1024 * 1024);
     await until(() => !docker("exec", NAME, "sh", "-c", "cat /proc/[0-9]*/comm").split("\n").includes("yes"));
+  });
+
+  it("keeps a worker's command, and what it starts, from changing the main checkout", async () => {
+    const git = "git -c user.name=a -c user.email=a@b.c";
+    docker("exec", NAME, "sh", "-c", `cd /workspace && git init -q repo && cd repo && echo a > a && git add a && ${git} commit -qm a && git worktree add -q -b w /workspace/worktrees/w && ln -s /workspace/repo /workspace/link`);
+    const repo = () => docker("exec", NAME, "sh", "-c", "cd /workspace/repo && ls && cat a && git status --short");
+    const inWorktree = (command: string, kind?: "main") => run(ticket(command, "/workspace/worktrees/w", kind));
+    for (const command of ["touch /workspace/repo/x", "echo b > /workspace/repo/a", "rm /workspace/repo/a", "mkdir /workspace/link/d", "mv /workspace/repo/a b", `node -e 'require("fs").writeFileSync("../../repo/x", "")'`, "sh -c '(cd ../../repo && cp a b)'"]) {
+      expect(await inWorktree(command), command).toMatchObject({ exit: 1, err: expect.stringMatching(/permission denied/i) });
+    }
+    expect(repo()).toBe("a\na\n");
+    const work = `echo b > b && mkdir d && mv b d/b && git add . && ${git} commit -qm b && git log --format=%s && cat ../../repo/a && echo x > ~/x && echo x > /tmp/x && echo x > /dev/null && printf %s "$CLOTS_CONFINED"`;
+    expect(await inWorktree(work)).toEqual({ out: "b\na\na\n", err: "", exit: 0 });
+    // Only a worker is held to it: the main session's commands are judged by the lock.
+    expect((await inWorktree("touch /workspace/repo/x", "main")).exit).toBe(0);
   });
 
   it("runs nothing for a ticket that is unknown or was used", async () => {

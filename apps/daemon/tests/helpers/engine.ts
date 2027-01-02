@@ -68,7 +68,7 @@ export function removeEngine(name: string): void {
 /** A Clot's container: the Clot image, with the helpers as they are in this checkout. */
 export function startWork(name: string, more: string[] = []): void {
   docker("run", "-d", "--init", "--name", name, ...more, "clots-clot:dev", "sleep", "infinity");
-  for (const file of ["clot-tools.mjs", "clot-run.mjs"]) docker("cp", fileURLToPath(new URL(`../../docker/${file}`, import.meta.url)), `${name}:/usr/local/lib/${file}`);
+  for (const file of ["clot-tools.mjs", "clot-run.mjs", "clot-confine.sh"]) docker("cp", fileURLToPath(new URL(`../../docker/${file}`, import.meta.url)), `${name}:/usr/local/lib/${file}`);
   docker("exec", name, "mkdir", "-p", "/workspace/repo");
 }
 

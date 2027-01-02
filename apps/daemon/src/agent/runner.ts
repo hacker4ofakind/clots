@@ -1,3 +1,4 @@
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { query, type McpServerStatus, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Effort, LimitInfo, TurnActivity } from "../types.js";
@@ -15,7 +16,7 @@ import { confinedToolServer, toolServer, WORKER_TOOL_SERVER, workerToolServer } 
 import { confinedToolSpecs } from "../audit/tool-specs.js";
 import type { ConfinedTools } from "../audit/tools.js";
 import { MAX_REQUESTS, type TurnGuard } from "../audit/budget.js";
-import { containerName, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
+import { containerName, inMainCheckout, killSession, makeSpawn, PLUGIN_DIR, readSession, sessionExists, truncateSession } from "./container.js";
 import { planCut } from "./rewind.js";
 import { CLOT_SYSTEM_PROMPT, PR_ATTRIBUTION } from "./prompts.js";
 import { InputQueue } from "./input-queue.js";
@@ -272,6 +273,14 @@ type HookAnswer = { hookSpecificOutput?: { hookEventName: "PreToolUse"; permissi
 const SHELL_TOOLS = new Set(["Bash", "Monitor"]);
 const FILE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
 
+const CHECKOUT_REFUSAL = "Refused: /workspace/repo is the main session's checkout, which a worker never changes. Work in your own worktree.";
+
+/** Whether a worker's file tool names a file of the main checkout. A command is held off it by the kernel (docker/clot-confine.sh). */
+function changesCheckout(call: { name: string; input: unknown; cwd: string }): boolean {
+  const { file_path, notebook_path } = asRecord(call.input);
+  return FILE_TOOLS.has(call.name) && [file_path, notebook_path].some((file) => typeof file === "string" && inMainCheckout(path.posix.resolve(call.cwd, file)));
+}
+
 /**
  * The answer of the hook that runs before every tool call of a worker, apart from MCP tools (`mcpDecision`): shell command lines,
  * from Bash or Monitor, go to the guard, and no tool may name the Claude sign-in files.
@@ -411,6 +420,7 @@ export async function workerVerdict(req: WorkerTurnRequest, t: LockContext, call
   for (const input of [call.input, ...(call.resolved ? [call.resolved] : [])]) {
     const answer = workerHookAnswer(call.name, input, req.guard);
     if (answer.hookSpecificOutput) return { ok: false, reason: answer.hookSpecificOutput.permissionDecisionReason };
+    if (!inMainCheckout(req.cwd) && changesCheckout({ name: call.name, input, cwd: call.cwd })) return { ok: false, reason: CHECKOUT_REFUSAL };
   }
   const { command } = asRecord(call.input);
   const push = typeof command === "string" ? await pushVerdict(command, req.guard) : undefined;
@@ -533,7 +543,7 @@ ${rules}`) },
         ],
         PostToolUse: [{ hooks: [async (hook) => (hook.hook_event_name === "PostToolUse" ? postToolAnswer(o, hook) : {})] }],
       },
-      spawnClaudeCodeProcess: makeSpawn({ container, cwd, env }),
+      spawnClaudeCodeProcess: makeSpawn({ container, cwd, env, confined: !inMainCheckout(cwd) }),
     };
   }
   if (req.confined) return confinedOptions(req, o, req.confined, { common, container, cwd, live, turnRules, folderOf });
