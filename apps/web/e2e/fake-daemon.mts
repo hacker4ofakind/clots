@@ -440,7 +440,7 @@ registerClotAdminRoutes(api, {
   config: configStore,
   webhookSecret: () => "whsec_fake_secret",
   retryProject: (name) => onboarding.chat.retryProject(name),
-  onboarding: (name) => {
+  onboarding: async (name) => {
     const account = claudeLogin.state();
     const claude = { id: "claude", done: account.state === "signed-in", detail: account.state === "signed-in" ? `Signed in as ${account.email}.` : "Uses the server's token until you sign in." };
     const tools = { id: "tools", done: onboardingDone.has("tools"), detail: "No tool is connected yet." };

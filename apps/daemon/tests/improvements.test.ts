@@ -390,6 +390,7 @@ describe("a change to memory", () => {
     expect(h.store.approvedMemories().get(GH)).not.toContain("except for reviews");
 
     await h.propose("widgets", { action: "remove", text: undefined });
+    expect(h.view(card("widgets").id).proposal!.deny).toContain("Nothing is removed");
     await h.choose(card("widgets").id, "clot");
     expect(h.folders.file("widgets", GH)).toBeUndefined();
     h.folders.folders.delete("widgets");

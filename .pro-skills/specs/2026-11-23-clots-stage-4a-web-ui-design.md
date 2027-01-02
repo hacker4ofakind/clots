@@ -411,8 +411,10 @@ The 404, the error page, the private page (403) and the setup page (503) share o
    valid container name, and that `clots-dot-dev` can reach the repository; if an
    invitation is pending it accepts it with its own token, and if there is
    none the step shows how to invite `clots-dot-dev` with Check again.
-   Uploaded icons are stored under `data/icons/`, with an active variant made
-   with `sharp`: two colours are swapped, anything else is inverted. After
+   Uploaded icons are stored under `data/icons/`, with a swapped variant made
+   with `sharp`: two colours are swapped, anything else is inverted. A theme shows the
+   swapped one where most of the icon could not be seen as it is, if it has two colours
+   or only greys. After
    Next, the heading animates into the icon and "Creating <name>".
 2. **Tools.** Shared Composio accounts are listed first, then this Clot's own
    tools; Add a tool opens the integration dialog (section 11), scoped to this

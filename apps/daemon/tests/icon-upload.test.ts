@@ -196,7 +196,7 @@ describe("the upload route", () => {
   beforeEach(async () => {
     icons = new IconStore(fs.mkdtempSync(path.join(os.tmpdir(), "clots-icon-route-")));
     api = new UiApi({ secret: () => "s", bus: new EventBus("b") });
-    registerClotAdminRoutes(api, { creator: {} as never, icons, config: {} as never, webhookSecret: () => "w", onboarding: () => [], resetWebhook: () => {} });
+    registerClotAdminRoutes(api, { creator: {} as never, icons, config: {} as never, webhookSecret: () => "w", onboarding: async () => [], resetWebhook: () => {} });
     const server = await api.listen(0);
     const port = (server.address() as net.AddressInfo).port;
     post = (dataUrl) => fetch(`http://127.0.0.1:${port}/api/v1/clots/icons`, { method: "POST", headers: { "x-clots-ui-secret": "s", "content-type": "application/json" }, body: JSON.stringify({ dataUrl }) });
@@ -209,8 +209,8 @@ describe("the upload route", () => {
       const res = await post(file);
       expect(res.status).toBe(201);
       const { iconId } = (await res.json()) as { iconId: string };
-      expect(sniff(icons.read(iconId, false)!)).toBe("png");
-      expect(sniff(icons.read(iconId, true)!)).toBe("png");
+      expect(sniff((await icons.read(iconId, "light"))!)).toBe("png");
+      expect(sniff((await icons.read(iconId, "dark"))!)).toBe("png");
     }
   });
 

@@ -149,7 +149,8 @@ export function ChatView({ clot, initial, info }: { clot: string; initial: Messa
         </div>
       </header>
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages" role="region" className="h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" data-chat-scroller>
+        {/* Positioned, so that what is hidden for screen readers in a message is placed in here, not far below the page. */}
+        <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label="Messages" role="region" className="relative h-full overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" data-chat-scroller>
           <div ref={content} className="content-width chat-gutter flex min-h-full flex-col gap-4 px-4 pt-2 pb-4">
             {/* The welcome card is posted once the first Clot's container is up, which can take a while on a first start. */}
             {settingUp && items.length === 0 ? (

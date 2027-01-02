@@ -60,6 +60,8 @@ export async function clearAsks(page: Page): Promise<void> {
 
 /** Fails on any serious or critical accessibility violation on the page as it is. */
 export async function expectNoSeriousViolations(page: Page): Promise<void> {
+  // A toast or dialog still fading in has the contrast of neither its start nor its end. What never ends (a pulse) is not waited for.
+  await page.evaluate(() => Promise.race([new Promise((resolve) => setTimeout(resolve, 2_000)), Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => undefined)))]));
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 120)} ${n.any[0]?.message ?? ""}`).join(", ")}`)).toEqual([]);

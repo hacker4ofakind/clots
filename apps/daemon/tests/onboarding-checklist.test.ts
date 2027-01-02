@@ -35,6 +35,15 @@ describe("a new Clot's checklist", () => {
     expect(item(checklist({ marks: store, repo: "octo/widgets", tools: [], hasPullRequest: false, signedIn: false }), "webhook").done).toBe(true);
   });
 
+  it("opens the webhook step again while nothing answers at the public address", () => {
+    const store = new Store(":memory:");
+    const webhook = (reachable?: boolean) => item(checklist({ marks: store, repo: "octo/widgets", tools: [], hasPullRequest: false, signedIn: false, reachable }), "webhook");
+    expect(webhook(false).detail).toContain("Waiting to hear");
+    markWebhook(store, "octo/widgets");
+    expect(webhook(false)).toMatchObject({ done: false, detail: expect.stringContaining("nothing answers") });
+    expect([webhook(true).done, webhook().done]).toEqual([true, true]);
+  });
+
   it("opens the webhook step again when it is reset, for that repository only", () => {
     const store = new Store(":memory:");
     markWebhook(store, "octo/widgets");

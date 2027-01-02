@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ConfigStore } from "../src/config-store.js";
 import { LiveEnv } from "../src/live-env.js";
 import { ClotCreator, MOVE_BUSY, onboardingMessage, scrub } from "../src/onboarding/create.js";
-import { activeVariant, colourClusters, IconError, IconStore, processIcon, sniff } from "../src/onboarding/icons.js";
+import { swappedVariant, colourClusters, IconError, IconStore, processIcon, sniff } from "../src/onboarding/icons.js";
 import { checkRepoAccess } from "../src/onboarding/repo-access.js";
 
 /** GitHub as the tests need it: answers by method and path. */
@@ -85,13 +85,13 @@ describe("icons", () => {
     const two = await processIcon(await png(64, 64, [[200, 30, 30], [250, 250, 250]]));
     expect(colourClusters({ data: await sharp(two.normal).ensureAlpha().raw().toBuffer(), width: 256, height: 256 })).toHaveLength(2);
     const [leftN, rightN] = [await pixelAt(two.normal, 20, 128), await pixelAt(two.normal, 236, 128)];
-    const [leftA, rightA] = [await pixelAt(two.active, 20, 128), await pixelAt(two.active, 236, 128)];
+    const [leftA, rightA] = [await pixelAt(two.swapped, 20, 128), await pixelAt(two.swapped, 236, 128)];
     expect(leftA.slice(0, 3)).toEqual(rightN.slice(0, 3));
     expect(rightA.slice(0, 3)).toEqual(leftN.slice(0, 3));
 
     const photo = await processIcon(await png(64, 64, [[10, 20, 30], [40, 90, 150], [100, 160, 40], [220, 120, 60]]));
     const n = await pixelAt(photo.normal, 20, 128);
-    const a = await pixelAt(photo.active, 20, 128);
+    const a = await pixelAt(photo.swapped, 20, 128);
     expect(a.slice(0, 3)).toEqual([255 - n[0]!, 255 - n[1]!, 255 - n[2]!]);
   });
 
@@ -113,15 +113,30 @@ describe("icons", () => {
     const store = new IconStore(fs.mkdtempSync(path.join(os.tmpdir(), "clots-icons-")));
     const id = await store.add(await png(32, 32, [[1, 2, 3], [250, 250, 250]]));
     expect(id).toMatch(/^[a-f0-9]{16}$/);
-    expect(sniff(store.read(id, false)!)).toBe("png");
-    expect(store.read(id, true)).toBeDefined();
-    expect(store.read("../../etc/passwd", false)).toBeUndefined();
-    expect(store.read("0000000000000000", false)).toBeUndefined();
+    expect(sniff((await store.read(id, "light"))!)).toBe("png");
+    expect(await store.read(id, "dark")).toBeDefined();
+    expect(await store.read("../../etc/passwd", "light")).toBeUndefined();
+    expect(await store.read("0000000000000000", "light")).toBeUndefined();
   });
 
-  it("activeVariant leaves transparent pixels alone", () => {
+  it("shows an icon swapped only in the theme it could not be seen in, and never one of many colours", async () => {
+    const store = new IconStore(fs.mkdtempSync(path.join(os.tmpdir(), "clots-icons-")));
+    // A mark on a transparent ground, as most logos are.
+    const shown = async (rgb: [number, number, number]) => {
+      const mark = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).composite([{ input: await png(40, 40, [rgb]), left: 12, top: 12 }]).png().toBuffer();
+      const id = await store.add(mark);
+      return [await pixelAt((await store.read(id, "light"))!, 128, 128), await pixelAt((await store.read(id, "dark"))!, 128, 128)].map((p) => p[0]);
+    };
+    expect(await shown([0, 0, 0])).toEqual([0, 255]);
+    expect(await shown([255, 255, 255])).toEqual([0, 255]);
+    expect(await shown([220, 40, 60])).toEqual([220, 220]);
+    const dark = await store.add(await png(64, 64, [[60, 0, 0], [0, 40, 0], [0, 0, 70], [40, 0, 50]]));
+    expect((await pixelAt((await store.read(dark, "dark"))!, 20, 128)).slice(0, 3)).toEqual([60, 0, 0]);
+  });
+
+  it("swappedVariant leaves transparent pixels alone", () => {
     const data = Buffer.from([10, 20, 30, 0, 200, 200, 200, 255]);
-    const out = activeVariant({ data, width: 2, height: 1 });
+    const out = swappedVariant({ data, width: 2, height: 1 });
     expect([...out.subarray(0, 4)]).toEqual([10, 20, 30, 0]);
     expect([...out.subarray(4, 7)]).toEqual([55, 55, 55]);
   });

@@ -38,6 +38,8 @@ export interface ChecklistDeps {
   /** Whether the Clot runs on a Claude login of its own (`ownLogins`), and whose, when known. */
   signedIn: boolean;
   email?: string;
+  /** Whether the server's public address answers now; undefined when there is none or it was not tried. */
+  reachable?: boolean;
 }
 
 /**
@@ -52,6 +54,7 @@ export function checklist(d: ChecklistDeps): ChecklistItem[] {
     detail: d.signedIn ? (d.email ? `Signed in as ${d.email}.` : "Signed in.") : "Uses the server's token until you sign in.",
   };
   const pinged = d.repo !== null && d.marks.getState(keyFor("webhook", d.repo)) !== undefined;
+  const cut = pinged && d.reachable === false;
   const pushed = d.hasPullRequest || (d.repo !== null && d.marks.getState(keyFor("push", d.repo)) !== undefined);
   const waiting = d.tools.filter((t) => !t.active);
   const tools: ChecklistItem = {
@@ -62,7 +65,7 @@ export function checklist(d: ChecklistDeps): ChecklistItem[] {
   if (d.repo === null) return [claude, tools];
   return [
     claude,
-    { id: "webhook", done: pinged, detail: pinged ? "GitHub has reached Clots." : `Waiting to hear from GitHub about ${d.repo}.` },
+    { id: "webhook", done: pinged && !cut, detail: cut ? "GitHub reached Clots before, but nothing answers at the public address now. Check Tailscale Funnel, or the address in Settings, General." : pinged ? "GitHub has reached Clots." : `Waiting to hear from GitHub about ${d.repo}.` },
     tools,
     { id: "push-branch", done: pushed, detail: pushed ? "The Clot has pushed a branch." : "Done once the Clot has pushed a branch." },
   ];

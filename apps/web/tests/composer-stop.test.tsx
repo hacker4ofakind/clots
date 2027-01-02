@@ -42,22 +42,23 @@ describe("the Stop button", () => {
     expect(screen.getByRole("button", { name: "Stop" }).getAttribute("data-variant")).toBe("ghost");
   });
 
-  it("gives the arrow back as soon as something is typed, and Stop again when it is deleted", () => {
+  it("gives the arrow back beside Stop as soon as something is typed, and takes it away when it is deleted", () => {
     show({ working: true, onStop: () => undefined });
     type("x");
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
     type("");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
-  it("gives the arrow back for a box with only a picture", async () => {
+  it("gives the arrow back beside Stop for a box with only a picture", async () => {
     show({ working: true, onStop: () => undefined });
     const input = document.querySelector("input[type=file]") as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(["x"], "pic.png", { type: "image/png" })] } });
     await flush();
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
   it("shows the arrow when the Clot is idle", () => {

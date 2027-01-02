@@ -25,9 +25,9 @@ queued gets its own stop button on the worker card (section 2.3).
 
 ### 2.1 The composer
 
-While the Clot's state is `working` and the box holds no text and no picture, a Stop button replaces the send
-arrow: a square icon, secondary (outline) style, not the primary colour. As soon as something is typed or attached the
-arrow returns, because a message sent into a running turn is delivered to it (the existing mid-turn push) and Enter
+While the Clot's state is `working` there is a Stop button: a square icon in a quiet style, not the primary colour. While
+the box holds no text and no picture it replaces the send arrow. As soon as something is typed or attached the arrow is
+there too, after Stop, because a message sent into a running turn is delivered to it (the existing mid-turn push) and Enter
 already does that. The button is a plain control with the label "Stop" for assistive tools. Escape does nothing new.
 
 ### 2.2 The daemon

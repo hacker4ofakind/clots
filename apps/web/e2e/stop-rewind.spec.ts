@@ -30,18 +30,19 @@ test("Stop ends a running turn: the note appears, the arrow comes back, and noth
   await expect(page.getByText("Something went wrong")).toHaveCount(0);
 });
 
-test("typing brings the arrow back while the Clot works", async ({ page }) => {
+test("typing brings the arrow back beside Stop while the Clot works", async ({ page }) => {
   await gotoLive(page, "/c/home");
   await say(page, `go on slowly ${Date.now()}`);
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await box(page).fill("x");
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
-  await box(page).fill("");
   // Earlier tests leave their own "Stopped." notes in this chat: this stop adds one more.
   const notes = await page.getByText("Stopped.").count();
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("Stopped.")).toHaveCount(notes + 1);
-  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await expect(box(page)).toHaveText("x");
+  await box(page).fill("");
 });
 
 test("rewinding an earlier message removes it and what followed, and puts it back in the box", async ({ page }) => {

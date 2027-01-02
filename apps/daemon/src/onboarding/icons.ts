@@ -82,8 +82,8 @@ export function colourClusters(pixels: Pixels): { r: number; g: number; b: numbe
   return [...groups.values()].filter((g) => g.n >= opaque * 0.03).map((g) => ({ r: Math.round(g.r / g.n), g: Math.round(g.g / g.n), b: Math.round(g.b / g.n) }));
 }
 
-/** The active variant: two colours are swapped for each other; anything else is inverted. */
-export function activeVariant(pixels: Pixels): Buffer {
+/** The swapped variant: two colours are swapped for each other; anything else is inverted. */
+export function swappedVariant(pixels: Pixels): Buffer {
   const clusters = colourClusters(pixels);
   const out = Buffer.from(pixels.data);
   const distance = (c: { r: number; g: number; b: number }, i: number) => (c.r - out[i]!) ** 2 + (c.g - out[i + 1]!) ** 2 + (c.b - out[i + 2]!) ** 2;
@@ -104,12 +104,44 @@ export function activeVariant(pixels: Pixels): Buffer {
   return out;
 }
 
-export interface ProcessedIcon {
-  normal: Buffer;
-  active: Buffer;
+export type Theme = "light" | "dark";
+
+/** How bright the rail is in each theme (relative luminance, 0 to 1): the colours of `--background` and `--card` in the web app. */
+const SURFACE: Record<Theme, number> = { light: 0.95, dark: 0.012 };
+
+const luminance = (r: number, g: number, b: number): number => {
+  const of = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * of(r) + 0.7152 * of(g) + 0.0722 * of(b);
+};
+
+/** The share of an image's opaque pixels that stand out from a theme's surface. */
+export function visibleShare(pixels: Pixels, theme: Theme): number {
+  let opaque = 0;
+  let seen = 0;
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    if (pixels.data[i + 3]! < 128) continue;
+    opaque += 1;
+    const [a, b] = [luminance(pixels.data[i]!, pixels.data[i + 1]!, pixels.data[i + 2]!), SURFACE[theme]];
+    if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 2) seen += 1;
+  }
+  return opaque === 0 ? 1 : seen / opaque;
 }
 
-/** Checks an upload and makes the stored icon and its active variant, as PNGs. An SVG is drawn to pixels first, so no markup is ever stored or served. */
+/** Whether an icon is shown swapped in a theme: most of it would not be seen there as it is, and its colours can be swapped without looking wrong (two of them, or greys). */
+export function swapsIn(pixels: Pixels, theme: Theme): boolean {
+  const share = visibleShare(pixels, theme);
+  if (share >= 0.5) return false;
+  const clusters = colourClusters(pixels);
+  const grey = clusters.every(({ r, g, b }) => Math.max(r, g, b) - Math.min(r, g, b) < 40);
+  return (clusters.length === 2 || grey) && visibleShare({ ...pixels, data: swappedVariant(pixels) }, theme) > share;
+}
+
+export interface ProcessedIcon {
+  normal: Buffer;
+  swapped: Buffer;
+}
+
+/** Checks an upload and makes the stored icon and its swapped variant, as PNGs. An SVG is drawn to pixels first, so no markup is ever stored or served. */
 export async function processIcon(data: Buffer): Promise<ProcessedIcon> {
   if (data.length > MAX_BYTES) throw new IconError("That image is too large. An icon can be up to 2 MB.");
   const kind = sniff(data);
@@ -128,7 +160,7 @@ export async function processIcon(data: Buffer): Promise<ProcessedIcon> {
     const { data: raw, info } = await image.raw().toBuffer({ resolveWithObject: true });
     const pixels = { data: raw, width: info.width, height: info.height };
     const toPng = (buf: Buffer) => sharp(buf, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
-    return { normal: await toPng(raw), active: await toPng(activeVariant(pixels)) };
+    return { normal: await toPng(raw), swapped: await toPng(swappedVariant(pixels)) };
   } catch (error) {
     if (error instanceof IconError) throw error;
     throw new IconError(UNREADABLE);
@@ -137,6 +169,9 @@ export async function processIcon(data: Buffer): Promise<ProcessedIcon> {
 
 /** Where uploaded icons are kept. */
 export class IconStore {
+  /** Which theme shows which icon swapped, once looked at: a stored icon never changes. */
+  private swaps = new Map<string, boolean>();
+
   constructor(private dir: string) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -144,12 +179,21 @@ export class IconStore {
     const icon = await processIcon(data);
     const id = randomBytes(8).toString("hex");
     fs.writeFileSync(path.join(this.dir, `${id}.png`), icon.normal);
-    fs.writeFileSync(path.join(this.dir, `${id}.active.png`), icon.active);
+    fs.writeFileSync(path.join(this.dir, `${id}.active.png`), icon.swapped);
     return id;
   }
-  read(id: string, active: boolean): Buffer | undefined {
+  /** An icon as a theme shows it. */
+  async read(id: string, theme: Theme): Promise<Buffer | undefined> {
     if (!/^[a-f0-9]{16}$/.test(id)) return undefined;
-    const file = path.join(this.dir, `${id}${active ? ".active" : ""}.png`);
-    return fs.existsSync(file) ? fs.readFileSync(file) : undefined;
+    const file = path.join(this.dir, `${id}.png`);
+    const swapped = path.join(this.dir, `${id}.active.png`);
+    if (!fs.existsSync(file)) return undefined;
+    const normal = fs.readFileSync(file);
+    const key = `${id} ${theme}`;
+    if (!this.swaps.has(key)) {
+      const { data, info } = await sharp(normal).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      this.swaps.set(key, swapsIn({ data, width: info.width, height: info.height }, theme));
+    }
+    return this.swaps.get(key) && fs.existsSync(swapped) ? fs.readFileSync(swapped) : normal;
   }
 }

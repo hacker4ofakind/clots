@@ -170,7 +170,7 @@ A Clot without a repository can be given one later from Settings, Manage Clots, 
 
 ### Stop and rewind
 
-**Stop** ends what the Clot is doing right now. While it works and the message box is empty, a Stop button takes the place of the send arrow. Press it and the Clot stops where it is: what it had already written stays in the chat, a "Stopped." note marks the spot, and the Clot knows its last turn was cut off. Whatever was waiting for it, such as a message you sent meanwhile or a worker's report, is handled next, as usual. Stop does not stop workers: they go on, and report when they are done. To stop one, use the stop button on its row in the workers card; it asks first, because the worker's working copy is removed and anything it had not committed is lost (its branch and pull request stay). Typing something brings the arrow back, since a message sent while the Clot works is delivered into its turn.
+**Stop** ends what the Clot is doing right now. While it works, a Stop button is at the end of the message box: in the send arrow's place while the box is empty, beside it once you have typed something. Press it and the Clot stops where it is: what it had already written stays in the chat, a "Stopped." note marks the spot, and the Clot knows its last turn was cut off. Whatever was waiting for it, such as a message you sent meanwhile or a worker's report, is handled next, as usual. Stop does not stop workers: they go on, and report when they are done. To stop one, use the stop button on its row in the workers card; it asks first, because the worker's working copy is removed and anything it had not committed is lost (its branch and pull request stay). The arrow is there too because a message sent while the Clot works is delivered into its turn.
 
 **Rewind** takes the conversation back to one of your messages. Hover a message of yours (it's always visible on a phone) and press the arrow under it. The message and everything after it disappear, from the chat and from the Clot's own memory of the session, so a typo or a wrong turn costs nothing. Your message, pictures included, comes back in the message box to edit and send again; whatever was typed or attached there before is replaced by it. Rewinding also stops the Clot if it is working, and stops the workers the removed turns started. Workers from earlier turns keep running.
 
@@ -257,7 +257,7 @@ A Clot can suggest more than memories, on the same cards:
 
 - **Rules** every session reads, including your [imported](#importing-your-claude-code-setup) ones. A choice for one Clot gives it its own version or hides the shared one from it; the others keep theirs.
 - **Permission rules**, to have something asked about or refused. The card says which calls the rule covers and which reach the same thing another way; where it does not cover everything, the written guidance stays beside it. Removing one for a single Clot leaves it out of a rule every Clot has, without allowing anything; Settings, Permissions says so beside the rule.
-- **Skills**, with their reference files and scripts, and **additions to the built-in skills** (browsing, Clapboards, integrations, settings), which apply only when that skill is loaded and survive updates.
+- **Skills**, with their reference files and scripts, and **additions to the built-in skills** (browsing, Clapboards, integrations, settings, simplify, dataviz, security-review), which apply only when that skill is loaded and survive updates.
 - **What connected services send**: adding, editing or removing an event a signed-in account delivers, or a watch recipe. It cannot connect an account or ask for a key; that stays in Settings, Integrations.
 - **Moves** between any of these and memory, both sides on one card.
 
@@ -307,7 +307,7 @@ What comes over:
 
 Hooks, LSP servers, monitors and anything else in a plugin are left out, and secret files (`.env`, keys) and anything a `.gitignore` ignores are never uploaded. Only what you tick comes over. Choose "All Clots" or one Clot for each item, then send `/close` in a Clot's chat to use them at once.
 
-A Clot has the skills that come with Clots, those of imported plugins and your own, the ones it was taught, and those in its repository. It does not have the skills built into Claude Code (`/code-review`, `/simplify` and others) or the ones Claude Code downloads from your claude.ai account (`anthropic-skills:…`, such as `pdf` and `docx`). If you want others, import a plugin that has them.
+A Clot has the skills that come with Clots (the browser, Clapboards, integrations, settings, and `simplify`, `dataviz` and `security-review`, which you can ask for by name), those of imported plugins and your own, the ones it was taught, and those in its repository. It does not have the skills built into Claude Code (`/code-review` and others) or the ones Claude Code downloads from your claude.ai account (`anthropic-skills:…`, such as `pdf` and `docx`). If you want others, import a plugin that has them.
 
 Git plugins are checked daily. An update is applied with a note in your first Clot's chat; one that adds hooks or MCP servers waits for your yes. Settings, Skills and plugins lists everything, with Remove.
 

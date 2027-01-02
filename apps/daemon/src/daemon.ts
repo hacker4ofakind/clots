@@ -214,6 +214,12 @@ const permissionRules = new PermissionRules(() => config.permissions, (clot) => 
 const liveQueries = new LiveQueries();
 /** Tries whether a typed address reaches this server, through the intake. */
 const probe = addressProbe();
+/** The same for a page that asks again and again: one look serves half a minute. */
+let lastLook: { url: string; at: number; answers: Promise<boolean> } | undefined;
+const answersNow = (url: string): Promise<boolean> => {
+  if (lastLook?.url !== url || Date.now() - lastLook.at > 30_000) lastLook = { url, at: Date.now(), answers: probe.reaches(url) };
+  return lastLook.answers;
+};
 /** The server's public address, looked for in Tailscale when something needs one and none is set. */
 const address = new PublicAddress({ config: configStore, reaches: probe.reaches });
 const skippedAccounts = configStore.skipped;
@@ -1451,11 +1457,11 @@ registerClotAdminRoutes(ui, {
     const repo = repoOf.get(name);
     if (repo) resetWebhook(store, repo);
   },
-  onboarding: (name) => {
+  onboarding: async (name) => {
     const repo = repoOf.get(name);
     const tools = config.sources.composio.filter((a) => a.clot === name).map((a) => ({ id: `${a.toolkit}:${a.account}`, active: store.composio.account(composio?.userOf(a) ?? "")?.status === "active" }));
     const claude = account.state();
-    return checklist({ marks: store, repo: repo ?? null, tools, hasPullRequest: store.workersOf(name).some((w) => w.prNumber !== null), signedIn: claude.state === "signed-in", email: claude.state === "signed-in" ? claude.email : undefined });
+    return checklist({ marks: store, repo: repo ?? null, ...(repo && config.publicUrl !== "" ? { reachable: await answersNow(config.publicUrl) } : {}), tools, hasPullRequest: store.workersOf(name).some((w) => w.prNumber !== null), signedIn: claude.state === "signed-in", email: claude.state === "signed-in" ? claude.email : undefined });
   },
 });
 // A Clot added to the file by hand starts; one taken out stops. One made from the UI is started by its create, and one deleted from it was stopped by its delete.

@@ -84,9 +84,9 @@ test("an SVG, a PNG, a JPEG, a WebP and an ICO each become the Clot's icon, what
     const dialog = await open(page);
     await dialog.getByLabel("Icon file").setInputFiles(file);
     await expect(dialog).toBeHidden();
-    await expect(page.getByRole("button", { name: "Pick an icon" }).locator("img")).toHaveAttribute("src", /\/api\/d\/clots\/icons\/[a-f0-9]{16}$/);
+    await expect(page.getByRole("button", { name: "Pick an icon" }).locator("img:visible")).toHaveAttribute("src", /\/api\/d\/clots\/icons\/[a-f0-9]{16}\?theme=light$/);
     // The stored icon is served as a PNG.
-    const src = await page.getByRole("button", { name: "Pick an icon" }).locator("img").getAttribute("src");
+    const src = await page.getByRole("button", { name: "Pick an icon" }).locator("img:visible").getAttribute("src");
     const res = await page.request.get(src!);
     expect(res.headers()["content-type"]).toBe("image/png");
   }
@@ -140,5 +140,5 @@ test("a pasted image becomes the icon, a pasted file that is not an image says w
   });
   dialog = page.getByRole("dialog", { name: "Pick an icon" });
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "Pick an icon" }).locator("img")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pick an icon" }).locator("img:visible")).toBeVisible();
 });

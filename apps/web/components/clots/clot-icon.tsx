@@ -5,6 +5,7 @@ import Image from "next/image";
 import type { IconProps } from "@phosphor-icons/react";
 import { HouseIcon, SlidersIcon } from "@phosphor-icons/react";
 import type { ClotIcon as ClotIconValue } from "@clots/ui-api-schemas";
+import { cn } from "@/lib/utils";
 import { ClapboardIcon } from "./clapboard-icon";
 import { DEFAULT_ICON } from "./new-clot-state";
 
@@ -46,12 +47,21 @@ export function NamedIcon({ name, size = 16, className }: { name: string; size?:
 
 /**
  * A Clot's icon. A Phosphor icon is drawn in its colour, bold when its Clot is the active item; an uploaded image is
- * shown as it is, or as the daemon made its active variant (its two colours swapped, or inverted).
+ * shown as the daemon gives it for the theme: as it is, or with its colours swapped where it could not be seen.
  */
 export function ClotIcon({ icon, noRepo, active = false, size = 24, tile, label }: { icon: ClotIconValue | undefined; noRepo?: boolean; active?: boolean; size?: number; tile?: number; label?: string }) {
   const Named = useMemo(() => (icon && "phosphor" in icon ? phosphorByName(icon.phosphor) : undefined), [icon]);
   if (icon && "upload" in icon) {
-    return <Image src={`/api/d/clots/icons/${encodeURIComponent(icon.upload)}${active ? "?variant=active" : ""}`} alt={label ?? ""} width={tile ?? size + 8} height={tile ?? size + 8} unoptimized className="rounded-tile-sm object-contain" style={{ width: tile ?? size + 8, height: tile ?? size + 8, maxWidth: "none" }} />;
+    const side = tile ?? size + 8;
+    const drawn = (theme: "light" | "dark") => (
+      <Image src={`/api/d/clots/icons/${encodeURIComponent(icon.upload)}?theme=${theme}`} alt={label ?? ""} width={side} height={side} unoptimized className={cn("rounded-tile-sm object-contain", theme === "light" ? "dark:hidden" : "hidden dark:block")} style={{ width: side, height: side, maxWidth: "none" }} />
+    );
+    return (
+      <>
+        {drawn("light")}
+        {drawn("dark")}
+      </>
+    );
   }
   const weight = active ? "bold" : "regular";
   // No icon at all (or a name that is not an icon): a Clot with no repository gets a house, every other Clot the default, in the default's colour.

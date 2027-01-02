@@ -8,15 +8,18 @@ export type LintFn = (source: string, scope: LintScope) => Promise<Diagnostic[]>
 export const inlineLint: LintFn = async (source, scope) => lint(source, scope);
 
 export const LINT_TIMEOUT_MS = 500;
+/** How long a new thread may take to start, which a busy machine makes slow and no source is to blame for. */
+const START_TIMEOUT_MS = 15_000;
 
 const timedOut = (): Diagnostic[] => [{ severity: "error", rule: "lint-timeout", line: 1, column: 1, message: "Checking this took too long (more than half a second): it is too big or too tangled. Make it smaller and simpler." }];
 
 /**
- * Runs the checker in a worker thread, one source at a time, each with half a second. One that takes longer has the thread
+ * Runs the checker in a worker thread, one source at a time, each with half a second from when the thread is up. One that takes longer has the thread
  * stopped and replaced, and is answered with an error the Clot can act on; the sources waiting behind it are not lost.
  */
 export class LintPool {
   private worker: Worker | undefined;
+  private ready = false;
   private queue: { id: number; source: string; scope: LintScope; resolve: (d: Diagnostic[]) => void }[] = [];
   private current: { id: number; resolve: (d: Diagnostic[]) => void; timer: NodeJS.Timeout } | undefined;
   private nextId = 1;
@@ -35,7 +38,16 @@ export class LintPool {
 
   private spawn(): Worker {
     const worker = new Worker(this.o.entry ?? fileURLToPath(new URL("./lint-worker.ts", import.meta.url)));
-    worker.on("message", (m: { id: number; diagnostics: Diagnostic[] }) => {
+    worker.on("message", (m: { ready: true } | { id: number; diagnostics: Diagnostic[] }) => {
+      if ("ready" in m) {
+        if (this.worker !== worker) return;
+        this.ready = true;
+        if (this.current) {
+          clearTimeout(this.current.timer);
+          this.current.timer = this.limit();
+        }
+        return;
+      }
       if (this.current?.id !== m.id) return;
       clearTimeout(this.current.timer);
       const { resolve } = this.current;
@@ -55,6 +67,7 @@ export class LintPool {
   private replace(): void {
     const dead = this.worker;
     this.worker = undefined;
+    this.ready = false;
     void dead?.terminate().catch(() => undefined);
     if (this.current) {
       clearTimeout(this.current.timer);
@@ -65,11 +78,13 @@ export class LintPool {
     this.pump();
   }
 
+  private limit = (): NodeJS.Timeout => setTimeout(() => this.replace(), this.ready ? (this.o.timeoutMs ?? LINT_TIMEOUT_MS) : START_TIMEOUT_MS);
+
   private pump(): void {
     if (this.current || this.queue.length === 0 || this.closed) return;
     const next = this.queue.shift()!;
     this.worker ??= this.spawn();
-    this.current = { id: next.id, resolve: next.resolve, timer: setTimeout(() => this.replace(), this.o.timeoutMs ?? LINT_TIMEOUT_MS) };
+    this.current = { id: next.id, resolve: next.resolve, timer: this.limit() };
     this.worker.postMessage({ id: next.id, source: next.source, scope: next.scope });
   }
 

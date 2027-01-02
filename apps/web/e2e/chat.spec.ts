@@ -222,6 +222,19 @@ test("older messages come in above without moving what the user is reading", asy
   expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
 });
 
+test("a link to a card further back loads the chat up to it, and what comes later does not pull the view back", async ({ page, request }) => {
+  await openAsk(request, { kind: "email", clot: "Truecast" });
+  await fill(request, "Truecast", 130, "After the card");
+  await page.goto("/waiting");
+  await page.locator("[data-ask-row]").first().getByRole("button", { name: "Open in chat" }).click();
+  await expect(page).toHaveURL(/\?ask=\d+/);
+  const card = page.locator(`[data-ask-id="${new URL(page.url()).searchParams.get("ask")}"]`);
+  await expect(card).toBeInViewport({ timeout: 15_000 });
+  await page.locator("[data-chat-scroller]").evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await fill(request, "Truecast", 1, "One more");
+  await expect(page.getByText("One more").last()).toBeInViewport();
+});
+
 test("the chat and the Clots list show skeletons shaped like themselves while the daemon is slow", async ({ page, request }) => {
   await control(request, "/slow", { ms: 2500 });
   try {

@@ -31,7 +31,7 @@ beforeEach(async () => {
   const chat = () => h.chat();
   registerClotRoutes(api, { store: h.store, conv: h.conv, asks: { onUserMessage: async () => false } as unknown as Asks, config: () => h.config.current, clots: () => clots, names: () => ["home", "Other"], now: () => Date.now(), onboarding: chat() });
   registerSettingsRoutes(api, { config: h.config, announce: () => undefined, reorder: () => undefined, removeClot: async () => undefined, locked: (name) => (chat().running(name) ? "Finish setup first" : undefined) });
-  registerClotAdminRoutes(api, { creator: h.creator, icons: {} as never, config: h.config, webhookSecret: () => "w", onboarding: () => [], resetWebhook: () => undefined, retryProject: (name) => chat().retryProject(name) });
+  registerClotAdminRoutes(api, { creator: h.creator, icons: {} as never, config: h.config, webhookSecret: () => "w", onboarding: async () => [], resetWebhook: () => undefined, retryProject: (name) => chat().retryProject(name) });
   registerOnboardingRoutes(api, chat());
   const server = await api.listen(0);
   base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/api/v1`;

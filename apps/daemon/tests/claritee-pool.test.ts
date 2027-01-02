@@ -9,11 +9,13 @@ const pools: LintPool[] = [];
 afterEach(() => pools.splice(0).forEach((p) => p.close()));
 
 /** A worker that answers `ok` for a source and never answers one that says `hang`, to stand in for a source that makes the checker hopelessly slow. */
-function stubWorker(): string {
+function stubWorker(startMs = 0): string {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pool-")), "worker.mjs");
   fs.writeFileSync(
     file,
     `import { parentPort } from "node:worker_threads";
+await new Promise((resolve) => setTimeout(resolve, ${startMs}));
+parentPort.postMessage({ ready: true });
 parentPort.on("message", (m) => {
   if (m.source === "hang") { for (;;) {} }
   parentPort.postMessage({ id: m.id, diagnostics: [] });
@@ -32,6 +34,13 @@ describe("the lint pool", () => {
     expect(third).toEqual([]);
     // The replacement thread works.
     expect(await pool.lint("d", "inline")).toEqual([]);
+  });
+
+  it("does not count the time a thread takes to start against the source", async () => {
+    const pool = new LintPool({ entry: stubWorker(400), timeoutMs: 150 });
+    pools.push(pool);
+    expect(await pool.lint("a", "inline")).toEqual([]);
+    expect((await pool.lint("hang", "inline")).map((d) => d.rule)).toEqual(["lint-timeout"]);
   });
 
   it("runs the real checker in a worker thread, under the same loader as the daemon", () => {

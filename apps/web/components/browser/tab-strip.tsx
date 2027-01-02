@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GlobeSimpleIcon, PlusIcon, RobotIcon, XIcon } from "@phosphor-icons/react";
 import type { BrowserTabView } from "@clots/ui-api-schemas";
 import { Button } from "@/components/ui/button";
@@ -13,9 +13,11 @@ export const tabTriggerId = (tabId: string) => `browser-tab-${tabId}`;
 
 /** The page's icon: the daemon sends it inline (the app's policy allows no other image hosts); without one, a globe. */
 function Favicon({ src }: { src: string | undefined }) {
-  if (src?.startsWith("data:")) {
+  // Some sites answer for their icon with something that is no picture.
+  const [broken, setBroken] = useState<string>();
+  if (src?.startsWith("data:") && src !== broken) {
     // eslint-disable-next-line @next/next/no-img-element -- an inline data URL of a few kilobytes; there is nothing to optimise
-    return <img src={src} alt="" className="size-4 shrink-0 rounded-xs" />;
+    return <img src={src} alt="" onError={() => setBroken(src)} className="size-4 shrink-0 rounded-xs" />;
   }
   return <GlobeSimpleIcon size={16} className="shrink-0 text-muted-foreground" aria-hidden />;
 }

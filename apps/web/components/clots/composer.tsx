@@ -41,7 +41,8 @@ export interface ComposerHandle {
 
 /**
  * The message box: attach (desktop), an auto-growing text that formats Markdown as it is typed, send. Typing / opens the slash menu. `clot` keys the draft, `label` is what the box says.
- * While the Clot is `working` and the box is empty, a Stop button takes the place of the send arrow. The setup chat locks it whole.
+ * While the Clot is `working` there is a Stop button: in the send arrow's place while the box is empty, before it once there is something to send.
+ * The setup chat locks it whole.
  *
  * While a memory card is discussed (`discussion`), the box holds a text of its own for that card and revision; the chat's own
  * draft and pictures are left as they are and come back after. A comment left unsent when the discussion `ended` by itself is
@@ -137,9 +138,9 @@ export function Composer({ clot, label, onSend, disabled, locked, placeholder, w
   // The chat's pictures wait aside while a card is discussed.
   const attached = discussion ? [] : images;
 
-  // A message sent while a turn runs is delivered into it, so the arrow comes back as soon as there is something to send.
+  // A message sent while a turn runs is delivered into it, so the arrow comes back as soon as there is something to send; the turn can still be stopped.
   const empty = text.trim() === "" && attached.length === 0;
-  const showStop = working === true && empty && onStop !== undefined;
+  const showStop = working === true && onStop !== undefined;
   const off = disabled || locked || connection === "down";
   const canSend = (text.trim() !== "" || attached.length > 0) && attached.length <= MAX_IMAGES && !off;
   const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
@@ -294,7 +295,8 @@ export function Composer({ clot, label, onSend, disabled, locked, placeholder, w
                 <Button type="button" variant="ghost" size="icon" aria-label="Stop" onClick={onStop} className="size-8.5 rounded-full max-md:size-9 [&_svg:not([class*='size-'])]:size-4">
                   <StopIcon weight="fill" />
                 </Button>
-              ) : (
+              ) : null}
+              {showStop && empty ? null : (
                 <Button type="button" size="icon" aria-label="Send" disabled={!canSend} onClick={() => send()} className={cn("size-8.5 rounded-full border-0 max-md:size-9 [&_svg:not([class*='size-'])]:size-4", !canSend && "bg-muted-strong text-muted-foreground disabled:opacity-100")}>
                   <ArrowUpIcon weight="bold" />
                 </Button>

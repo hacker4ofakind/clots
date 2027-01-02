@@ -41,7 +41,7 @@ export interface AdminDeps {
   /** Where GitHub's webhook is to point, as the address is now; undefined while there is none. */
   webhookUrl?: () => string | undefined;
   /** What the daemon can say of a Clot's onboarding. */
-  onboarding: (name: string) => { id: string; done: boolean; detail: string }[];
+  onboarding: (name: string) => Promise<{ id: string; done: boolean; detail: string }[]>;
   /** Opens a Clot's webhook step again: forgets GitHub's ping for its repository. */
   resetWebhook: (name: string) => void;
   /** Makes the setup chat's project Clot again when a restart lost its failed build; whether it did. */
@@ -84,8 +84,8 @@ export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
     { maxBytes: 4 * 1024 * 1024 },
   );
 
-  api.route("GET", "/clots/icons/:id", (req) => {
-    const png = d.icons.read(req.params.id!, req.query.get("variant") === "active");
+  api.route("GET", "/clots/icons/:id", async (req) => {
+    const png = await d.icons.read(req.params.id!, req.query.get("theme") === "dark" ? "dark" : "light");
     if (!png) throw new ApiError(404, "That icon could not be found.");
     return new RawResult("image/png", png);
   });
@@ -126,7 +126,7 @@ export function registerClotAdminRoutes(api: UiApi, d: AdminDeps): void {
   api.route("GET", "/clots/:clot/webhook-secret", () => ({ secret: d.webhookSecret() }));
 
   // The address can arrive or change after the card was posted, so the card asks for it with its steps.
-  const steps = (name: string) => ({ items: d.onboarding(name), ...(d.webhookUrl ? { webhookUrl: d.webhookUrl() ?? null } : {}) });
+  const steps = async (name: string) => ({ items: await d.onboarding(name), ...(d.webhookUrl ? { webhookUrl: d.webhookUrl() ?? null } : {}) });
   api.route("GET", "/clots/:clot/onboarding", (req) => steps(req.params.clot!));
 
   // The webhook step's redo: a deleted webhook (or a Clot remade on the same repository) leaves GitHub's old ping ticked, so the user can clear it.

@@ -27,7 +27,7 @@ export function InfoPane({ info }: { info: ClotInfo }) {
         ) : (
           <ul className="flex flex-col gap-2.5">
             {info.connections.map((c) => (
-              <li key={`${c.kind}:${c.account}`} className="flex items-center gap-2.5 text-body">
+              <li key={`${c.kind}:${c.toolkit ?? ""}:${c.account}`} className="flex items-center gap-2.5 text-body">
                 <ConnectionIcon kind={c.kind} toolkit={c.toolkit} address={c.kind === "email" ? c.label : undefined} size={16} />
                 <span className="min-w-0 truncate">{c.kind === "composio" ? toolkitName(c) : c.label}</span>
               </li>

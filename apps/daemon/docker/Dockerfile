@@ -9,7 +9,7 @@ RUN apt-get update \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends git gh ripgrep \
-      iputils-ping procps tree file \
+      iputils-ping procps tree file python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
 # A headed Chromium per Clot: TigerVNC serves the screen, socat publishes the
@@ -17,7 +17,7 @@ RUN apt-get update \
 # weekly rebuild picks up Chromium security updates; sits before Claude Code,
 # the layer that changes most.
 ARG BROWSER_REFRESH=none
-RUN echo "browser refresh: ${BROWSER_REFRESH}"  && apt-get update  && apt-get install -y --no-install-recommends chromium tigervnc-standalone-server       socat x11-xserver-utils fonts-noto-core fonts-noto-color-emoji fonts-liberation  && rm -rf /var/lib/apt/lists/*
+RUN echo "browser refresh: ${BROWSER_REFRESH}"  && apt-get update  && apt-get install -y --no-install-recommends chromium tigervnc-standalone-server       socat x11-xserver-utils fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-liberation  && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p -m 1777 /tmp/.X11-unix
 COPY browser/policies.json /etc/chromium/policies/managed/clots.json
 COPY browser/clot-browser /usr/local/bin/clot-browser

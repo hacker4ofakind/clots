@@ -9,6 +9,9 @@ const NEAR_BOTTOM = 80;
 /** Scrolling up to within this many pixels of the top asks for the earlier messages. */
 const NEAR_TOP = 200;
 
+/** How many pages of earlier messages are loaded to find an ask. */
+const MOST_PAGES = 40;
+
 const RESTORE_KEY = "clots:chat-scroll";
 
 /** Remembers where a chat was scrolled to before it is left for a Clapboard's page, so back puts it there. */
@@ -115,16 +118,6 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     };
   }, [toEnd, follows]);
 
-  useEffect(() => {
-    if (focusAsk === undefined) return;
-    const target = document.querySelector<HTMLElement>(`[data-ask-id="${focusAsk}"]`);
-    if (target) {
-      stick.current = false;
-      target.scrollIntoView({ block: "center" });
-      target.focus();
-    }
-  }, [focusAsk, items.length]);
-
   const loadOlder = useCallback(async () => {
     const first = items[0]?.message.id;
     const el = scroller.current;
@@ -141,6 +134,28 @@ export function useChatScroll({ clot, items, setItems, hasMore, setHasMore, focu
     }
     setLoadingOlder(false);
   }, [items, hasMore, loadingOlder, clot, setItems, setHasMore]);
+
+  /** The ask the view was put at, which is done once: what arrives later does not pull the user back to it. */
+  const focused = useRef<number>(undefined);
+  /** How many messages there were when earlier ones were last asked for on an ask's account, and how often that was. */
+  const looked = useRef({ ask: 0, at: -1, times: 0 });
+  useEffect(() => {
+    if (focusAsk === undefined || focused.current === focusAsk) return;
+    const target = document.querySelector<HTMLElement>(`[data-ask-id="${focusAsk}"]`);
+    if (target) {
+      focused.current = focusAsk;
+      stick.current = false;
+      target.scrollIntoView({ block: "center" });
+      target.focus();
+      return;
+    }
+    // Its card is further back: the earlier messages are loaded until it is there. A load that failed is not tried again from here.
+    const { ask, at, times } = looked.current;
+    if (!hasMore || loadingOlder || (ask === focusAsk && (at === items.length || times >= MOST_PAGES))) return;
+    looked.current = { ask: focusAsk, at: items.length, times: ask === focusAsk ? times + 1 : 1 };
+    stick.current = false;
+    void loadOlder();
+  }, [focusAsk, items.length, hasMore, loadingOlder, loadOlder]);
 
   const onScroll = () => {
     const el = scroller.current;

@@ -336,6 +336,7 @@ export class Improvements {
         // Kept when it is not among the choices: the card then recommends none, as the reason argues for that scope only.
         recommended: p.recommended,
         recommendedWhy: p.text.recommendedWhy,
+        ...(p.action === "remove" ? { deny: "Nothing is removed, and this is not proposed again unless you ask." } : {}),
         choices: offered.map((v) => ({ scope: v.scope, label: scopeLabel(v.scope), consequence: v.consequence, file: v.file, listed: listed(v), body: words(v.after), ...(v.before === null ? {} : { previous: words(v.before) }) })),
       },
     };
